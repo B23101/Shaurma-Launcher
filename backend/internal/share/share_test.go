@@ -43,8 +43,8 @@ func makeTree(t *testing.T, bigSize int) string {
 	if err := os.WriteFile(filepath.Join(root, "empty.txt"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	writeRand(t, filepath.Join(root, "evil.exe"), 100)           // має бути пропущено
-	writeRand(t, filepath.Join(root, "logs", "latest.log"), 100) // пропускаємо через Include
+	writeRand(t, filepath.Join(root, "evil.exe"), 100)
+	writeRand(t, filepath.Join(root, "logs", "latest.log"), 100)
 	return root
 }
 
@@ -109,7 +109,6 @@ func compareTrees(t *testing.T, m *Manifest, srcRoot, got string) {
 			t.Fatalf("вміст %s відрізняється", f.Path)
 		}
 	}
-	// у прийнятій теці не має бути зайвого (.part, evil.exe, logs)
 	filepath.WalkDir(got, func(p string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			rel, _ := filepath.Rel(got, p)
@@ -129,7 +128,7 @@ func compareTrees(t *testing.T, m *Manifest, srcRoot, got string) {
 }
 
 func TestEndToEnd(t *testing.T) {
-	root := makeTree(t, 9<<20+12345) // великий файл понад BigFileThreshold
+	root := makeTree(t, 9<<20+12345)
 	m := buildM(t, root)
 	r := startHost(t, root, m, true)
 	key, err := r.host.AddRecipient("friend1")
@@ -211,8 +210,6 @@ func TestResumeAfterCancel(t *testing.T) {
 	}
 	partial := st.Size()
 
-	// Друга спроба — новий Downloader, той самий stage: докачує з місця обриву.
-	// Доказ докачування: з мережі прочитано лише залишок файлу, а не весь файл заново.
 	var cnt2 atomic.Int64
 	d2 := NewDownloader(Options{Key: key, StageDir: stage, ExpectManifestID: m.ID(),
 		Dial: func(c context.Context) (net.Conn, error) {
@@ -268,7 +265,6 @@ func TestChangedContentDetected(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := startHost(t, root, m, false)
-	// Файл підмінили після побудови маніфесту (той самий розмір, інші байти).
 	writeRand(t, filepath.Join(root, "a.bin"), 4000)
 	key, _ := r.host.AddRecipient("f")
 	stage := t.TempDir()
@@ -487,7 +483,6 @@ func TestChangedManifestDropsOldStage(t *testing.T) {
 	if err := NewDownloader(Options{Dial: r1.dial(false), Key: k1, StageDir: stage}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// Вміст змінився → інший ID → старий stage не змішується з новим.
 	writeRand(t, filepath.Join(root, "b.txt"), 50)
 	m2, _, _ := BuildManifest(context.Background(), root, KindBuild, "x", nil, BuildOptions{})
 	if m1.ID() == m2.ID() {

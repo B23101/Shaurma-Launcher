@@ -1,21 +1,15 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── «Сервер разом зі збіркою» ──────────────────────────────────────────
-  // Одна картка для обох сторін зв'язку (backend/pack_server_link.go):
-  //   · на сторінці збірки (packId) — які сервери стартують разом із нею;
-  //   · на сторінці сервера (serverId) — з якими збірками стартує він.
-  // Для кожного зв'язку: запускати разом, підключитися після входу в гру,
-  // зупиняти сервер після виходу з гри.
   import { onMount } from 'svelte'
   import SCard from '../../settings/SCard.svelte'
   import '../../settings/settings.css'
-  import StSelect, { type StOption } from '../../StSelect.svelte'
+  import StSelect, { type StOption } from '../../ui/StSelect.svelte'
   import { App } from '../../wails'
   import { t } from '../../i18n.svelte'
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { serverVisual } from '../serverTargets'
-  import { packAsset } from '../../packAssets.svelte'
+  import { packAsset } from '../../packs/packAssets.svelte'
   import type { MigrationPack, PackServerLink, ServerView } from '../../types'
 
   let { packId = '', serverId = '' }: { packId?: string; serverId?: string } = $props()
@@ -57,19 +51,21 @@
     }
     const p = packById.get(l.packId)
     if (!p) return { name: l.packName || l.packId, sub: '', ti: 'ti-package-off', color: 'var(--text-dim)', mc: '', missing: true }
-    // iconUrl — шлях/URL збірки, а не готова картинка: як у сайдбарі, беремо через packAsset
-    // (до завантаження — undefined, тоді показується іконка-заглушка).
     return { name: p.name, sub: [p.loader, p.mcVersion].filter(Boolean).join(' · '), src: packAsset(p.iconUrl), ti: p.icon || 'ti-package', color: p.color || 'var(--orange)', mc: p.mcVersion, missing: false }
   }
 
-  // Версія гри другого боку — для попередження «інша версія».
   const ownMc = $derived(onPack ? (packById.get(packId)?.mcVersion ?? '') : (serverById.get(serverId)?.mcVersion ?? ''))
 
   const addOptions = $derived.by((): StOption[] => {
     const taken = new Set(links.map(otherId))
     return onPack
-      ? servers.filter(s => !taken.has(s.id)).map(s => ({ value: s.id, label: `${s.name} · ${s.mcVersion}`, icon: serverVisual(s).ti || 'ti-server-2' }))
-      : packs.filter(p => !taken.has(p.packId)).map(p => ({ value: p.packId, label: `${p.name} · ${p.mcVersion}`, icon: p.icon || 'ti-package' }))
+      ? servers.filter(s => !taken.has(s.id)).map(s => {
+          const v = serverVisual(s)
+          return { value: s.id, label: s.name, sub: [s.coreLabel || s.core, s.mcVersion, `localhost:${s.port || 25565}`].filter(Boolean).join(' · '),
+                   img: v.src, icon: v.ti || 'ti-server-2', color: v.color }
+        })
+      : packs.filter(p => !taken.has(p.packId)).map(p => ({ value: p.packId, label: p.name, sub: [p.loader, p.mcVersion].filter(Boolean).join(' · '),
+          img: packAsset(p.iconUrl) || undefined, icon: p.icon || 'ti-package', color: p.color || 'var(--orange)' }))
   })
 
   async function save(l: PackServerLink) {
@@ -86,8 +82,6 @@
     save({
       packId: onPack ? packId : id,
       serverId: onPack ? id : serverId,
-      // За замовчуванням сервер лише стартує разом зі збіркою; автопідключення
-      // вмикається окремим перемикачем.
       launchWithPack: true, joinOnLaunch: false, stopWithPack: false,
     })
   }

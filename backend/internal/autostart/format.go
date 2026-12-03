@@ -1,10 +1,6 @@
 package autostart
 
-// format.go — платформо-нейтральне форматування командного рядка
-// автозапуску (щоб його можна було тестувати на будь-якій ОС).
-
-// quotedCommand — значення Run-ключа Windows: шлях у лапках (потрібно,
-// якщо в шляху є пробіли, напр. "C:\\Program Files\\...") + аргументи.
+// quotedCommand — значення Run-ключа Windows.
 func quotedCommand(exePath string, args []string) string {
 	cmd := `"` + exePath + `"`
 	for _, a := range args {

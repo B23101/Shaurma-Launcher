@@ -18,15 +18,15 @@ const (
 	peerID = "bbbb2222"
 )
 
-// fakeKS — сервер конвертів (VPS). Поведінка повторює vps/internal/accounts: версії підряд, перший виграє.
+// fakeKS — сервер конвертів (VPS).
 type fakeKS struct {
 	mu      sync.Mutex
 	keys    []RemoteKey
-	mode    string // "" | disabled | unavailable | revoked
+	mode    string
 	gets    int
 	puts    int
-	onPut   func(f *fakeKS) // хук «інший пристрій встиг раніше»
-	pubSink func(string)    // дзеркало Worker: що опубліковано друзям
+	onPut   func(f *fakeKS)
+	pubSink func(string)
 }
 
 func (f *fakeKS) cur() int { return len(f.keys) }
@@ -56,8 +56,6 @@ func (f *fakeKS) seed(version int) (PublicKey, SecretKey) {
 	f.keys = append(f.keys, RemoteKey{Version: version, PublicB64: EncodePublicKey(pub), SecretB64: b64StdEncode(sec[:]), CreatedAt: 1})
 	return pub, sec
 }
-
-// ── адаптер KeyServer ────────────────────────────────────────────────────
 
 type ksAdapter struct{ f *fakeKS }
 
@@ -101,14 +99,12 @@ func (a ksAdapter) PutKey(_ context.Context, version int, pub, sec string) (*Rem
 	return a.f.all(), nil
 }
 
-// ── фейковий Worker (публічні ключі) ─────────────────────────────────────
-
 type keyWorker struct {
 	mu        sync.Mutex
-	pub       map[string]string   // поточні опубліковані ключі
-	hist      map[string][]string // історія (нові першими)
+	pub       map[string]string
+	hist      map[string][]string
 	posts     []string
-	managedBy *fakeKS // якщо задано і є ключі — POST /friends/key → 409 key_managed
+	managedBy *fakeKS
 	down      bool
 }
 
@@ -189,9 +185,7 @@ func peerCrypto(t *testing.T, w *keyWorker) *ChatCrypto {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// ── сценарії ──────────────────────────────────────────────────────────────
-
-// ГОЛОВНЕ: новий пристрій не публікує свій ключ, а бере існуючий із сервера.
+// головне: новий пристрій не публікує свій ключ, а бере існуючий із сервера.
 func TestNewDeviceAdoptsServerKeyAndNeverGeneratesOwn(t *testing.T) {
 	ks, w := newKS(), newKeyWorker()
 	pub, _ := ks.seed(1)
@@ -237,7 +231,6 @@ func TestHistoryReadableOnSecondDevice(t *testing.T) {
 	}
 	reply, rn, _ := peer.encryptE2E(meID, "відповідь")
 
-	// Новий ПК (порожній диск) — ключ із сервера.
 	devB, _ := device(t, ks, w)
 	if err := devB.Init(); err != nil {
 		t.Fatal(err)
@@ -266,7 +259,6 @@ func TestTwoNewDevicesRaceFirstWins(t *testing.T) {
 	w.pubSink(ks)
 	devA, _ := device(t, ks, w)
 	devB, dirB := device(t, ks, w)
-	// Поки B вирішує створити ключ, A встигає залити свій.
 	var winner string
 	ks.onPut = func(f *fakeKS) {
 		f.mu.Lock()
@@ -287,7 +279,6 @@ func TestTwoNewDevicesRaceFirstWins(t *testing.T) {
 	if len(ks.keys) != 1 {
 		t.Fatalf("на сервері має лишитись одна версія: %d", len(ks.keys))
 	}
-	// Власну (програшну) пару B зберігає лише для читання.
 	ring, err := NewKeyring(dirB).Load()
 	if err != nil || len(ring.Entries) != 2 {
 		t.Fatalf("зв'язка B: %v %+v", err, ring)
@@ -297,7 +288,7 @@ func TestTwoNewDevicesRaceFirstWins(t *testing.T) {
 	}
 }
 
-// Збій сервера/мережі НІКОЛИ не призводить до нового ключа.
+// Збій сервера/мережі ніколи не призводить до нового ключа.
 func TestServerOutageNeverCreatesKey(t *testing.T) {
 	for _, mode := range []string{"unavailable"} {
 		ks, w := newKS(), newKeyWorker()
@@ -312,7 +303,6 @@ func TestServerOutageNeverCreatesKey(t *testing.T) {
 		if _, _, err := dev.encryptE2E(peerID, "x"); !errors.Is(err, ErrKeysPending) {
 			t.Fatalf("без ключів чат не пише: %v", err)
 		}
-		// Сервер повернувся — все налагоджується без втрат.
 		ks.mode = ""
 		ks.seed(1)
 		dev.lastResync = time.Time{}
@@ -321,7 +311,6 @@ func TestServerOutageNeverCreatesKey(t *testing.T) {
 			t.Fatalf("після відновлення: %v", err)
 		}
 	}
-	// Сервер у стані «не знаю про ключ, бо мережа недоступна» при вже наявному Worker-ключі — теж ні.
 	ks, w := newKS(), newKeyWorker()
 	w.down = true
 	dev, _ := device(t, ks, w)
@@ -338,7 +327,6 @@ func TestOfflineUsesCachedKeyring(t *testing.T) {
 		t.Fatal(err)
 	}
 	pubOnline := dev.PublicKeyB64()
-	// Перезапуск лаунчера без мережі: працюємо з кешу.
 	ks.mode = "unavailable"
 	dev2 := NewChatCrypto(NewKeyStore(dir), NewClient(w.requester())).WithKeyServer(ksAdapter{ks}, func() string { return meID })
 	if err := dev2.Init(); err != nil {
@@ -350,7 +338,6 @@ func TestOfflineUsesCachedKeyring(t *testing.T) {
 	if !dev2.NeedsSync() {
 		t.Fatal("має просити повторну синхронізацію")
 	}
-	// Тим часом інший пристрій ротував ключ; після повернення мережі підтягуємо v2.
 	ks.mode = ""
 	ks.seed(2)
 	dev2.lastResync = time.Time{}
@@ -369,7 +356,7 @@ func TestLegacyKeyMigratesToServerWhenItIsThePublishedOne(t *testing.T) {
 	if err := NewKeyStore(dir).save(pub, sec); err != nil {
 		t.Fatal(err)
 	}
-	w.publish(meID, pub) // друзі шифрують саме на нього
+	w.publish(meID, pub)
 	if err := dev.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +366,6 @@ func TestLegacyKeyMigratesToServerWhenItIsThePublishedOne(t *testing.T) {
 	if dev.PublicKeyB64() != EncodePublicKey(pub) {
 		t.Fatal("ключ не мав змінитись")
 	}
-	// identity.json лишається недоторканим.
 	if p2, s2, err := NewKeyStore(dir).Load(); err != nil || p2 != pub || s2 != sec {
 		t.Fatalf("identity.json змінено: %v", err)
 	}
@@ -392,7 +378,7 @@ func TestStaleLegacyKeyDoesNotOverwritePublishedKey(t *testing.T) {
 	stalePub, staleSec, _ := GenerateIdentity()
 	_ = NewKeyStore(dir).save(stalePub, staleSec)
 	livePub, _, _ := GenerateIdentity()
-	w.publish(meID, livePub) // опубліковано інший (ключ на втраченому пристрої)
+	w.publish(meID, livePub)
 
 	if err := dev.Init(); err != nil {
 		t.Fatalf("%v", err)
@@ -406,7 +392,6 @@ func TestStaleLegacyKeyDoesNotOverwritePublishedKey(t *testing.T) {
 	if _, _, err := dev.encryptE2E(peerID, "x"); !errors.Is(err, ErrKeysNeedRecovery) {
 		t.Fatalf("писати не можна: %v", err)
 	}
-	// Читати старе, зашифроване на цей (спадковий) ключ, ще можна.
 	peer := peerCrypto(t, w)
 	peerPub, _ := DecodePublicKey(peer.PublicKeyB64())
 	sk := Precompute(stalePub, func() SecretKey { return SecretKey{} }())
@@ -419,14 +404,12 @@ func TestStaleLegacyKeyDoesNotOverwritePublishedKey(t *testing.T) {
 	if pt, err := dev.DecryptFrom(peerID, oldCT, oldN); err != nil || pt != "старе" {
 		t.Fatalf("читання старого спадковим ключем: %q %v", pt, err)
 	}
-	// Користувач вирішив почати заново.
 	if err := dev.ResetKeys(); err != nil {
 		t.Fatal(err)
 	}
 	if dev.Status().State != KeysReady || len(ks.keys) != 1 {
 		t.Fatalf("%+v keys=%d", dev.Status(), len(ks.keys))
 	}
-	// ResetKeys поза станом need_recovery — відмова (не можна випадково ротувати).
 	if err := dev.ResetKeys(); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("%v", err)
 	}
@@ -483,7 +466,6 @@ func TestCorruptFilesAreNeverReplaced(t *testing.T) {
 	if ks.puts != 0 {
 		t.Fatal("на сервер нічого не йде")
 	}
-	// те саме для keyring.json
 	_ = os.Remove(filepath.Join(dir, identityFileName))
 	_ = os.WriteFile(filepath.Join(dir, keyringFileName), bad, 0o600)
 	dev2 := NewChatCrypto(NewKeyStore(dir), NewClient(w.requester())).WithKeyServer(ksAdapter{ks}, func() string { return meID })
@@ -531,7 +513,6 @@ func TestRotationKeepsOldMessagesReadable(t *testing.T) {
 	if pt, err := dev.DecryptFrom(peerID, oldCT, oldN); err != nil || pt != "до ротації" {
 		t.Fatalf("історія після ротації: %q %v", pt, err)
 	}
-	// Нове повідомлення співрозмовника на новий ключ (він бере його з Worker).
 	p2, _ := DecodePublicKey(dev.PublicKeyB64())
 	w.publish(meID, p2)
 	peer.Forget(meID)
@@ -539,7 +520,6 @@ func TestRotationKeepsOldMessagesReadable(t *testing.T) {
 	if pt, err := dev.DecryptFrom(peerID, newCT, newN); err != nil || pt != "після ротації" {
 		t.Fatalf("нове: %q %v", pt, err)
 	}
-	// Інший пристрій (чистий диск) бачить обидві версії.
 	dev2, _ := device(t, ks, w)
 	_ = dev2.Init()
 	for _, c := range [][2]string{{oldCT, oldN}, {newCT, newN}} {
@@ -547,7 +527,6 @@ func TestRotationKeepsOldMessagesReadable(t *testing.T) {
 			t.Fatalf("другий пристрій: %v", err)
 		}
 	}
-	// Зв'язка на диску містить обидві версії + архів попереднього файлу.
 	if baks, _ := filepath.Glob(filepath.Join(dir, keyringFileName+".bak-*")); len(baks) == 0 {
 		t.Fatal("попередню зв'язку мало заархівовано")
 	}
@@ -565,7 +544,6 @@ func TestPeerRotationOldMessagesStillDecrypt(t *testing.T) {
 	peer := peerCrypto(t, w)
 	oldCT, oldN, _ := peer.encryptE2E(meID, "ще зі старим ключем співрозмовника")
 
-	// співрозмовник створює нову пару й публікує її
 	newPeer := NewChatCrypto(NewKeyStore(filepath.Join(t.TempDir(), "peer2")), NewClient(w.requester()))
 	_ = newPeer.Init()
 	np, _ := DecodePublicKey(newPeer.PublicKeyB64())
@@ -575,7 +553,6 @@ func TestPeerRotationOldMessagesStillDecrypt(t *testing.T) {
 	if pt, err := dev.DecryptFrom(peerID, oldCT, oldN); err != nil || !strings.Contains(pt, "старим ключем") {
 		t.Fatalf("старе повідомлення при новому ключі співрозмовника: %q %v", pt, err)
 	}
-	// Нове — звичайним шляхом.
 	ct, n, _ := newPeer.encryptE2E(meID, "нове")
 	if pt, err := dev.DecryptFrom(peerID, ct, n); err != nil || pt != "нове" {
 		t.Fatalf("%q %v", pt, err)
@@ -592,7 +569,6 @@ func TestUndecryptableTriggersResyncOnRotationElsewhere(t *testing.T) {
 	p1, _ := DecodePublicKey(dev.PublicKeyB64())
 	w.publish(meID, p1)
 
-	// Інший пристрій створює v2.
 	other, _ := device(t, ks, w)
 	_ = other.Init()
 	if err := other.Rotate(0); err != nil {
@@ -607,7 +583,6 @@ func TestUndecryptableTriggersResyncOnRotationElsewhere(t *testing.T) {
 	if _, err := dev.DecryptFrom(peerID, ct, n); !errors.Is(err, ErrCryptoDecryptFail) {
 		t.Fatalf("v2 цьому пристрою ще невідома: %v", err)
 	}
-	// Wait for the actual background resync; its duration depends on disk/crypto speed.
 	deadline := time.Now().Add(5 * time.Second)
 	for dev.PublicKeyB64() != other.PublicKeyB64() {
 		if time.Now().After(deadline) {
@@ -642,7 +617,6 @@ func TestKeyringArchivesAndPrunesBackups(t *testing.T) {
 }
 
 func TestSelfEchoIsRoutedToCorrectPeer(t *testing.T) {
-	// Ехо власного повідомлення: співрозмовник = інша сторона чату, лічильник непрочитаного не росте.
 	ks, w := newKS(), newKeyWorker()
 	w.pubSink(ks)
 	var events []ChatEvent
@@ -667,7 +641,6 @@ func TestSelfEchoIsRoutedToCorrectPeer(t *testing.T) {
 	peer := peerCrypto(t, w)
 	mp, _ := DecodePublicKey(svc.crypto.PublicKeyB64())
 	w.publish(meID, mp)
-	// Я (з іншого пристрою) пишу другові: шифруємо на ключ друга спільним секретом.
 	ct, n, err := svc.crypto.encryptE2E(peerID, "написав із ноутбука")
 	if err != nil {
 		t.Fatal(err)
@@ -696,16 +669,16 @@ func TestStalePeerKeyCacheDoesNotEncryptToOldKey(t *testing.T) {
 
 	oldPeer := peerCrypto(t, w)
 	_ = oldPeer
-	if _, _, err := dev.encryptE2E(peerID, "перше"); err != nil { // кешує ключ друга
+	if _, _, err := dev.encryptE2E(peerID, "перше"); err != nil {
 		t.Fatal(err)
 	}
 	newPeer := NewChatCrypto(NewKeyStore(filepath.Join(t.TempDir(), "peer-new")), NewClient(w.requester()))
 	_ = newPeer.Init()
 	np, _ := DecodePublicKey(newPeer.PublicKeyB64())
-	w.publish(peerID, np) // без Forget — як у реальному житті
+	w.publish(peerID, np)
 
 	dev.mu.Lock()
-	dev.peerAt[peerID] = time.Now().Add(-time.Minute) // кеш прострочився
+	dev.peerAt[peerID] = time.Now().Add(-time.Minute)
 	dev.mu.Unlock()
 	ct, n, err := dev.encryptE2E(peerID, "друге")
 	if err != nil {
@@ -727,7 +700,7 @@ func TestReceiverRefreshesStalePeerKeyOnFailure(t *testing.T) {
 
 	peer := peerCrypto(t, w)
 	ct0, n0, _ := peer.encryptE2E(meID, "до зміни")
-	if _, err := dev.DecryptFrom(peerID, ct0, n0); err != nil { // кешує ключ відправника
+	if _, err := dev.DecryptFrom(peerID, ct0, n0); err != nil {
 		t.Fatal(err)
 	}
 	newPeer := NewChatCrypto(NewKeyStore(filepath.Join(t.TempDir(), "peer-new")), NewClient(w.requester()))
@@ -760,14 +733,11 @@ func TestServerDisabledNewDeviceDoesNotOverwritePublishedKey(t *testing.T) {
 	}
 }
 
-// ── «простий» режим: ключі пристроїв не потрібні ──────────────────────────
-
-// Будь-який пристрій (навіть без жодного ключа й без сервера ключів) читає повідомлення — і нові, і
-// надіслані з іншого пристрою. Саме це ламалось: «зашифровано старим ключем».
+// Будь-який пристрій (навіть без жодного ключа й без сервера ключів) читає повідомлення.
 func TestPlainModeReadableOnAnyDeviceWithoutKeys(t *testing.T) {
 	w := newKeyWorker()
 	sender := NewChatCrypto(NewKeyStore(filepath.Join(t.TempDir(), "a")), NewClient(w.requester()))
-	fresh := NewChatCrypto(NewKeyStore(filepath.Join(t.TempDir(), "b")), NewClient(w.requester())) // «новий ПК»
+	fresh := NewChatCrypto(NewKeyStore(filepath.Join(t.TempDir(), "b")), NewClient(w.requester()))
 	ct, n, err := sender.EncryptFor(peerID, "привіт 🔐 з будь-якого пристрою")
 	if err != nil {
 		t.Fatal(err)

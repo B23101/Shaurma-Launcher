@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// TestExtraCoreInstallE2E — інсталяція решти ядер (Purpur/Quilt/NeoForge)
-// через реальний InstallCore — той самий шлях, яким GUI ставить сервер.
-// Ці три ядра не покриті TestInstallAndLaunch*: тут перевіряємо, що
-// інсталятор реально качає ядро з мережі й кладе робочий jar.
-//
-// Запуск: go test -tags integration -run TestExtraCoreInstallE2E -v -count=1 -timeout 900s
 func TestExtraCoreInstallE2E(t *testing.T) {
 	javaPath, err := FindJavaPath(0)
 	if err != nil {
@@ -63,9 +57,6 @@ func TestExtraCoreInstallE2E(t *testing.T) {
 				t.Fatalf("DetectCore(%s): %v", c.core, derr)
 			}
 			t.Logf("detected: core=%s mc=%s loader=%s", det.Core, det.MCVersion, det.LoaderVer)
-			// Purpur/Paper/Vanilla кладуть jar як server.jar — до першого
-			// запуску детектор не може їх розрізнити (paper.yml/purpur.yml
-			// з'являються при старті), тож для purpur перевіряємо лише jar.
 			if c.core == "purpur" {
 				if det.Core != "vanilla" && det.Core != "paper" && det.Core != "purpur" {
 					t.Errorf("purpur: неочікуваний детект %s", det.Core)

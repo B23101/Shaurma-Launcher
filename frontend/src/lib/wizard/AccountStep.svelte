@@ -1,19 +1,13 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // Крок «Акаунт» майстра.
-  //   • вибір: ліцензія → Microsoft, без ліцензії → Google (радимо), або просто нік;
-  //   • новий акаунт Шаурми → нік прямо тут (без окремого вікна);
-  //   • без ліцензії → скін (живу 3D-модель показує ліва панель) і профіль;
-  //   • ліцензія → лише профіль: нік і скін беруться з Mojang.
-  // Сам вхід виконує App.svelte, сюди приходять стан і колбеки.
   import { untrack } from 'svelte'
   import { fly, fade, slide } from 'svelte/transition'
   import { t } from '../i18n.svelte'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
-  import { pirateNicknameError, sanitizeNick } from '../validation'
-  import { generateNick } from '../nickgen'
+  import { toast } from '../ui/toast.svelte'
+  import { pirateNicknameError, sanitizeNick } from '../ui/validation'
+  import { generateNick } from '../account/nickgen'
   import { normalizeHandle } from '../friends/handle'
   import { BIO_MAX, PROFILE_COLORS, normalizeBio, bioLength } from '../friends/profileStyle'
   import type { Account, ShaurmaProfile } from '../types'
@@ -76,7 +70,6 @@
   let adding = $state(false)
   let showOffline = $state(false)
 
-  // ── Профіль Шаурми активного акаунта ──
   let profile = $state<ShaurmaProfile | null>(null)
   let profileFor = ''
   $effect(() => {
@@ -97,11 +90,9 @@
   const licensed = $derived(!!acc?.isLicensed)
   let tab = $state<'skin' | 'profile'>('skin')
   const showSkin = $derived(skingate && hasShaurma && !licensed)
-  // Щойно з'ясувалось, що акаунту доступний скін, — відкриваємо саме його (раз).
   let skinTabShown = false
   $effect(() => { if (showSkin && !skinTabShown) { skinTabShown = true; tab = 'skin' } })
 
-  // ── Офлайн-нік ──
   let pirateNick = $state('')
   let pirateTouched = $state(false)
   let pirateBusy = $state(false)
@@ -115,7 +106,6 @@
     } finally { pirateBusy = false }
   }
 
-  // ── Нік нового акаунта Шаурми ──
   let nick = $state('')
   let nickSt = $state<'idle' | 'checking' | 'ok' | 'bad'>('idle')
   let nickMsg = $state('')
@@ -165,10 +155,9 @@
     if (!key) nickOpenedFor = ''
   })
 
-  // ── Скін ──
   let skinSel = $state('steve')
   let slim = $state(false)
-  let custom = $state('') // dataURL власного PNG або скопійованого
+  let custom = $state('')
   let customName = $state('')
   let byNick = $state('')
   let byNickBusy = $state(false)
@@ -239,7 +228,6 @@
     finally { applying = false }
   }
 
-  // ── Профіль ──
   let handle = $state('')
   let bio = $state('')
   let color = $state<string>(PROFILE_COLORS[0])
@@ -266,7 +254,6 @@
 </script>
 
 {#if nickAsk}
-  <!-- ═ Нік нового акаунта Шаурми ═ -->
   <div class="blk" in:fly={{ y: 10, duration: 300 }}>
     <h1>{t('wz.nick.title')}</h1>
     {#if nickAsk.noLicense}<p class="sub">{t('wz.nick.subNoLicense')}</p>{/if}
@@ -301,7 +288,6 @@
   </div>
 
 {:else if !acc || adding}
-  <!-- ═ Вибір способу входу ═ -->
   <div class="blk">
     <h1>{t('wz.acc.title')}</h1>
     <div class="choices" class:one={!skingate}>
@@ -360,7 +346,6 @@
   </div>
 
 {:else}
-  <!-- ═ Акаунт є ═ -->
   <div class="blk">
     <div class="acc-card">
       <PlayerHead src={accHead} size={46} radius={11} />
@@ -376,7 +361,6 @@
     </div>
 
     {#if skingate && !licensed && !hasShaurma}
-      <!-- Офлайн-нік без Шаурми: м'яко ведемо до Google -->
       <div class="nudge" in:fly={{ y: 8, duration: 300, delay: 150 }}>
         <div class="nudge-heads"><PlayerHead skin="alex" size={34} /><PlayerHead skin="kai" size={34} /><PlayerHead skin="zuri" size={34} /></div>
         <div class="nudge-t"><b>{t('wz.nudge.title')}</b><small>{t('wz.nudge.text')}</small></div>
@@ -485,7 +469,6 @@
   .mini-spin.light { border-color: rgba(255, 255, 255, .35); border-top-color: #fff; }
   @keyframes sp { to { transform: rotate(360deg) } }
 
-  /* ── вибір ── */
   .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .choices.one { grid-template-columns: minmax(0, 360px); }
   .choice {
@@ -515,7 +498,6 @@
   .waiting b { font-size: 13px; } .waiting small { font-size: 11.5px; color: var(--text-mute); }
   .spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid rgba(var(--orange-rgb), .25); border-top-color: var(--orange); animation: sp .8s linear infinite; }
 
-  /* ── нік ── */
   .nick-big {
     display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 12px; border-radius: 16px; max-width: 460px;
     background: var(--bg-card); border: 1.5px solid var(--border-hi); transition: border-color .2s, box-shadow .2s;
@@ -532,7 +514,6 @@
   .nick-msg .err { color: var(--red); }
   .row-btns { display: flex; gap: 8px; }
 
-  /* ── акаунт ── */
   .acc-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: var(--bg-card); border: 1px solid var(--border-hi); }
   .acc-card .link-btn { margin: 0 0 0 auto; }
   .ac-t { display: flex; flex-direction: column; min-width: 0; }
@@ -553,7 +534,6 @@
   .tabs button { position: relative; z-index: 1; border: none; background: none; color: var(--text-mute); font: inherit; font-size: 12.5px; font-weight: 700; padding: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; transition: color .25s; }
   .tabs button.sel { color: #fff; }
 
-  /* ── скін ── */
   .skin { margin-top: 10px; }
   .skin-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
   .skin-it {
@@ -571,7 +551,6 @@
   .chk { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
   .chk input { accent-color: var(--orange); width: 16px; height: 16px; }
 
-  /* ── профіль ── */
   .prof { margin-top: 10px; max-width: 460px; }
   .pcard { border-radius: 16px; overflow: hidden; background: color-mix(in srgb, var(--pc) 8%, var(--bg-card)); border: 1px solid color-mix(in srgb, var(--pc) 40%, var(--border)); transition: background .3s, border-color .3s; }
   .pc-cover { height: 46px; background: linear-gradient(120deg, var(--pc), color-mix(in srgb, var(--pc) 45%, #000)); transition: background .3s; }

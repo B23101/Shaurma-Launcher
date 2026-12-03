@@ -7,27 +7,11 @@ import (
 	"testing"
 )
 
-// TestResolveProcValueDataFileNotSharedAcrossVersions -- регресійний тест
-// на баг, зафіксований користувачем: встановлення Forge/NeoForge для ОДНІЄЇ
-// версії (напр. 1.21.1-neoforge), а потім для ІНШОЇ (напр. forge 1.16.5)
-// підряд на тій самій машині незмінно падало з "Patch expected checksum X
-// but was Y" на РІВНО ОДНОМУ й тому ж класі (RenderTarget) для обох версій
-// -- підозріло однаковий симптом для двох геть різних Minecraft-версій.
-//
-// Причина: resolveProcValue кешував файли install_profile.json (напр.
-// data/client.lzma -- сам набір binpatch-ів) за їхнім ВІДНОСНИМ шляхом
-// усередині installer.jar у СПІЛЬНІЙ теці %TEMP%/shaurma-forge/. Цей
-// відносний шлях (data/client.lzma) ЗАВЖДИ однаковий у будь-якого
-// Forge/NeoForge installer.jar незалежно від версії -- це конвенція
-// формату. Тому другий запуск install (інша версія) бачив os.Stat("файл
-// уже є") і брав ЧУЖИЙ, застарілий client.lzma від попередньої версії, а
-// не свій власний -- getResolveProcValue мав ключувати кеш per-версія.
+// TestResolveProcValueDataFileNotSharedAcrossVersions -- регресійний тест на баг, зафіксований користувачем.
 func TestResolveProcValueDataFileNotSharedAcrossVersions(t *testing.T) {
 	baseDir := t.TempDir()
 	inst := NewInstaller(baseDir)
 
-	// Прибираємо загальний temp перед тестом, щоб не зачепити сліди
-	// попередніх прогонів тестів/реального лаунчера на цій машині.
 	os.RemoveAll(filepath.Join(os.TempDir(), "shaurma-forge"))
 	defer os.RemoveAll(filepath.Join(os.TempDir(), "shaurma-forge"))
 
@@ -57,8 +41,6 @@ func TestResolveProcValueDataFileNotSharedAcrossVersions(t *testing.T) {
 		return zr
 	}
 
-	// "Installer A" -- симулює Forge 1.16.5: свій унікальний вміст
-	// data/client.lzma, свій MCP MINECRAFT_VERSION.
 	zrA := makeFakeInstaller(t, filepath.Join(baseDir, "installer-a.jar"), "PATCHES-FOR-1.16.5")
 	defer zrA.Close()
 	varsA := map[string]string{"MINECRAFT_VERSION": "1.16.5-20210115.111550"}
@@ -71,8 +53,6 @@ func TestResolveProcValueDataFileNotSharedAcrossVersions(t *testing.T) {
 		t.Fatalf("вміст кешованого файлу A = %q, want PATCHES-FOR-1.16.5", contentA)
 	}
 
-	// "Installer B" -- симулює NeoForge 1.21.1: ІНШИЙ вміст
-	// data/client.lzma (справжні різні binpatch-и), ІНША MCP-версія.
 	zrB := makeFakeInstaller(t, filepath.Join(baseDir, "installer-b.jar"), "PATCHES-FOR-1.21.1")
 	defer zrB.Close()
 	varsB := map[string]string{"MINECRAFT_VERSION": "1.21.1-20240808.144430"}
@@ -82,9 +62,6 @@ func TestResolveProcValueDataFileNotSharedAcrossVersions(t *testing.T) {
 		t.Fatalf("не вдалося прочитати кешований файл B: %v", err)
 	}
 
-	// Якщо кеш спільний за голим відносним шляхом, gotB буде тим самим файлом, що й
-	// gotA, і міститиме "PATCHES-FOR-1.16.5" -- тобто patch-дані попередньої версії
-	// видаються за дані поточної.
 	if string(contentB) != "PATCHES-FOR-1.21.1" {
 		t.Fatalf("вміст кешованого файлу B = %q, want PATCHES-FOR-1.21.1 (отримано дані ІНШОЇ версії -- кеш не ізольований per-версія)", contentB)
 	}
@@ -93,17 +70,12 @@ func TestResolveProcValueDataFileNotSharedAcrossVersions(t *testing.T) {
 	}
 }
 
-// TestForgeProcessorVarsUseCorrectVersions -- регресійний тест на плутанину
-// vanilla vs MCP версії у runForgeProcessors: MINECRAFT_JAR має вказувати
-// на справжній vanilla client jar (mcVersion), а MINECRAFT_VERSION -- на
-// MCP-рядок (profile.Minecraft), навіть коли вони різні.
+// TestForgeProcessorVarsUseCorrectVersions -- регресійний тест на плутанину vanilla vs MCP версії у runForgeProcessors.
 func TestForgeProcessorVarsUseCorrectVersions(t *testing.T) {
 	baseDir := t.TempDir()
 	mcVersion := "1.20.1"
 	mcpVersion := "1.20.1-20230612.114412"
 
-	// Готуємо vanilla client jar заздалегідь під ГОЛОЮ версією -- саме
-	// сюди має вказати MINECRAFT_JAR.
 	vanillaJar := filepath.Join(baseDir, "versions", mcVersion, mcVersion+".jar")
 	if err := os.MkdirAll(filepath.Dir(vanillaJar), 0755); err != nil {
 		t.Fatal(err)
@@ -111,8 +83,6 @@ func TestForgeProcessorVarsUseCorrectVersions(t *testing.T) {
 	if err := os.WriteFile(vanillaJar, []byte("fake vanilla jar"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	// Мінімальний валідний ванілла version.json, щоб EnsureVersion (якщо
-	// раптом викликаний) не бив у мережу.
 	writeJSON(t, filepath.Join(baseDir, "versions", mcVersion, mcVersion+".json"), VersionJSON{
 		ID:        mcVersion,
 		MainClass: "net.minecraft.client.main.Main",
@@ -123,17 +93,10 @@ func TestForgeProcessorVarsUseCorrectVersions(t *testing.T) {
 	profile := &installProfile{
 		Minecraft: mcpVersion,
 		Data: map[string]forgeDatum{
-			// Типовий формат data-запису: [maven:coords] -> шлях у
-			// libraries/, з підстановкою {MINECRAFT_VERSION} усередині
-			// координат -- саме так офіційний Forge installer задає
-			// вихідний шлях MC_SLIM/MC_SRG для конкретної MCP-версії.
 			"MC_SLIM": {Client: "[net.minecraft:client:{MINECRAFT_VERSION}:slim]"},
 		},
 	}
 
-	// Викликаємо тільки підготовчу частину (vars) -- відтворюємо перші
-	// кроки runForgeProcessors без запуску processors.Java (яких тут
-	// немає), щоб перевірити саме резолв змінних.
 	mcJar := filepath.Join(inst.baseDir, "versions", mcVersion, mcVersion+".jar")
 	vars := map[string]string{
 		"SIDE":              "client",
@@ -177,7 +140,6 @@ func TestProcessorOutputsValidDetectsMissingFile(t *testing.T) {
 		t.Errorf("шлях відсутнього output = %q, want %q", gotMissing, missing)
 	}
 
-	// Тепер створюємо файл — має стати валідним.
 	if err := os.WriteFile(missing, []byte("x"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -187,10 +149,7 @@ func TestProcessorOutputsValidDetectsMissingFile(t *testing.T) {
 	}
 }
 
-// TestProcessorOutputsValidEmptyOutputs -- processor БЕЗ оголошених outputs
-// (напр. перші кроки installertools: EXTRACT_FILES/BUNDLER_EXTRACT/
-// MCP_DATA/DOWNLOAD_MOJMAPS/MERGE_MAPPING у Forge 1.20.x install_profile.json)
-// не має вважатись "невдалим" після успішного запуску.
+// TestProcessorOutputsValidEmptyOutputs -- processor без оголошених outputs не має вважатись "невдалим" після успішного запуску.
 func TestProcessorOutputsValidEmptyOutputs(t *testing.T) {
 	inst := NewInstaller(t.TempDir())
 	ok, missing := inst.processorOutputsValid(map[string]string{}, map[string]string{"ROOT": t.TempDir()})
@@ -199,9 +158,7 @@ func TestProcessorOutputsValidEmptyOutputs(t *testing.T) {
 	}
 }
 
-// TestReplaceTokensPreservesWindowsBackslashes -- replaceTokens має зберігати
-// звичайні бекслеші (Windows-шляхи в outputs/args), ескейпити лише спецсимволи
-// токенів.
+// TestReplaceTokensPreservesWindowsBackslashes -- replaceTokens має зберігати звичайні бекслеші.
 func TestReplaceTokensPreservesWindowsBackslashes(t *testing.T) {
 	vars := map[string]string{"ROOT": "C:\\games"}
 	got := replaceTokens(vars, "{ROOT}\\minecraft\\client.jar")
@@ -211,11 +168,7 @@ func TestReplaceTokensPreservesWindowsBackslashes(t *testing.T) {
 	}
 }
 
-// TestRunForgeProcessorsFailsOnMissingProcessorJar -- якщо processor jar,
-// заявлений у install_profile.json, фізично відсутній у libraries/,
-// install має ПАДАТИ з чіткою помилкою, а не мовчки пропускати крок і
-// продовжувати (це і призводило до запуску гри без потрібних srg/extra/
-// client jar-ів).
+// TestRunForgeProcessorsFailsOnMissingProcessorJar -- якщо processor jar.
 func TestRunForgeProcessorsFailsOnMissingProcessorJar(t *testing.T) {
 	baseDir := t.TempDir()
 	mcVersion := "1.20.1"

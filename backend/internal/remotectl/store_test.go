@@ -63,7 +63,6 @@ func TestNotFriendAndPaused(t *testing.T) {
 func TestStaleGrantAfterReFriending(t *testing.T) {
 	s := Open(t.TempDir())
 	_ = s.SetGrant(me, "s1", f1, true, true, t0.UnixMilli())
-	// Дружбу створено ПІСЛЯ видачі права (колишнього друга додали знову) — право недійсне.
 	since := t0.Add(48 * time.Hour).UnixMilli()
 	if d := s.Authorize(me, f1, "s1", OpStart, true, since, t0.Add(49*time.Hour)); d.Allowed {
 		t.Fatal("право, видане до повторної дружби, не має воскресати")
@@ -71,7 +70,6 @@ func TestStaleGrantAfterReFriending(t *testing.T) {
 	if len(s.View(me).Servers) != 0 {
 		t.Fatal("застаріле право має бути видалене")
 	}
-	// Невеликий розсинхрон годинників не ламає свіжі права.
 	_ = s.SetGrant(me, "s1", f2, true, false, t0.UnixMilli())
 	if d := s.Authorize(me, f2, "s1", OpStart, true, t0.UnixMilli()+60_000, t0.Add(time.Hour)); !d.Allowed {
 		t.Fatalf("допуск розсинхрону має діяти: %+v", d)
@@ -88,7 +86,7 @@ func TestRateLimits(t *testing.T) {
 		t.Fatalf("надто швидко на тому ж сервері: %+v", d)
 	}
 	allowed := 1
-	for i := 1; i < 15; i++ { // усі в межах однієї хвилини
+	for i := 1; i < 15; i++ {
 		d := s.Authorize(me, f1, "s1", OpStart, true, 0, t0.Add(time.Duration(i)*4*time.Second))
 		if d.Allowed {
 			allowed++
@@ -107,7 +105,7 @@ func TestRemoveFriendServerAndLimitsAndPersistence(t *testing.T) {
 	_ = s.SetGrant(me, "s2", f2, true, false, 1)
 	_ = s.SetAllowStopWithPlayers(me, "s2", true)
 
-	s2 := Open(dir) // перечитуємо з диска
+	s2 := Open(dir)
 	if v := s2.View(me); len(v.Servers) != 2 {
 		t.Fatalf("не збереглось: %+v", v)
 	}
@@ -134,7 +132,6 @@ func TestRemoveFriendServerAndLimitsAndPersistence(t *testing.T) {
 	if err := s2.SetGrant(me, "a", me, true, false, 1); err != ErrBadInput {
 		t.Fatal("не можна видати право самому собі")
 	}
-	// Зміна прав не оновлює Added (інакше можна було б «оновлювати» застарілий дозвіл).
 	_ = s2.SetGrant(me, "a", f1, true, true, 999)
 	if g := s2.View(me).Servers[0].Grants[0]; g.Added != 1 || !g.Stop {
 		t.Fatalf("Added має зберігатись: %+v", g)
@@ -164,8 +161,7 @@ func TestAuditNewestFirstFilterAndCap(t *testing.T) {
 	}
 }
 
-// Сервер видалено / перейменовано (id = тека) — права йдуть за ним; «сервер друга», виданий іншим
-// акаунтом цього ж лаунчера, впізнається.
+// Сервер видалено / перейменовано (id = тека) — права йдуть за ним.
 func TestServerLifecycleAndSameLauncher(t *testing.T) {
 	s := Open(t.TempDir())
 	if err := s.SetGrant(me, "s1", f1, true, false, 1); err != nil {

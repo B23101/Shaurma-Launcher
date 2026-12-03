@@ -1,14 +1,5 @@
 package custompack
 
-// Регресійні тести розпакування overrides CurseForge-модпаку (.zip).
-//
-// Скарга користувача: «Prism може розпакувати модпак, а мій лаунчер ні».
-// Ці тести перевіряють САМЕ розпакування вмісту архіву в .minecraft/:
-//   - overrides/ (і кастомний шлях overrides з manifest.json);
-//   - верхній рівень-обгортку "<Назва>/" (деякі експортери загортають усе);
-//   - виключення службових маніфестів (generic-режим);
-//   - zip-slip захист (шлях ../ не має вийти за межі .minecraft/).
-
 import (
 	"archive/zip"
 	"context"
@@ -77,7 +68,6 @@ func TestExtractOverridesCurseForgeZip(t *testing.T) {
 	if _, err := extractOverrides(context.Background(), openZip(t, path), []string{"overrides/"}, gameDir, false, nil); err != nil {
 		t.Fatalf("extractOverrides: %v", err)
 	}
-	// Вміст overrides/ розпакований у .minecraft/.
 	for want, content := range map[string]string{
 		"config/foo.cfg":  "foo=1",
 		"options.txt":     "fov:0.0",
@@ -89,7 +79,6 @@ func TestExtractOverridesCurseForgeZip(t *testing.T) {
 			t.Fatalf("%s: got %q, want %q", want, got, content)
 		}
 	}
-	// manifest.json НЕ розпаковується (він поза overrides/).
 	if _, err := os.Stat(filepath.Join(gameDir, "manifest.json")); err == nil {
 		t.Fatal("manifest.json не мав потрапити в .minecraft/")
 	}
@@ -114,8 +103,6 @@ func TestExtractOverridesWithWrapper(t *testing.T) {
 	}
 }
 
-// TestExtractOverridesCustomManifestPath — manifest із кастомним полем
-// "overrides" (не завжди "overrides/", деякі модпаки пишуть "pack/").
 func TestExtractOverridesCustomManifestPath(t *testing.T) {
 	path := buildTestZip(t, map[string]string{
 		"manifest.json":     `{"overrides":"pack"}`,
@@ -149,8 +136,7 @@ func TestExtractOverridesZipSlip(t *testing.T) {
 	}
 }
 
-// TestExtractOverridesGeneric — generic-режим (prefix ""): весь архів як
-// overrides, службові маніфести пропускаються, обгортка знімається.
+// TestExtractOverridesGeneric — generic-режим (prefix "").
 func TestExtractOverridesGeneric(t *testing.T) {
 	path := buildTestZip(t, map[string]string{
 		"Pack/config/g.cfg":        "g=1",
@@ -176,8 +162,7 @@ func TestExtractOverridesGeneric(t *testing.T) {
 	}
 }
 
-// TestPlanImportCurseForgeOverridesPrefix — план CF імпорту: overrides-префікс
-// з manifest.json (включно з кастомним "overrides" полем) + files[] для API.
+// TestPlanImportCurseForgeOverridesPrefix — план CF імпорту.
 func TestPlanImportCurseForgeOverridesPrefix(t *testing.T) {
 	path := buildTestZip(t, map[string]string{
 		"manifest.json": `{"minecraft":{"version":"1.20.1","modLoaders":[{"id":"forge-47.1.0"}]},"manifestType":"minecraftModpack","overrides":"overrides","files":[{"projectID":1,"fileID":2,"required":true}]}`,
@@ -198,10 +183,7 @@ func TestPlanImportCurseForgeOverridesPrefix(t *testing.T) {
 	}
 }
 
-// TestExtractOverridesUpdateProtectsPlayerFiles — БАГ: Перевіряємо: якщо
-// config/foo.cfg і options.txt вже на диску (гравець їх змінив) — при
-// isUpdate=true вони НЕ перезаписуються новим вмістом з архіву, а
-// звичайний mods/ файл оновлюється як завжди.
+// TestExtractOverridesUpdateProtectsPlayerFiles — баг.
 func TestExtractOverridesUpdateProtectsPlayerFiles(t *testing.T) {
 	path := buildTestZip(t, map[string]string{
 		"overrides/config/foo.cfg": "NEW-from-archive",
@@ -210,8 +192,6 @@ func TestExtractOverridesUpdateProtectsPlayerFiles(t *testing.T) {
 	})
 	gameDir := t.TempDir()
 
-	// Гравець уже має свої версії цих файлів на диску (симулює стан
-	// ПІСЛЯ попереднього встановлення + власні зміни).
 	mustWrite(t, filepath.Join(gameDir, "config", "foo.cfg"), "player-edited-value")
 	mustWrite(t, filepath.Join(gameDir, "options.txt"), "player-edited-value")
 
@@ -229,16 +209,11 @@ func TestExtractOverridesUpdateProtectsPlayerFiles(t *testing.T) {
 	if got := readFile(t, filepath.Join(gameDir, "options.txt")); got != "player-edited-value" {
 		t.Fatalf("options.txt перезаписано при оновленні: got %q, хотіли зберегти зміни гравця", got)
 	}
-	// Звичайний файл (не в protectedOverridePaths) оновлюється як завжди.
 	if got := readFile(t, filepath.Join(gameDir, "mods", "new.jar")); got != "NEW-mod-bytes" {
 		t.Fatalf("mods/new.jar мав оновитись: got %q", got)
 	}
 }
 
-// TestExtractOverridesUpdateInstallsMissingProtectedFiles — якщо
-// захищеного файлу ЩЕ НЕМАЄ на диску навіть при isUpdate=true (гравець
-// його видалив, або дуже стара версія збірки без цього файлу) —
-// розпаковуємо як звичайний файл, а не пропускаємо назавжди.
 func TestExtractOverridesUpdateInstallsMissingProtectedFiles(t *testing.T) {
 	path := buildTestZip(t, map[string]string{
 		"overrides/config/bar.cfg": "from-archive",

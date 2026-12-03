@@ -1,14 +1,5 @@
 package main
 
-// packicon_server.go — іконки файлів збірки для анімації експорту.
-//
-// Сервер іконок модів (modicon_server.go) віддає лише моди з mods/. Анімація
-// експорту показує ще й ресурспаки (pack.png усередині .zip або в теці) —
-// тому додатковий маршрут /packicon/<token>/<packID>/<відносний шлях>.
-// Той самий loopback-сервер, той самий токен і перевірка Host; читаємо лише
-// mods/, resourcepacks/, shaderpacks/ у теці збірки, шлях не виходить за її
-// межі, віддаємо тільки зображення (до 96 px).
-
 import (
 	"archive/zip"
 	"crypto/subtle"
@@ -17,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/imagemime"
+	"shaurma-launcher-backend/internal/localhttp"
 	"strconv"
 	"strings"
 )
@@ -31,7 +24,7 @@ func (a *App) servePackIcon(w http.ResponseWriter, r *http.Request, token string
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !hostAllowed(r.Host, port) {
+	if !localhttp.HostAllowed(r.Host, port) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -77,7 +70,7 @@ func (a *App) servePackIcon(w http.ResponseWriter, r *http.Request, token string
 		http.NotFound(w, r)
 		return
 	}
-	mime, body, ok := decodeImageDataURL(dataURL)
+	mime, body, ok := imagemime.ParseDataURL(dataURL)
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -93,9 +86,7 @@ func (a *App) servePackIcon(w http.ResponseWriter, r *http.Request, token string
 	_, _ = w.Write(body)
 }
 
-// resourcePackIcon повертає pack.png ресурспаку (тека або .zip) як
-// data:image/png URL; порожньо, якщо іконки нема. .disabled не зустрічається
-// у ресурспаків, тож додаткових суфіксів не обробляємо.
+// resourcePackIcon повертає pack.png ресурспаку (тека або .zip) як data:image/png URL.
 func resourcePackIcon(path string) string {
 	st, err := os.Stat(path)
 	if err != nil {

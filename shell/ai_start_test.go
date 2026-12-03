@@ -66,7 +66,7 @@ func TestAIStartSpawnsAndWaitsForServer(t *testing.T) {
 
 func TestAIStartStaleRuntimeIsIgnored(t *testing.T) {
 	dir := t.TempDir()
-	writeRuntime(t, dir, 47615) // файл є, але сервер мертвий
+	writeRuntime(t, dir, 47615)
 	spawned := false
 	var out bytes.Buffer
 	code := runAIStart(&out, dir, func() error { spawned = true; return nil }, 700*time.Millisecond, func(string) bool { return false })

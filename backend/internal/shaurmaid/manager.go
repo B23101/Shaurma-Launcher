@@ -15,29 +15,23 @@ import (
 const PowBits = 18
 
 var (
-	ErrNoCell      = errors.New("shaurmaid: для цього акаунта немає акаунта Шаурми")
-	ErrCellExists  = errors.New("shaurmaid: акаунт Шаурми для цього акаунта вже створено")
-	ErrWrongDevice = errors.New("shaurmaid: акаунт Шаурми прив'язаний до іншого ПК")
-	ErrGone        = errors.New("shaurmaid: сервер не знає цього акаунта Шаурми")
-	ErrNoNickname  = errors.New("shaurmaid: некоректний нік")
-	ErrNickLocked  = errors.New("shaurmaid: нік ліцензійного акаунта береться лише з Mojang")
-	ErrBadType     = errors.New("shaurmaid: некоректний тип акаунта або UUID")
-	// ErrDeviceRevoked — цей пристрій вилучено з акаунта (з іншого пристрою або користувачем).
-	// Локальні дані НЕ видаляються: користувач може увійти знову, і все повернеться.
+	ErrNoCell        = errors.New("shaurmaid: для цього акаунта немає акаунта Шаурми")
+	ErrCellExists    = errors.New("shaurmaid: акаунт Шаурми для цього акаунта вже створено")
+	ErrWrongDevice   = errors.New("shaurmaid: акаунт Шаурми прив'язаний до іншого ПК")
+	ErrGone          = errors.New("shaurmaid: сервер не знає цього акаунта Шаурми")
+	ErrNoNickname    = errors.New("shaurmaid: некоректний нік")
+	ErrNickLocked    = errors.New("shaurmaid: нік ліцензійного акаунта береться лише з Mojang")
+	ErrBadType       = errors.New("shaurmaid: некоректний тип акаунта або UUID")
 	ErrDeviceRevoked = errors.New("shaurmaid: цей пристрій вилучено з акаунта")
-	// ErrClockSkew — годинник цього ПК розходиться із сервером (stale_request).
-	ErrClockSkew = errors.New("shaurmaid: неправильні дата й час на цьому ПК")
-	// ErrNoAccount — для цієї особи (Google/Microsoft) акаунта Шаурми ще немає: треба створити.
-	ErrNoAccount = errors.New("shaurmaid: акаунта Шаурми для цього входу ще немає")
+	ErrClockSkew     = errors.New("shaurmaid: неправильні дата й час на цьому ПК")
+	ErrNoAccount     = errors.New("shaurmaid: акаунта Шаурми для цього входу ще немає")
 )
 
 // APIError — відповідь сервера з кодом (текст не показуємо — лише стабільний код).
 type APIError struct {
-	Status int
-	Code   string
-	// RetryAt — unix мс, коли можна повторити (handle_cooldown); 0 — невідомо.
+	Status  int
+	Code    string
 	RetryAt int64
-	// Max/Devices — для device_limit: ліміт і діючі пристрої (щоб вибрати, який вилучити).
 	Max     int
 	Devices []LimitDevice
 }
@@ -45,15 +39,13 @@ type APIError struct {
 func (e *APIError) Error() string { return fmt.Sprintf("shaurma api: %d %s", e.Status, e.Code) }
 
 // Transport — як дістатись до VPS (у лаунчері це vpsPool із перемиканням вузлів).
-// Транспорт додає User-Agent та X-Shaurma-Token; решту заголовків ставить Manager.
 type Transport interface {
 	Do(ctx context.Context, method, path string, headers map[string]string, body []byte) (status int, resp []byte, err error)
 }
 
 type Config struct {
-	// ClientVersion / OSName / DeviceName — що показується в екрані «Пристрої» (необов'язкові).
 	ClientVersion string
-	OSName        string // "windows 11", "linux", "macos"
+	OSName        string
 	DeviceName    func() string
 	HWID          HWIDGenerator
 	Crypto        CryptoService
@@ -66,7 +58,7 @@ type Manager struct {
 	c     Config
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
-	sess  map[string]*Session // лише в пам'яті
+	sess  map[string]*Session
 }
 
 func NewManager(c Config) *Manager {
@@ -79,14 +71,12 @@ func NewManager(c Config) *Manager {
 var _ AuthManager = (*Manager)(nil)
 
 type cellRecord struct {
-	AccountID string `json:"accountId"`
-	Nickname  string `json:"nickname"`
-	Identity  string `json:"identity"` // Identity.Export()
-	// Type/UUID/CreatedAt з'явились пізніше: у старих записах порожні → unlicensed.
-	Type      string `json:"type,omitempty"`
-	UUID      string `json:"uuid,omitempty"`
-	CreatedAt int64  `json:"createdAt,omitempty"`
-	// DeviceID — id ЦЬОГО пристрою на сервері (з'являється після оновлення; у старих записів порожній).
+	AccountID  string `json:"accountId"`
+	Nickname   string `json:"nickname"`
+	Identity   string `json:"identity"`
+	Type       string `json:"type,omitempty"`
+	UUID       string `json:"uuid,omitempty"`
+	CreatedAt  int64  `json:"createdAt,omitempty"`
 	DeviceID   string `json:"deviceId,omitempty"`
 	DeviceName string `json:"deviceName,omitempty"`
 }
@@ -155,7 +145,6 @@ func (m *Manager) call(ctx context.Context, method, path string, body any, hwid,
 		raw, _ = json.Marshal(body)
 	}
 	h := map[string]string{"X-Shaurma-HWID": hwid, "Accept": "application/json"}
-	// Опис клієнта для екрана «Пристрої»: лише відображення, безпеки не стосується.
 	if m.c.ClientVersion != "" {
 		h["X-Shaurma-Client"] = "launcher/" + m.c.ClientVersion
 	} else {
@@ -206,19 +195,15 @@ type sessionResp struct {
 }
 
 // Recovered — акаунт Шаурми, відновлений за OAuth-особою (новий ПК / перевстановлення).
-// Сервер ДОДАВ цей пристрій до акаунта (решта пристроїв лишаються діючими); локально він з'явиться
-// після Adopt.
 type Recovered struct {
 	rec  *cellRecord
 	resp sessionResp
 }
 
-// Cell — публічний вигляд відновленого акаунта (щоб викликач вирішив, під яким лаунчер-акаунтом
-// його зберегти).
+// Cell — публічний вигляд відновленого акаунта (щоб викликач вирішив, під яким лаунчер-акаунтом його зберегти).
 func (r *Recovered) Cell() *Cell { return r.rec.cell() }
 
-// DeviceLimitError — в акаунта вже максимум пристроїв. Клієнт показує список і просить обрати,
-// який вилучити, після чого повторює вхід через RecoverReplacing.
+// DeviceLimitError — в акаунта вже максимум пристроїв.
 type DeviceLimitError struct {
 	Max     int
 	Devices []LimitDevice
@@ -238,15 +223,11 @@ type LimitDevice struct {
 	Country    string `json:"country"`
 }
 
-// Recover: якщо для цієї особи акаунт Шаурми вже є — ДОДАЄ цей пристрій до акаунта (ключ заготовки p)
-// і повертає. Немає — ErrNoAccount (тоді викликач питає нік і робить RegisterWithToken з тим самим
-// id_token: другого входу в браузері не потрібно). Ліміт пристроїв — *DeviceLimitError.
+// Recover: якщо для цієї особи акаунт Шаурми вже є.
 func (m *Manager) Recover(ctx context.Context, p *Pending, provider, idToken string) (*Recovered, error) {
 	return m.RecoverReplacing(ctx, p, provider, idToken, "")
 }
 
-// RecoverReplacing — те саме, але якщо ліміт досягнуто, спершу вилучає пристрій revokeDeviceID
-// (обраний користувачем у списку з DeviceLimitError) — одним атомарним кроком.
 func (m *Manager) RecoverReplacing(ctx context.Context, p *Pending, provider, idToken, revokeDeviceID string) (*Recovered, error) {
 	if p == nil || p.ident == nil || idToken == "" || (provider != "google" && provider != "microsoft") {
 		return nil, ErrBadType
@@ -315,9 +296,7 @@ func (m *Manager) deviceName() string {
 	return n
 }
 
-// Adopt зберігає відновлений акаунт локально під ID лаунчер-акаунта. Стару комірку НЕ стирає
-// мовчки: її копія лежить у "cell-bak:<id>" (ключ старого пристрою; сервер його міг уже
-// вилучити, але «ніщо не зникає без архіву»).
+// Adopt зберігає відновлений акаунт локально під ID лаунчер-акаунта.
 func (m *Manager) Adopt(id string, r *Recovered) error {
 	if r == nil || r.rec == nil {
 		return ErrBadType
@@ -325,7 +304,7 @@ func (m *Manager) Adopt(id string, r *Recovered) error {
 	defer m.lock(id)()
 	if old, err := m.c.Storage.Get(key(id)); err == nil && len(old) > 0 {
 		if err := m.c.Storage.Put(bakKey(id), old); err != nil {
-			return err // не вдалось заархівувати — не перезаписуємо
+			return err
 		}
 	}
 	if err := m.save(id, r.rec); err != nil {
@@ -340,10 +319,10 @@ func bakKey(id string) string { return "cell-bak:" + id }
 // NickCheck — відповідь сервера на «чи можна взяти цей нік».
 type NickCheck struct {
 	Available bool   `json:"available"`
-	Reason    string `json:"reason"` // "" | invalid | taken | mojang
+	Reason    string `json:"reason"`
 }
 
-// NickAvailable питає сервер про нік БЕЗ автентифікації (для підказки під час вводу).
+// NickAvailable питає сервер про нік без автентифікації (для підказки під час вводу).
 func (m *Manager) NickAvailable(ctx context.Context, nick string) (*NickCheck, error) {
 	hwid, _ := m.c.HWID.HWID()
 	var out NickCheck
@@ -374,15 +353,12 @@ var nickOK = func(n string) bool {
 	return true
 }
 
-// Register — окремий вхід: створює комірку, просить у src id_token із nonce цієї комірки
-// (Google або Microsoft) і реєструє акаунт. Для входу в ліцензійний акаунт використовуйте
-// Prepare + RegisterWithToken: id_token тоді приходить із того самого входу в Microsoft.
+// Register — окремий вхід.
 func (m *Manager) Register(ctx context.Context, id string, opts RegisterOpts, src IDTokenSource) (*Cell, error) {
 	p, err := m.Prepare()
 	if err != nil {
 		return nil, err
 	}
-	// OAuth: лаунчер сам отримує id_token (scope openid) з nonce, прив'язаним до ключа комірки.
 	idToken, err := src(ctx, opts.Provider, p.Nonce())
 	if err != nil {
 		return nil, err
@@ -390,7 +366,7 @@ func (m *Manager) Register(ctx context.Context, id string, opts RegisterOpts, sr
 	return m.RegisterWithToken(ctx, id, opts, p, idToken)
 }
 
-// Prepare створює ключ комірки й nonce для OAuth. Нічого не пише ні на диск, ні на сервер.
+// Prepare створює ключ комірки й nonce для OAuth.
 func (m *Manager) Prepare() (*Pending, error) {
 	ident, err := m.c.Crypto.NewIdentity()
 	if err != nil {
@@ -447,15 +423,13 @@ func (m *Manager) RegisterWithToken(ctx context.Context, id string, opts Registe
 		"type": typ, "uuid": uuid,
 		"idToken": idToken, "ts": ts, "nonce": nonce, "pow": pow, "sig": sig,
 	}, hwid, "", &resp)
-	idToken = "" // id_token більше не потрібен і ніде не зберігається
+	idToken = ""
 	if err != nil {
 		return nil, err
 	}
-	// Для ліцензійного нік у відповіді — з Mojang (сервер його перевірив), він і зберігається.
 	rec := &cellRecord{AccountID: resp.AccountID, Nickname: resp.Nickname, Identity: string(ident.Export()),
 		Type: typ, UUID: uuid, CreatedAt: m.c.Now().UnixMilli()}
 	if err := m.save(id, rec); err != nil {
-		// Акаунт на сервері вже є, а ключ зберегти не вдалось — прибираємо його, щоб не лишати сироту.
 		_ = m.call(ctx, "POST", "/api/account/delete", nil, hwid, resp.AccessToken, nil)
 		return nil, err
 	}
@@ -508,7 +482,7 @@ func (m *Manager) Session(ctx context.Context, id string) (*Session, error) {
 				return nil, ErrClockSkew
 			}
 		}
-		return nil, err // мережа/5xx/ліміти: НЕ вихід — локальні дані й сесія лишаються
+		return nil, err
 	}
 	if resp.DeviceID != "" && (rec.DeviceID != resp.DeviceID || rec.DeviceName != resp.DeviceName) {
 		rec.DeviceID, rec.DeviceName = resp.DeviceID, resp.DeviceName
@@ -524,7 +498,7 @@ func (m *Manager) Session(ctx context.Context, id string) (*Session, error) {
 
 func (m *Manager) SetNickname(ctx context.Context, id, nickname string) error {
 	if c, ok := m.Cell(id); ok && c.Licensed() {
-		return ErrNickLocked // нік ліцензійного — лише з Mojang (сервер теж відмовить)
+		return ErrNickLocked
 	}
 	nickname = strings.TrimSpace(nickname)
 	if !nickOK(nickname) {
@@ -542,7 +516,7 @@ func (m *Manager) SetNickname(ctx context.Context, id, nickname string) error {
 	if rec, _, err := m.load(id); err == nil {
 		rec.Nickname = nickname
 		if rec.UUID != "" && rec.Type != TypeLicensed {
-			rec.UUID = OfflineUUID(nickname) // UUID неліцензійного — функція ніка
+			rec.UUID = OfflineUUID(nickname)
 		}
 		_ = m.save(id, rec)
 	}
@@ -554,7 +528,7 @@ func (m *Manager) SetNickname(ctx context.Context, id, nickname string) error {
 	return nil
 }
 
-// SetHandle — змінює @handle. Формат перевіряє сервер (VPS accounts); тут лише відсікаємо порожнє.
+// SetHandle — змінює @handle.
 func (m *Manager) SetHandle(ctx context.Context, id, handle string) error {
 	handle = strings.TrimSpace(handle)
 	if handle == "" {
@@ -568,8 +542,7 @@ func (m *Manager) SetHandle(ctx context.Context, id, handle string) error {
 	return m.call(ctx, "POST", "/api/account/handle", map[string]string{"handle": handle}, hwid, s.AccessToken, nil)
 }
 
-// SetProfileStyle — зберігає біо й колір фону профілю. Обидва поля йдуть разом: так форма у
-// лаунчері завжди відображає повний стан, а «очистити» — це просто порожній рядок.
+// SetProfileStyle — зберігає біо й колір фону профілю.
 func (m *Manager) SetProfileStyle(ctx context.Context, id, bio, color string) error {
 	s, err := m.Session(ctx, id)
 	if err != nil {
@@ -579,8 +552,7 @@ func (m *Manager) SetProfileStyle(ctx context.Context, id, bio, color string) er
 	return m.call(ctx, "POST", "/api/account/profile", map[string]string{"bio": bio, "color": color}, hwid, s.AccessToken, nil)
 }
 
-// SyncNickname — ліцензійний акаунт: сервер сам запитує Mojang за UUID і повертає актуальне
-// ім'я (клієнт нікого не «призначає»). Неліцензійному повертає поточний нік без запитів.
+// SyncNickname — ліцензійний акаунт.
 func (m *Manager) SyncNickname(ctx context.Context, id string) (string, error) {
 	c, ok := m.Cell(id)
 	if !ok {
@@ -627,7 +599,6 @@ func (m *Manager) Profile(ctx context.Context, id string) (*Profile, error) {
 	if err := m.call(ctx, "GET", "/api/account/me", nil, hwid, s.AccessToken, &p); err != nil {
 		return nil, err
 	}
-	// Нік на сервері міг змінитись (синхронізація з Mojang) — тримаємо локальну копію актуальною.
 	if p.Nickname != "" {
 		defer m.lock(id)()
 		if rec, _, err := m.load(id); err == nil && rec.Nickname != p.Nickname {
@@ -641,7 +612,7 @@ func (m *Manager) Profile(ctx context.Context, id string) (*Profile, error) {
 func (m *Manager) Delete(ctx context.Context, id string) error {
 	s, err := m.Session(ctx, id)
 	if err != nil && !errors.Is(err, ErrGone) && !errors.Is(err, ErrNoCell) {
-		return err // сервер недосяжний чи чужий ПК: нічого не стираємо мовчки
+		return err
 	}
 	if s != nil {
 		hwid, _ := m.c.HWID.HWID()
@@ -664,5 +635,5 @@ func (m *Manager) Forget(id string) error {
 	m.mu.Lock()
 	delete(m.sess, id)
 	m.mu.Unlock()
-	return m.c.Storage.Delete(key(id)) // cell-bak:<id> лишається навмисно
+	return m.c.Storage.Delete(key(id))
 }

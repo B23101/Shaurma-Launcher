@@ -1,15 +1,5 @@
 package main
 
-// activity_api.go — усі довгі операції лаунчера в одному місці.
-//
-// Кожна операція й так шле власну подію прогресу (share:in, server:install-
-// progress, migrate:progress…), на яку підписані її сторінки. Щоб не
-// дублювати звіти в десятках місць, App.emit передає кожну подію в
-// observeActivity — той перекладає відомі події в реєстр internal/activity.
-// Завантаження збірок живуть у dlTransient і додаються до
-// списку при читанні. Зі зведеного списку малюється прогрес у панелі
-// завдань і розсилається activity:changed для індикатора у верхній панелі.
-
 import (
 	"strings"
 	"sync"
@@ -38,16 +28,15 @@ const (
 	actBundleExport  = "bundle-export"
 )
 
-// activityEmitDelay — розсилка activity:changed не частіше за цей інтервал:
-// прогрес-події йдуть десятками на секунду, а COM-виклик таскбару не безкоштовний.
+// activityEmitDelay — розсилка activity:changed не частіше за цей інтервал.
 const activityEmitDelay = 250 * time.Millisecond
 
 var (
 	activities = activity.New()
 
 	activityEmitMu     sync.Mutex
-	activityEmitTimer  *time.Timer // запланована розсилка (nil — немає)
-	activityLingerTime *time.Timer // перемальовка, коли зникне завершена операція
+	activityEmitTimer  *time.Timer
+	activityLingerTime *time.Timer
 )
 
 // ListActivities — поточні довгі операції (активні та щойно завершені).
@@ -86,16 +75,13 @@ func (a *App) activitySnapshot() ([]activity.Activity, time.Duration) {
 	return append(out, reg...), next
 }
 
-// drawTaskbarLocked малює прогрес у панелі завдань за ВСІМА операціями:
-// завантаження збірок (dlTransient) і реєстр activity. Викликається під
-// dlTransientMu (порядок м'ютексів: dlTransientMu → м'ютекс реєстру).
+// drawTaskbarLocked малює прогрес у панелі завдань за всіма операціями.
 func (a *App) drawTaskbarLocked() {
 	var g activity.Aggregate
 	for _, p := range a.dlTransient {
 		if p == nil {
 			continue
 		}
-		// % може бути 0 на старті (ще немає метаданих файлів) — «нескінченний» бар.
 		pct := p.Percent
 		if pct <= 0 {
 			pct = -1
@@ -120,8 +106,7 @@ func (a *App) drawTaskbarLocked() {
 	}
 }
 
-// activityNotify планує перемальовку таскбару й розсилку activity:changed
-// (злиття частих оновлень в одне за activityEmitDelay).
+// activityNotify планує перемальовку таскбару й розсилку activity:changed.
 func (a *App) activityNotify() {
 	activityEmitMu.Lock()
 	defer activityEmitMu.Unlock()
@@ -142,8 +127,6 @@ func (a *App) flushActivity() {
 	a.dlTransientMu.Unlock()
 	a.emit("activity:changed", list)
 
-	// Завершена операція зникає через activity.Linger — тоді треба ще раз
-	// перемалювати список і таскбар (червоний бар помилки теж гасне).
 	if next > 0 {
 		activityEmitMu.Lock()
 		if activityLingerTime != nil {
@@ -172,8 +155,7 @@ func (a *App) actRemove(id string) {
 	}
 }
 
-// actTitle повертає назву лише для нової операції — пошук назви (диск,
-// індекс збірок) не повторюється на кожну подію прогресу.
+// actTitle повертає назву лише для нової операції.
 func actTitle(id string, lookup func() string) string {
 	if activities.Has(id) {
 		return ""
@@ -190,7 +172,7 @@ func (a *App) activityPackName(packID string) string {
 			return p.Name
 		}
 	}
-	if e, err := a.GetPackByID(packID); err == nil && e != nil && e.Name != "" {
+	if e, err := a.packByID(packID); err == nil && e != nil && e.Name != "" {
 		return e.Name
 	}
 	return packID
@@ -205,8 +187,7 @@ func (a *App) activityServerName(serverID string) string {
 	return serverID
 }
 
-// observeActivity перекладає подію прогресу в реєстр операцій. Викликається
-// з App.emit для КОЖНОЇ події, тож невідомі назви відсікаються одразу.
+// observeActivity перекладає подію прогресу в реєстр операцій.
 func (a *App) observeActivity(name string, payload any) {
 	switch name {
 	case "share:in", "share:out":
@@ -225,8 +206,6 @@ func (a *App) observeActivity(name string, payload any) {
 		a.actUpdate(activity.Activity{ID: id, Kind: actServerInstall, Target: sid, Percent: mapInt(m, "percent"),
 			Detail: mapStr(m, "message"), Title: actTitle(id, func() string { return a.activityServerName(sid) })})
 	case "server:status":
-		// Встановлення ядра не має власної події завершення: його кінець —
-		// перший статус сервера, відмінний від installing.
 		m, _ := payload.(map[string]any)
 		sid := mapStr(m, "serverId")
 		st := mapStr(m, "status")
@@ -252,8 +231,6 @@ func (a *App) observeActivity(name string, payload any) {
 				Detail: mapStr(m, "world"), Title: actTitle(id, func() string { return a.activityServerName(sid) })})
 		}
 	case "launch:progress":
-		// Підготовка до запуску: Java і лоадер можуть качатись хвилинами.
-		// Синхронізація файлів (worker_update) уже є завантаженням збірки.
 		p, ok := payload.(LaunchProgress)
 		if !ok || p.InstanceID == "" {
 			return
@@ -263,11 +240,9 @@ func (a *App) observeActivity(name string, payload any) {
 			a.actUpdate(activity.Activity{ID: id, Kind: actLaunchPrep, Target: p.InstanceID, Percent: p.Percent,
 				Detail: p.Message, Title: actTitle(id, func() string { return a.activityPackName(p.InstanceID) })})
 		} else if p.Warning == "" {
-			// Помилку запуску показує сам екран запуску — тут лише прибираємо рядок.
 			a.actRemove(id)
 		}
 	case "installer:progress":
-		// Фонове встановлення компонентів нової збірки (Java, лоадер, клієнт).
 		m, ok := payload.(map[string]any)
 		if !ok {
 			return
@@ -340,7 +315,6 @@ func (a *App) observeActivity(name string, payload any) {
 		id := actExport + ":" + pid
 		stage := mapStr(m, "stage")
 		cur, total := mapInt(m, "current"), mapInt(m, "total")
-		// Експорт .shaurmpack не шле stage=done — кінець там, де пораховано все.
 		if stage == "done" || (stage == "pack" && total > 0 && cur >= total) {
 			a.actFinish(id, "")
 			return
@@ -374,8 +348,7 @@ func (a *App) observeActivity(name string, payload any) {
 	}
 }
 
-// actCounted — операція «done з total» по збірці: завершується, коли
-// пораховано все. title — явна назва (інакше назва збірки).
+// actCounted — операція «done з total» по збірці: завершується, коли пораховано все.
 func (a *App) actCounted(kind, packID string, done, total int, detail, title string) {
 	id := kind
 	if packID != "" {

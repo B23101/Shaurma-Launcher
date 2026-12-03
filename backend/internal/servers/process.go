@@ -2,7 +2,6 @@
 package servers
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"fmt"
 	"io"
 	"log"
@@ -10,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"shaurma-launcher-backend/internal/crashguard"
 	"strings"
 	"sync"
 	"time"
@@ -24,32 +24,22 @@ type processInfo struct {
 	stdin     io.WriteCloser
 	startTime time.Time
 	status    ServerStatus
-	core      string // ядро сервера (для правильної команди graceful-stop)
-	// dir — тека сервера (потрібна, щоб прибрати runtime-запис після
-	// завершення процесу: сам watchProcess отримує лише ID і *exec.Cmd).
-	dir string
-	// recovered — процес «усиновлено» після краша лаунчера (recover.go):
-	// stdout/stdin утрачені, статус відновлено з диска.
+	core      string
+	dir       string
 	recovered bool
 	mu        sync.Mutex
-	// exited закривається РІВНО ОДИН РАЗ — коли watchProcess завершує
-	// cmd.Wait(). Це єдине місце в усьому коді, де викликається Wait()
-	// на процесі: exec.Cmd.Wait можна викликати лише раз, тож Stop/
-	// killProcess чекають саме цей канал, а не роблять власний Wait.
-	exited chan struct{}
+	exited    chan struct{}
 }
 
 // Manager — менеджер запущених процесів серверів.
 type Manager struct {
 	mu                sync.RWMutex
-	running           map[string]*processInfo // serverID → processInfo
+	running           map[string]*processInfo
 	bufers            map[string]*console.Buffer
 	onLine            func(serverID string, line model.ConsoleLine)
 	onStatus          func(serverID string, status ServerStatus)
 	onInstallProgress func(serverID string, p ServerInstallProgress)
-	// onPlayer — вхід/вихід гравця на сервері ("server:player"). Джерело —
-	// рядки логу java (див. players.go), а не окремий опитувач.
-	onPlayer func(serverID string, ev PlayerEvent)
+	onPlayer          func(serverID string, ev PlayerEvent)
 }
 
 // NewManager створює новий менеджер процесів.
@@ -68,25 +58,21 @@ func (m *Manager) SetCallbacks(onLine func(string, model.ConsoleLine), onStatus 
 	m.onStatus = onStatus
 }
 
-// SetInstallProgressCallback встановлює обробник структурованого прогресу
-// встановлення ядра ("server:install-progress").
+// SetInstallProgressCallback встановлює обробник структурованого прогресу встановлення ядра.
 func (m *Manager) SetInstallProgressCallback(fn func(string, ServerInstallProgress)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onInstallProgress = fn
 }
 
-// SetPlayerCallback встановлює обробник подій входу/виходу гравців
-// ("server:player"). Окремий сетер, а не розширення SetCallbacks: той самий
-// підхід уже використано для install-progress, щоб не ламати наявні виклики.
+// SetPlayerCallback встановлює обробник подій входу/виходу гравців ("server:player").
 func (m *Manager) SetPlayerCallback(fn func(string, PlayerEvent)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onPlayer = fn
 }
 
-// notifyPlayer розсилає подію входу/виходу. Best-effort: без підписника
-// (тести, CLI) просто нічого не станеться.
+// notifyPlayer розсилає подію входу/виходу.
 func (m *Manager) notifyPlayer(serverID string, ev PlayerEvent) {
 	m.mu.RLock()
 	fn := m.onPlayer
@@ -142,41 +128,23 @@ func (m *Manager) Start(srv *Server, javaPath string) error {
 	}
 	m.mu.Unlock()
 
-	// Формуємо команду.
 	args := buildCommand(srv)
 	if len(args) == 0 {
 		return fmt.Errorf("неможливо сформувати команду запуску для ядра %s", srv.Core)
 	}
 
-	// Тека .shaurma потрібна під GC-лог (наш звіт пам'яті JVM) і вже
-	// використовується під launch_config.json/network.json.
 	_ = os.MkdirAll(filepath.Join(srv.Dir, ".shaurma"), 0755)
-	// GC-лог попереднього запуску прибираємо: кожен старт сервера має
-	// свій, чистий файл (інакше показники попереднього запуску змішувались
-	// би з новими, а файл pic би безмежно).
 	_ = os.Remove(GCLogPath(srv.Dir))
 
 	cmd := exec.Command(javaPath, args...)
 	cmd.Dir = srv.Dir
-	// CREATE_NEW_PROCESS_GROUP (Windows) — винесено в setNewProcessGroup
-	// (procgroup_windows.go/procgroup_other.go), той самий platform-split
-	// підхід, що вже використовує hideConsoleWindow нижче: пряме
-	// syscall.CREATE_NEW_PROCESS_GROUP тут не компілювалось поза Windows.
 	setNewProcessGroup(cmd)
-	// Приховуємо консольне вікно java.exe (лаунчер зібраний без власної
-	// консолі; без цього кожен запуск сервера відкривав би видиме вікно
-	// терміналу — сервер працює з --nogui, GUI йому не потрібне взагалі).
 	hideConsoleWindow(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("stdin pipe: %w", err)
 	}
-	// Вивід — у ФАЙЛ, а не в анонімний pipe (console_file.go): дескриптор
-	// успадковується java і лишається валідним після смерті лаунчера, тож
-	// після перезапуску консоль показує ВЕСЬ вивід, включно з тим, що сервер
-	// написав, поки лаунчера не було. stdin лишається pipe — команди
-	// працюють, поки лаунчер живий.
 	consoleFile, err := openServerConsoleLog(srv.Dir)
 	if err != nil {
 		stdin.Close()
@@ -185,11 +153,6 @@ func (m *Manager) Start(srv *Server, javaPath string) error {
 	cmd.Stdout = consoleFile
 	cmd.Stderr = consoleFile
 
-	// Буфер консолі — перевикористовуємо, якщо install-крок уже писав у
-	// нього SYSTEM-рядки прогресу (EnsureBuffer), інакше створюємо новий.
-	// Так install-логи ("Завантаження server.jar...") лишаються видимими
-	// в консолі поруч зі звичайним виводом java, а не стираються.
-	// ЗБЕРІГАЄМО існуючий буфер з попередніх запусків — історія консолі не має обнулятись!
 	buf := m.EnsureBuffer(srv.ID)
 	m.mu.Lock()
 	pi := &processInfo{
@@ -204,7 +167,6 @@ func (m *Manager) Start(srv *Server, javaPath string) error {
 	m.running[srv.ID] = pi
 	m.mu.Unlock()
 
-	// Запускаємо процес.
 	if err := cmd.Start(); err != nil {
 		stdin.Close()
 		consoleFile.Close()
@@ -215,7 +177,6 @@ func (m *Manager) Start(srv *Server, javaPath string) error {
 		return fmt.Errorf("cmd.Start: %w", err)
 	}
 
-	// Оновлюємо PID.
 	pi.mu.Lock()
 	pi.status.PID = cmd.Process.Pid
 	pi.status.Status = "starting"
@@ -225,22 +186,13 @@ func (m *Manager) Start(srv *Server, javaPath string) error {
 
 	log.Printf("[servers] запущено %s (PID %d) у %s", srv.Name, cmd.Process.Pid, srv.Dir)
 
-	// Дочірній процес отримав власну копію дескриптора — батьківська більше
-	// не потрібна (тримати її означало б блокувати файл на Windows).
 	_ = consoleFile.Close()
 
-	// Консоль читаємо «хвостом» файлу — так само, як для відновленого сервера
-	// (recover_console.go). Статус "running" виставляється на рядок "Done …!"
-	// всередині followLogFile.
 	go func(id string, info *processInfo, b *console.Buffer, path string) {
 		defer crashguard.Recover("m.followLogFile")
 		m.followLogFile(id, info, b, path, 0)
 	}(srv.ID, pi, buf, serverConsoleLogPath(srv.Dir))
 
-	// runtime-запис на диск: якщо лаунчер аварійно завершиться, цей сервер
-	// можна буде «усиновити» при наступному старті (recover.go) замість
-	// того, щоб вважати його порт чужим. Час створення процесу — захист від
-	// перевикористання PID іншим процесом.
 	writeRuntimeRecord(srv.Dir, runtimeRecord{
 		PID:       cmd.Process.Pid,
 		CreatedNs: snapshotProcess(cmd.Process.Pid).CreateNs,
@@ -250,12 +202,8 @@ func (m *Manager) Start(srv *Server, javaPath string) error {
 		Java:      javaPath,
 	})
 
-	// Запускаємо збір статистики (порт потрібен для живих status-ping-ів,
-	// які дають точну кількість гравців онлайн; ramMB — це -Xmx, тобто
-	// максимум купи, від якого UI рахує відсоток використання пам'яті).
 	StartStatsCollection(srv.ID, pi, srv.Port, srv.Dir, srv.RAMMB)
 
-	// Спостерігаємо за завершенням у фоні.
 	{
 		_f, _a0, _a1 := m.watchProcess, srv.ID, cmd
 		go func() {
@@ -287,17 +235,12 @@ func (m *Manager) Stop(serverID string, graceful bool) error {
 	m.notifyStatus(serverID, statusSnapshot)
 
 	if graceful {
-		// Команда graceful-зупинки залежить від ядра ("stop" скрізь, "end"
-		// у Velocity) — розділ 2.3: винесено в CoreForStopCommand (server.go),
-		// а не хардкодиться тут inline.
 		stopCmd := "stop\n"
 		if srv, err := m.serverCoreOf(serverID); err == nil {
 			stopCmd = CoreForStopCommand(srv) + "\n"
 		}
 		_, err := pi.stdin.Write([]byte(stopCmd))
 		if err == nil {
-			// Чекаємо завершення процесу (watchProcess закриє exited —
-			// НЕ робимо власний cmd.Wait(), він одноразовий на *exec.Cmd).
 			select {
 			case <-pi.exited:
 				return nil
@@ -309,10 +252,7 @@ func (m *Manager) Stop(serverID string, graceful bool) error {
 		}
 	}
 
-	// Force kill.
 	m.killProcess(serverID)
-	// Дочекатись реального завершення процесу (watchProcess прибере його з
-	// running і надішле фінальний статус).
 	select {
 	case <-pi.exited:
 	case <-time.After(10 * time.Second):
@@ -321,8 +261,7 @@ func (m *Manager) Stop(serverID string, graceful bool) error {
 	return nil
 }
 
-// serverCoreOf повертає ядро запущеного сервера за його ID (для вибору
-// команди graceful-зупинки: stop у Vanilla/Paper/Forge, end у Velocity).
+// serverCoreOf повертає ядро запущеного сервера за його ID.
 func (m *Manager) serverCoreOf(serverID string) (string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -352,17 +291,11 @@ func (m *Manager) SendCommand(serverID, cmd string) error {
 	if cmd == "" {
 		return nil
 	}
-	// Консоль відновленого процесу (recover.go): канал утрачено разом із
-	// попереднім лаунчером — повертаємо помилку від заглушки stdin.
 	_, err := pi.stdin.Write([]byte(cmd + "\n"))
 	return err
 }
 
-// killProcess примусово завершує процес і всіх нащадків. НЕ викликає
-// cmd.Wait() — це виключна відповідальність watchProcess (Wait можна
-// викликати лише раз на *exec.Cmd за весь його життєвий цикл). Виклик
-// цієї функції лише ІНІЦІЮЄ вбивство; фактичне звільнення ресурсів і
-// оновлення статусу станеться, коли watchProcess побачить вихід процесу.
+// killProcess примусово завершує процес і всіх нащадків.
 func (m *Manager) killProcess(serverID string) error {
 	m.mu.RLock()
 	pi, ok := m.running[serverID]
@@ -372,20 +305,17 @@ func (m *Manager) killProcess(serverID string) error {
 	}
 
 	if runtime.GOOS == "windows" {
-		// taskkill /T /F /PID — дерево процесів (щоб не лишались
-		// осиротілі дочірні процеси/тримання порту після kill).
 		cmd := exec.Command("taskkill", "/T", "/F", "/PID", fmt.Sprintf("%d", pi.cmd.Process.Pid))
 		hideConsoleWindow(cmd)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			log.Printf("[servers] taskkill %s: %v (%s)", serverID, err, strings.TrimSpace(string(out)))
 		}
 	} else {
-		// kill -TERM → (за 3с) kill -KILL, якщо процес не відреагував.
 		_ = pi.cmd.Process.Signal(os.Interrupt)
 		pid := pi.cmd.Process.Pid
 		time.AfterFunc(3*time.Second, func() {
 			if !m.IsRunning(serverID) {
-				return // вже завершився після SIGINT
+				return
 			}
 			if p, err := os.FindProcess(pid); err == nil {
 				_ = p.Kill()
@@ -395,8 +325,7 @@ func (m *Manager) killProcess(serverID string) error {
 	return nil
 }
 
-// markServerReady переводить статус у "running", коли в лозі з'явився рядок
-// "Done …!".
+// markServerReady переводить статус у "running", коли в лозі з'явився рядок "Done …!".
 func (m *Manager) markServerReady(serverID string) {
 	m.mu.Lock()
 	pi, ok := m.running[serverID]
@@ -416,11 +345,7 @@ func (m *Manager) markServerReady(serverID string) {
 	log.Printf("[servers] %s готовий (running)", serverID)
 }
 
-// watchProcess спостерігає за завершенням процесу. Це ЄДИНЕ місце у
-// всьому пакеті, яке викликає cmd.Wait() — виклик, дозволений рівно
-// один раз за життя *exec.Cmd. Stop()/killProcess() лише ІНІЦІЮЮТЬ
-// завершення (stdin "stop" або сигнал/taskkill) і чекають закриття
-// pi.exited, яке гарантовано настає тут.
+// watchProcess спостерігає за завершенням процесу.
 func (m *Manager) watchProcess(serverID string, cmd *exec.Cmd) {
 	waitErr := cmd.Wait()
 
@@ -438,7 +363,6 @@ func (m *Manager) watchProcess(serverID string, cmd *exec.Cmd) {
 		exitCode = -1
 	}
 
-	// Визначаємо статус.
 	pi.mu.Lock()
 	prevStatus := pi.status.Status
 	if prevStatus == "stopping" {
@@ -454,61 +378,37 @@ func (m *Manager) watchProcess(serverID string, cmd *exec.Cmd) {
 	pi.mu.Unlock()
 
 	delete(m.running, serverID)
-	// ЗБЕРІГАЄМО буфер консолі після зупинки сервера — історія має залишатися доступною
-	// при поверненні на сторінку сервера. Буфер видаляється ТІЛЬКИ при видаленні сервера.
-	// m.bufers[serverID] НЕ видаляємо тут!
 	m.mu.Unlock()
 
-	// Процес завершився (штатно чи з падінням) — runtime-запис більше не
-	// описує живий процес, тож при наступному старті лаунчера він не буде
-	// помилково «усиновлений».
 	removeRuntimeRecord(pi.dir)
 
 	StopStatsCollection(serverID)
-	// Сервер завершився — усі, хто був онлайн, вже не онлайн. Без скидання
-	// список гравців показував би "залишки" до наступного /list-рядка, а
-	// після наступного старту — чужих гравців з попередньої сесії.
 	ClearOnlinePlayers(serverID)
 	m.notifyPlayer(serverID, PlayerEvent{Action: "reset", At: time.Now().UnixMilli(), Count: 0, List: []string{}})
 	m.notifyStatus(serverID, s)
 	log.Printf("[servers] %s завершено (exit %d, status: %s)", serverID, exitCode, s.Status)
 
-	// Останнім кроком — розбудити всіх, хто чекає на pi.exited у Stop().
-	// Робимо це ПІСЛЯ видалення з running і нотифікації статусу, щоб
-	// CheckPortFree (яке дивиться IsRunning) вже бачило сервер зупиненим
-	// до того, як Stop() поверне керування викликачу.
 	close(pi.exited)
 }
 
 // EnsureBuffer повертає буфер консолі сервера, створюючи його за потреби.
-// Використовується для install-прогресу, який пишеться в консоль ЩЕ ДО
-// того, як з'явився java-процес — щоб рядки не губились і мали правильні
-// Time/ID (ті самі, що для звичайного виводу процесу), буфер має існувати
-// заздалегідь, а не створюватись лише в Start().
-//
-// ВАЖЛИВО: буфер повинен зберігатися навіть після зупинки сервера, щоб
-// при поверненні на сторінку сервера консоль показувала історію.
-// Буфер видаляється ТІЛЬКИ при видаленні сервера або якщо буфер пустий
-// і процес завершено (очищення ресурсів).
 func (m *Manager) EnsureBuffer(serverID string) *console.Buffer {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if buf, ok := m.bufers[serverID]; ok {
 		return buf
 	}
-	// Створюємо новий буфер з більшим лімітом для історії консолі
 	buf := console.NewBuffer(10000)
 	m.bufers[serverID] = buf
 	return buf
 }
 
-// KeepBufferAfterStop повертає true, якщо буфер консолі має зберігатися
-// після зупинки сервера (завжди true — історія має залишатися доступною).
+// KeepBufferAfterStop повертає true, якщо буфер консолі має зберігатися після зупинки сервера.
 func (m *Manager) KeepBufferAfterStop(serverID string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	_, ok := m.bufers[serverID]
-	return ok // завжди зберігаємо, якщо буфер існує
+	return ok
 }
 
 // ClearBuffer видаляє буфер консолі сервера (використовується при видаленні сервера).
@@ -518,19 +418,14 @@ func (m *Manager) ClearBuffer(serverID string) {
 	delete(m.bufers, serverID)
 }
 
-// NotifyInstallLine пише SYSTEM-рядок install-прогресу в буфер консолі і
-// шле його тим самим каналом подій "server:line", яким живиться
-// ServerConsolePanel — завантаження ядра видно в консолі так само, як
-// звичайний вивід java-процесу.
+// NotifyInstallLine пише SYSTEM-рядок install-прогресу в буфер консолі і шле його тим самим каналом подій "server:line".
 func (m *Manager) NotifyInstallLine(serverID, text string) {
 	buf := m.EnsureBuffer(serverID)
 	line := buf.AppendLevel(console.LevelSystem, text)
 	m.notifyLine(serverID, line)
 }
 
-// NotifyInstallProgress шле структурований прогрес встановлення ядра
-// через окремий канал "server:install-progress". Консоль сервера
-// лишається чистою до першого реального stdout від java.
+// NotifyInstallProgress шле структурований прогрес встановлення ядра через окремий канал "server:install-progress".
 func (m *Manager) NotifyInstallProgress(serverID string, p ServerInstallProgress) {
 	m.mu.RLock()
 	fn := m.onInstallProgress
@@ -540,15 +435,12 @@ func (m *Manager) NotifyInstallProgress(serverID string, p ServerInstallProgress
 	}
 }
 
-// NotifyInstallStatus шле проміжний статус (наприклад "installing") в
-// підписку "server:status", поки процес ще не запущено.
+// NotifyInstallStatus шле проміжний статус (наприклад "installing") в підписку "server:status".
 func (m *Manager) NotifyInstallStatus(serverID, status string) {
 	m.notifyStatus(serverID, ServerStatus{Status: status})
 }
 
 func (m *Manager) notifyLine(serverID string, line model.ConsoleLine) {
-	// Рядок УЖЕ покладено в буфер викликачем (readOutput → buf.AppendLevel,
-	// NotifyInstallLine → buf.AppendLevel).
 	m.mu.RLock()
 	fn := m.onLine
 	m.mu.RUnlock()
@@ -557,11 +449,7 @@ func (m *Manager) notifyLine(serverID string, line model.ConsoleLine) {
 	}
 }
 
-// GetServerConsoleSnapshot повертає знімок буфера консолі сервера —
-// ті самі рядки, що вже були відправлені (або ще не відправлені,
-// якщо підписка ще не створена). Викликається при монтуванні
-// ServerConsolePanel, щоб консоль НЕ очищалась при перемиканні між
-// серверами/вкладками.
+// GetServerConsoleSnapshot повертає знімок буфера консолі сервера.
 func (m *Manager) GetServerConsoleSnapshot(serverID string) []model.ConsoleLine {
 	return m.EnsureBuffer(serverID).Snapshot()
 }
@@ -573,8 +461,6 @@ func (m *Manager) notifyStatus(serverID string, status ServerStatus) {
 	if fn != nil {
 		fn(serverID, status)
 	}
-	// Пишемо статус у консоль як SYSTEM-рядок для історії
-	// (лише для фінальних статусів, не для проміжних like "starting")
 	if status.Status == "running" || status.Status == "stopped" || status.Status == "crashed" || status.Status == "error" {
 		m.NotifyInstallLine(serverID, fmt.Sprintf("[SYSTEM] Сервер: %s (PID: %d)", status.Status, status.PID))
 	}
@@ -593,14 +479,7 @@ func (m *Manager) StopAll() {
 	}
 }
 
-// ── buildCommand — формує аргументи запуску за ядром ─────────────────────
-//
-// Розділ 2.1: для Forge/NeoForge читає LaunchConfig (launch_config.json,
-// через resolveLaunchConfig — самозцілення розділу 1.2), замість того щоб
-// самому сканувати диск на win_args.txt/forge-*-universal.jar при КОЖНОМУ
-// виклику. Встановлення (install.go) вирішує ЩО запускати один раз і
-// зберігає це; buildCommand лише БЕРЕ готове рішення і будує з нього
-// java-аргументи.
+// Розділ 2.1.
 func buildCommand(srv *Server) []string {
 	jvmArgs := parseArgs(srv.JvmArgs)
 	if srv.JvmArgs == "" {
@@ -611,19 +490,12 @@ func buildCommand(srv *Server) []string {
 		}
 	}
 
-	// Просимо JVM вести власний GC-звіт у файл — з нього сторінка сервера
-	// бере СПРАВЖНЮ пам'ять JVM (жива/закомічена купа) замість RSS процесу.
-	// Прапорці додаються лише коли користувач не налаштував GC-логування сам
-	// (див. GCLogArgs) і завжди — ПЕРЕД `-jar`/`@args.txt` (JVM-опції
-	// мусять іти перед -jar; у Forge-args-файлі вони теж лишаються
-	// найпершими, бо @file розкривається там, де стоїть).
 	jvmArgs = append(jvmArgs, GCLogArgs(srv.JavaMajor, jvmArgs)...)
 
 	var jarArgs []string
 
 	switch srv.Core {
 	case CoreVelocity:
-		// java <jvm> -jar velocity.jar (без --nogui)
 		jarArgs = []string{"-jar", filepath.Join(srv.Dir, "velocity.jar")}
 
 	case CoreForge:
@@ -641,7 +513,6 @@ func buildCommand(srv *Server) []string {
 	case CorePaper, CorePurpur, CoreVanilla:
 		jar := "server.jar"
 		if srv.Core == CorePaper || srv.Core == CorePurpur {
-			// Шукаємо actual jar файл
 			jar = findServerJar(srv.Dir)
 		}
 		jarArgs = []string{"-jar", filepath.Join(srv.Dir, jar), "--nogui"}
@@ -650,7 +521,6 @@ func buildCommand(srv *Server) []string {
 		jarArgs = []string{"-jar", filepath.Join(srv.Dir, "server.jar"), "--nogui"}
 	}
 
-	// Додаємо program args (порожньо = нічого).
 	if srv.ProgramArgs != "" {
 		jarArgs = append(jarArgs, parseArgs(srv.ProgramArgs)...)
 	}
@@ -658,22 +528,12 @@ func buildCommand(srv *Server) []string {
 	return append(jvmArgs, jarArgs...)
 }
 
-// buildLoaderJarArgs — Fabric/Quilt: команда запуску не залежить від
-// вмісту LaunchConfig (обидва завжди запускаються через самодостатній
-// launch-jar на корені, встановлений install.go), тож тут просто
-// перевіряємо наявність очікуваного jar-файлу за іменем — розділ 2.2.
+// buildLoaderJarArgs — Fabric/Quilt.
 func buildLoaderJarArgs(srv *Server, jarName string) []string {
 	return []string{"-jar", filepath.Join(srv.Dir, jarName), "nogui"}
 }
 
-// buildModdedLoaderArgs — спільний хелпер для Forge й NeoForge (розділ
-// 2.1): читає LaunchConfig через resolveLaunchConfig (самозцілення розділу
-// 1.2 — якщо збережений конфіг порожній, а лоадер насправді встановлений
-// на диску, пересканує й зберігає перед тим, як повернути результат) і
-// будує аргументи з нього. vendorPath ("net/minecraftforge/forge" чи
-// "net/neoforged/neoforge") — єдина відмінність між двома викликами;
-// buildForgeArgs/buildNeoForgeArgs (майже ідентичні в старій версії,
-// різнились лише цим шляхом) зведені до одного хелпера.
+// buildModdedLoaderArgs — спільний хелпер для Forge й NeoForge (розділ 2.1).
 func buildModdedLoaderArgs(srv *Server, vendorPath string) []string {
 	cfg, err := resolveLaunchConfig(srv.Dir, srv.Core, srv.LoaderVer)
 	if err != nil {
@@ -682,8 +542,6 @@ func buildModdedLoaderArgs(srv *Server, vendorPath string) []string {
 	}
 
 	if cfg.ArgsFile != "" {
-		// @user_jvm_args.txt (якщо є) @libraries/.../win_args.txt nogui —
-		// та сама нова система запуску (MC ≥1.17).
 		argsFile := filepath.Join(srv.Dir, filepath.FromSlash(cfg.ArgsFile))
 		userArgsFile := filepath.Join(srv.Dir, "user_jvm_args.txt")
 		var result []string
@@ -695,23 +553,16 @@ func buildModdedLoaderArgs(srv *Server, vendorPath string) []string {
 	}
 
 	if cfg.JarPath != "" {
-		// Forge launcher-jar (шим/universal) — самодостатній, без args-файлу.
 		return []string{"-jar", filepath.Join(srv.Dir, cfg.JarPath), "nogui"}
 	}
 
-	// Перевірка fallback для NeoForge: якщо vendorPath указує на neoforged,
-	// але конфіг порожній, пробуємо знайти args-файл безпосередньо на диску.
-	// Це виправляє баг, коли NeoForge запускався як Paper через порожній
-	// launch_config.json після ручного копіювання папки сервера.
 	if vendorPath == "net/neoforged/neoforge" {
 		if argsFile, ok := findLoaderArgsFile(srv.Dir, filepath.Join("net", "neoforged", "neoforge"), srv.LoaderVer); ok {
 			log.Printf("[servers] NeoForge fallback: знайдено args-файл %s на диску", argsFile)
 			cfg.ArgsFile = argsFile
-			// Зберігаємо знайдений конфіг для майбутніх запусків
 			if err := saveLaunchConfig(srv.Dir, LaunchConfig{ArgsFile: argsFile}); err == nil {
 				log.Printf("[servers] NeoForge: збережено launch_config.json з args-файлом")
 			}
-			// Будемо використовувати знайдений файл
 			userArgsFile := filepath.Join(srv.Dir, "user_jvm_args.txt")
 			var result []string
 			if fileExists(userArgsFile) {
@@ -722,19 +573,12 @@ func buildModdedLoaderArgs(srv *Server, vendorPath string) []string {
 		}
 	}
 
-	// LaunchConfig нічого не називає навіть після resolveLaunchConfig —
-	// лоадер справді не встановлений на диску (розділ 1.2: у цьому
-	// випадку конфіг лишається порожнім навмисно, щоб зламана установка
-	// проявлялась як помилка, а не мовчки ставала vanilla). buildCommand
-	// не має способу повернути помилку (сигнатура []string), тому
-	// віддаємо той самий vanilla-фолбек.
-	_ = vendorPath // залишено як параметр для симетрії двох викликів і майбутніх діагностичних повідомлень
+	_ = vendorPath
 	return []string{"-jar", filepath.Join(srv.Dir, "server.jar"), "nogui"}
 }
 
 // findServerJar шукає основний jar-файл у папці сервера.
 func findServerJar(dir string) string {
-	// Шукаємо paper-*.jar або purpur-*.jar або server.jar
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "server.jar"

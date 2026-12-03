@@ -12,15 +12,12 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// OptionsFilePath повертає шлях options.txt збірки (packDir — тека збірки,
-// гривня; options.txt живе у підтеці .minecraft).
+// OptionsFilePath повертає шлях options.txt збірки.
 func OptionsFilePath(packDir string) string {
 	return filepath.Join(packDir, ".minecraft", "options.txt")
 }
 
-// ParseFile читає options.txt у map<key, value>. Значення — все, що після
-// ПЕРШОГО двокрапки у рядку (як у старого лаунчера). Файла немає → помилка
-// os.ErrNotExist.
+// ParseFile читає options.txt у map<key, value>.
 func ParseFile(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -40,8 +37,7 @@ func ParseFile(path string) (map[string]string, error) {
 	return m, nil
 }
 
-// WriteFile записує options.txt у форматі key:value. Порядок ключів —
-// стабільний (алфавітний), щоб файл не змінювався між записами.
+// WriteFile записує options.txt у форматі key:value.
 func WriteFile(path string, m map[string]string) error {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -62,17 +58,7 @@ func WriteFile(path string, m map[string]string) error {
 	return os.WriteFile(path, []byte(b.String()), 0644)
 }
 
-// ApplyBeforeLaunch застосовує дефолтні налаштування до options.txt збірки
-// ПЕРЕД запуском гри — ОДНОРАЗОВО для життя збірки. Викликач (App.
-// applyMinecraftDefaultsBeforeLaunch) відповідає за те, щоб покликати цю
-// функцію лише коли ще не застосовувались (instance.json.
-// MinecraftDefaultsApplied == false) — сама функція такого стану не знає
-// і не зберігає (немає поняття packID на цьому рівні).
-//
-//  1. defaults.Enabled == false → нічого не робити.
-//  2. options.txt не існує → створити з дефолтів.
-//  3. options.txt існує → домалювати «видимі» дефолтні опції поверх (не
-//     чіпаючи решту файла), як WriteVisibleDefaults.
+// ApplyBeforeLaunch застосовує дефолтні налаштування до options.txt збірки перед запуском гри.
 func ApplyBeforeLaunch(packDir string, d model.MinecraftDefaults) {
 	if !d.Enabled {
 		return
@@ -90,11 +76,7 @@ func ApplyBeforeLaunch(packDir string, d model.MinecraftDefaults) {
 	_ = WriteFile(optionsFile, m)
 }
 
-// ApplyNow застосовує дефолти до options.txt збірки ОДРАЗУ — викликається
-// після скачування збірки Shaurma та імпорту mrpack/zip (лише при першому
-// встановленні — викликач перевіряє instance.json.MinecraftDefaultsApplied
-// ПЕРЕД викликом). Створює файл з нуля або перезаписує лише «видимі»
-// опції у вже наявному, не чіпаючи решту файла.
+// ApplyNow застосовує дефолти до options.txt збірки одразу.
 func ApplyNow(packDir string, d model.MinecraftDefaults) error {
 	if !d.Enabled {
 		return nil
@@ -113,8 +95,7 @@ func ApplyNow(packDir string, d model.MinecraftDefaults) error {
 	return WriteFile(optionsFile, m)
 }
 
-// ImportFromPack читає «видимі» опції options.txt збірки у MinecraftDefaults
-// (кнопка «Імпортувати з збірки» у налаштуваннях лаунчера).
+// ImportFromPack читає «видимі» опції options.txt збірки у MinecraftDefaults.
 func ImportFromPack(packDir string) (model.MinecraftDefaults, error) {
 	m, err := ParseFile(OptionsFilePath(packDir))
 	if err != nil {
@@ -125,8 +106,7 @@ func ImportFromPack(packDir string) (model.MinecraftDefaults, error) {
 	return d, nil
 }
 
-// CopyVisible копіює «видимі» опції options.txt з однієї збірки в іншу,
-// не чіпаючи інші ключі цільового файла.
+// CopyVisible копіює «видимі» опції options.txt з однієї збірки в іншу, не чіпаючи інші ключі цільового файла.
 func CopyVisible(srcPackDir, dstPackDir string) error {
 	src, err := ParseFile(OptionsFilePath(srcPackDir))
 	if err != nil {
@@ -149,12 +129,7 @@ func CopyVisible(srcPackDir, dstPackDir string) error {
 	return WriteFile(OptionsFilePath(dstPackDir), dst)
 }
 
-// GetVisibleOptions повертає з options.txt лише ті «видимі» опції, що
-// реально є у файлі (для розділу «Гра» на сторінці збірки). Всі ключі
-// прив'язок клавіш (key_*) включаються ЦІЛКОМ, а не лише ванільний
-// список bindKeys() — так у розділ «Гра» і в «Бінди клавіш» потрапляють
-// і кастомні бінди модів (Iris, JEI, Sodium тощо), які теж зберігаються
-// у options.txt як key_<modkey.name>, у тому ж форматі, що ванільні.
+// GetVisibleOptions повертає з options.txt лише ті «видимі» опції.
 func GetVisibleOptions(packDir string) (map[string]string, error) {
 	m, err := ParseFile(OptionsFilePath(packDir))
 	if err != nil {
@@ -174,10 +149,7 @@ func GetVisibleOptions(packDir string) (map[string]string, error) {
 	return out, nil
 }
 
-// SetVisibleOptions перезаписує «видимі» опції у options.txt збірки (решта
-// файла лишається без змін; якщо файла немає — створюється). Будь-який
-// ключ key_* приймається (не лише ванільний bindKeys()) — щоб зберігались
-// і кастомні бінди модів, надіслані з фронтенду.
+// SetVisibleOptions перезаписує «видимі» опції у options.txt збірки.
 func SetVisibleOptions(packDir string, options map[string]string) error {
 	optionsFile := OptionsFilePath(packDir)
 	m := map[string]string{}
@@ -205,8 +177,6 @@ var visibleKeySet = func() map[string]struct{} {
 	}
 	return s
 }()
-
-// ── Внутрішня логіка ────────────────────────────────────────────────────
 
 func createFromDefaults(optionsFile string, d model.MinecraftDefaults) {
 	m := map[string]string{"version": "3465"}
@@ -280,8 +250,7 @@ func mapToDefaults(m map[string]string, d *model.MinecraftDefaults) {
 	}
 }
 
-// formatFloat пише цілі значення з ".0" (як старий лаунчер: 1.0, 0.0),
-// дробові — звичайно (0.5, 1.25).
+// formatFloat пише цілі значення з ".0" (як старий лаунчер: 1.0, 0.0), дробові — звичайно (0.5, 1.25).
 func formatFloat(v float64) string {
 	if v == math.Floor(v) {
 		return fmt.Sprintf("%d.0", int(v))

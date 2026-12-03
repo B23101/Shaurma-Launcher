@@ -19,7 +19,6 @@ func TestCryptoRoundTrip(t *testing.T) {
 		t.Fatalf("GenerateIdentity B: %v", err)
 	}
 
-	// Спільний секрет мусить збігатись з обох боків (ECDH симетричний).
 	ab := Precompute(bPub, aSec)
 	ba := Precompute(aPub, bSec)
 	if ab != ba {
@@ -65,11 +64,9 @@ func TestCryptoTamperAndWrongKey(t *testing.T) {
 	shared := Precompute(bPub, aSec)
 	ct, nonce, _ := Encrypt(shared, []byte("дані"))
 
-	// Побитий ciphertext мусить не пройти автентифікацію.
 	if _, err := Decrypt(shared, ct+"AA", nonce); err == nil {
 		t.Fatal("побитий ciphertext прийнято")
 	}
-	// Чужий ключ — не розшифровує.
 	cPub, cSec, _ := GenerateIdentity()
 	other := Precompute(cPub, cSec)
 	if _, err := Decrypt(other, ct, nonce); err == nil {
@@ -90,7 +87,6 @@ func TestCryptoLimits(t *testing.T) {
 	if _, _, err := Encrypt(shared, tooBig); !errors.Is(err, ErrCryptoTooLarge) {
 		t.Fatalf("завеликий plaintext: got %v", err)
 	}
-	// Максимальний дозволений розмір мусить влазити в ліміт Worker (2000 символів base64).
 	ct, _, err := Encrypt(shared, make([]byte, MaxPlaintextBytes))
 	if err != nil {
 		t.Fatalf("Encrypt на межі: %v", err)
@@ -103,7 +99,7 @@ func TestCryptoLimits(t *testing.T) {
 func TestPublicKeyEncoding(t *testing.T) {
 	pub, _, _ := GenerateIdentity()
 	enc := EncodePublicKey(pub)
-	if len(enc) != 44 { // 32 байти base64 з padding
+	if len(enc) != 44 {
 		t.Fatalf("довжина ключа %d, очікували 44", len(enc))
 	}
 	back, err := DecodePublicKey(enc)
@@ -125,7 +121,6 @@ func TestKeyStoreLoadOrCreateAndPersist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadOrCreate: %v", err)
 	}
-	// Повторний виклик — той самий ключ (ідемпотентно).
 	pub2, sec2, err := ks.LoadOrCreate()
 	if err != nil {
 		t.Fatalf("LoadOrCreate повторно: %v", err)
@@ -137,7 +132,6 @@ func TestKeyStoreLoadOrCreateAndPersist(t *testing.T) {
 		t.Fatal("Exists() == false після створення")
 	}
 
-	// Права файлу 0600 — лише на Unix (Windows не зберігає POSIX-права).
 	if runtime.GOOS != "windows" {
 		if st, err := os.Stat(filepath.Join(dir, identityFileName)); err == nil {
 			if perm := st.Mode().Perm(); perm != 0o600 {
@@ -153,8 +147,6 @@ func TestKeyStoreCorruptDoesNotRegenerate(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Пошкоджений (але наявний) файл — НЕ можна тихо перезаписувати новим
-	// ключем, інакше стара переписка стане нерозшифровною.
 	if err := os.WriteFile(filepath.Join(dir, identityFileName), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +162,6 @@ func TestKeyStoreMismatchedPublic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Підміняємо публічний ключ на чужий — файл неконсистентний.
 	other, _, _ := GenerateIdentity()
 	if err := ks.save(other, sec); err != nil {
 		t.Fatal(err)

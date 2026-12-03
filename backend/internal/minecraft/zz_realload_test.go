@@ -10,8 +10,6 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// TestRealForgeProfile — перевірка збору аргументів з РЕАЛЬНО встановленого
-// профілю Forge 1.20.1 (якщо він є на диску). Не падає, якщо профілю нема.
 func TestRealForgeProfile(t *testing.T) {
 	base := filepath.Join(os.Getenv("APPDATA"), ".shaurm", "minecraft")
 	id := "1.20.1-forge-47.4.10"
@@ -49,10 +47,7 @@ func TestRealForgeProfile(t *testing.T) {
 	}
 }
 
-// TestRealNeoForgeProfile — те саме для РЕАЛЬНО встановленого профілю
-// NeoForge 1.21.1 (neoforge-21.1.233). Критично: профіль має ДВА --add-opens
-// і ДВА --add-exports — пари флаг/значення мають зберегтись, інакше java
-// сприйме значення як головний клас (минулий баг).
+// TestRealNeoForgeProfile — те саме для реально встановленого профілю NeoForge 1.21.1 (neoforge-21.1.233).
 func TestRealNeoForgeProfile(t *testing.T) {
 	base := filepath.Join(os.Getenv("APPDATA"), ".shaurm", "minecraft")
 	id := "neoforge-21.1.233"
@@ -79,9 +74,6 @@ func TestRealNeoForgeProfile(t *testing.T) {
 	if strings.Contains(j, "${") {
 		t.Errorf("JVM містить нерозв'язаний placeholder: %s", j)
 	}
-	// Кожне значення --add-opens/--add-exports має йти одразу ПІСЛЯ свого
-	// флага: у зібраному потоці значення без флага = "Could not find main
-	// class java.base.java.lang.invoke=cpw.mods.securejarhandler".
 	pairs := []string{
 		"--add-opens java.base/java.util.jar=cpw.mods.securejarhandler",
 		"--add-opens java.base/java.lang.invoke=cpw.mods.securejarhandler",

@@ -8,8 +8,7 @@ import (
 	"time"
 )
 
-// Вхід у гру при вимкненому P2P: гравець отримує екран відмови з причиною,
-// а лаунчер — один сигнал (повтор у межах disabledHitGap не дублюється).
+// Вхід у гру при вимкненому P2P.
 func TestDisabledNoticeLogin(t *testing.T) {
 	hits := make(chan string, 4)
 	d := &disabledNotice{playSuffix: PlaySuffix, onLogin: func(a string) { hits <- a }}
@@ -19,7 +18,7 @@ func TestDisabledNoticeLogin(t *testing.T) {
 		go d.serve(srv)
 		_ = cli.SetDeadline(time.Now().Add(3 * time.Second))
 		frame := buildHandshakeFrame(767, "abcd."+PlaySuffix, 25565, 2)
-		login := []byte{0x02, 0x00, 0x00} // мінімальний Login Start, щоб клієнт «щось надіслав»
+		login := []byte{0x02, 0x00, 0x00}
 		go func() { _, _ = cli.Write(append(frame, login...)) }()
 		reply, _ := io.ReadAll(cli)
 		_ = cli.Close()

@@ -7,26 +7,18 @@ import (
 	"strconv"
 )
 
-// Пристрої акаунта й ключі чату (серверні конверти). Усе — через автентифікований виклик;
-// 401 device_revoked перетворюється на ErrDeviceRevoked (локальні дані при цьому НЕ чіпаються).
-
 var (
-	// ErrNoChatKey — на сервері ще немає ключа чату (лише тоді клієнт створює перший).
-	ErrNoChatKey = errors.New("shaurmaid: ключа чату на сервері ще немає")
-	// ErrChatKeyDisabled — сервер вимкнув серверні конверти (старий сервер / не налаштовано).
-	// Клієнт працює зі своїм локальним ключем.
-	ErrChatKeyDisabled = errors.New("shaurmaid: серверні ключі чату недоступні")
-	// ErrChatKeyUnavailable — конверт є, але сервер тимчасово не може його прочитати. НІКОЛИ не
-	// привід створювати новий ключ: це затерло б історію.
+	ErrNoChatKey          = errors.New("shaurmaid: ключа чату на сервері ще немає")
+	ErrChatKeyDisabled    = errors.New("shaurmaid: серверні ключі чату недоступні")
 	ErrChatKeyUnavailable = errors.New("shaurmaid: сервер тимчасово не може видати ключ чату")
 )
 
-// Device — пристрій акаунта (екран «Пристрої»). Поля збігаються з відповіддю VPS.
+// Device — пристрій акаунта (екран «Пристрої»).
 type Device struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
-	ClientKind     string `json:"clientKind"` // launcher | browser | unknown
-	ClientName     string `json:"clientName"` // «Shaurma Launcher», «Chrome 126»
+	ClientKind     string `json:"clientKind"`
+	ClientName     string `json:"clientName"`
 	ClientVersion  string `json:"clientVersion"`
 	OS             string `json:"os"`
 	CreatedAt      int64  `json:"createdAt"`
@@ -35,7 +27,7 @@ type Device struct {
 	LastIP         string `json:"lastIp"`
 	CreatedCountry string `json:"createdCountry"`
 	LastCountry    string `json:"lastCountry"`
-	Status         string `json:"status"` // active | revoked
+	Status         string `json:"status"`
 	RevokedAt      int64  `json:"revokedAt"`
 	RevokeReason   string `json:"revokeReason"`
 	Current        bool   `json:"current"`
@@ -47,7 +39,7 @@ type DeviceList struct {
 	Devices      []Device `json:"devices"`
 	Current      string   `json:"current"`
 	Max          int      `json:"max"`
-	RestoreUntil int64    `json:"restoreUntil"` // до коли діє «Повернути пристрої» (0 — нічого)
+	RestoreUntil int64    `json:"restoreUntil"`
 }
 
 // KeyRotation — після «Це не я»/екстреної ротації: клієнт має створити нову версію ключа чату.
@@ -107,7 +99,7 @@ func (m *Manager) RenameDevice(ctx context.Context, id, deviceID, name string) e
 	return m.authCall(ctx, id, "POST", "/api/account/devices/rename", map[string]string{"deviceId": deviceID, "name": name}, nil)
 }
 
-// RevokeDevice вилучає пристрій. notMe=true («Це не я») → відповідь радить ротацію ключа чату.
+// RevokeDevice вилучає пристрій.
 func (m *Manager) RevokeDevice(ctx context.Context, id, deviceID string, notMe bool) (*KeyRotation, error) {
 	path := "/api/account/devices/revoke"
 	if notMe {
@@ -120,7 +112,7 @@ func (m *Manager) RevokeDevice(ctx context.Context, id, deviceID string, notMe b
 	return &out, nil
 }
 
-// RevokeOthers — «Вийти на всіх, крім цього». Діє вікно «Повернути пристрої» (RestoreUntil).
+// RevokeOthers — «Вийти на всіх, крім цього».
 func (m *Manager) RevokeOthers(ctx context.Context, id string) (*RevokeOthersResult, error) {
 	var out RevokeOthersResult
 	if err := m.authCall(ctx, id, "POST", "/api/account/devices/revoke-others", map[string]string{}, &out); err != nil {
@@ -129,7 +121,7 @@ func (m *Manager) RevokeOthers(ctx context.Context, id string) (*RevokeOthersRes
 	return &out, nil
 }
 
-// RestoreDevices — «Повернути пристрої» (10 хв після RevokeOthers). Повертає, скільки повернуто.
+// RestoreDevices — «Повернути пристрої» (10 хв після RevokeOthers).
 func (m *Manager) RestoreDevices(ctx context.Context, id string) (int, error) {
 	var out struct {
 		Restored int `json:"restored"`
@@ -140,8 +132,7 @@ func (m *Manager) RestoreDevices(ctx context.Context, id string) (int, error) {
 	return out.Restored, nil
 }
 
-// EmergencyReset — «Мій акаунт скомпрометовано»: сервер вилучає всі інші пристрої; клієнт далі
-// створює нову версію ключа чату (KeyRotation.RotateKey).
+// EmergencyReset — «Мій акаунт скомпрометовано».
 func (m *Manager) EmergencyReset(ctx context.Context, id string) (*KeyRotation, error) {
 	var out KeyRotation
 	if err := m.authCall(ctx, id, "POST", "/api/account/emergency-reset", map[string]string{}, &out); err != nil {
@@ -180,10 +171,7 @@ func (m *Manager) DeviceID(id string) string {
 	return ""
 }
 
-// ── Ключі чату ────────────────────────────────────────────────────────────
-
-// ChatKey — одна версія ключа чату. SecretKey — стандартний base64 (32 байти). Приватний ключ
-// не логується й не показується в UI.
+// ChatKey — одна версія ключа чату.
 type ChatKey struct {
 	Version       int    `json:"version"`
 	ChatPublicKey string `json:"chatPublicKey"`
@@ -218,13 +206,12 @@ func mapChatKeyErr(err error) error {
 	case ae.Status == 503 && ae.Code == "key_unavailable":
 		return ErrChatKeyUnavailable
 	case ae.Status == 404 || ae.Status == 405:
-		return ErrChatKeyDisabled // старий сервер без цього ендпоінта
+		return ErrChatKeyDisabled
 	}
 	return err
 }
 
-// GetChatKeys — ключ(і) чату акаунта з сервера. ErrNoChatKey — ключа ще нема (створюйте перший);
-// ErrChatKeyDisabled/ErrChatKeyUnavailable — НЕ створюйте новий: працюйте з локальним.
+// GetChatKeys — ключ(і) чату акаунта з сервера.
 func (m *Manager) GetChatKeys(ctx context.Context, id string) (*ChatKeys, error) {
 	var out ChatKeys
 	if err := m.authCall(ctx, id, "GET", "/api/account/chat-key", nil, &out); err != nil {
@@ -233,7 +220,7 @@ func (m *Manager) GetChatKeys(ctx context.Context, id string) (*ChatKeys, error)
 	return &out, nil
 }
 
-// PutChatKey зберігає нову версію ключа. Інший пристрій випередив — *ChatKeysConflict з його ключами.
+// PutChatKey зберігає нову версію ключа.
 func (m *Manager) PutChatKey(ctx context.Context, id string, version int, chatPublicKey, secretKey string) (*ChatKeys, error) {
 	var out ChatKeys
 	err := m.authCall(ctx, id, "POST", "/api/account/chat-key",
@@ -243,7 +230,6 @@ func (m *Manager) PutChatKey(ctx context.Context, id string, version int, chatPu
 	}
 	var ae *APIError
 	if errors.As(err, &ae) && ae.Status == 409 && ae.Code == "key_exists" {
-		// Тіло 409 несе актуальні ключі; call() його не розбирає — перечитаємо GET'ом.
 		keys, gerr := m.GetChatKeys(ctx, id)
 		if gerr != nil {
 			return nil, gerr

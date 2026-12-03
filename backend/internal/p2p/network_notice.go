@@ -7,8 +7,7 @@ var networkNotice struct {
 	fn func()
 }
 
-// SetNetworkFailureHandler connects failures from background guest connections
-// (which have no frontend API call) to the same recovery UI as launcher actions.
+// SetNetworkFailureHandler connects failures from background guest connections.
 func SetNetworkFailureHandler(fn func()) {
 	networkNotice.Lock()
 	networkNotice.fn = fn

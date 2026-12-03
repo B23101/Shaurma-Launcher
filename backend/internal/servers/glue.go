@@ -1,22 +1,4 @@
-// glue.go — «склеювання» Velocity-мережі: окрім списку серверів у
-// velocity.toml, реальне зʼєднання вимагає player-info-forwarding.
-//
-// За документацією Velocity/Paper (docs.papermc.io/velocity/
-// player-information-forwarding): щоб гравці через проксі потрапляли на
-// backend з правильними UUID/скінами, треба
-//  1. velocity.toml: player-info-forwarding-mode = "modern" і
-//     forwarding-secret-file = "forwarding.secret" (network.go);
-//  2. тека проксі: файл forwarding.secret (спільний секрет);
-//  3. кожен backend:
-//     · server.properties: online-mode=false (автентифікує проксі);
-//     · Paper/Purpur 1.19+: config/paper-global.yml → proxies.velocity
-//     {enabled, online-mode, secret}; ≤1.18.2: paper.yml →
-//     settings.velocity-support;
-//     · Fabric/Quilt: мод FabricProxy-Lite → config/FabricProxy-Lite.toml;
-//     · Forge/NeoForge: мод Proxy Compatible Forge → config/pcf-common.toml.
-//
-// Ключі ставляться точково (yamlkv.go), решта конфігів не змінюється, тож
-// повторні застосування безпечні.
+// glue.go — «склеювання» Velocity-мережі.
 package servers
 
 import (
@@ -27,11 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"shaurma-launcher-backend/internal/atomicfile"
 	"strings"
 )
 
-// ensureForwardingSecret читає (або створює) forwarding.secret у теці
-// проксі й повертає секрет. Секрет спільний: проксі + всі backend-и.
+// ensureForwardingSecret читає (або створює) forwarding.secret у теці проксі й повертає секрет.
 func ensureForwardingSecret(proxyDir string) (string, error) {
 	path := filepath.Join(proxyDir, "forwarding.secret")
 	if data, err := os.ReadFile(path); err == nil {
@@ -46,7 +28,7 @@ func ensureForwardingSecret(proxyDir string) (string, error) {
 		return "", fmt.Errorf("генерація forwarding.secret: %w", err)
 	}
 	secret := hex.EncodeToString(raw)
-	if err := writeFileAtomic(path, []byte(secret+"\n"), 0600); err != nil {
+	if err := atomicfile.WriteFile(path, []byte(secret+"\n"), 0600); err != nil {
 		return "", fmt.Errorf("запис forwarding.secret: %w", err)
 	}
 	log.Printf("[servers] створено forwarding.secret для мережі (%s)", filepath.Dir(path))
@@ -55,10 +37,10 @@ func ensureForwardingSecret(proxyDir string) (string, error) {
 
 // Як backend приймає modern forwarding.
 const (
-	fwdPaper       = "paper"        // Paper/Purpur — нативно
-	fwdFabricProxy = "fabric-proxy" // мод FabricProxy-Lite
-	fwdPCF         = "pcf"          // мод Proxy Compatible Forge
-	fwdNone        = ""             // не вміє (vanilla, або мод не встановлено)
+	fwdPaper       = "paper"
+	fwdFabricProxy = "fabric-proxy"
+	fwdPCF         = "pcf"
+	fwdNone        = ""
 )
 
 // backendForwarding визначає, чим backend приймає forwarding.
@@ -78,8 +60,7 @@ func backendForwarding(srv *Server) string {
 	return fwdNone
 }
 
-// modJarPresent — чи є в mods/ увімкнений jar, ім'я якого містить один із
-// фрагментів (без урахування регістру й дефісів/підкреслень).
+// modJarPresent — чи є в mods/ увімкнений jar.
 func modJarPresent(dir string, fragments ...string) bool {
 	entries, err := os.ReadDir(filepath.Join(dir, "mods"))
 	if err != nil {
@@ -123,8 +104,6 @@ func mcVersionAtLeast(version string, major, minor int) bool {
 }
 
 // paperForwardingPath — файл і шлях ключів velocity-налаштувань Paper.
-// Спершу — який файл уже є (версію з теки не завжди вдається визначити),
-// далі — за версією гри.
 func paperForwardingPath(srv *Server) (file string, base []string) {
 	global := filepath.Join(srv.Dir, "config", "paper-global.yml")
 	legacy := filepath.Join(srv.Dir, "paper.yml")
@@ -158,15 +137,14 @@ func setYAMLFile(path string, base []string, kv [][2]string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return writeFileAtomic(path, []byte(doc), 0644)
+	return atomicfile.WriteFile(path, []byte(doc), 0644)
 }
 
 var tomlKeyRe = func(key string) *regexp.Regexp {
 	return regexp.MustCompile(`(?m)^(\s*)` + regexp.QuoteMeta(key) + `\s*=.*$`)
 }
 
-// setTOMLFile ставить ключ=значення у простий TOML-конфіг мода (рядок з
-// ключем замінюється, інакше дописується під section або в кінець).
+// setTOMLFile ставить ключ=значення у простий TOML-конфіг мода.
 func setTOMLFile(path, section, key, value string) error {
 	data, _ := os.ReadFile(path)
 	doc := string(data)
@@ -187,23 +165,17 @@ func setTOMLFile(path, section, key, value string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return writeFileAtomic(path, []byte(doc), 0644)
+	return atomicfile.WriteFile(path, []byte(doc), 0644)
 }
 
-// applyBackendForwarding налаштовує ОДИН backend під forwarding проксі.
-// proxyOnline — чи проксі сам перевіряє акаунти Mojang (Paper має знати
-// те саме, інакше офлайн-гравцям ламаються UUID); lock — слухати лише
-// 127.0.0.1 (вхід тільки через проксі).
+// applyBackendForwarding налаштовує один backend під forwarding проксі.
 func applyBackendForwarding(srv *Server, secret, mode string, proxyOnline, lock bool) error {
 	if srv == nil || srv.Dir == "" {
 		return fmt.Errorf("сервер без теки")
 	}
 	_ = os.MkdirAll(srv.Dir, 0755)
 
-	// server.properties: проксі автентифікує гравців сам.
 	props := []PropUpdate{{Key: "online-mode", Value: "false"}}
-	// Сервер ще не запускався — файл створиться з дефолтним 25565; порт
-	// сервера з налаштувань має зберегтися, інакше він мовчки змінився б.
 	if !fileExists(filepath.Join(srv.Dir, "server.properties")) && srv.Port > 0 {
 		props = append(props, PropUpdate{Key: "server-port", Value: fmt.Sprint(srv.Port)})
 	}
@@ -226,7 +198,6 @@ func applyBackendForwarding(srv *Server, secret, mode string, proxyOnline, lock 
 		if err := setYAMLFile(file, base, kv); err != nil {
 			return fmt.Errorf("%s (%s): %w", filepath.Base(file), srv.Name, err)
 		}
-		// Legacy/BungeeGuard — через spigot.yml settings.bungeecord.
 		if err := setYAMLFile(filepath.Join(srv.Dir, "spigot.yml"), []string{"settings"},
 			[][2]string{{"bungeecord", fmt.Sprint(mode == "legacy" || mode == "bungeeguard")}}); err != nil {
 			return fmt.Errorf("spigot.yml (%s): %w", srv.Name, err)
@@ -244,8 +215,7 @@ func applyBackendForwarding(srv *Server, secret, mode string, proxyOnline, lock 
 	return nil
 }
 
-// ApplyNetworkGlue налаштовує forwarding для всієї мережі: секрет +
-// конфіг кожного backend-а. Повертає помилки по серверах (ID → текст).
+// ApplyNetworkGlue налаштовує forwarding для всієї мережі: секрет + конфіг кожного backend-а.
 func ApplyNetworkGlue(proxy *Server, servers map[string]*Server, net *Network) map[string]string {
 	errs := map[string]string{}
 	if proxy == nil {

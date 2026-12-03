@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,13 +27,6 @@ func NewModrinthClient() *ModrinthClient {
 		baseURL: "https://api.modrinth.com/v2",
 		client: &http.Client{
 			Timeout: 30 * time.Second,
-			// Власний Transport з пулом keep-alive з'єднань. Дефолтний
-			// http.DefaultTransport тримає лише 2 idle-з'єднання на хост
-			// (MaxIdleConnsPerHost=2), тож паралельні запити (пошук +
-			// перевірка сумісності + версії) постійно відкривали НОВІ
-			// TCP+TLS-з'єднання до api.modrinth.com (~150-400 мс кожне).
-			// З пулом і HTTP/2 усі запити мультиплексуються в одне
-			// тепле з'єднання — саме це робить GDLauncher швидким.
 			Transport: &http.Transport{
 				Proxy:                 http.ProxyFromEnvironment,
 				ForceAttemptHTTP2:     true,
@@ -51,23 +45,35 @@ func NewModrinthClient() *ModrinthClient {
 	}
 }
 
+// StatusError — Modrinth API відповів кодом помилки.
+type StatusError struct{ Status int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("Modrinth API error: %d", e.Status) }
+
+// isStatus перевіряє, що err — відповідь Modrinth з кодом status.
+func isStatus(err error, status int) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.Status == status
+}
+
+// isClientError перевіряє, що Modrinth відхилив запит із кодом 4xx.
+func isClientError(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.Status >= 400 && se.Status < 500
+}
+
 func (c *ModrinthClient) fetch(path string, params map[string]string) ([]byte, error) {
 	return c.fetchJSON("GET", path, params, nil)
 }
 
-// fetchV3 — GET до API v3 (організації та is_owner у командах є лише там;
-// v2 на /organization/* відповідає 404).
+// fetchV3 — GET до API v3 (організації та is_owner у командах є лише там; v2 на /organization/* відповідає 404).
 func (c *ModrinthClient) fetchV3(path string, params map[string]string) ([]byte, error) {
 	v3 := *c
 	v3.baseURL = strings.TrimSuffix(c.baseURL, "/v2") + "/v3"
 	return v3.fetchJSON("GET", path, params, nil)
 }
 
-// fetchJSON виконує HTTP-запит (GET/POST/...) до Modrinth API. Для POST
-// body серіалізується в JSON і кладеться в тіло запиту; для GET
-// використовуються params. 429 (rate limit) — повторюємо з паузою до 3
-// спроб: менеджер модів шле багато паралельних запитів, і без ретраю
-// частина модів «губилась» б.
+// fetchJSON виконує HTTP-запит (GET/POST/...) до Modrinth API.
 func (c *ModrinthClient) fetchJSON(method, path string, params map[string]string, body any) ([]byte, error) {
 	u, _ := url.Parse(c.baseURL + path)
 	q := u.Query()
@@ -76,10 +82,6 @@ func (c *ModrinthClient) fetchJSON(method, path string, params map[string]string
 	}
 	u.RawQuery = q.Encode()
 
-	// bodyBytes серіалізуємо ОДИН раз; на кожну спробу створюємо СВІЖИЙ
-	// bytes.Reader — client.Do споживає тіло, тож повторне використання того
-	// самого reader'а на 429-ретраї надіслало б ПОРОЖНЄ тіло (баг: batch
-	// resolve /version_files тихо повертав би порожній результат).
 	var bodyBytes []byte
 	if body != nil {
 		payload, err := json.Marshal(body)
@@ -105,14 +107,6 @@ func (c *ModrinthClient) fetchJSON(method, path string, params map[string]string
 
 		resp, err := c.client.Do(req)
 		if err != nil {
-			// Мережевий збій (обрив, TCP reset, відмова, тимчасова помилка
-			// DNS) — НЕ остаточний висновок: у лаунчера мережа «блимає»
-			// (Wi-Fi, VPN, провайдер). Повторюємо з короткою паузою.
-			//
-			// ВАЖЛИВО: таймаут НЕ повторюємо — якщо ми вже прочекали
-			// 30 с, ще два кола (90 с) лише подовжать «сторінка вантажиться
-			// вічно» замість того, щоб швидко показати помилку з кнопкою
-			// повтору.
 			var netErr net.Error
 			if attempt == 2 || (errors.As(err, &netErr) && netErr.Timeout()) {
 				return nil, err
@@ -127,34 +121,19 @@ func (c *ModrinthClient) fetchJSON(method, path string, params map[string]string
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("Modrinth API error: %d", resp.StatusCode)
+			return nil, &StatusError{Status: resp.StatusCode}
 		}
 		return io.ReadAll(resp.Body)
 	}
 	return nil, fmt.Errorf("Modrinth API: rate limit")
 }
 
-// ── Міграція модів: пакетні (batch) запити ───────────────────────────────
-// Аналіз міграції сканує ДО 500+ модів збірки-джерела. Поодинокий запит
-// на кожен мод (GetVersionByHash) давав би стільки ж HTTP-запитів до
-// Modrinth — дорого і повільно. Тому для міграції використовуємо пакетні
-// endpoints Modrinth: POST /version_files (resolve багатьох sha1 одним
-// запитом, до 1000 хешів) і GET /projects?ids= (інфо багатьох проєктів
-// одним запитом, до 50 id).
-
-// GetVersionsByHashes resolve декілька файлів за SHA1 ОДНИМ запитом
-// (POST /version_files?algorithm=sha1). Повертає мапу sha1 → версія
-// (повний експортований FullVersion — неекспортований mrVersion назовні
-// не віддати). Незнайдені хеші просто відсутні в мапі. Це головна
-// оптимізація для міграції 500 модів: замість 500 запитів
-// GetVersionByHash — 1.
+// GetVersionsByHashes resolve декілька файлів за SHA1 одним запитом (POST /version_files?algorithm=sha1).
 func (c *ModrinthClient) GetVersionsByHashes(hashes []string) (map[string]*FullVersion, error) {
 	if len(hashes) == 0 {
 		return map[string]*FullVersion{}, nil
 	}
 	out := map[string]*FullVersion{}
-	// Modrinth дозволяє до 1000 хешів на один запит — але щоб не впертись
-	// у ліміти тіла/таймауту, ділимо на порції по 200.
 	const chunkSize = 200
 	for start := 0; start < len(hashes); start += chunkSize {
 		end := start + chunkSize
@@ -162,20 +141,10 @@ func (c *ModrinthClient) GetVersionsByHashes(hashes []string) (map[string]*FullV
 			end = len(hashes)
 		}
 		chunk := hashes[start:end]
-		// ВАЖЛИВО: algorithm іде в JSON-ТІЛІ разом з hashes, а не в query-
-		// параметрах — /version_files читає його саме звідти. Якщо передати
-		// через params (query), Modrinth трактує запит як sha1 за
-		// замовчуванням незалежно від того, що реально прислали в hashes:
-		// нічого не збігається і versions завжди повертається порожнім
-		// (мовчки — без HTTP-помилки), тож усі файли «губляться» в overrides.
 		data, err := c.fetchJSON("POST", "/version_files", nil, map[string]any{"hashes": chunk, "algorithm": "sha1"})
 		if err != nil {
 			return nil, err
 		}
-		// ВАЖЛИВО: /version_files повертає ОБ'ЄКТ {hash: version}, а НЕ
-		// масив — на відміну від /projects чи /search. Ключ мапи — це
-		// саме той хеш, що ми питали, тож можна не покладатись на
-		// fv.Files[].Sha1.
 		var versions map[string]mrVersion
 		if err := json.Unmarshal(data, &versions); err != nil {
 			return nil, err
@@ -187,34 +156,17 @@ func (c *ModrinthClient) GetVersionsByHashes(hashes []string) (map[string]*FullV
 	return out, nil
 }
 
-// GetLatestVersionsByHashes — batch-перевірка оновлень ОДНИМ запитом:
-// POST /version_files/update (той самий endpoint, що використовує сам
-// Modrinth App). Для кожного sha1 повертає НАЙНОВІШУ версію проєкту, що
-// підтримує вказані loaders + game_versions (а не точний матч хеша, як
-// GetVersionsByHashes). Це перетворює перевірку оновлень N модів з N×3
-// поодиноких запитів (hash → project → latest) в ОДИН batch-запит.
-//
-// Returns: sha1 → найновіша сумісна версія проєкту; хеші без оновлення
-// або без сумісної версії просто відсутні в мапі.
+// GetLatestVersionsByHashes — batch-перевірка оновлень одним запитом.
 func (c *ModrinthClient) GetLatestVersionsByHashes(hashes, loaders, gameVersions []string) (map[string]*FullVersion, error) {
 	return c.GetLatestVersionsByHashesFiltered(hashes, loaders, gameVersions, nil)
 }
 
-// GetLatestVersionsByHashesFiltered — те саме, але з фільтром каналу
-// релізів (version_types). Це та сама логіка, що в Modrinth App:
-//   - AllowAlphaBetaModUpdates=false → лише "release";
-//   - true → "release", потім fallback "beta", потім "alpha" окремими
-//     запитами лише для хешів, які ще не знайшлись.
-//
-// Без фільтра бекенд міг запропонувати alpha-версію гравцю, який її не
-// вмикав, — саме цю розбіжність з Modrinth App і прибираємо.
+// GetLatestVersionsByHashesFiltered — те саме, але з фільтром каналу релізів (version_types).
 func (c *ModrinthClient) GetLatestVersionsByHashesFiltered(hashes, loaders, gameVersions, versionTypes []string) (map[string]*FullVersion, error) {
 	if len(hashes) == 0 {
 		return map[string]*FullVersion{}, nil
 	}
 	out := map[string]*FullVersion{}
-	// Modrinth приймає до 1000 хешів на запит. 500 — безпечний розмір,
-	// який ще вкладається в таймаут на повільному з'єднанні.
 	const chunkSize = 500
 	for start := 0; start < len(hashes); start += chunkSize {
 		end := start + chunkSize
@@ -232,18 +184,13 @@ func (c *ModrinthClient) GetLatestVersionsByHashesFiltered(hashes, loaders, game
 			body["version_types"] = versionTypes
 		}
 		data, err := c.fetchJSON("POST", "/version_files/update", nil, body)
-		if err != nil && len(versionTypes) > 0 && strings.Contains(err.Error(), "Modrinth API error: 4") {
-			// Лише 4xx (старіший бекенд/проксі не знає version_types) —
-			// повторюємо без фільтра. Мережевий таймаут НЕ дублюємо: інакше
-			// одна невдала перевірка чекала б удвічі довше.
+		if err != nil && len(versionTypes) > 0 && isClientError(err) {
 			delete(body, "version_types")
 			data, err = c.fetchJSON("POST", "/version_files/update", nil, body)
 		}
 		if err != nil {
 			return nil, err
 		}
-		// Відповідь — об'єкт {sha1: version}, а не масив (як і у
-		// /version_files). Ключ — саме той хеш, що питали.
 		var versions map[string]mrVersion
 		if err := json.Unmarshal(data, &versions); err != nil {
 			return nil, err
@@ -255,11 +202,7 @@ func (c *ModrinthClient) GetLatestVersionsByHashesFiltered(hashes, loaders, game
 	return out, nil
 }
 
-// GetVersionsByHashes512 resolve декілька файлів за SHA512 ОДНИМ запитом
-// (POST /version_files?algorithm=sha512) — той самий batch-підхід, що й
-// GetVersionsByHashes, але для mrpack-експорту: специфікація modrinth.index
-// вимагає у files[] саме пару (sha1, sha512) та посилання на завантаження.
-// Повертає мапу sha512 → повна версія; незнайдені хеші просто відсутні.
+// GetVersionsByHashes512 resolve декілька файлів за SHA512 одним запитом (POST /version_files?algorithm=sha512).
 func (c *ModrinthClient) GetVersionsByHashes512(hashes []string) (map[string]*FullVersion, error) {
 	if len(hashes) == 0 {
 		return map[string]*FullVersion{}, nil
@@ -272,17 +215,10 @@ func (c *ModrinthClient) GetVersionsByHashes512(hashes []string) (map[string]*Fu
 			end = len(hashes)
 		}
 		chunk := hashes[start:end]
-		// Те саме зауваження щодо algorithm у тілі, а не в query — див.
-		// коментар у GetVersionsByHashes вище. Без цього резолв mrpack
-		// (sha512) мовчки повертав порожній результат і всі моди йшли
-		// в overrides без files[] в index — саме тому mrpack виглядав
-		// «пустим» (files: []).
 		data, err := c.fetchJSON("POST", "/version_files", nil, map[string]any{"hashes": chunk, "algorithm": "sha512"})
 		if err != nil {
 			return nil, err
 		}
-		// Той самий момент, що й у GetVersionsByHashes: відповідь — ОБ'ЄКТ
-		// {hash: version}, не масив.
 		var versions map[string]mrVersion
 		if err := json.Unmarshal(data, &versions); err != nil {
 			return nil, err
@@ -294,11 +230,7 @@ func (c *ModrinthClient) GetVersionsByHashes512(hashes []string) (map[string]*Fu
 	return out, nil
 }
 
-// GetProjectsBatch повертає інформацію (назва/слаг/іконка) для кількох
-// проєктів ОДНИМ запитом (GET /projects?ids=[...], до 50 id). Повертає
-// мапу projectID → інфо. Це друга пакетна оптимізація міграції: іконки
-// та слаги для сотні знайдених модів качаються парою запитів замість
-// сотні окремих GetProject.
+// GetProjectsBatch повертає інформацію.
 func (c *ModrinthClient) GetProjectsBatch(ids []string) (map[string]*ModrinthProjectInfo, error) {
 	out := map[string]*ModrinthProjectInfo{}
 	if len(ids) == 0 {
@@ -384,22 +316,17 @@ func (c *ModrinthClient) Search(query string, limit int) ([]model.BrowserEntry, 
 	return entries, nil
 }
 
-// ── Проєкти/версії для менеджера модів ─────────────────────────────────
-
 // ModrinthProjectInfo — коротка інформація про проєкт (для іконок/посилань).
 type ModrinthProjectInfo struct {
-	ID      string `json:"id"`
-	Slug    string `json:"slug"`
-	Title   string `json:"title"`
-	IconURL string `json:"iconUrl"`
-	// ClientSide/ServerSide — "required" | "optional" | "unsupported" |
-	// "unknown".
+	ID         string `json:"id"`
+	Slug       string `json:"slug"`
+	Title      string `json:"title"`
+	IconURL    string `json:"iconUrl"`
 	ClientSide string `json:"clientSide,omitempty"`
 	ServerSide string `json:"serverSide,omitempty"`
 }
 
-// projectCache — in-memory кеш проєктів (іконки/слаги), щоб не бити API
-// повторно для тих самих проєктів у межах сесії.
+// projectCache — in-memory кеш проєктів (іконки/слаги).
 var (
 	projectCacheMu sync.Mutex
 	projectCache   = map[string]*ModrinthProjectInfo{}
@@ -440,12 +367,52 @@ func (c *ModrinthClient) GetProject(projectID string) (*ModrinthProjectInfo, err
 	return p, nil
 }
 
-// GetProjectVersions повертає список версій проєкту, опційно відфільтрований
-// за версією гри та лоадером (порожні значення = без фільтра).
-// Результат відсортований Modrinth-ем за датою (новіші перші).
+// GetProjectVersions повертає список версій проєкту.
 func (c *ModrinthClient) GetProjectVersions(projectID, gameVersion, loader string) ([]mrVersion, error) {
+	return c.getProjectVersions(projectID, gameVersion, loader, true)
+}
+
+func (c *ModrinthClient) GetProjectVersionSummaries(projectID, gameVersion, loader string) ([]mrVersion, error) {
+	path := "/project/" + url.PathEscape(projectID) + "/version"
+	params := map[string]string{"include_changelog": "false"}
+	if gameVersion != "" {
+		fields, _ := json.Marshal(map[string][]string{"game_versions": {gameVersion}})
+		params["loader_fields"] = string(fields)
+	}
+	if data, err := c.fetchV3(path, params); err == nil {
+		var raw []catalogVersion
+		if json.Unmarshal(data, &raw) == nil {
+			versions := make([]mrVersion, 0, len(raw))
+			for _, v := range raw {
+				version := v.normalized()
+				if loader == "" || slices.Contains(version.Loaders, strings.ToLower(loader)) {
+					versions = append(versions, version)
+				}
+			}
+			return versions, nil
+		}
+	}
+	return c.getProjectVersions(projectID, gameVersion, loader, false)
+}
+
+type catalogVersion struct {
+	mrVersion
+	ModpackLoaders []string `json:"mrpack_loaders"`
+}
+
+func (v catalogVersion) normalized() mrVersion {
+	if slices.Contains(v.Loaders, "mrpack") {
+		v.Loaders = v.ModpackLoaders
+	}
+	return v.mrVersion
+}
+
+func (c *ModrinthClient) getProjectVersions(projectID, gameVersion, loader string, includeChangelog bool) ([]mrVersion, error) {
 	path := "/project/" + url.PathEscape(projectID) + "/version"
 	params := map[string]string{}
+	if !includeChangelog {
+		params["include_changelog"] = "false"
+	}
 	if gameVersion != "" {
 		gv, _ := json.Marshal([]string{gameVersion})
 		params["game_versions"] = string(gv)
@@ -486,34 +453,7 @@ func versionToOption(v mrVersion) *model.ModVersionOption {
 	return opt
 }
 
-// LatestVersionFor повертає найсвіжішу версію проєкту під конкретну версію
-// гри та лоадер (для перевірки оновлень).
-//
-// allowAlphaBeta=false (типовий випадок) — пріоритет release-версіям: якщо
-// серед versions є хоч одна release, беремо найновішу release, ігноруючи
-// alpha/beta, щоб автоматичне оновлення не підмінило робочий мод
-// нестабільним білдом без відома користувача.
-//
-// Якщо ЖОДНОЇ release-версії немає (проєкт публікує лише alpha/beta —
-// типово для дев-збірок, тестових портів на нову версію гри, деяких
-// invidivual-мододелів), прапорець не повинен ховати оновлення взагалі:
-// мод, який користувач уже встановив, і так alpha/beta — вимога "лише
-// релізи" тут безглузда, бо релізу просто не існує. У цьому випадку
-// падаємо на найновішу З НАЯВНИХ версій незалежно від allowAlphaBeta,
-// інакше користувач з таким модом ніколи не побачить оновлення.
-//
-// allowAlphaBeta=true — найновіша серед усіх (Modrinth і так сортує за
-// датою публікації, тож просто versions[0]).
-//
-// Обмеження: hasUpdate у виклику (mods_api.go) визначається порівнянням
-// НОМЕРА версії (isSameModVersion), а не дат публікації — це властивість
-// усього наявного пайплайна оновлень, не специфічна для alpha/beta.
-// У вкрай рідкісному сценарії "проєкт має і release, і новішу за
-// встановлену alpha, але СТАРІШУ за неї release" fallback тут поверне
-// саме release (за дизайном — пріоритет стабільності), що теоретично
-// може показати "оновлення" на об'єктивно старішу версію. Прийнятний
-// компроміс: якщо користувач узагалі поставив собі alpha-версію мода,
-// це вже нішевий випадок, а не типовий сценарій.
+// LatestVersionFor повертає найсвіжішу версію проєкту під конкретну версію гри та лоадер.
 func (c *ModrinthClient) LatestVersionFor(projectID, gameVersion, loader string, allowAlphaBeta bool) (*model.ModVersionOption, error) {
 	versions, err := c.GetProjectVersions(projectID, gameVersion, loader)
 	if err != nil {
@@ -530,17 +470,10 @@ func (c *ModrinthClient) LatestVersionFor(projectID, gameVersion, loader string,
 			return versionToOption(v), nil
 		}
 	}
-	// Жодної release-версії у проєкта немає — прапорець "лише релізи"
-	// нема до чого застосувати, повертаємо найновішу наявну (alpha/beta),
-	// а не мовчки ховаємо оновлення для модів, які release не публікують.
 	return versionToOption(versions[0]), nil
 }
 
-// AllVersionsFor повертає список версій проєкту (модалка «Змінити
-// версію»), відфільтрований під версію гри та лоадер поточної збірки —
-// показувати версії для інших луадерів/версій гри безглуздо, вони все
-// одно не запустяться. Якщо gameVersion/loader порожні (виклик без
-// контексту збірки), фільтр не застосовується.
+// AllVersionsFor повертає список версій проєкту (модалка «Змінити версію»).
 func (c *ModrinthClient) AllVersionsFor(projectID, gameVersion, loader string) ([]model.ModVersionOption, error) {
 	versions, err := c.GetProjectVersions(projectID, gameVersion, loader)
 	if err != nil {
@@ -555,60 +488,62 @@ func (c *ModrinthClient) AllVersionsFor(projectID, gameVersion, loader string) (
 	return out, nil
 }
 
-// ── Браузер контенту ───────────────────────────────────────────────────
-// Пошук з фасетами (project_type / versions / categories) і сортуванням —
-// той самий контракт, що /search, який використовує веб-апка Modrinth
-// (discover-сторінки). mrBrowserHit — розширений хіт з категоріями,
-// лоадерами та project_id (для сторінки проєкту/встановлення потрібен
-// саме project_id, а не лише slug).
-
 type mrBrowserHit struct {
-	ProjectID   string   `json:"project_id"`
-	Title       string   `json:"title"`
-	Slug        string   `json:"slug"`
-	ProjectType string   `json:"project_type"`
-	Description string   `json:"description"`
-	Versions    []string `json:"versions"`
-	Downloads   int64    `json:"downloads"`
-	Followers   int64    `json:"follows"`
-	IconURL     string   `json:"icon_url"`
-	Categories  []string `json:"categories"`
-	Loaders     []string `json:"loaders"`
-	Author      string   `json:"author"`
-	// Organization — назва організації-власника (порожньо, якщо проєкт особистий).
-	Organization string `json:"organization"`
-	DateCreated  string `json:"date_created"`
-	DateModified string `json:"date_modified"`
-	// featured_gallery — обране зображення галереї (може бути null),
-	// gallery — усі зображення; беремо перше доступне як банер картки.
+	ProjectID       string   `json:"project_id"`
+	Title           string   `json:"title"`
+	Name            string   `json:"name"`
+	Slug            string   `json:"slug"`
+	ProjectType     string   `json:"project_type"`
+	Description     string   `json:"description"`
+	Summary         string   `json:"summary"`
+	Versions        []string `json:"versions"`
+	GameVersions    []string `json:"game_versions"`
+	Downloads       int64    `json:"downloads"`
+	Followers       int64    `json:"follows"`
+	IconURL         string   `json:"icon_url"`
+	Categories      []string `json:"categories"`
+	Loaders         []string `json:"loaders"`
+	Author          string   `json:"author"`
+	Organization    string   `json:"organization"`
+	DateCreated     string   `json:"date_created"`
+	DateModified    string   `json:"date_modified"`
 	FeaturedGallery string   `json:"featured_gallery"`
 	Gallery         []string `json:"gallery"`
 }
 
-// BrowserSearchParams — параметри пошуку контенту (браузер). Facets
-// збираються за тим самим принципом, що у веб-апці Modrinth: кожен
-// вимір — окремий внутрішній масив (AND між вимірами, OR всередині).
+// BrowserSearchParams — параметри пошуку контенту (браузер).
 type BrowserSearchParams struct {
-	Query       string
-	ProjectType string // mod | modpack | resourcepack | shader | datapack
-	GameVersion string
-	Loader      string
-	// ExtraLoaders — додаткові лоадери, що потрапляють в той самий
-	// OR-фасет, що й Loader (напр. коли в збірці стоїть Sinytra Connector
-	// і Forge/NeoForge-збірка додатково приймає fabric/quilt-контент —
-	// див. BrowserSearchModrinth). Порожньо для звичайного пошуку.
+	Query        string
+	ProjectType  string
+	GameVersion  string
+	Loader       string
 	ExtraLoaders []string
-	Categories   []string // теги-категорії (OR усередині фасета)
-	Sort         string   // relevance | downloads | follows | newest | updated | featured
-	// Client/Server — фільтр середовища (Modrinth "Environment"): який бік
-	// гри має підтримувати контент. OpenSource — фільтр "Open source"
-	// (лицензія під відкритою ліцензією). Вони Modrinth-specific і будують
-	// фасети так само, як createEnvironmentFacets у веб-апці Modrinth.
-	Client     bool
-	Server     bool
-	OpenSource bool
-	Limit      int
-	Offset     int
+	Categories   []string
+	Sort         string
+	Client       bool
+	Server       bool
+	OpenSource   bool
+	Limit        int
+	Offset       int
+	Advanced     BrowserAdvancedFilters
+}
+
+type BrowserAdvancedFilters struct {
+	CategoryGroups      [][]string                `json:"categoryGroups"`
+	ExcludedCategories  []string                  `json:"excludedCategories"`
+	IncludedDisclosures []string                  `json:"includedDisclosures"`
+	ExcludedDisclosures []string                  `json:"excludedDisclosures"`
+	DependencyID        string                    `json:"dependencyId"`
+	Dependencies        []BrowserDependencyFilter `json:"dependencies"`
+	ExcludedLoaders     []string                  `json:"excludedLoaders"`
+	ExcludedTypes       []string                  `json:"excludedTypes"`
+	ExcludedProjects    []string                  `json:"excludedProjects"`
+	ClosedSource        bool                      `json:"closedSource"`
+}
+
+type BrowserDependencyFilter struct {
+	ID    string   `json:"id"`
+	Kinds []string `json:"kinds"`
 }
 
 // mrSearchResponse — відповідь /search (ті самі поля, що й у веб-апки).
@@ -620,20 +555,6 @@ type mrSearchResponse struct {
 }
 
 // SearchBrowser шукає контент за типом/версією/лоадером/сортуванням.
-// Facets збираються аналогічно useSearch у веб-апці Modrinth:
-//   - project_type — окремий фасет (AND з рештою);
-//   - versions:MC — окремий фасет (OR по версіях всередині, у нас одна);
-//   - categories:loader — окремий фасет ЛИШЕ для типів, де лоадер має
-//     значення (mod/modpack). Для resourcepack/datapack лоадер виключається
-//     повністю (Modrinth use-browse-search: excludeLoaders=true), а для
-//     shader фасет лоадера має бути iris/optifine, а НЕ fabric/forge —
-//     фільтр по лоадеру збірки тут безглуздий. РАНІШЕ фасет
-//     categories:<loader> додавався для ВСІХ типів, через що пошук
-//     ресурспаків/датапаків/шейдерів у збірці з фільтром лоадера (напр.
-//     fabric) повертав ПОРОЖНІЙ список — «браузер не вміє шукати».
-//
-// Сортування через index=... (relevance | downloads | follows | newest |
-// updated) — той самий список, що dropdown сортування на сторінці пошуку.
 func (c *ModrinthClient) SearchBrowser(p BrowserSearchParams) ([]model.BrowserEntry, int, error) {
 	if p.Limit <= 0 {
 		p.Limit = 20
@@ -643,12 +564,6 @@ func (c *ModrinthClient) SearchBrowser(p BrowserSearchParams) ([]model.BrowserEn
 		"limit":  fmt.Sprintf("%d", p.Limit),
 		"offset": fmt.Sprintf("%d", p.Offset),
 	}
-	// ВАЖЛИВО: публічний API Modrinth НЕ підтримує index=featured
-	// (відповідь: invalid index 'featured') — це значення використовує
-	// лише їхня веб-апка через власний проксі. Найближчий аналог для
-	// «Рекомендовані» у публічному API — relevance (популярне першим).
-	// Без цього маппінгу дефолтний сорт браузера падав би в порожній
-	// список — «нічого не шукається».
 	index := p.Sort
 	if index == "" || index == "featured" {
 		index = "relevance"
@@ -660,54 +575,74 @@ func (c *ModrinthClient) SearchBrowser(p BrowserSearchParams) ([]model.BrowserEn
 	if p.ProjectType != "" {
 		facets = append(facets, []string{"project_type:" + p.ProjectType})
 	}
-	if p.GameVersion != "" {
-		facets = append(facets, []string{"versions:" + p.GameVersion})
+	if versions := browserFacetValues("versions:", p.GameVersion); len(versions) != 0 {
+		facets = append(facets, versions)
 	}
-	// Лоадер-фасет — лише для модів/модпаків (Modrinth: loader-фільтр
-	// підтримують тільки mod_loader/modpack_loader). Для ресурспаків,
-	// датапаків і шейдерів фасет лоадера НЕ додаємо: ресурспаки/датапаки
-	// лоадер-агностичні, а шейдери використовують iris/optifine (не
-	// fabric/forge), тож фільтр по лоадеру збірки лише ховає весь контент.
 	if p.Loader != "" && loaderFacetApplies(p.ProjectType) {
-		loaderFacet := []string{"categories:" + strings.ToLower(p.Loader)}
-		for _, extra := range p.ExtraLoaders {
-			extra = strings.ToLower(strings.TrimSpace(extra))
-			if extra != "" && extra != strings.ToLower(p.Loader) {
-				loaderFacet = append(loaderFacet, "categories:"+extra)
-			}
-		}
-		facets = append(facets, loaderFacet)
+		facets = append(facets, browserFacetValues("categories:", strings.ToLower(p.Loader), strings.ToLower(strings.Join(p.ExtraLoaders, ","))))
 	}
-	// Категорії-теги: окремий фасет, OR між вибраними (той самий
-	// контракт, що категорії у SearchSidebarFilter веб-апки Modrinth).
+	categoryGroups := p.Advanced.CategoryGroups
 	if len(p.Categories) > 0 {
-		cats := make([]string, 0, len(p.Categories))
-		for _, c := range p.Categories {
+		categoryGroups = append(categoryGroups, p.Categories)
+	}
+	for _, group := range categoryGroups {
+		if len(group) == 0 {
+			continue
+		}
+		cats := make([]string, 0, len(group))
+		for _, c := range group {
 			cats = append(cats, "categories:"+c)
 		}
 		facets = append(facets, cats)
 	}
-	// Фільтр середовища (Client/Server) — той самий createEnvironmentFacets,
-	// що у search.ts веб-апки Modrinth. Комбінація виборів визначає, які
-	// фасети client_side/server_side додати (див. helper нижче).
-	if p.Client || p.Server {
-		facets = append(facets, createEnvironmentFacets(p.Client, p.Server)...)
+	for _, c := range p.Advanced.ExcludedCategories {
+		facets = append(facets, []string{"categories!=" + c})
 	}
-	// Фільтр "Open source" (Modrinth License) — жорстка AND-умова
-	// open_source:true (метод "and" у веб-апці, окремий фасет).
+	for _, loader := range p.Advanced.ExcludedLoaders {
+		facets = append(facets, []string{"categories!=" + loader})
+	}
+	for _, kind := range p.Advanced.ExcludedTypes {
+		facets = append(facets, []string{"all_project_types!=" + kind})
+	}
+	for _, id := range p.Advanced.ExcludedProjects {
+		facets = append(facets, []string{"project_id!=" + id})
+	}
+	for _, d := range p.Advanced.IncludedDisclosures {
+		facets = append(facets, []string{"disclosure_types:" + d})
+	}
+	for _, d := range p.Advanced.ExcludedDisclosures {
+		facets = append(facets, []string{"disclosure_types!=" + d})
+	}
+	dependencies := append([]BrowserDependencyFilter{}, p.Advanced.Dependencies...)
+	if p.Advanced.DependencyID != "" {
+		dependencies = append(dependencies, BrowserDependencyFilter{ID: p.Advanced.DependencyID})
+	}
+	if p.Client || p.Server {
+		if len(dependencies) == 0 {
+			facets = append(facets, createEnvironmentFacets(p.Client, p.Server)...)
+		} else {
+			facets = append(facets, browserEnvironmentOptions(p.Client, p.Server))
+		}
+	}
 	if p.OpenSource {
 		facets = append(facets, []string{"open_source:true"})
+	} else if p.Advanced.ClosedSource {
+		facets = append(facets, []string{"open_source:false"})
 	}
 	if len(facets) > 0 {
 		fj, _ := json.Marshal(facets)
 		params["facets"] = string(fj)
 	}
-	// Кеш відповіді пошуку: повторний запит з тими самими параметрами
-	// (повернення на вкладку, «назад» з проєкту, перемикання сторінки
-	// туди-сюди) віддається з пам'яті миттєво, без мережі.
-	cacheKey := params["query"] + "|" + params["limit"] + "|" + params["offset"] + "|" + params["index"] + "|" + params["facets"]
+	fetch := c.fetch
+	if len(dependencies) > 0 {
+		filters := append(browserV3Filters(facets), browserDependencyFilters(p.ProjectType, dependencies)...)
+		params["new_filters"] = strings.Join(filters, " AND ")
+		delete(params, "facets")
+		fetch = c.fetchV3
+	}
+	cacheKey := params["query"] + "|" + params["limit"] + "|" + params["offset"] + "|" + params["index"] + "|" + params["facets"] + "|" + params["new_filters"]
 	data, err := searchCacheGet(cacheKey, func() ([]byte, error) {
-		return c.fetch("/search", params)
+		return fetch("/search", params)
 	})
 	if err != nil {
 		return nil, 0, err
@@ -721,9 +656,9 @@ func (c *ModrinthClient) SearchBrowser(p BrowserSearchParams) ([]model.BrowserEn
 		entry := model.BrowserEntry{
 			ID:           h.Slug,
 			ProjectID:    h.ProjectID,
-			Name:         h.Title,
-			Type:         h.ProjectType,
-			Description:  h.Description,
+			Name:         firstNonEmptyStr(h.Title, h.Name),
+			Type:         firstNonEmptyStr(h.ProjectType, p.ProjectType),
+			Description:  firstNonEmptyStr(h.Description, h.Summary),
 			Downloads:    h.Downloads,
 			Followers:    h.Followers,
 			IconURL:      h.IconURL,
@@ -733,6 +668,9 @@ func (c *ModrinthClient) SearchBrowser(p BrowserSearchParams) ([]model.BrowserEn
 			Loaders:      h.Loaders,
 			DateCreated:  h.DateCreated,
 			DateModified: h.DateModified,
+		}
+		if len(h.Versions) == 0 {
+			h.Versions = h.GameVersions
 		}
 		if len(h.Versions) > 0 {
 			entry.MCVersion = h.Versions[0]
@@ -751,28 +689,15 @@ func (c *ModrinthClient) SearchBrowser(p BrowserSearchParams) ([]model.BrowserEn
 }
 
 // loaderFacetApplies — чи має лоадер-фасет зміст для цього типу контенту.
-// Порт excludeLoaders з use-browse-search веб-апки Modrinth: для
-// resourcepack/datapack лоадери виключаються завжди; для shader вони є
-// (iris/optifine), але це НЕ лоадери збірки, тож фасет тут не застосовуємо.
-// "plugin" — лоадер тут paper/purpur/velocity (categories на Modrinth для
-// плагінів), і фасет так само критичний, як для модів: без нього пошук
-// плагінів повертав би вперемішку Paper-, Velocity- і Bukkit-плагіни під
-// Fabric-фільтром сервера, який жодного стосунку до плагінів не має.
 func loaderFacetApplies(projectType string) bool {
 	switch strings.ToLower(projectType) {
-	case "mod", "modpack", "plugin", "":
+	case "mod", "modpack", "plugin", "shader", "":
 		return true
 	default:
 		return false
 	}
 }
 
-// createEnvironmentFacets — 1-в-1 порт createEnvironmentFacets з
-// packages/ui/src/utils/search.ts веб-апки Modrinth. Залежно від комбінації
-// обраних середовищ (client/server) повертає фасети client_side/server_side,
-// що відфільтровують лише сумісний контент (тобто точніше, ніж просте
-// client_side:required для «обох»). Кожен внутрішній рядок — окремий вимір
-// (AND), OR усередині виміру.
 func createEnvironmentFacets(client, server bool) [][]string {
 	var facets [][]string
 	switch {
@@ -792,21 +717,17 @@ func createEnvironmentFacets(client, server bool) [][]string {
 	return facets
 }
 
-// ── Деталі проєкту для сторінки модпаку/контенту ───────────────────────
-
 // ModrinthGalleryImage — один елемент gallery проєкту (скріншот).
-// RawURL — оригінальне зображення (raw_url) для повноекранного лайтбокса.
 type ModrinthGalleryImage struct {
 	URL         string `json:"url"`
 	RawURL      string `json:"raw_url"`
 	Title       string `json:"title"`
 	Description string `json:"description"`
+	Created     string `json:"created"`
 	Featured    bool   `json:"featured"`
 }
 
-// GetProjectAuthor повертає ім'я власника проєкту (team → власник), для
-// секції «Автор» на сторінці проєкту (як ProjectSidebarCreators веб-апки).
-// Помилки мережі ігноруються — секція просто порожня.
+// GetProjectAuthor повертає ім'я власника проєкту (team → власник).
 func (c *ModrinthClient) GetProjectAuthor(projectID string) (string, error) {
 	a, err := c.GetProjectAuthorFull(projectID)
 	if err != nil {
@@ -815,9 +736,7 @@ func (c *ModrinthClient) GetProjectAuthor(projectID string) (string, error) {
 	return a.Username, nil
 }
 
-// ModrinthAuthor — власник проєкту (з /project/{id}/members): ID + ім'я +
-// аватар + роль. Потрібно для сторінки автора (клік по автору в сайдбарі
-// проєкту відкриває його профіль з іконкою, як UserPage у Modrinth app).
+// ModrinthAuthor — власник проєкту (з /project/{id}/members): ID + ім'я + аватар + роль.
 type ModrinthAuthor struct {
 	ID        string `json:"id"`
 	Username  string `json:"username"`
@@ -825,9 +744,7 @@ type ModrinthAuthor struct {
 	Role      string `json:"role"`
 }
 
-// GetProjectAuthorFull повертає повну інформацію про власника проєкту
-// (перший учасник з роллю Owner, інакше перший учасник) — ID, username,
-// аватар і роль. Мережеві помилки ігноруються тільки на рівні викликача.
+// GetProjectAuthorFull повертає повну інформацію про власника проєкту.
 func (c *ModrinthClient) GetProjectAuthorFull(projectID string) (*ModrinthAuthor, error) {
 	if projectID == "" {
 		return &ModrinthAuthor{}, nil
@@ -847,7 +764,6 @@ func (c *ModrinthClient) GetProjectAuthorFull(projectID string) (*ModrinthAuthor
 	if err := json.Unmarshal(data, &members); err != nil {
 		return &ModrinthAuthor{}, err
 	}
-	// Перший учасник з роллю Owner (або просто перший) — як у веб-апки.
 	for _, m := range members {
 		if m.Role == "Owner" && m.User.Username != "" {
 			return &ModrinthAuthor{ID: m.User.ID, Username: m.User.Username, AvatarURL: m.User.AvatarURL, Role: m.Role}, nil
@@ -860,12 +776,6 @@ func (c *ModrinthClient) GetProjectAuthorFull(projectID string) (*ModrinthAuthor
 	return &ModrinthAuthor{}, nil
 }
 
-// ── Сторінка автора (UserPage / OrganizationPage, як Modrinth app) ──────
-// Модель взята 1-в-1 з theseus: get_user_profile (GET /user/{id}),
-// get_user_projects (GET /user/{id}/projects), get_user_organizations
-// (GET /user/{id}/organizations), організація — GET /organization/{id} +
-// /organization/{id}/projects.
-
 // ModrinthUserProfile — профіль користувача (GET /user/{id}).
 type ModrinthUserProfile struct {
 	ID        string `json:"id"`
@@ -877,8 +787,7 @@ type ModrinthUserProfile struct {
 	Created   string `json:"created"`
 }
 
-// GetUserProfile повертає профіль користувача Modrinth за ID або username
-// (GET /user/{id}) — для сторінки автора (аватар, біо, дата реєстрації).
+// GetUserProfile повертає профіль користувача Modrinth за ID або username (GET /user/{id}).
 func (c *ModrinthClient) GetUserProfile(userID string) (*ModrinthUserProfile, error) {
 	if userID == "" {
 		return nil, fmt.Errorf("порожній userID")
@@ -894,8 +803,6 @@ func (c *ModrinthClient) GetUserProfile(userID string) (*ModrinthUserProfile, er
 	return &p, nil
 }
 
-// ModrinthUserProject — короткий опис проєкту користувача (з /user/{id}/
-// projects) — ті самі поля, що у mrBrowserHit, але без facets-полів.
 type ModrinthUserProject struct {
 	ID          string   `json:"id"`
 	Slug        string   `json:"slug"`
@@ -909,8 +816,7 @@ type ModrinthUserProject struct {
 	Versions    []string `json:"versions"`
 }
 
-// GetUserProjects повертає всі проєкти користувача (GET /user/{id}/projects)
-// — той самий контракт, що get_user_projects у theseus/Modrinth app.
+// GetUserProjects повертає всі проєкти користувача (GET /user/{id}/projects).
 func (c *ModrinthClient) GetUserProjects(userID string) ([]ModrinthUserProject, error) {
 	if userID == "" {
 		return nil, fmt.Errorf("порожній userID")
@@ -950,8 +856,7 @@ type ModrinthTeamMember struct {
 	Ordering int64  `json:"ordering"`
 }
 
-// GetProjectMembers повертає всіх учасників команди проєкту
-// (GET /v3/project/{id}/members) — як get_team у Modrinth app.
+// GetProjectMembers повертає всіх учасників команди проєкту (GET /v3/project/{id}/members).
 func (c *ModrinthClient) GetProjectMembers(projectID string) ([]ModrinthTeamMember, error) {
 	if projectID == "" {
 		return nil, fmt.Errorf("порожній projectID")
@@ -983,14 +888,11 @@ func (c *ModrinthClient) GetOrganizationProfile(orgID string) (*ModrinthOrganiza
 	return &o, nil
 }
 
-// GetOrganizationProjects повертає проєкти організації (GET /organization/
-// {id}/projects, v3).
+// GetOrganizationProjects повертає проєкти організації (GET /organization/ {id}/projects, v3).
 func (c *ModrinthClient) GetOrganizationProjects(orgID string) ([]ModrinthUserProject, error) {
 	if orgID == "" {
 		return nil, fmt.Errorf("порожній orgID")
 	}
-	// v3 віддає проєкти в іншому форматі (name/summary/project_types), тож
-	// беремо лише ID і дочитуємо самі проєкти через v2 /projects?ids=.
 	data, err := c.fetchV3("/organization/"+url.PathEscape(orgID)+"/projects", nil)
 	if err != nil {
 		return nil, err
@@ -1031,9 +933,7 @@ func (c *ModrinthClient) GetOrganizationProjects(orgID string) ([]ModrinthUserPr
 	return out, nil
 }
 
-// ModrinthProjectDetail — повний опис проєкту для сторінки модпаку
-// (як ProjectPage веб-апки Modrinth: заголовок, опис (markdown body),
-// галерея, посилання, категорії).
+// ModrinthProjectDetail — повний опис проєкту для сторінки модпаку.
 type ModrinthProjectDetail struct {
 	ID                   string                 `json:"id"`
 	Slug                 string                 `json:"slug"`
@@ -1049,20 +949,16 @@ type ModrinthProjectDetail struct {
 	Categories           []string               `json:"categories"`
 	AdditionalCategories []string               `json:"additional_categories"`
 	Gallery              []ModrinthGalleryImage `json:"gallery"`
-	// Organization — ID організації-власника (порожньо для особистих проєктів).
-	Organization string          `json:"organization"`
-	ClientSide   string          `json:"client_side"`
-	ServerSide   string          `json:"server_side"`
-	IssuesURL    string          `json:"issues_url"`
-	SourceURL    string          `json:"source_url"`
-	DiscordURL   string          `json:"discord_url"`
-	WikiURL      string          `json:"wiki_url"`
-	License      ModrinthLicense `json:"license"`
-	// GameVersions/Loaders — версії гри та лоадери, під які проєкт має
-	// версії (те саме, що ProjectPage веб-апки показує у сайдбарі
-	// «Сумісність»).
-	GameVersions []string `json:"game_versions"`
-	Loaders      []string `json:"loaders"`
+	Organization         string                 `json:"organization"`
+	ClientSide           string                 `json:"client_side"`
+	ServerSide           string                 `json:"server_side"`
+	IssuesURL            string                 `json:"issues_url"`
+	SourceURL            string                 `json:"source_url"`
+	DiscordURL           string                 `json:"discord_url"`
+	WikiURL              string                 `json:"wiki_url"`
+	License              ModrinthLicense        `json:"license"`
+	GameVersions         []string               `json:"game_versions"`
+	Loaders              []string               `json:"loaders"`
 }
 
 // ModrinthLicense — ліцензія проєкту (для секції «Деталі» на сторінці).
@@ -1072,10 +968,6 @@ type ModrinthLicense struct {
 	URL  string `json:"url"`
 }
 
-// ── Категорії-теги для фільтра браузера ────────────────────────────────
-
-// ModrinthCategory — один тег-категорія з /tag/category/{type} (той самий
-// список, що SearchSidebarFilter у веб-апці: назва + іконка).
 type ModrinthCategory struct {
 	Name        string `json:"name"`
 	Icon        string `json:"icon"`
@@ -1083,11 +975,7 @@ type ModrinthCategory struct {
 	Header      string `json:"header"`
 }
 
-// GetCategories повертає теги-категорії для типу контенту (mod/modpack/
-// resourcepack/shader/datapack/plugin) — з іконками для сайдбара браузера.
-//
-// Фільтруємо самі. Плагіни й датапаки власних категорій не мають — Modrinth
-// використовує для них категорії модів.
+// GetCategories повертає теги-категорії для типу контенту (mod/modpack/ resourcepack/shader/datapack/plugin).
 func (c *ModrinthClient) GetCategories(projectType string) ([]ModrinthCategory, error) {
 	data, err := c.fetch("/tag/category", nil)
 	if err != nil {
@@ -1110,21 +998,15 @@ func (c *ModrinthClient) GetCategories(projectType string) ([]ModrinthCategory, 
 	return out, nil
 }
 
-// ── Версії гри та лоадери для фільтра браузера (як /tag у Modrinth app) ──
-
-// ModrinthGameVersion — одна версія гри з /tag/game_version. Порядок від
-// API вже-відсортований (найновіші спочатку, release до snapshot).
+// ModrinthGameVersion — одна версія гри з /tag/game_version.
 type ModrinthGameVersion struct {
 	Version     string `json:"version"`
-	VersionType string `json:"version_type"` // release | snapshot | beta | alpha
+	VersionType string `json:"version_type"`
 	Date        string `json:"date"`
 	Major       bool   `json:"major"`
 }
 
-// GetGameVersionTags повертає глобальний список версій гри, для яких у
-// Modrinth є контент (на відміну від повного Mojang-маніфесту — тут лише
-// версії з актуальним контентом). Це джерело списку версій у фільтрі
-// браузера, як у веб-апці/app Modrinth.
+// GetGameVersionTags повертає глобальний список версій гри.
 func (c *ModrinthClient) GetGameVersionTags() ([]ModrinthGameVersion, error) {
 	data, err := c.fetch("/tag/game_version", nil)
 	if err != nil {
@@ -1144,9 +1026,7 @@ type ModrinthLoaderTag struct {
 	SupportedProjectTypes []string `json:"supported_project_types"`
 }
 
-// GetLoaderTags повертає глобальний список лоадерів з /tag/loader (зі
-// значенням, для яких типів контенту лоадер підходить — щоб фільтр
-// показував лише релевантні поточному типу контенту, як у Modrinth app).
+// GetLoaderTags повертає глобальний список лоадерів з /tag/loader.
 func (c *ModrinthClient) GetLoaderTags() ([]ModrinthLoaderTag, error) {
 	data, err := c.fetch("/tag/loader", nil)
 	if err != nil {
@@ -1159,8 +1039,7 @@ func (c *ModrinthClient) GetLoaderTags() ([]ModrinthLoaderTag, error) {
 	return out, nil
 }
 
-// GetProjectDetail повертає повний опис проєкту Modrinth (/project/{id})
-// з галереєю і описом-розміткою — для сторінки модпаку в браузері.
+// GetProjectDetail повертає повний опис проєкту Modrinth (/project/{id}) з галереєю і описом-розміткою.
 func (c *ModrinthClient) GetProjectDetail(projectID string) (*ModrinthProjectDetail, error) {
 	if projectID == "" {
 		return nil, fmt.Errorf("порожній projectID")
@@ -1179,21 +1058,54 @@ func (c *ModrinthClient) GetProjectDetail(projectID string) (*ModrinthProjectDet
 	return &d, nil
 }
 
-// ── Версії проєкту для сторінки модпаку ────────────────────────────────
-// mrVersion вже є (див. resolver.go) — він містить ID/version_number/
-// game_versions/loaders/date_published/version_type/changelog/files[].
-// Для сторінки модпаку потрібні ще й game_versions/loaders повними
-// списками — їх віддає GetProjectVersions (вже існує).
+type ModrinthDisclosureSource struct {
+	Label string `json:"label"`
+	Link  string `json:"link,omitempty"`
+	Note  string `json:"note,omitempty"`
+}
+
+type ModrinthProjectDisclosure struct {
+	Type          string                     `json:"type"`
+	Uses          []string                   `json:"uses,omitempty"`
+	Note          string                     `json:"note,omitempty"`
+	Consent       string                     `json:"consent,omitempty"`
+	DataCollected []string                   `json:"data_collected,omitempty"`
+	Features      []string                   `json:"features,omitempty"`
+	Interactions  []string                   `json:"interactions,omitempty"`
+	Sources       []ModrinthDisclosureSource `json:"sources,omitempty"`
+}
+
+func (c *ModrinthClient) GetProjectDisclosures(projectID string) ([]ModrinthProjectDisclosure, error) {
+	data, err := c.fetchV3("/project/"+url.PathEscape(projectID)+"/disclosures", nil)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Disclosures []struct {
+			ModrinthProjectDisclosure
+			DeletedAt *string `json:"deleted_at"`
+		} `json:"disclosures"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, err
+	}
+	out := make([]ModrinthProjectDisclosure, 0, len(result.Disclosures))
+	for _, disclosure := range result.Disclosures {
+		if disclosure.DeletedAt == nil && disclosure.Type != "" {
+			out = append(out, disclosure.ModrinthProjectDisclosure)
+		}
+	}
+	return out, nil
+}
 
 // GetVersionByHash шукає версію мода за SHA1 файлу (/version_file/{hash}).
-// Повертає nil, якщо мод не знайдено (404) — без помилки.
 func (c *ModrinthClient) GetVersionByHash(sha1hex string) (*mrVersion, error) {
 	if sha1hex == "" {
 		return nil, nil
 	}
 	data, err := c.fetch("/version_file/"+url.PathEscape(sha1hex)+"?algorithm=sha1", nil)
 	if err != nil {
-		if strings.Contains(err.Error(), "404") {
+		if isStatus(err, http.StatusNotFound) {
 			return nil, nil
 		}
 		return nil, err

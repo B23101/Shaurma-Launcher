@@ -1,16 +1,4 @@
-// Package voicecfg — визначає, які голосові чати (Simple Voice Chat, Plasmo Voice)
-// встановлені на локальному сервері, і який UDP-порт вони РЕАЛЬНО слухатимуть.
-//
-// Навіщо: P2P-тунель голосу форвардить UDP на 127.0.0.1:<порт>. Якщо порт у
-// лаунчері не збігається з портом у конфігу голосового моду — голос мовчки не
-// працює. Тут ми читаємо конфіги самих модів і рахуємо ефективний порт:
-//
-//   - Simple Voice Chat: voicechat-server.properties, ключ port=
-//     (-1 = порт Minecraft-сервера; за замовчуванням 24454);
-//   - Plasmo Voice:      config.toml / server.toml, секція [host], ключ port
-//     (0 = порт Minecraft-сервера).
-//
-// Пакет не залежить від решти лаунчера (лише stdlib), тож легко тестується.
+// Package voicecfg.
 package voicecfg
 
 import (
@@ -25,8 +13,8 @@ import (
 type Kind string
 
 const (
-	KindSVC    Kind = "svc"    // Simple Voice Chat
-	KindPlasmo Kind = "plasmo" // Plasmo Voice
+	KindSVC    Kind = "svc"
+	KindPlasmo Kind = "plasmo"
 )
 
 // DefaultSVCPort — порт Simple Voice Chat, якщо конфіг ще не згенеровано.
@@ -34,36 +22,25 @@ const DefaultSVCPort = 24454
 
 // Solution — одне знайдене голосове рішення.
 type Solution struct {
-	Kind Kind   `json:"kind"`
-	Name string `json:"name"`
-	// Where — де лежить jar: "mod" (mods/) або "plugin" (plugins/).
-	Where string `json:"where"`
-	// Enabled — jar не вимкнений (.disabled).
-	Enabled bool `json:"enabled"`
-	// File — ім'я jar-файлу.
-	File string `json:"file"`
-	// ConfigPath — шлях до знайденого конфігу ('' = конфіг ще не створено).
-	ConfigPath string `json:"configPath,omitempty"`
-	// RawPort — значення з конфігу як є (0/-1 мають спеціальний зміст). Валідне лише коли PortSet.
-	RawPort int  `json:"rawPort"`
-	PortSet bool `json:"portSet"`
-	// Port — ЕФЕКТИВНИЙ UDP-порт (з урахуванням -1/0 → порт сервера).
-	Port int `json:"port"`
-	// SameAsServer — порт у конфігу означає «як порт Minecraft-сервера».
-	SameAsServer bool `json:"sameAsServer"`
-	// BindAddr — bind_address / host.ip, якщо задано не-універсальну адресу.
-	BindAddr string `json:"bindAddr,omitempty"`
+	Kind         Kind   `json:"kind"`
+	Name         string `json:"name"`
+	Where        string `json:"where"`
+	Enabled      bool   `json:"enabled"`
+	File         string `json:"file"`
+	ConfigPath   string `json:"configPath,omitempty"`
+	RawPort      int    `json:"rawPort"`
+	PortSet      bool   `json:"portSet"`
+	Port         int    `json:"port"`
+	SameAsServer bool   `json:"sameAsServer"`
+	BindAddr     string `json:"bindAddr,omitempty"`
 }
 
-// Detect сканує mods/ і plugins/ сервера. serverPort — порт Minecraft (для -1/0).
+// Detect сканує mods/ і plugins/ сервера.
 func Detect(serverDir string, serverPort int) []Solution {
 	return detect(serverDir, serverPort, nil)
 }
 
-// DetectClient — те саме для теки гри (.minecraft) із відкритим LAN-світом: голосовий
-// мод працює на вбудованому сервері, тож його конфіг лежить не лише в config/, а й у
-// saves/<світ>/serverconfig/. Береться найсвіжіший світ (той, що зараз відкритий);
-// конфіг світу має пріоритет над загальним. serverPort — порт LAN-світу (для -1/0).
+// DetectClient — те саме для теки гри (.minecraft) із відкритим LAN-світом.
 func DetectClient(gameDir string, serverPort int) []Solution {
 	var extra []string
 	if w := newestSave(gameDir); w != "" {
@@ -134,8 +111,7 @@ func detect(serverDir string, serverPort int, extraCfgDirs []string) []Solution 
 	return out
 }
 
-// classify розпізнає голосовий мод за іменем jar. Аддони (voicechat-interaction,
-// plasmo-voice-addons тощо) НЕ рахуються окремим голосовим сервером.
+// classify розпізнає голосовий мод за іменем jar.
 func classify(lowJar string) (Kind, string, bool) {
 	if strings.Contains(lowJar, "addon") || strings.Contains(lowJar, "interaction") ||
 		strings.Contains(lowJar, "proxy") || strings.Contains(lowJar, "velocity") ||
@@ -188,7 +164,7 @@ func fillConfig(s *Solution, serverDir string, serverPort int, extraCfgDirs []st
 			}
 		}
 	case KindPlasmo:
-		s.Port, s.SameAsServer = serverPort, true // дефолт Plasmo: port = 0 → порт сервера
+		s.Port, s.SameAsServer = serverPort, true
 		var cands []string
 		for _, d := range extraCfgDirs {
 			cands = append(cands,
@@ -249,8 +225,7 @@ func readProperties(path string) (map[string]string, bool) {
 	return kv, true
 }
 
-// readPlasmoHost читає port/ip з секції [host] (або [host.internal]) TOML-конфігу
-// Plasmo Voice. Мінімальний парсер: нам потрібні лише два ключі.
+// readPlasmoHost читає port/ip з секції [host] (або [host.internal]) TOML-конфігу Plasmo Voice.
 func readPlasmoHost(path string) (port int, ip string, found bool, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -313,7 +288,7 @@ const (
 	SevError Severity = "error"
 )
 
-// Issue — одна конкретна проблема/підказка голосу. Code стабільний — UI мапить на текст.
+// Issue — одна конкретна проблема/підказка голосу.
 type Issue struct {
 	Code     string   `json:"code"`
 	Severity Severity `json:"severity"`
@@ -322,16 +297,13 @@ type Issue struct {
 
 // Verdict — підсумок для вкладки «Мережа».
 type Verdict struct {
-	Solutions []Solution `json:"solutions"`
-	// AutoPort — порт, який лаунчер має тунелювати, якщо користувач не задав свій (0 = невідомо).
-	AutoPort int `json:"autoPort"`
-	// EffectivePort — порт, який реально піде в тунель (з урахуванням вибору користувача).
-	EffectivePort int     `json:"effectivePort"`
-	Issues        []Issue `json:"issues"`
+	Solutions     []Solution `json:"solutions"`
+	AutoPort      int        `json:"autoPort"`
+	EffectivePort int        `json:"effectivePort"`
+	Issues        []Issue    `json:"issues"`
 }
 
 // Evaluate порівнює налаштування користувача з тим, що реально встановлено.
-// udpOn/userPort — збережені налаштування (userPort 0 = авто).
 func Evaluate(sols []Solution, serverPort int, udpOn bool, userPort int, isProxy bool) Verdict {
 	v := Verdict{Solutions: sols, Issues: []Issue{}}
 	if v.Solutions == nil {

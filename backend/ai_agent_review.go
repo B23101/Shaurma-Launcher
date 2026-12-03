@@ -1,9 +1,5 @@
 package main
 
-// ai_agent_review.go — review_build: «модератор якості» збірки для ШІ. Читає збірку (нічого не змінює)
-// і дає оцінку: кількість і вага модів, схожі за роллю моди, відсутній фундамент оптимізації,
-// підозрілі версії (alpha/dev, інша версія гри в імені файлу), рекомендована RAM, проблеми лаунчера.
-
 import (
 	"fmt"
 	"os"
@@ -13,7 +9,7 @@ import (
 )
 
 type aiReviewItem struct {
-	Severity string `json:"severity"` // error | warn | info
+	Severity string `json:"severity"`
 	Kind     string `json:"kind"`
 	Detail   string `json:"detail"`
 	Fix      string `json:"fix,omitempty"`
@@ -103,7 +99,6 @@ func init() {
 				return false
 			}
 
-			// Фундамент оптимізації.
 			var missing []string
 			for _, grp := range aiBaselineMods(b.Loader) {
 				if !has(grp...) {
@@ -114,7 +109,6 @@ func init() {
 				add("warn", "no_perf_baseline", "немає фундаменту оптимізації: "+strings.Join(missing, ", "), "install_content для кожного з них")
 			}
 
-			// Моди з однаковою роллю.
 			for _, grp := range aiRoleGroups {
 				var found []string
 				for _, k := range grp.Keys {
@@ -122,13 +116,11 @@ func init() {
 						found = append(found, k)
 					}
 				}
-				// Oculus/Iris/Embeddium/Rubidium — різні роботи; сповіщаємо, лише коли їх >1 з однієї «родини».
 				if len(found) > 1 && grp.Role != "карта світу" {
 					add("warn", "overlapping_mods", fmt.Sprintf("кілька модів з роллю «%s»: %s", grp.Role, strings.Join(found, ", ")), "залиште один (toggle_mod)")
 				}
 			}
 
-			// Версії: alpha/dev і файли для іншої версії гри.
 			mcParts := aiMCVerRe.FindStringSubmatch(b.MCVersion)
 			var risky, otherVer []string
 			for _, m := range mods {
@@ -141,7 +133,6 @@ func init() {
 				}
 				if mcParts != nil {
 					for _, v := range aiMCVerRe.FindAllStringSubmatch(m.FileName, -1) {
-						// порівнюємо лише «1.xx» як мінорну версію гри; 1.20.1 vs 1.20.4 теж підозріло.
 						full := v[0]
 						if full != b.MCVersion && strings.HasPrefix(full, "1.") && len(v[1]) == 2 && v[1] == mcParts[1] && full != mcParts[0] && v[2] != "" && mcParts[2] != "" && v[2] != mcParts[2] {
 							otherVer = append(otherVer, label)
@@ -157,7 +148,6 @@ func init() {
 				add("warn", "other_mc_version_files", "в імені файлу інша підверсія гри: "+strings.Join(aiCap(otherVer, 6), "; "), "перевірте get_content_versions: бажано файл саме для "+b.MCVersion)
 			}
 
-			// Кількість, вага, RAM.
 			mb := totalBytes / (1024 * 1024)
 			minGB, recGB := aiReviewRAMHint(enabled)
 			if enabled > 150 {
@@ -173,7 +163,6 @@ func init() {
 				add("info", "below_recommended_ram", fmt.Sprintf("RAM %d МБ нижче рекомендованої збіркою (%d МБ)", b.MaxRAMMB, b.RecommendedRAMMB), "set_build_ram")
 			}
 
-			// Шейдери увімкнено?
 			for _, cfg := range []string{"oculus.properties", "iris.properties"} {
 				if data, err := os.ReadFile(filepath.Join(a.gameDir(id), "config", cfg)); err == nil &&
 					strings.Contains(strings.ReplaceAll(string(data), " ", ""), "enableShaders=true") {
@@ -181,7 +170,6 @@ func init() {
 				}
 			}
 
-			// Проблеми лаунчера (залежності, дублікати, несумісність).
 			problems := aiBuildProblems(a, id, true)
 			for _, p := range problems {
 				add(p.Severity, p.Kind, p.Detail, p.Hint)

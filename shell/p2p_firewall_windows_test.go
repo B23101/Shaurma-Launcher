@@ -13,7 +13,7 @@ import (
 	"github.com/go-ole/go-ole/oleutil"
 )
 
-// Read-only integration check. Never request elevation or change host rules.
+// Read-only integration check.
 func TestP2PFirewallReadOnly(t *testing.T) {
 	err := withFirewall(func(policy, rules *ole.IDispatch, exe string) error {
 		if !filepath.IsAbs(exe) {
@@ -72,7 +72,7 @@ func TestP2PFirewallDoesNotTreatAccessDeniedAsMissing(t *testing.T) {
 	}
 }
 
-// Configure an unattached COM rule in memory. Never add it to Windows policy.
+// Configure an unattached COM rule in memory.
 func TestP2PFirewallRuleProperties(t *testing.T) {
 	err := withFirewall(func(_, _ *ole.IDispatch, exe string) error {
 		u, err := oleutil.CreateObject("HNetCfg.FWRule")

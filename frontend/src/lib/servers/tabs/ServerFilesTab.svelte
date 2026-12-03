@@ -1,10 +1,7 @@
 <script lang="ts">
-  // ── Вкладка "Файли" ────────────────────────────────────────────────────
-  // FileBrowserPanel — спільний провідник файлів (той самий, що на сторінці
-  // збірки), параметризований через FileBrowserAPI.
   import { App } from '../../wails'
-  import FileBrowserPanel from '../../FileBrowserPanel.svelte'
-  import type { FileBrowserAPI } from '../../FileBrowserPanel.svelte'
+  import FileBrowserPanel from '../../packs/FileBrowserPanel.svelte'
+  import type { FileBrowserAPI } from '../../packs/FileBrowserPanel.svelte'
 
   let {
     serverId = '',

@@ -7,13 +7,8 @@ import (
 	"shrm-updater-backend/internal/manifest"
 )
 
-// TestValidateRemoteArchitecture — маніфест старої монолітної архітектури
-// (launcher.exe + shrm-updater.exe) має бути відхилений ще до Diff:
-// інакше Diff «побачив» би старі файли як змінені і качав би їх у нову
-// DLL-установку (реальний інцидент серпня 2026 — застарілий деплой на
-// CDN перетворив оновлення на завантаження чужого launcher.exe).
 func TestValidateRemoteArchitecture(t *testing.T) {
-	var cb Callbacks // порожні колбеки: tr() має повернути український варіант
+	var cb Callbacks
 
 	oldArch := &manifest.Manifest{Version: "2.0.3", Components: []manifest.Component{
 		{Path: "launcher.exe"},

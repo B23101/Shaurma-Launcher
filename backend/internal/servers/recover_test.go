@@ -9,11 +9,7 @@ import (
 	"time"
 )
 
-// TestHelperSleep — допоміжний процес для тестів відновлення: тестовий
-// бінарник, перезапущений сам у себе, просто висить, поки тест не вб'є
-// його. Потрібен, щоб мати РЕАЛЬНО живий процес із перевірюваним часом
-// створення (заспавнити «фейковий java» неможливо, тож перевірка образу
-// в тесті інжектиться як заглушка в adoptRecord).
+// TestHelperSleep — допоміжний процес для тестів відновлення.
 func TestHelperSleep(t *testing.T) {
 	if os.Getenv("SERVERS_TEST_SLEEP_HELPER") != "1" {
 		return
@@ -36,8 +32,7 @@ func spawnHelper(t *testing.T) *exec.Cmd {
 	return cmd
 }
 
-// Тестовий запис: пишеться так само, як у Start(), і читається так само,
-// як під час старту лаунчера.
+// Тестовий запис: пишеться так само, як у Start(), і читається так само, як під час старту лаунчера.
 func TestRuntimeRecordRoundtrip(t *testing.T) {
 	dir := t.TempDir()
 	if _, ok := readRuntimeRecord(dir); ok {
@@ -61,10 +56,7 @@ func TestRuntimeRecordRoundtrip(t *testing.T) {
 	}
 }
 
-// ГОЛОВНИЙ сценарій: лаунчер «крашиться», java лишається живим. Новий
-// лаунчер має усиновити процес: сервер показується запущеним (не «порт
-// зайнятий»), статус — running/recovered, статистика стартує, а коли
-// процес зрештою завершується — усе коректно фіналізується.
+// головний сценарій: лаунчер «крашиться», java лишається живим.
 func TestAdoptLiveOrphanedServer(t *testing.T) {
 	dir := t.TempDir()
 	helper := spawnHelper(t)
@@ -82,7 +74,6 @@ func TestAdoptLiveOrphanedServer(t *testing.T) {
 	writeRuntimeRecord(dir, rec)
 
 	m := NewManager()
-	// У тесті «java» ніхто не запускає — перевірку образу інжектимо.
 	if !m.adoptRecord(srv.ID, srv, rec, nil, func(string) bool { return true }) {
 		t.Fatal("живий процес не усиновлено")
 	}
@@ -99,8 +90,6 @@ func TestAdoptLiveOrphanedServer(t *testing.T) {
 		t.Fatalf("uptime має рахуватись від ПОЧАТКОВОГО старту сервера, отримали %dс", uptime)
 	}
 
-	// Консоль отримує SYSTEM-рядок про відновлення (pipe утрачено, тож
-	// більше нічого нового там не буде).
 	var sawLine bool
 	for _, l := range m.GetServerConsoleSnapshot(srv.ID) {
 		if strings.Contains(l.Text, "Керування відновлено") {
@@ -111,26 +100,20 @@ func TestAdoptLiveOrphanedServer(t *testing.T) {
 		t.Fatal("у консолі немає SYSTEM-рядка про відновлення керування")
 	}
 
-	// Команди консолі чесно кажуть, що канал утрачено (не паніка на nil).
 	if err := m.SendCommand(srv.ID, "list"); err == nil {
 		t.Fatal("команда в консоль відновленого процесу не може вдатися — stdin утрачено")
 	}
 
-	// Повторне усиновлення того самого сервера не має дублювати процес.
 	if m.adoptRecord(srv.ID, srv, rec, nil, func(string) bool { return true }) {
 		t.Fatal("повторне усиновлення живого запису має бути no-op")
 	}
 
-	// Статистика вмикається (GC-лог і пінг порту не залежать від pipe).
 	if _, err := os.Stat(GCLogPath(dir)); err != nil {
-		// Файл створюється не одразу колектором — допускаємо відсутність,
-		// але колекція статистики мусить створити стейт сервера.
 		if GetStats(srv.ID).PID != rec.PID {
 			t.Fatalf("статистика не підхопила сервер: %+v", GetStats(srv.ID))
 		}
 	}
 
-	// Процес завершився → watchAdopted має фіналізувати сервер.
 	_ = helper.Process.Kill()
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
@@ -145,7 +128,6 @@ func TestAdoptLiveOrphanedServer(t *testing.T) {
 	if _, ok := readRuntimeRecord(dir); ok {
 		t.Fatal("runtime-запис мав бути прибрано після завершення процесу")
 	}
-	// Другий раз уже нічого усиновувати.
 	if m.adoptRecord(srv.ID, srv, rec, nil, func(string) bool { return true }) {
 		t.Fatal("мертвий процес не можна усиновити")
 	}
@@ -154,8 +136,7 @@ func TestAdoptLiveOrphanedServer(t *testing.T) {
 	}
 }
 
-// Запис із «не тим» процесом (PID перевикористано) — не усиновлюємо:
-// це саме та ситуація, коли чужий процес став би «нашим сервером».
+// Запис із «не тим» процесом (PID перевикористано) — не усиновлюємо.
 func TestAdoptRejectsForeignProcess(t *testing.T) {
 	dir := t.TempDir()
 	helper := spawnHelper(t)
@@ -174,7 +155,6 @@ func TestAdoptRejectsForeignProcess(t *testing.T) {
 		t.Fatal("застарілий запис мав бути прибраний")
 	}
 
-	// Запис із «не java» процесом — теж відмова (чужий додаток не чіпаємо).
 	snap := snapshotProcess(helper.Process.Pid)
 	if snap.Alive && snap.CreateNs != 0 {
 		rec.CreatedNs = snap.CreateNs
@@ -204,7 +184,6 @@ func TestAdoptDoesNotDuplicate(t *testing.T) {
 	if m.adoptRecord(srv.ID, srv, rec, nil, func(string) bool { return true }) {
 		t.Fatal("друге усиновлення того самого сервера має бути no-op")
 	}
-	// Stop має завершитись (kill за PID), не зависнувши на втраченому stdin.
 	done := make(chan error, 1)
 	go func() { done <- m.Stop(srv.ID, true) }()
 	select {
@@ -216,4 +195,3 @@ func TestAdoptDoesNotDuplicate(t *testing.T) {
 		t.Fatal("Stop завис: для відновленого процесу graceful-канал недоступний, мав спрацювати kill")
 	}
 }
-

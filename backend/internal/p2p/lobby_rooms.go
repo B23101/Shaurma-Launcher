@@ -1,5 +1,4 @@
-// lobby_rooms.go — клієнт нових ендпоінтів вузла: оренда хоста (host-start/stop), співхости, спільні
-// кімнати, списки доступу, kick, admit. Контракт — vps/internal/p2p (cohost.go, acl.go, tickets.go).
+// lobby_rooms.go — клієнт нових ендпоінтів вузла.
 package p2p
 
 import (
@@ -9,23 +8,19 @@ import (
 	"strings"
 )
 
-// ── оренда хоста ──────────────────────────────────────────────────────────
-
-// HostStartResponse — відповідь POST /p2p/host-start. Shared=false: кімната без співхостів, оренда не
-// потрібна (SessionToken порожній), хостинг іде як раніше лише з ownerSecret.
+// HostStartResponse — відповідь POST /p2p/host-start.
 type HostStartResponse struct {
 	OK             bool   `json:"ok"`
 	Address        string `json:"address"`
 	Shared         bool   `json:"shared"`
 	SessionToken   string `json:"sessionToken"`
-	LeaseTTL       int    `json:"leaseTtl"` // секунди (45)
+	LeaseTTL       int    `json:"leaseTtl"`
 	LeaseExpiresAt int64  `json:"leaseExpiresAt"`
 	Access         string `json:"access"`
 	Disabled       bool   `json:"disabled"`
 }
 
-// HostStart бере оренду кімнати. ownerSecret порожній — це співхост (потрібен JWT). 409 p2p_room_busy
-// (хтось уже хостить) повертається як *LobbyError із HostName.
+// HostStart бере оренду кімнати.
 func (c *LobbyClient) HostStart(ctx context.Context, address, ownerSecret string) (HostStartResponse, error) {
 	var out HostStartResponse
 	req := map[string]string{"address": address}
@@ -36,13 +31,13 @@ func (c *LobbyClient) HostStart(ctx context.Context, address, ownerSecret string
 	return out, err
 }
 
-// HostStop віддає оренду (разом зі стиранням IP). 403 p2p_lease_lost = оренда вже завершена (не критично).
+// HostStop віддає оренду (разом зі стиранням IP).
 func (c *LobbyClient) HostStop(ctx context.Context, address, sessionToken string) error {
 	req := map[string]string{"address": address, "sessionToken": sessionToken}
 	return c.doJSON(ctx, http.MethodPost, "/p2p/host-stop", req, nil)
 }
 
-// LeaseKick — власник забирає хост у співхоста. Повертає true, якщо хтось справді був вигнаний.
+// LeaseKick — власник забирає хост у співхоста.
 func (c *LobbyClient) LeaseKick(ctx context.Context, address, ownerSecret string) (bool, error) {
 	var out struct {
 		OK     bool `json:"ok"`
@@ -53,12 +48,7 @@ func (c *LobbyClient) LeaseKick(ctx context.Context, address, ownerSecret string
 	return out.Kicked, err
 }
 
-// ── режим доступу кімнати без хостингу ───────────────────────────────────
-
-// RoomAccessSet змінює режим доступу кімнати, НЕ вимагаючи активної сесії хостингу (власник за
-// ownerSecret-ом). Навіщо: гравці готують доступ заздалегідь — «зайдуть лише друзі» має
-// зберігатися до старту сервера, а не лише поки кімната хоститься. Порожній access у відповіді =
-// вузол старий і не знає цього ендпоінту (404 Not Found).
+// RoomAccessSet змінює режим доступу кімнати, НЕ вимагаючи активної сесії хостингу (власник за ownerSecret-ом).
 func (c *LobbyClient) RoomAccessSet(ctx context.Context, subdomain, ownerSecret, access string) error {
 	req := map[string]string{"subdomain": subdomain, "ownerSecret": ownerSecret, "access": access}
 	err := c.doJSON(ctx, http.MethodPost, "/p2p/room/access", req, nil)
@@ -85,19 +75,14 @@ func (c *LobbyClient) RoomAccessGet(ctx context.Context, subdomain, ownerSecret 
 	return out.Access, nil
 }
 
-// ── admit ─────────────────────────────────────────────────────────────────
-
-// AdmitResult — відповідь POST /p2p/admit. ExpiresAt — коли спливає сам квиток (unix мс): після цього
-// admit із ним завжди false.
+// AdmitResult — відповідь POST /p2p/admit.
 type AdmitResult struct {
 	OK        bool   `json:"ok"`
 	AccountID string `json:"accountId"`
 	ExpiresAt int64  `json:"expiresAt"`
 }
 
-// AdmitTicket питає вузол, чи пускати гостя з цим квитком (виклик хоста). Хост доводить себе ownerSecret-ом
-// (власник) або sessionToken-ом оренди (співхост). OK=false при 403 {ok:false}; інші помилки — у err
-// (гейт трактує їх як «не пускати»).
+// AdmitTicket питає вузол, чи пускати гостя з цим квитком (виклик хоста).
 func (c *LobbyClient) AdmitTicket(ctx context.Context, address, ticket, ownerSecret, sessionToken string) (AdmitResult, error) {
 	req := map[string]string{"address": address, "ticket": ticket}
 	if ownerSecret != "" {
@@ -111,7 +96,6 @@ func (c *LobbyClient) AdmitTicket(ctx context.Context, address, ticket, ownerSec
 		if le, ok := AsLobbyError(err); ok && le.Status == http.StatusForbidden && le.Code == "" {
 			return AdmitResult{}, nil
 		}
-		// 403 {"ok":false} не містить поля error → Code порожній; будь-який інший збій — помилка.
 		return AdmitResult{}, err
 	}
 	return out, nil
@@ -123,11 +107,7 @@ func (c *LobbyClient) Admit(ctx context.Context, address, ticket, ownerSecret, s
 	return res.OK, err
 }
 
-// ── співхости ─────────────────────────────────────────────────────────────
-
-// ACLEntry — запис для add/remove: повний id акаунта АБО кастомний @handle (VPS зводить його до того
-// самого id); kind (allow|deny) — лише для ACL. Нік лишився для старих викликів, але нік не унікальний,
-// тому інтерфейс його більше не передає.
+// ACLEntry — запис для add/remove.
 type ACLEntry struct {
 	ID     string `json:"id,omitempty"`
 	Handle string `json:"handle,omitempty"`
@@ -139,7 +119,7 @@ type ACLEntry struct {
 type EntryResult struct {
 	Key    string `json:"key"`
 	Op     string `json:"op"`
-	Status string `json:"status"` // ok, not_friend, self, limit_room, limit_account, not_found, …
+	Status string `json:"status"`
 }
 
 // CohostRow — співхост кімнати.
@@ -197,18 +177,17 @@ func (c *LobbyClient) CohostApply(ctx context.Context, address, ownerSecret stri
 
 // SharedRoom — кімната, де мене додано співхостом.
 type SharedRoom struct {
-	Subdomain string `json:"subdomain"`
-	Address   string `json:"address"`
-	OwnerNick string `json:"ownerNick"`
-	// Хто саме дав цю адресу: id/@handle/колір власника кімнати (щоб у UI було видно, чия вона).
+	Subdomain   string `json:"subdomain"`
+	Address     string `json:"address"`
+	OwnerNick   string `json:"ownerNick"`
 	OwnerID     string `json:"ownerId,omitempty"`
 	OwnerHandle string `json:"ownerHandle,omitempty"`
 	OwnerColor  string `json:"ownerColor,omitempty"`
 	Access      string `json:"access"`
-	Disabled  bool   `json:"disabled"`
-	Busy      bool   `json:"busy"` // зараз хостить хтось інший
-	Mine      bool   `json:"mine"` // зараз хостжу я
-	HostNick  string `json:"hostNick"`
+	Disabled    bool   `json:"disabled"`
+	Busy        bool   `json:"busy"`
+	Mine        bool   `json:"mine"`
+	HostNick    string `json:"hostNick"`
 }
 
 // Shared — кімнати, де мене додано співхостом (потрібен JWT).
@@ -219,8 +198,6 @@ func (c *LobbyClient) Shared(ctx context.Context) ([]SharedRoom, error) {
 	err := c.doJSON(ctx, http.MethodGet, "/p2p/shared", nil, &out)
 	return out.Rooms, err
 }
-
-// ── списки доступу ────────────────────────────────────────────────────────
 
 // ACLItem — елемент білого/чорного списку.
 type ACLItem struct {

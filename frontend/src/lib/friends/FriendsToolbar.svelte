@@ -1,9 +1,4 @@
 <script lang="ts">
-  // ── Верхня панель вкладки «Шаурма» ───────────────────────────────────────
-  // Ліворуч: (необов'язкові) перемикач джерел + стан зʼєднання. Праворуч:
-  // оновити, сповіщення, приватність, «Додати друга». Усі кнопки мають
-  // фіксований розмір, а підписи ховаються контейнерним запитом — тож у вузькому
-  // вікні нічого не накладається й не переноситься.
   import { useFriendsStore } from './FriendsStore.svelte'
   import { t } from '../i18n.svelte'
   import { tip } from './tooltip'
@@ -39,9 +34,6 @@
 </div>
 
 <style>
-  /* Рядок дій розділу — як верх сторінок налаштувань і серверів: стан
-     зліва (у стилі «Автозбереження»), звичайні кнопки лаунчера справа.
-     Назву розділу показує topbar, тут вона не дублюється. */
   .tb { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; flex-wrap: wrap; row-gap: 8px; }
   .tb.minimal:not(:has(.tb-lead)) { display: none; }
   .tb-lead { flex: 0 0 auto; min-width: 0; }
@@ -58,7 +50,6 @@
   .tb-ic { width: 32px; padding-left: 0; padding-right: 0; justify-content: center; }
   .tb-ic.on { color: var(--orange); border-color: rgba(var(--orange-rgb), .45); background: rgba(var(--orange-rgb), .12); }
 
-  /* Вузько: підписи кнопок згортаються до іконок. */
   @container sf (max-width: 640px) { .tb-lbl { display: none; } .tb-ct { display: none; } }
   @container sf (max-width: 460px) { .tb-on { display: none; } }
   @media (prefers-reduced-motion: reduce) { .tb-conn.wait .tb-dot { animation: none; } }

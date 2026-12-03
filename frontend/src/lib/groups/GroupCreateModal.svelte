@@ -1,8 +1,5 @@
 <script lang="ts">
-  // Створення групи: назва + одразу додати друзів. Прямо додаються лише ті, чия приватність це
-  // дозволяє (за замовчуванням — друзі); решті сервер пропонує запрошення. Причини, чому когось
-  // не додано, не розкриваються — це чужі налаштування приватності.
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import FriendAvatar from '../friends/FriendAvatar.svelte'
   import { t } from '../i18n.svelte'
   import { clean } from '../friends/FriendsStore.svelte'

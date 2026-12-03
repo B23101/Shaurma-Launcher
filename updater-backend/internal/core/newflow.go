@@ -22,12 +22,10 @@ type updateSource struct {
 	baseURL       string
 	token         string
 	allowRedirect func(string) bool
-	plan          *newupdate.Plan // nil — старий CDN (міст R1.x)
+	plan          *newupdate.Plan
 }
 
-// currentShellName — ім'я exe, у якому зараз працює оновлювач (updater.dll
-// живе в процесі shell). Старі Base-установки мають ShaurmLauncherBase.exe,
-// і єдиний лаунчер ставиться саме під цим ім'ям — без перейменувань і ярликів.
+// currentShellName — ім'я exe, у якому зараз працює оновлювач (updater.dll живе в процесі shell).
 func currentShellName(edition Channel) string {
 	if exe, err := os.Executable(); err == nil {
 		base := filepath.Base(exe)
@@ -40,9 +38,7 @@ func currentShellName(edition Channel) string {
 	return launcherExeName(edition)
 }
 
-// runNew — нова система оновлень (§5А) з мостом на старий CDN, поки у збірці
-// є токен каналу (R1). Будь-яка невдача перевірки = лаунчер працює на
-// поточній версії, без фолбеку на непідписане.
+// runNew — нова система оновлень (§5А) з мостом на старий CDN, поки у збірці є токен каналу (R1).
 func runNew(ctx context.Context, installDir string, edition Channel, updateChannel string, installUpdates bool, local *manifest.Manifest, token string, start time.Time, cb Callbacks) error {
 	shellName := currentShellName(edition)
 	launcherInstalled := fileExists(filepath.Join(installDir, shellName))
@@ -75,7 +71,6 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 	plan, planErr := eng.Check(ctx)
 	switch {
 	case errors.Is(planErr, newupdate.ErrCertGate):
-		// Ворота сертифіката закриті: не качаємо НІЧОГО (ні з GitHub, ні з CDN).
 		return launchCurrent(cb.tr("Сертифікат ще не збережено — оновлення відкладено", "Certificate not saved yet — update postponed"))
 	case errors.Is(planErr, newupdate.ErrClock):
 		return launchCurrent(cb.tr("Перевірте дату й час на ПК — оновлення відкладено", "Check the date and time on this PC — update postponed"))
@@ -83,7 +78,6 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 		best = &updateSource{remote: plan.Remote, baseURL: plan.BaseURL, allowRedirect: plan.AllowRedirect, plan: plan}
 	}
 
-	// Міст R1.x: старий CDN (лише з вшитим токеном і ОБОВ'ЯЗКОВИМ підписом).
 	if token != "" {
 		if legacy, lerr := fetchBestRemoteManifest(ctx, token, updateChannel, cb); lerr == nil {
 			if best == nil || manifest.CompareVersions(legacy.Version, best.remote.Version) > 0 {
@@ -100,7 +94,6 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 			return launchCurrent(cb.tr("Оновлення буде трохи пізніше", "The update will arrive a bit later"))
 		}
 		if installUpdates && launcherInstalled {
-			// Версія та сама, але файлів може бракувати (видалені вручну).
 			if missing := missingRequiredComponents(installDir, local); len(missing) > 0 && token != "" {
 				best = &updateSource{remote: local, baseURL: CDNBaseURL, token: token}
 			}
@@ -165,7 +158,6 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 		return launchCurrent(cb.tr("Не вдалося завантажити оновлення — запускаємо поточну версію", "Couldn't download the update — launching the current version"))
 	}
 
-	// Authenticode — другий, незалежний від маніфесту шар (§5.6).
 	if best.plan != nil && best.plan.Authenticode && runtime.GOOS == "windows" {
 		for _, dc := range downloaded {
 			ext := strings.ToLower(filepath.Ext(dc.Path))
@@ -179,7 +171,6 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 	}
 
 	notify(cb, StatusInstalling, cb.meme(StatusInstalling, 0))
-	// Flatpak: новий пакет ставить flatpak на хості, потім лаунчер перезапускається.
 	if inFlatpak {
 		for _, dc := range downloaded {
 			if !isFlatpakBundle(dc.Component) {
@@ -194,7 +185,7 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 			if err := relaunchFlatpak(info); err != nil {
 				return launchCurrent(cb.tr("Оновлення встановлено, перезапустіть лаунчер", "Update installed, please restart the launcher"))
 			}
-			eng.Close() // стан і lock-файл — до виходу (defer не спрацює після os.Exit)
+			eng.Close()
 			time.Sleep(launchPause)
 			os.Exit(0)
 		}

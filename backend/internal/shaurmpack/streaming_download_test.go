@@ -13,9 +13,7 @@ import (
 
 func sha1b(b []byte) string { h := sha1.Sum(b); return hex.EncodeToString(h[:]) }
 
-// Швидкий шлях: файл качається одразу в <файл>.part, SHA-1 приходить від
-// резолвера, у фінальному імені з'являється тільки після звірки. Жодного
-// додаткового перечитування чи копіювання з temp.
+// Швидкий шлях.
 func TestImportStreamingDownloadPublishesVerified(t *testing.T) {
 	body := []byte("good-jar-bytes")
 	pf := PackFile{Path: "mods/ok.jar", Hash: sha1b(body), Size: int64(len(body)), Modrinth: &ModrinthSource{DownloadURL: "https://cdn.modrinth.com/f"}}
@@ -51,8 +49,7 @@ func TestImportStreamingDownloadPublishesVerified(t *testing.T) {
 	}
 }
 
-// Безпека не знижена: підроблений вміст (хеш не збігається) не потрапляє у
-// фінальний шлях, .part прибирається.
+// Безпека не знижена: підроблений вміст (хеш не збігається) не потрапляє у фінальний шлях, .part прибирається.
 func TestImportStreamingRejectsHashMismatch(t *testing.T) {
 	pf := PackFile{Path: "mods/test.jar", Hash: sha1b([]byte("expected")), Size: 8, Modrinth: &ModrinthSource{DownloadURL: "https://cdn.modrinth.com/f"}}
 	name := securityPack(t, []PackFile{pf}, nil)
@@ -94,8 +91,7 @@ func TestImportStreamingRejectsSizeMismatch(t *testing.T) {
 	}
 }
 
-// Завантаження йдуть паралельно з розпаковуванням: перший запит на
-// завантаження має стартувати ще до того, як з архіву розпаковано все.
+// Завантаження йдуть паралельно з розпаковуванням.
 func TestImportDownloadsOverlapExtraction(t *testing.T) {
 	body := []byte("x")
 	pf := PackFile{Path: "mods/a.jar", Hash: sha1b(body), Size: 1, Modrinth: &ModrinthSource{DownloadURL: "https://cdn.modrinth.com/f"}}
@@ -116,8 +112,6 @@ func TestImportDownloadsOverlapExtraction(t *testing.T) {
 			return sha1b(body), os.WriteFile(dest, body, 0644)
 		},
 		Progress: func(p ImportProgress) {
-			// Розпакування ще триває (Extracting), а завантаження вже могло
-			// стартувати — перевіряємо, що воно не чекає кінця розпакування.
 		},
 	})
 	if err != nil {

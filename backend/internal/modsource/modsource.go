@@ -1,20 +1,4 @@
-// Package modsource — «єдине джерело» модів: замість того, щоб після
-// кожної компіляції вручну копіювати jar у mods/ кількох збірок, розробник
-// прикріплює до збірки/сервера ДЖЕРЕЛО, а лаунчер сам синхронізує його з
-// mods/ перед запуском гри, запуском сервера і пакуванням у модпак.
-//
-// Два види джерел:
-//
-//   - KindFile   — один jar-файл з довільного місця на диску. У mods/ лежить
-//     його копія з тим самим ім'ям; якщо хеш відрізняється — копія
-//     перезаписується, якщо копію видалили — відновлюється.
-//   - KindFolder — уся тека mods (напр. з іншої збірки). Вона стає єдиним
-//     джерелом усіх модів цієї збірки: mods/ дзеркалить теку, а користувач
-//     нічого в ній не змінює. Вид виключний — з файловими джерелами не
-//     поєднується.
-//
-// Конфіг живе поруч зі ЦІЛЛЮ (збіркою чи сервером), у <root>/.shaurma/, а
-// не в mods/ — тека mods належить гравцеві (див. mods.Manager.cacheDir).
+// Package modsource — «єдине джерело» модів.
 package modsource
 
 import (
@@ -27,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/atomicfile"
 	"sort"
 	"strings"
 	"sync"
@@ -37,9 +22,6 @@ const (
 	KindFile   = "file"
 	KindFolder = "folder"
 
-	// NameMods / NamePlugins — яку теку контенту обслуговує конфіг. Сервер
-	// може мати і mods/ (Forge/Fabric), і plugins/ (Paper) — файли конфігу
-	// окремі, щоб джерела не змішувались.
 	NameMods    = "mods"
 	NamePlugins = "plugins"
 
@@ -48,12 +30,9 @@ const (
 
 // Source — одне прикріплене джерело.
 type Source struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"` // file | folder
-	// Path — абсолютний шлях: до .jar (file) або до теки (folder).
-	Path string `json:"path"`
-	// FileName — ім'я копії у mods/ (лише file). За замовчуванням — ім'я
-	// файлу-джерела.
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Path     string `json:"path"`
 	FileName string `json:"fileName,omitempty"`
 	AddedAt  int64  `json:"addedAt"`
 }
@@ -63,16 +42,15 @@ type Config struct {
 	Sources []Source `json:"sources"`
 }
 
-// state — службовий стан дзеркала теки: які файли у mods/ поставило саме
-// джерело (лише їх можна безпечно прибирати, коли вони зникли з джерела).
+// state — службовий стан дзеркала теки.
 type state struct {
 	Managed []string `json:"managed"`
 }
 
 // Store — доступ до конфігу однієї цілі.
 type Store struct {
-	Root string // тека цілі: <instance>/ або <serverDir>/
-	Name string // NameMods | NamePlugins
+	Root string
+	Name string
 }
 
 func (s Store) name() string {
@@ -114,7 +92,7 @@ func (s Store) save(cfg Config) error {
 		_ = os.Remove(s.configPath())
 		return nil
 	}
-	return writeJSONAtomic(s.configPath(), cfg)
+	return atomicfile.WriteJSONAtomic(s.configPath(), cfg)
 }
 
 func (s Store) loadState() (state, bool) {
@@ -131,22 +109,7 @@ func (s Store) loadState() (state, bool) {
 
 func (s Store) saveState(st state) error {
 	sort.Strings(st.Managed)
-	return writeJSONAtomic(s.statePath(), st)
-}
-
-func writeJSONAtomic(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.WriteJSONAtomic(s.statePath(), st)
 }
 
 // FolderSource повертає джерело-теку, якщо воно є.
@@ -159,8 +122,7 @@ func (c Config) FolderSource() *Source {
 	return nil
 }
 
-// FileSource шукає файлове джерело за іменем копії у mods/ (з чи без
-// суфікса .disabled, без урахування регістру — Windows).
+// FileSource шукає файлове джерело за іменем копії у mods/.
 func (c Config) FileSource(fileName string) *Source {
 	want := strings.ToLower(strings.TrimSuffix(fileName, disabledSuffix))
 	for i := range c.Sources {
@@ -171,8 +133,7 @@ func (c Config) FileSource(fileName string) *Source {
 	return nil
 }
 
-// Locks — чи заборонено користувачу змінювати цей файл у mods/: усе
-// заблоковано, якщо є джерело-тека; інакше — лише файли з файлових джерел.
+// Locks — чи заборонено користувачу змінювати цей файл у mods/.
 func (c Config) Locks(fileName string) (*Source, bool) {
 	if f := c.FolderSource(); f != nil {
 		return f, true
@@ -226,8 +187,7 @@ func isInside(child, parent string) bool {
 	return rel == "." || (!strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel))
 }
 
-// Add прикріплює джерело. modsDir — цільова тека контенту цієї цілі (щоб
-// відхилити джерело, яке лежить у ній самій).
+// Add прикріплює джерело.
 func (s Store) Add(kind, path, modsDir string) (Source, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -288,10 +248,8 @@ func (s Store) Add(kind, path, modsDir string) (Source, error) {
 	return src, nil
 }
 
-// Remove відкріплює джерело. Уже скопійовані файли ЛИШАЮТЬСЯ в mods/ як
-// звичайні моди (їх знову можна вимикати/видаляти) — відкріплення нічого
-// не видаляє.
-func (s Store) Remove(id string) error {
+// Remove відкріплює джерело.
+func (s Store) Remove(id, modsDir string) error {
 	cfg, err := s.Load()
 	if err != nil {
 		return err
@@ -301,8 +259,13 @@ func (s Store) Remove(id string) error {
 	for _, x := range cfg.Sources {
 		if x.ID == id {
 			found = true
-			if x.Kind == KindFolder {
+			switch x.Kind {
+			case KindFolder:
 				_ = os.Remove(s.statePath())
+			case KindFile:
+				if err := removeCopy(modsDir, x.FileName); err != nil {
+					return err
+				}
 			}
 			forget(x)
 			continue
@@ -316,14 +279,24 @@ func (s Store) Remove(id string) error {
 	return s.save(cfg)
 }
 
-// ── Синхронізація ─────────────────────────────────────────────────────
+// removeCopy видаляє з modsDir копію, яку поставило файлове джерело.
+func removeCopy(modsDir, fileName string) error {
+	name := filepath.Base(fileName)
+	if modsDir == "" || fileName == "" || name == "." || name == string(filepath.Separator) {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(modsDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
+}
 
 // Progress — стан для візуального прогресу.
 type Progress struct {
 	Done    int    `json:"done"`
 	Total   int    `json:"total"`
 	File    string `json:"file"`
-	Action  string `json:"action"` // check | copy | remove
+	Action  string `json:"action"`
 	Percent int    `json:"percent"`
 }
 
@@ -338,10 +311,10 @@ type Missing struct {
 // Result — підсумок синхронізації.
 type Result struct {
 	Checked  int       `json:"checked"`
-	Copied   int       `json:"copied"`   // нові + оновлені
-	Restored int       `json:"restored"` // відсутні у mods/, повернуті з джерела
-	Removed  int       `json:"removed"`  // зникли з теки-джерела
-	Moved    int       `json:"moved"`    // сторонні моди, прибрані перед першим дзеркалюванням
+	Copied   int       `json:"copied"`
+	Restored int       `json:"restored"`
+	Removed  int       `json:"removed"`
+	Moved    int       `json:"moved"`
 	Missing  []Missing `json:"missing"`
 	Errors   []string  `json:"errors"`
 }
@@ -356,9 +329,7 @@ var (
 
 func reportKey(m Missing) string { return m.SourceID + "|" + m.Path }
 
-// firstReport — true лише при першому повідомленні про це зниклий джерело
-// за час роботи лаунчера: «повідомить і більше не перевіряє до наступного
-// запуску».
+// firstReport — true лише при першому повідомленні про це зниклий джерело за час роботи лаунчера.
 func firstReport(m Missing) bool {
 	reportedMu.Lock()
 	defer reportedMu.Unlock()
@@ -368,12 +339,6 @@ func firstReport(m Missing) bool {
 	}
 	reported[k] = true
 	return true
-}
-
-func isReported(m Missing) bool {
-	reportedMu.Lock()
-	defer reportedMu.Unlock()
-	return reported[reportKey(m)]
 }
 
 func forget(x Source) {
@@ -390,13 +355,11 @@ func ResetReported() {
 }
 
 type item struct {
-	name string // ім'я у mods/
+	name string
 	src  string
 }
 
-// Sync приводить modsDir у відповідність до джерел. Ніколи не видаляє
-// файли, які не належать джерелу. Помилки окремих файлів збираються в
-// Result.Errors, а не обривають синхронізацію.
+// Sync приводить modsDir у відповідність до джерел.
 func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 	res := Result{Missing: []Missing{}, Errors: []string{}}
 	cfg, err := s.Load()
@@ -420,8 +383,6 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 		case KindFile:
 			m := Missing{SourceID: src.ID, Kind: src.Kind, Path: src.Path, FileName: src.FileName}
 			if _, err := os.Stat(src.Path); err != nil {
-				// Відсутнє джерело: повідомляємо один раз за запуск, далі
-				// мовчки пропускаємо. Копію в mods/ не чіпаємо.
 				if firstReport(m) {
 					res.Missing = append(res.Missing, m)
 				}
@@ -453,7 +414,6 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 		}
 	}
 
-	// Дзеркало теки: що прибрати з mods/.
 	if folder != nil {
 		want := map[string]bool{}
 		for _, it := range items {
@@ -461,9 +421,6 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 		}
 		st, had := s.loadState()
 		if !had {
-			// Перше дзеркалювання: моди, які були в збірці до підключення
-			// джерела, не можна ні мовчки лишити (вони б змішались із
-			// джерелом), ні знищити — відкладаємо в теку «до джерела».
 			removals = append(removals, s.moveForeign(modsDir, want, &res)...)
 		} else {
 			for _, n := range st.Managed {
@@ -472,8 +429,6 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 				}
 			}
 		}
-		// Якщо джерело в mods/ було відключене (.jar.disabled) — розв'язок
-		// однозначний: береться стан із джерела.
 		defer func(names []string) {
 			_ = s.saveState(state{Managed: names})
 		}(namesOf(items))
@@ -532,9 +487,7 @@ func namesOf(items []item) []string {
 	return out
 }
 
-// moveForeign відкладає у <root>/.shaurma/<name>-before-source/ jar-файли
-// з modsDir, яких немає в джерелі. Повертає порожній список (усе вже
-// зроблено) — сигнатура лишає місце для розширення.
+// moveForeign відкладає у <root>/.shaurma/<name>-before-source/ jar-файли з modsDir, яких немає в джерелі.
 func (s Store) moveForeign(modsDir string, want map[string]bool, res *Result) []string {
 	entries, err := os.ReadDir(modsDir)
 	if err != nil {
@@ -572,8 +525,6 @@ const (
 )
 
 func syncOne(src, dst, modsDir, name string, report func(string, string)) (int, error) {
-	// Закріплений мод не може бути вимкненим: якщо є лише .jar.disabled —
-	// це порушення, повертаємо стан із джерела.
 	disabled := dst + disabledSuffix
 	if !strings.HasSuffix(strings.ToLower(name), disabledSuffix) {
 		if _, err := os.Stat(disabled); err == nil {
@@ -619,8 +570,7 @@ var (
 	hashCache = map[hashKey]string{}
 )
 
-// Sha256 — хеш файлу з кешем за (шлях, розмір, mtime): незмінені файли не
-// перечитуються при кожному запуску.
+// Sha256 — хеш файлу з кешем за (шлях, розмір, mtime): незмінені файли не перечитуються при кожному запуску.
 func Sha256(path string) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -687,9 +637,6 @@ func copyAtomic(src, dst string) error {
 		os.Remove(tmp)
 		return err
 	}
-	// На Windows Rename поверх існуючого файлу працює (Go використовує
-	// MoveFileEx з REPLACE_EXISTING); зайнятий грою файл дасть помилку,
-	// яка піде в Result.Errors.
 	if err := os.Rename(tmp, dst); err != nil {
 		os.Remove(tmp)
 		return err
@@ -707,8 +654,6 @@ func moveFile(src, dst string) error {
 	return os.Remove(src)
 }
 
-// ── Подання для інтерфейсу та захист від ручних змін ───────────────────
-
 // SourceView — джерело + чи існує воно зараз на диску.
 type SourceView struct {
 	Source
@@ -717,10 +662,9 @@ type SourceView struct {
 
 // View — усе, що потрібно UI менеджера модів.
 type View struct {
-	Sources []SourceView `json:"sources"`
-	// Locked — прикріплено ТЕКУ: жодних ручних змін у mods/ цієї цілі.
-	Locked     bool   `json:"locked"`
-	FolderPath string `json:"folderPath,omitempty"`
+	Sources    []SourceView `json:"sources"`
+	Locked     bool         `json:"locked"`
+	FolderPath string       `json:"folderPath,omitempty"`
 }
 
 // View читає конфіг і перевіряє наявність джерел.
@@ -741,13 +685,11 @@ func (s Store) View() (View, error) {
 	return v, nil
 }
 
-// LockedErr повертає помилку, якщо ручна зміна fileName заборонена
-// джерелом. fileName == "" — перевірка для дій без конкретного файлу
-// (встановлення нового мода, імпорт): блокує лише тека-джерело.
+// LockedErr повертає помилку, якщо ручна зміна fileName заборонена джерелом.
 func (s Store) LockedErr(fileName string) error {
 	cfg, err := s.Load()
 	if err != nil {
-		return nil // пошкоджений конфіг не повинен блокувати роботу
+		return nil
 	}
 	if f := cfg.FolderSource(); f != nil {
 		return fmt.Errorf("усі моди беруться з теки-джерела %s — змінювати їх тут не можна; відкріпіть джерело, щоб редагувати", f.Path)
@@ -763,9 +705,8 @@ func (s Store) LockedErr(fileName string) error {
 
 // Annotation — позначка для рядка списку модів.
 type Annotation struct {
-	Kind string
-	Path string
-	// Missing — джерела зараз немає на диску.
+	Kind    string
+	Path    string
 	Missing bool
 }
 
@@ -779,6 +720,5 @@ func (s Store) Annotate(cfg Config, fileName string) *Annotation {
 	return &Annotation{Kind: src.Kind, Path: src.Path, Missing: err != nil}
 }
 
-// SamePath — чи два шляхи вказують на одну теку/файл (з урахуванням
-// символічних посилань і регістру на Windows).
+// SamePath — чи два шляхи вказують на одну теку/файл (з урахуванням символічних посилань і регістру на Windows).
 func SamePath(a, b string) bool { return sameDir(a, b) }

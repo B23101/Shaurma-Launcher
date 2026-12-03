@@ -1,17 +1,4 @@
-// Package mcoptions — читання та запис options.txt Minecraft (налаштування
-// гри «за замовчуванням»). Це порт OptionsFileManager старого Java-лаунчера.
-//
-// Принцип: лаунчер знає і редагує лише ПІДМНОЖИНУ опцій options.txt
-// («видимі» опції — з розділу «За умовчанням» старого лаунчера). Решту
-// файла (опції модів тощо) ми не чіпаємо ніколи.
-//
-// "Чи вже застосовувались дефолти цій збірці" — питання виключно про
-// ОДНУ конкретну збірку (packID), і відповідь на нього живе в
-// instance.json цієї збірки (model.InstanceConfig.
-// MinecraftDefaultsApplied, internal/config.Manager), а не у файлі,
-// яким володіє гравець. mcoptions лише виконує саму дію запису/читання
-// options.txt за командою викликача — рішення "застосовувати чи ні"
-// приймає викликач (App.applyMinecraftDefaultsNow/BeforeLaunch).
+// Package mcoptions — читання та запис options.txt Minecraft (налаштування гри «за замовчуванням»).
 package mcoptions
 
 // soundCategories — ванільні категорії звуку, які лаунчер показує/редагує.
@@ -38,8 +25,7 @@ func bindKeys() []string {
 	}
 }
 
-// VisibleKeys повертає всі ключі options.txt, які лаунчер знає і може
-// читати/редагувати (розділ «За умовчанням»). Все інше — не чіпаємо.
+// VisibleKeys повертає всі ключі options.txt.
 func VisibleKeys() []string {
 	keys := []string{
 		"lang", "guiScale",

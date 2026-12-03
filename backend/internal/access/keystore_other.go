@@ -12,9 +12,7 @@ import (
 	"strings"
 )
 
-// Поза Windows: файл 0600, зашифрований ключем від machine-id. Це СЛАБШИЙ
-// захист (план §3.4а): позначається в UI як «слабший захист». Шкідлива
-// програма від імені користувача поза межами моделі будь-якої схеми.
+// Поза Windows: файл 0600, зашифрований ключем від machine-id.
 func machineKey() []byte {
 	id := ""
 	for _, p := range []string{"/etc/machine-id", "/var/lib/dbus/machine-id"} {

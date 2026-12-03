@@ -1,8 +1,4 @@
-// health.go — ЖИВА діагностика хостингу для UI: не «тунель піднято», а «гість реально зможе зайти».
-//
-// Гості при цьому могли не заходити з десятка причин (сервер не слухає порт, lobby віддає старий
-// IP, кімнату вимкнено, голосовий мод мовчить), і лаунчер не казав жодної. Тут збираємо ці
-// сигнали в одну структуру.
+// health.go — жива діагностика хостингу для UI: не «тунель піднято», а «гість реально зможе зайти».
 package p2p
 
 import (
@@ -16,20 +12,15 @@ import (
 // selfCheckTTL — як довго тримаємо результат самоперевірки (це мережевий запит до lobby).
 const selfCheckTTL = 20 * time.Second
 
-// SelfCheckResult — чи резолвиться НАША адреса в lobby так, як бачить її гість.
+// SelfCheckResult — чи резолвиться наша адреса в lobby так, як бачить її гість.
 type SelfCheckResult struct {
-	// Checked — перевірку взагалі виконано (false = ще не було / lobby недоступний для перевірки).
-	Checked bool `json:"checked"`
-	// OK — lobby віддає гостям саме наші поточні IP/порти.
-	OK bool `json:"ok"`
-	// At — unix мс перевірки.
-	At int64 `json:"at"`
-	// Problem — що саме не так (людською мовою); порожньо, якщо OK.
+	Checked bool   `json:"checked"`
+	OK      bool   `json:"ok"`
+	At      int64  `json:"at"`
 	Problem string `json:"problem,omitempty"`
 }
 
 // SelfCheck резолвить власну адресу так, як це робить гість, і порівнює з тим, що ми слухаємо.
-// Результат кешується на selfCheckTTL; force обходить кеш.
 func (s *HostSession) SelfCheck(force bool) SelfCheckResult {
 	s.selfMu.Lock()
 	if !force && !s.selfAt.IsZero() && time.Since(s.selfAt) < selfCheckTTL {
@@ -46,7 +37,6 @@ func (s *HostSession) SelfCheck(force bool) SelfCheckResult {
 	switch {
 	case err != nil:
 		res.Problem = withHint(err, firstNonEmpty(explainLobbyErr(err), "не вдалося опитати lobby"))
-		// Мережевий збій самої перевірки не доводить, що гості не зайдуть, — не вважаємо це вироком.
 		res.Checked = errorsIsNotFound(err)
 	default:
 		res.Checked = true
@@ -86,33 +76,27 @@ func firstNonEmpty(a, b string) string {
 
 // HostLive — повна жива картина одного хоста для вкладки «Мережа».
 type HostLive struct {
-	Active    bool   `json:"active"`
-	Subdomain string `json:"subdomain"`
-	Address   string `json:"address"`
-	// Alive — tsnet-нода й listener живі (false = сесія вмирає/мертва).
-	Alive     bool   `json:"alive"`
-	TunnelIP  string `json:"tunnelIp,omitempty"`
-	LocalPort string `json:"localPort,omitempty"`
-	UptimeSec int64  `json:"uptimeSec"`
-	Guests    int    `json:"guests"`
-	Access    string `json:"access,omitempty"`
-	// Disabled — кімнату вимкнено адміном (гості отримують 403).
-	Disabled bool `json:"disabled,omitempty"`
-	// PublishedAt/PublishError — остання публікація адреси в lobby.
-	PublishedAt  int64  `json:"publishedAt,omitempty"`
-	PublishError string `json:"publishError,omitempty"`
-	// LocalGameOK/LocalGameErr — чи відповідає Minecraft на 127.0.0.1:<порт> прямо зараз.
-	LocalGameOK  bool   `json:"localGameOk"`
-	LocalGameErr string `json:"localGameErr,omitempty"`
-	// UDP.
-	UDPPort  string   `json:"udpPort,omitempty"`
-	UDPError string   `json:"udpError,omitempty"`
-	UDP      UDPStats `json:"udp"`
-	// Self — самоперевірка резолву адреси в lobby.
-	Self SelfCheckResult `json:"self"`
+	Active       bool            `json:"active"`
+	Subdomain    string          `json:"subdomain"`
+	Address      string          `json:"address"`
+	Alive        bool            `json:"alive"`
+	TunnelIP     string          `json:"tunnelIp,omitempty"`
+	LocalPort    string          `json:"localPort,omitempty"`
+	UptimeSec    int64           `json:"uptimeSec"`
+	Guests       int             `json:"guests"`
+	Access       string          `json:"access,omitempty"`
+	Disabled     bool            `json:"disabled,omitempty"`
+	PublishedAt  int64           `json:"publishedAt,omitempty"`
+	PublishError string          `json:"publishError,omitempty"`
+	LocalGameOK  bool            `json:"localGameOk"`
+	LocalGameErr string          `json:"localGameErr,omitempty"`
+	UDPPort      string          `json:"udpPort,omitempty"`
+	UDPError     string          `json:"udpError,omitempty"`
+	UDP          UDPStats        `json:"udp"`
+	Self         SelfCheckResult `json:"self"`
 }
 
-// Live збирає знімок. withSelfCheck=false не ходить у мережу (дешеве опитування раз на кілька секунд).
+// Live збирає знімок.
 func (s *HostSession) Live(withSelfCheck, forceSelf bool) HostLive {
 	alive := true
 	select {

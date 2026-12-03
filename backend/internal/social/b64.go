@@ -13,8 +13,7 @@ func trimPad(s string) string {
 	return s
 }
 
-// b64StdEncode — СТАНДАРТНИЙ base64 (з padding). Саме його приймає Worker
-// (isLikelyBase64 = /^[A-Za-z0-9+/]+=*$/), на відміну від base64url для JWT.
+// b64StdEncode — стандартний base64 (з padding).
 func b64StdEncode(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
 // b64StdDecodeExact декодує стандартний base64 і вимагає рівно n байтів.

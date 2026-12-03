@@ -1,16 +1,4 @@
 // Package jvmargs — санітизація JVM-аргументів перед запуском гри.
-//
-// Два рівні (за зразком Millida Launcher):
-//
-//	A — чорний список для аргументів із ПРОГРАМНИХ джерел (PackArgs зі збірки):
-//	    відкидає прапорці, що виконують код або перенаправляють завантаження.
-//	    Значення НЕ перевіряє — лише клас прапорця.
-//	B — білий список для аргументів, які пише користувач, імпортована збірка
-//	    чи міграція з Prism (JavaArgs / JavaArgsOverride): пропускає лише
-//	    відомі безпечні прапорці з перевіреними значеннями.
-//
-// Нічого тут не торкається ExtraJVMArgs (-javaagent authlib-injector — наш
-// власний аргумент) та аргументів з version.json (-p, --add-modules для Forge).
 package jvmargs
 
 import (
@@ -60,8 +48,6 @@ func BlockedForPack(arg string) bool {
 }
 
 // UserAllowed — рівень B: чи можна пропустити аргумент користувача.
-// Рівень A застосовується першим, тож небезпечне відхиляється навіть якби
-// воно випадково потрапило у білий список.
 func UserAllowed(arg string) bool { return userReason(arg) == "" }
 
 // userReason повертає причину відхилення або "" якщо аргумент дозволений.
@@ -73,7 +59,7 @@ func userReason(arg string) string {
 		return reasonAtFile
 	}
 	if !strings.HasPrefix(arg, "-") {
-		return reasonNotAllow // ім'я головного класу, позиційні аргументи тощо
+		return reasonNotAllow
 	}
 	if BlockedForPack(arg) {
 		return reasonBlocked
@@ -151,9 +137,7 @@ func userReason(arg string) string {
 	return reasonNotAllow
 }
 
-// SanitizeUser розбирає рядок користувацьких аргументів (strings.Fields, як і
-// раніше в launcher.go) і лишає лише дозволене. Двотокенна форма
-// «--add-opens модуль/пакет=ціль» теж підтримується.
+// SanitizeUser розбирає рядок користувацьких аргументів.
 func SanitizeUser(raw string) (kept []string, rejected []Rejection) {
 	toks := strings.Fields(raw)
 	for i := 0; i < len(toks); i++ {
@@ -176,9 +160,7 @@ func SanitizeUser(raw string) (kept []string, rejected []Rejection) {
 	return kept, rejected
 }
 
-// FilterPack — рівень A для аргументів збірки (build.LaunchArgs). Токени без
-// «-» на початку (--server <host>, позиційні ігрові аргументи) НЕ чіпаємо: це
-// game-аргументи, які йдуть ПІСЛЯ головного класу. Виняток — «@файл».
+// FilterPack — рівень A для аргументів збірки (build.LaunchArgs).
 func FilterPack(args []string) (kept []string, rejected []Rejection) {
 	for _, a := range args {
 		t := strings.TrimSpace(a)

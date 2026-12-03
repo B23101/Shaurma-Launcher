@@ -1,18 +1,4 @@
 // resolve_gate.go — захист VPS (lobby) від лавини запитів /p2p/join.
-//
-// Чому це потрібно. Minecraft оновлює список серверів постійно: кожне відкриття
-// екрана, кожне «оновити», по одному пінгу на кожен збережений сервер.
-//
-//  1. Одночасні запити на ту саму адресу зливаються в ОДИН (singleflight).
-//  2. Для пінгу списку серверів (resolvePing) негативна відповідь («хост
-//     офлайн», «немає доступу», VPS недоступний) запам'ятовується на кілька
-//     секунд, а успішна — на 3 с. Реальний вхід в гру (resolveFresh) кеш
-//     ПРОПУСКАЄ: гравець, що щойно натиснув «Підключитись», не мусить чекати,
-//     поки застаріє вердикт попереднього пінгу.
-//  3. Будь-який успішний resolve стирає негативний запис адреси.
-//
-// Нових запитів до VPS ця логіка не створює — лише прибирає зайві.
-// Файл залежить від stdlib і типу RoomInfo.
 package p2p
 
 import (
@@ -24,19 +10,14 @@ import (
 type resolveMode int
 
 const (
-	// resolveFresh — завжди питаємо VPS (лише зливаємо паралельні запити).
 	resolveFresh resolveMode = iota
-	// resolvePing — пінг списку серверів: дозволено короткий кеш.
 	resolvePing
 )
 
 const (
-	resolvePosTTL    = 3 * time.Second // успішна відповідь для пінгу
-	resolveCacheSize = 256             // вище — кеш скидається (захист від розпухання)
+	resolvePosTTL    = 3 * time.Second
+	resolveCacheSize = 256
 
-	// resolvePingMaxFlights — скільки РІЗНИХ адрес пінг може резолвити паралельно. Далі — відмова
-	// без запиту до VPS: локальний процес, що засипає лаунчер різними адресами, не перетворить його
-	// на генератор навантаження для VPS (на VPS є і власні ліміти, це перший рубіж).
 	resolvePingMaxFlights = 16
 )
 
@@ -65,7 +46,7 @@ type resolveGate struct {
 	neg     map[string]resolveNeg
 	pos     map[string]resolvePos
 	flights map[string]*resolveFlight
-	now     func() time.Time // підміняється в тестах
+	now     func() time.Time
 }
 
 func (r *resolveGate) clock() time.Time {
@@ -75,8 +56,7 @@ func (r *resolveGate) clock() time.Time {
 	return time.Now()
 }
 
-// do виконує fn для key з урахуванням режиму. negTTL повертає, на скільки
-// запам'ятати саме цю помилку (0 — не запам'ятовувати).
+// do виконує fn для key з урахуванням режиму.
 func (r *resolveGate) do(key string, mode resolveMode, negTTL func(error) time.Duration, fn func() (*RoomInfo, error)) (*RoomInfo, error) {
 	now := r.clock()
 	r.mu.Lock()
@@ -151,8 +131,7 @@ func (r *resolveGate) forget(key string) {
 
 var errResolvePanic = errors.New("p2p: збій під час резолву адреси")
 
-// safeResolve — паніка в fn не має лишити запит «в польоті» назавжди: решта
-// очікувальників зависла б на <-f.done.
+// safeResolve — паніка в fn не має лишити запит «в польоті» назавжди.
 func safeResolve(fn func() (*RoomInfo, error)) (info *RoomInfo, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {

@@ -1,9 +1,4 @@
 // network_api.go — API мережі Velocity для фронтенду.
-//
-// Проксі — центр своєї мережі: конфіг у <тека проксі>/.shaurma/network.json
-// (network.go), а velocity.toml і конфіги backend-ів лаунчер генерує з нього
-// (applyNetwork). Звідси ж — ланцюги запуску (проксі ↔ сервери), синхронізація
-// портів і назв, діагностика й автовиправлення.
 package servers
 
 import (
@@ -13,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"shaurma-launcher-backend/internal/atomicfile"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,14 +19,13 @@ import (
 
 // NetworkMemberView — рядок списку мережі у UI: сервер + його роль у мережі.
 type NetworkMemberView struct {
-	ServerID  string `json:"serverId"`
-	Name      string `json:"name"`
-	Core      string `json:"core"`
-	MCVersion string `json:"mcVersion"`
-	Port      int    `json:"port"`
-	Running   bool   `json:"running"`
-	Status    string `json:"status"`
-	// Роль у мережі (редагується у UI):
+	ServerID      string `json:"serverId"`
+	Name          string `json:"name"`
+	Core          string `json:"core"`
+	MCVersion     string `json:"mcVersion"`
+	Port          int    `json:"port"`
+	Running       bool   `json:"running"`
+	Status        string `json:"status"`
 	InNetwork     bool   `json:"inNetwork"`
 	Order         int    `json:"order"`
 	DelaySec      int    `json:"delaySec"`
@@ -38,12 +34,8 @@ type NetworkMemberView struct {
 	StartsNetwork bool   `json:"startsNetwork"`
 	InTry         bool   `json:"inTry"`
 	ForcedHost    string `json:"forcedHost"`
-	// OtherNetwork — назва проксі, в мережі якого сервер уже є (сервер
-	// може належати лише одній мережі: у кожного проксі свій секрет).
-	OtherNetwork string `json:"otherNetwork,omitempty"`
-	// Forwarding — чим backend приймає дані гравців від проксі:
-	// paper | fabric-proxy | pcf | "" (не вміє).
-	Forwarding string `json:"forwarding"`
+	OtherNetwork  string `json:"otherNetwork,omitempty"`
+	Forwarding    string `json:"forwarding"`
 }
 
 // NetworkSettings — налаштування мережі та самого проксі.
@@ -62,22 +54,19 @@ type NetworkView struct {
 	ProxyRunning  bool                `json:"proxyRunning"`
 	ProxyStatus   string              `json:"proxyStatus"`
 	NetworkSaved  bool                `json:"networkSaved"`
-	Members       []NetworkMemberView `json:"members"`  // інші сервери (кандидати + учасники)
-	External      []ExternalServer    `json:"external"` // сервери мережі поза лаунчером
+	Members       []NetworkMemberView `json:"members"`
+	External      []ExternalServer    `json:"external"`
 	Settings      NetworkSettings     `json:"settings"`
 }
 
 // NetworkIssue — один пункт діагностики мережі.
 type NetworkIssue struct {
-	Level    string `json:"level"` // error | warn | info | ok
+	Level    string `json:"level"`
 	ServerID string `json:"serverId,omitempty"`
 	Title    string `json:"title"`
 	Detail   string `json:"detail,omitempty"`
-	// Fixable — «Виправити» (NetworkRepair) це прибере.
-	Fixable bool `json:"fixable,omitempty"`
+	Fixable  bool   `json:"fixable,omitempty"`
 }
-
-// ── Допоміжне ───────────────────────────────────────────────────────────
 
 func (a *API) proxyServer(id string) (*Server, error) {
 	proxy, err := a.store.Get(id)
@@ -90,11 +79,7 @@ func (a *API) proxyServer(id string) (*Server, error) {
 	return proxy, nil
 }
 
-// loadNetwork — збережена мережа проксі; якщо її ще нема, а проксі вже має
-// velocity.toml (готова мережа, додана з папки) — імпортує її з файлу, щоб
-// лаунчер не перейменовував сервери й не губив налаштування. saved=false —
-// мережі не було й нема що імпортувати (нова з налаштуваннями за
-// замовчуванням).
+// loadNetwork — збережена мережа проксі.
 func (a *API) loadNetwork(proxy *Server) (*Network, bool) {
 	if net, err := LoadNetwork(proxy.Dir); err == nil {
 		return net, true
@@ -108,9 +93,7 @@ func (a *API) loadNetwork(proxy *Server) (*Network, bool) {
 	return NewNetwork(proxy), false
 }
 
-// importNetwork будує мережу з наявного velocity.toml: сервери з [servers]
-// на 127.0.0.1 зіставляються з серверами лаунчера за портом (ім'я в мережі
-// лишається те, що у файлі), решта стає зовнішніми записами.
+// importNetwork будує мережу з наявного velocity.toml.
 func (a *API) importNetwork(proxy *Server) (*Network, bool) {
 	data, err := os.ReadFile(filepath.Join(proxy.Dir, "velocity.toml"))
 	if err != nil {
@@ -138,7 +121,7 @@ func (a *API) importNetwork(proxy *Server) (*Network, bool) {
 	for _, e := range entries {
 		alias, addr := e[0], e[1]
 		if velocityDefaultExamples[alias] == addr {
-			continue // приклад, який Velocity пише в новий конфіг
+			continue
 		}
 		host, portStr, _ := strings.Cut(addr, ":")
 		port, _ := strconv.Atoi(portStr)
@@ -158,7 +141,7 @@ func (a *API) importNetwork(proxy *Server) (*Network, bool) {
 		net.External = append(net.External, ExternalServer{Alias: alias, Address: addr, InTry: inTry[alias], ForcedHost: hosts[alias]})
 	}
 	if order == 0 && len(net.External) == 0 {
-		return nil, false // порожній/дефолтний конфіг — імпортувати нічого
+		return nil, false
 	}
 	net.LockBackends = locked && order > 0
 	log.Printf("[network] %s: імпортовано з velocity.toml (%d серверів лаунчера, %d зовнішніх)", proxy.Name, order, len(net.External))
@@ -189,8 +172,7 @@ func (a *API) networksOf(serverID string) []proxyNetwork {
 	return out
 }
 
-// netLocks — один запуск мережі одночасно (ланцюги запуску можуть
-// спрацювати з кількох місць).
+// netLocks — один запуск мережі одночасно (ланцюги запуску можуть спрацювати з кількох місць).
 var netLocks sync.Map
 
 func netLock(proxyID string) *sync.Mutex {
@@ -198,8 +180,6 @@ func netLock(proxyID string) *sync.Mutex {
 	return m.(*sync.Mutex)
 }
 
-// SetNetworkNotifyCallback — куди слати повідомлення про фонові ланцюги
-// запуску мережі (app.go → подія "server:network-event").
 func (a *API) SetNetworkNotifyCallback(fn func(proxyID, serverID, message string)) {
 	a.netNotifyMu.Lock()
 	a.netNotify = fn
@@ -216,10 +196,7 @@ func (a *API) notifyNetwork(proxyID, serverID, msg string) {
 	}
 }
 
-// ── Перегляд ─────────────────────────────────────────────────────────────
-
-// NetworkGetView повертає стан мережі проксі: учасників, кандидатів і
-// налаштування.
+// NetworkGetView повертає стан мережі проксі: учасників, кандидатів і налаштування.
 func (a *API) NetworkGetView(proxyServerID string) (NetworkView, error) {
 	proxy, err := a.proxyServer(proxyServerID)
 	if err != nil {
@@ -241,7 +218,6 @@ func (a *API) NetworkGetView(proxyServerID string) (NetworkView, error) {
 		},
 	}
 
-	// В якій мережі вже є кожен сервер (крім цієї).
 	otherNet := map[string]string{}
 	all := a.store.LoadAll()
 	for _, srv := range all {
@@ -282,7 +258,6 @@ func (a *API) NetworkGetView(proxyServerID string) (NetworkView, error) {
 		}
 		view.Members = append(view.Members, mv)
 	}
-	// Учасники — першими, у порядку мережі.
 	sort.SliceStable(view.Members, func(i, j int) bool {
 		a, b := view.Members[i], view.Members[j]
 		if a.InNetwork != b.InNetwork {
@@ -293,10 +268,7 @@ func (a *API) NetworkGetView(proxyServerID string) (NetworkView, error) {
 	return view, nil
 }
 
-// ── Збереження ───────────────────────────────────────────────────────────
-
-// NetworkSave зберігає склад мережі (усі сервери з ролями, як їх
-// редагував UI). Налаштування проксі не змінюються (NetworkSaveSettings).
+// NetworkSave зберігає склад мережі (усі сервери з ролями, як їх редагував UI).
 func (a *API) NetworkSave(proxyServerID string, members []NetworkMemberView) error {
 	proxy, err := a.proxyServer(proxyServerID)
 	if err != nil {
@@ -318,7 +290,7 @@ func (a *API) NetworkSave(proxyServerID string, members []NetworkMemberView) err
 	for i, m := range in {
 		srv, err := a.store.Get(m.ServerID)
 		if err != nil {
-			continue // видалений сервер просто випадає з мережі
+			continue
 		}
 		if srv.Core == CoreVelocity {
 			return fmt.Errorf("у мережу не можна додати інший проксі: %s", srv.Name)
@@ -366,10 +338,7 @@ func (a *API) NetworkSave(proxyServerID string, members []NetworkMemberView) err
 	return a.applyNetwork(proxy, net)
 }
 
-// linkExternals перетворює записи «поза лаунчером», що насправді вказують
-// на сервер лаунчера (127.0.0.1:його порт), на повноцінних учасників мережі
-// з тим самим ім'ям: тоді зміна порту сервера одразу потрапляє в проксі.
-// Повертає, скільки записів прив'язано.
+// linkExternals перетворює записи «поза лаунчером».
 func (a *API) linkExternals(proxy *Server, net *Network) int {
 	byPort := map[int]*Server{}
 	for _, srv := range a.store.LoadAll() {
@@ -380,7 +349,7 @@ func (a *API) linkExternals(proxy *Server, net *Network) int {
 			continue
 		}
 		if others := a.networksOf(srv.ID); len(others) > 0 && others[0].proxy.ID != proxy.ID {
-			continue // сервер уже в іншій мережі
+			continue
 		}
 		byPort[a.effectiveServerPort(srv)] = srv
 	}
@@ -490,10 +459,7 @@ func (a *API) NetworkSaveSettings(proxyServerID string, s NetworkSettings) error
 	return a.applyNetwork(proxy, net)
 }
 
-// applyNetwork переносить мережу у файли: velocity.toml, forwarding.secret і
-// конфіги backend-ів. Запущений проксі перечитує конфіг сам (velocity reload)
-// — нові сервери й порти діють без перезапуску; зміна порту самого проксі —
-// лише після перезапуску.
+// applyNetwork переносить мережу у файли: velocity.toml, forwarding.secret і конфіги backend-ів.
 func (a *API) applyNetwork(proxy *Server, net *Network) error {
 	all := a.store.LoadAll()
 	var backends []VelocityBackend
@@ -520,7 +486,7 @@ func (a *API) applyNetwork(proxy *Server, net *Network) error {
 	cfgPath := filepath.Join(proxy.Dir, "velocity.toml")
 	existing, _ := os.ReadFile(cfgPath)
 	cfg := ApplyVelocityConfig(string(existing), proxy.Port, net.Proxy, backends)
-	if err := writeFileAtomic(cfgPath, []byte(cfg), 0644); err != nil {
+	if err := atomicfile.WriteFile(cfgPath, []byte(cfg), 0644); err != nil {
 		return fmt.Errorf("velocity.toml: %w", err)
 	}
 	for id, msg := range ApplyNetworkGlue(proxy, all, net) {
@@ -534,8 +500,7 @@ func (a *API) applyNetwork(proxy *Server, net *Network) error {
 
 func ensureDir(dir string) error { return os.MkdirAll(dir, 0755) }
 
-// SyncNetworksFor оновлює конфіги мереж, яких стосується сервер (змінився
-// порт, назва чи сервер видалено) — проксі одразу бачить новий порт.
+// SyncNetworksFor оновлює конфіги мереж, яких стосується сервер (змінився порт, назва чи сервер видалено).
 func (a *API) SyncNetworksFor(serverID string) {
 	for _, pn := range a.networksOf(serverID) {
 		if err := a.applyNetwork(pn.proxy, pn.net); err != nil {
@@ -544,11 +509,7 @@ func (a *API) SyncNetworksFor(serverID string) {
 	}
 }
 
-// ── Запуск і зупинка ─────────────────────────────────────────────────────
-
-// NetworkStart запускає мережу: проксі (якщо ще не працює), потім сервери
-// з «запускати разом із проксі» у своєму порядку й з паузами. Збій одного
-// сервера не зупиняє решту — помилки повертаються разом.
+// NetworkStart запускає мережу.
 func (a *API) NetworkStart(proxyServerID string) error {
 	proxy, err := a.proxyServer(proxyServerID)
 	if err != nil {
@@ -556,7 +517,7 @@ func (a *API) NetworkStart(proxyServerID string) error {
 	}
 	lock := netLock(proxy.ID)
 	if !lock.TryLock() {
-		return nil // мережа вже запускається
+		return nil
 	}
 	defer lock.Unlock()
 
@@ -591,8 +552,7 @@ func (a *API) startAutoMembers(proxy *Server, net *Network) error {
 	return errors.Join(errs...)
 }
 
-// NetworkStop зупиняє мережу: спершу сервери мережі (у зворотному порядку),
-// потім проксі. Сервери поза мережею не зачіпаються.
+// NetworkStop зупиняє мережу: спершу сервери мережі (у зворотному порядку), потім проксі.
 func (a *API) NetworkStop(proxyServerID string) error {
 	proxy, err := a.store.Get(proxyServerID)
 	if err != nil {
@@ -626,18 +586,17 @@ func (a *API) stopMembers(net *Network) []error {
 		stopped = true
 	}
 	if stopped {
-		time.Sleep(2 * time.Second) // гравці переходять/виходять до зупинки проксі
+		time.Sleep(2 * time.Second)
 	}
 	return errs
 }
 
-// afterUserStart — ланцюги після запуску сервера користувачем:
-//   - проксі → стартують сервери мережі з «запускати разом із проксі»;
-//   - сервер із «запускає мережу» → стартує проксі (а з ним і решта).
+// afterUserStart — ланцюги після запуску сервера користувачем.
 func (a *API) afterUserStart(srv *Server) {
 	if srv.Core == CoreVelocity {
 		if net, err := LoadNetwork(srv.Dir); err == nil {
 			go func() {
+				defer crashguard.Recover("afterUserStart")
 				if err := a.startAutoMembers(srv, net); err != nil {
 					log.Printf("[network] %s: %v", srv.Name, err)
 				}
@@ -649,6 +608,7 @@ func (a *API) afterUserStart(srv *Server) {
 		if m, _ := pn.net.Member(srv.ID); m.StartsNetwork {
 			proxyID := pn.proxy.ID
 			go func() {
+				defer crashguard.Recover("afterUserStart")
 				if err := a.NetworkStart(proxyID); err != nil {
 					a.notifyNetwork(proxyID, srv.ID, err.Error())
 				}
@@ -657,8 +617,7 @@ func (a *API) afterUserStart(srv *Server) {
 	}
 }
 
-// beforeUserStop — проксі з «зупиняти сервери разом із проксі» спершу
-// зупиняє свою мережу.
+// beforeUserStop — проксі з «зупиняти сервери разом із проксі» спершу зупиняє свою мережу.
 func (a *API) beforeUserStop(srv *Server) {
 	if srv.Core != CoreVelocity {
 		return
@@ -682,8 +641,6 @@ func waitProxyReady(mgr *Manager, id string, timeout time.Duration) {
 	}
 }
 
-// ── Діагностика ──────────────────────────────────────────────────────────
-
 // NetworkConfigText — поточний velocity.toml проксі (перегляд у UI).
 func (a *API) NetworkConfigText(proxyServerID string) (string, error) {
 	proxy, err := a.proxyServer(proxyServerID)
@@ -697,8 +654,7 @@ func (a *API) NetworkConfigText(proxyServerID string) (string, error) {
 	return string(data), nil
 }
 
-// NetworkRepair виправляє все, що вміє: прибирає видалені сервери, дає
-// коректні імена й заново пише velocity.toml та конфіги backend-ів.
+// NetworkRepair виправляє все, що вміє.
 func (a *API) NetworkRepair(proxyServerID string) error {
 	proxy, err := a.proxyServer(proxyServerID)
 	if err != nil {
@@ -728,9 +684,7 @@ func (a *API) NetworkRepair(proxyServerID string) error {
 
 var velocityServerLine = regexp.MustCompile(`(?m)^\s*"?([^"=\s]+)"?\s*=\s*"127\.0\.0\.1:(\d+)"`)
 
-// NetworkDiagnose перевіряє мережу так, як її побачить гравець: конфіг
-// проксі, секрет, forwarding і порти кожного backend-а, а запущені
-// сервери ще й пінгує.
+// NetworkDiagnose перевіряє мережу так, як її побачить гравець.
 func (a *API) NetworkDiagnose(proxyServerID string) ([]NetworkIssue, error) {
 	proxy, err := a.proxyServer(proxyServerID)
 	if err != nil {
@@ -756,7 +710,6 @@ func (a *API) NetworkDiagnose(proxyServerID string) ([]NetworkIssue, error) {
 		add("error", proxy.ID, "Проксі запущено, але він не відповідає", fmt.Sprintf("127.0.0.1:%d не приймає з'єднання.", proxy.Port), false)
 	}
 
-	// velocity.toml — те, що реально прочитає Velocity.
 	cfgData, cfgErr := os.ReadFile(filepath.Join(proxy.Dir, "velocity.toml"))
 	cfg := string(cfgData)
 	if cfgErr != nil {
@@ -912,8 +865,7 @@ func orDash(s string) string {
 	return s
 }
 
-// NetworkParents — проксі, у мережах яких є сервер (для прав друзів:
-// remotectl поширює право на проксі на сервери мережі).
+// NetworkParents — проксі, у мережах яких є сервер.
 func (a *API) NetworkParents(serverID string) []string {
 	var out []string
 	for _, pn := range a.networksOf(serverID) {

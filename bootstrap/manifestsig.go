@@ -1,16 +1,5 @@
 package main
 
-// manifestsig.go — перевірка Ed25519-підпису launcher-version.json у
-// bootstrap (Shell A). Той самий контракт, що в updater-backend/internal/
-// sigverify і shell/manifestsig.go: підпис над ТОЧНИМИ байтами маніфесту з
-// доменним префіксом manifestSigContext. Файл навмисно лише зі stdlib і без
-// WinAPI — тестується на будь-якій ОС.
-//
-// ЧОМУ ЦЕ КРИТИЧНО: bootstrap завантажує і ЗАПУСКАЄ виконуваний файл, чий
-// sha256 береться з маніфесту. Без підпису маніфесту sha256 нічого не
-// захищає — хто підмінив маніфест на CDN, той підмінив і хеш. Приватний
-// ключ є лише в pack-manager.
-
 import (
 	"crypto/ed25519"
 	"encoding/base64"
@@ -19,12 +8,9 @@ import (
 )
 
 // trustedKeys — публічні ключі Ed25519 (base64 raw, 32 байти) через кому.
-// Вшивається на етапі збірки: -X main.trustedKeys=<b64>[,<b64>].
-// Кілька ключів = ротація без розриву оновлень.
 var trustedKeys = ""
 
-// manifestSigContext ПОВИНЕН збігатися з sigverify.Context в updater-backend
-// і installers.LauncherManifestContext у pack-manager.
+// manifestSigContext повинен збігатися з sigverify.Context в updater-backend і installers.LauncherManifestContext у pack-manager.
 const manifestSigContext = "shaurma-launcher-manifest-v1\n"
 
 var errBadManifestSig = errors.New("підпис маніфесту недійсний або відсутній")
@@ -40,8 +26,7 @@ func parseTrustedKeys(list string) []ed25519.PublicKey {
 	return out
 }
 
-// manifestSigEnabled — чи вшито хоч один довірений ключ (інакше збірка
-// без перевірки підпису: лише для розробки).
+// manifestSigEnabled — чи вшито хоч один довірений ключ.
 func manifestSigEnabled() bool {
 	return requireManifestSignature || manifestSigEnabledWith(trustedKeys)
 }

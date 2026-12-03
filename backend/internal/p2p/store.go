@@ -1,16 +1,4 @@
-// store.go — локальна "книга адрес": зайняті P2P-адреси, які переживають
-// перезапуск лаунчера.
-//
-// ── НАВІЩО ────────────────────────────────────────────────────────────
-// «не зберігається занятий ip».
-//
-// Книга живе на диску в .shaurma/p2p/addresses.json, а ключем є не
-// ефемерний порт, а (акаунт, базова назва): claim повторно використовує вже
-// зайняту адресу, а не створює щоразу нову.
-//
-// Файл навмисно окремий від settings.json: це не "налаштування гравця", а
-// стан P2P-модуля (як owner-secret), і він не має бекапитись/експортуватись
-// разом із налаштуваннями.
+// store.go — локальна "книга адрес": зайняті P2P-адреси, які переживають перезапуск лаунчера.
 package p2p
 
 import (
@@ -18,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/atomicfile"
 	"sort"
 	"strings"
 	"time"
@@ -25,24 +14,17 @@ import (
 
 const addressBookFileName = "addresses.json"
 
-// tempBookFileName — ОКРЕМЕ сховище тимчасових адрес (tmp0..tmp9, запрошення «у мій світ»).
-// Постійні адреси (addresses.json) і тимчасові не змішуються ні на диску, ні в лімітах:
-// закриття запрошення чи аварійний вихід чистять лише цей файл і не зачіпають збережені адреси.
+// tempBookFileName — окреме сховище тимчасових адрес (tmp0..tmp9, запрошення «у мій світ»).
 const tempBookFileName = "temp-addresses.json"
 
 // ClaimedAddress — одна зайнята адреса, яку лаунчер пам'ятає локально.
 type ClaimedAddress struct {
-	Subdomain string `json:"subdomain"` // "prlool-482917" (без суфікса .play...)
-	BaseName  string `json:"baseName"`  // "prlool"
-	// AccountID — акаунт, під яким адресу зайняли. Порожній = займали без
-	// входу (легасі-записи до появи вимоги акаунта). Адреси показуються
-	// лише власнику відповідного акаунта.
-	AccountID string `json:"accountId,omitempty"`
-	// Label — людяна мітка (напр. назва збірки/сервера), щоб у списку було
-	// видно, яку саме адресу для чого займали.
+	Subdomain  string `json:"subdomain"`
+	BaseName   string `json:"baseName"`
+	AccountID  string `json:"accountId,omitempty"`
 	Label      string `json:"label,omitempty"`
-	CreatedAt  int64  `json:"createdAt"`  // unix ms
-	LastUsedAt int64  `json:"lastUsedAt"` // unix ms — останній StartP2PHost
+	CreatedAt  int64  `json:"createdAt"`
+	LastUsedAt int64  `json:"lastUsedAt"`
 }
 
 // Address returns the full address to show/share.
@@ -54,8 +36,7 @@ type addressBook struct {
 	Addresses []ClaimedAddress `json:"addresses"`
 }
 
-// readBookFile читає один файл книги. Відсутній файл — порожній список; пошкоджений JSON
-// теж не валить P2P (сам файл НЕ видаляємо — може знадобитись для ручного відновлення).
+// readBookFile читає один файл книги.
 func readBookFile(path string) ([]ClaimedAddress, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -71,10 +52,7 @@ func readBookFile(path string) ([]ClaimedAddress, error) {
 	return book.Addresses, nil
 }
 
-// loadAddressBook читає ОБИДВА сховища: addresses.json (постійні) і temp-addresses.json
-// (тимчасові). У пам'яті це одна книга — викликачі (find/get/remove) працюють однаково, а на
-// диску вони розділені (див. save). Тимчасові записи, що лишились у старому addresses.json
-// (до появи окремого сховища), підхоплюються тут і при найближчому save переїдуть у temp-файл.
+// loadAddressBook читає обидва сховища: addresses.json (постійні) і temp-addresses.json (тимчасові).
 func loadAddressBook(stateDir string) (*addressBook, error) {
 	perm, err := readBookFile(filepath.Join(stateDir, addressBookFileName))
 	if err != nil {
@@ -102,19 +80,13 @@ func writeBookFile(path string, list []ClaimedAddress) error {
 	if err != nil {
 		return fmt.Errorf("p2p: серіалізація книги адрес: %w", err)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
-		return fmt.Errorf("p2p: запис %s: %w", tmp, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("p2p: заміна %s: %w", path, err)
+	if err := atomicfile.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("p2p: запис %s: %w", path, err)
 	}
 	return nil
 }
 
-// save пише книгу атомарно у ДВА окремі файли: постійні → addresses.json, тимчасові →
-// temp-addresses.json. Обрив процесу на півдорозі не лишає пошкодженого JSON.
+// save пише книгу атомарно у два окремі файли: постійні → addresses.json, тимчасові → temp-addresses.json.
 func (b *addressBook) save(stateDir string) error {
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
 		return fmt.Errorf("p2p: не вдалося створити %s: %w", stateDir, err)
@@ -132,7 +104,6 @@ func (b *addressBook) save(stateDir string) error {
 	}
 	tempPath := filepath.Join(stateDir, tempBookFileName)
 	if len(temp) == 0 {
-		// Порожнє сховище тимчасових — файл не тримаємо.
 		if err := os.Remove(tempPath); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("p2p: видалення %s: %w", tempPath, err)
 		}
@@ -142,8 +113,6 @@ func (b *addressBook) save(stateDir string) error {
 }
 
 // find шукає вже зайняту адресу для цієї пари (базова назва, акаунт).
-// Повертає найновішу, якщо записів кілька (напр. колись займали двічі) —
-// щоб повторний claim завжди віддавав ту саму адресу.
 func (b *addressBook) find(baseName, accountID string) (ClaimedAddress, bool) {
 	var best ClaimedAddress
 	found := false
@@ -191,11 +160,7 @@ func (b *addressBook) touch(subdomain string, at time.Time) {
 	}
 }
 
-// bind закріплює адресу за конкретним сервером (label) і ЗНІМАЄ ту саму
-// мітку з будь-якої іншої адреси — одна адреса належить одному серверу.
-// Інакше два сервери вказували б на ту саму адресу, а застовбити з них
-// можна лише одну (той самий subdomain не можна хостити двічі).
-// Повертає false, якщо адреси немає в книзі.
+// bind закріплює адресу за конкретним сервером (label) і знімає ту саму мітку з будь-якої іншої адреси.
 func (b *addressBook) bind(subdomain, label string) bool {
 	found := false
 	for i := range b.Addresses {
@@ -221,9 +186,7 @@ func (b *addressBook) get(subdomain string) (ClaimedAddress, bool) {
 	return ClaimedAddress{}, false
 }
 
-// listAll — усі ПОСТІЙНІ адреси лаунчера незалежно від акаунта (найновіші спершу). Секрет
-// власника зберігається в лаунчері, а не в акаунті, тож перемикання акаунта не має
-// «губити» адреси: сервер перевіряє власність за секретом. Тимчасові (tmp0..tmp9) пропускаємо.
+// listAll — усі постійні адреси лаунчера незалежно від акаунта (найновіші спершу).
 func (b *addressBook) listAll() []ClaimedAddress {
 	out := make([]ClaimedAddress, 0, len(b.Addresses))
 	for _, a := range b.Addresses {
@@ -240,8 +203,7 @@ func (b *addressBook) listAll() []ClaimedAddress {
 	return out
 }
 
-// list повертає адреси цього акаунта (найновіші спершу). Порожній accountID
-// означає "без акаунта" — так само точний збіг, без витоку чужих адрес.
+// list повертає адреси цього акаунта (найновіші спершу).
 func (b *addressBook) list(accountID string) []ClaimedAddress {
 	out := make([]ClaimedAddress, 0, len(b.Addresses))
 	for _, a := range b.Addresses {

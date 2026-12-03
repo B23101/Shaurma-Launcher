@@ -2,22 +2,6 @@
 
 package main
 
-// bridge_host_linux.go — завантаження backend.so/updater.so і виклики
-// чотирьох експортованих функцій (bridge.h) через cgo dlopen/dlsym.
-//
-// На Windows той самий контракт реалізовано чистим syscall
-// (LoadLibrary/GetProcAddress + syscall.NewCallback-трамполіни, без cgo).
-// На Linux немає еквівалента syscall.NewCallback — Go-функція, яку
-// викличе C-код (backend.so через колбек), повинна бути експортована
-// через "//export" і мати відповідний C ABI. Тому тут два cgo-файли:
-//   - цей файл: dlopen(backend.so) + виклик 4 функцій контракту
-//   - bridge_callbacks_linux.go: 16 "//export"-функцій (DLL -> shell),
-//     що заповнюють BridgeCallbacks
-//
-// Механіка вже доведена робочим прототипом
-// (shell-bridge-prototype/shell/host.c, живий запуск на Linux) — тут
-// та сама логіка перенесена з C у Go-файл під cgo.
-
 /*
 #cgo LDFLAGS: -ldl
 #include <dlfcn.h>
@@ -79,30 +63,15 @@ import (
 )
 
 // dllModule — завантажений .so-модуль з адресами чотирьох функцій контракту.
-// Назва типу й набір методів (initModule/invokeModule/shutdownModule)
-// навмисно ідентичні bridge_host_windows.go — bridge_service.go і
-// updater_phase.go використовують *dllModule без урахування платформи.
 type dllModule struct {
-	handle   unsafe.Pointer // dlopen() handle
-	init     unsafe.Pointer // backend_init
-	invoke   unsafe.Pointer // backend_invoke
-	shutdown unsafe.Pointer // backend_shutdown
-	free     unsafe.Pointer // backend_free
+	handle   unsafe.Pointer
+	init     unsafe.Pointer
+	invoke   unsafe.Pointer
+	shutdown unsafe.Pointer
+	free     unsafe.Pointer
 }
 
-// loadModule відкриває backend.so/updater.so (dlopen) і резолвить чотири
-// обов'язкові символи (dlsym). RTLD_NOW — усі символи модуля резолвляться
-// одразу при завантаженні (не лениво), щоб зіпсований .so впав тут, а не
-// посеред роботи лаунчера.
-//
-// ВАЖЛИВО (дзеркало Windows-коментаря в updater_phase.go): dlclose()
-// нижче викликається ЛИШЕ у шляху помилки резолву символів — модуль ще
-// не встиг ініціалізуватись (backend_init не викликаний), тож вивантажити
-// його безпечно. Після успішного loadModule дана бібліотека НІКОЛИ не
-// вивантажується через dlclose протягом життя процесу — той самий
-// crash-ризик, що й з FreeLibrary на Windows (Go runtime не підтримує
-// вивантаження c-shared бібліотек, код лишається замаплений під активними
-// горутинами). shutdownModule() виконує лише graceful backend_shutdown.
+// loadModule відкриває backend.so/updater.so (dlopen) і резолвить чотири обов'язкові символи (dlsym).
 func loadModule(path string) (*dllModule, error) {
 	cPath := C.CString(path)
 	defer C.free(unsafe.Pointer(cPath))
@@ -133,24 +102,7 @@ func loadModule(path string) (*dllModule, error) {
 	return m, nil
 }
 
-// initModule кличе backend_init(configJSON, &callbacks). Повертає 0 при успіху.
-//
-// ВАЖЛИВО (фікс "cgo argument has Go pointer to unpinned Go pointer"):
-// cbs — це *bridgeCallbacksC, вказівник на Go-структуру. Для cgo
-// checker'а (cgocheck, увімкнений за замовчуванням у не-release збірках)
-// це виглядає як "Go-вказівник (cbs), що вказує на Go-пам'ять, яка сама
-// містить Go- вказівники (unsafe.Pointer-поля), і жоден з них не
-// запінений через runtime.Pinner" — звідси паніка одразу при першому
-// виклику initModule (старт лаунчера).
-//
-// Замість пінінгу (що ускладнило б код і мусило б жити рівно стільки,
-// скільки й bridgeCB) переносимо С-структуру BridgeCallbacks у ЧИСТУ
-// С-пам'ять (malloc), заповнену РІВНО ОДИН РАЗ у initCallbacks(). Сюди
-// (initModule) відтепер передається лише вказівник на цю C-пам'ять —
-// жодного Go-вказівника всередині переданого блоку немає, тож
-// cgocheck не спрацьовує. Це дзеркалить bridge_host_windows.go, де
-// поля bridgeCallbacksC — uintptr (не Go-вказівник з точки зору
-// рантайму), а не unsafe.Pointer.
+// initModule кличе backend_init(configJSON, &callbacks).
 func (m *dllModule) initModule(configJSON string, cbs *bridgeCallbacksC) int {
 	cCfg := C.CString(configJSON)
 	defer C.free(unsafe.Pointer(cCfg))
@@ -158,9 +110,7 @@ func (m *dllModule) initModule(configJSON string, cbs *bridgeCallbacksC) int {
 	return int(r)
 }
 
-// invokeModule кличе backend_invoke(method, argsJSON) і повертає рядок-результат,
-// звільняючи пам'ять модуля через backend_free. Порожній рядок — якщо модуль
-// повернув NULL або не завантажений.
+// invokeModule кличе backend_invoke.
 func (m *dllModule) invokeModule(method, argsJSON string) string {
 	if m == nil || m.invoke == nil {
 		return `{"ok":false,"error":"модуль не завантажено"}`
@@ -188,13 +138,9 @@ func (m *dllModule) shutdownModule() {
 	}
 }
 
-// allocCString виділяє C-пам'ять (malloc) під NUL-завершений рядок для
-// значень, які модуль звільняє через колбек free_string (bridge.h).
-// Аналог windows.VirtualAlloc з bridge_host_windows.go, тільки malloc —
-// той самий аллокатор, який backend.so очікує через backend_free-подібний
-// виклик free_string.
+// allocCString виділяє C-пам'ять (malloc) під NUL-завершений рядок для значень.
 func allocCString(s string) uintptr {
-	p := C.CString(s) // malloc-копія з NUL-термінацією
+	p := C.CString(s)
 	return uintptr(unsafe.Pointer(p))
 }
 
@@ -205,14 +151,7 @@ func freeCString(p uintptr) {
 	}
 }
 
-// ---- bridgeCallbacksC: дзеркало BridgeCallbacks (bridge.h v2) ------------
-//
-// На Linux структура заповнюється РЕАЛЬНИМИ адресами C-функцій
-// (bridge_callbacks_linux.go, кожна — "//export"-обгортка над Go-логікою
-// з callbacks.go), а не трамполінами syscall.NewCallback (яких на цій
-// платформі не існує). Layout — той самий C ABI (bridge.h), тому назва
-// типу і порядок полів ідентичні bridge_host_windows.go, лише тип поля —
-// unsafe.Pointer (C function pointer) замість uintptr(trampoline).
+// На Linux структура заповнюється реальними адресами C-функцій.
 type bridgeCallbacksC struct {
 	structVersion    uint32
 	_pad             uint32
@@ -228,51 +167,24 @@ type bridgeCallbacksC struct {
 	browserOpenURL   unsafe.Pointer
 	appQuit          unsafe.Pointer
 	freeString       unsafe.Pointer
-	dialogOpenFiles  unsafe.Pointer // v2
-	dialogSaveFile   unsafe.Pointer // v2
-	windowSetMinSize unsafe.Pointer // v2
-	phaseComplete    unsafe.Pointer // v2
-	runUpdater       unsafe.Pointer // v2
+	dialogOpenFiles  unsafe.Pointer
+	dialogSaveFile   unsafe.Pointer
+	windowSetMinSize unsafe.Pointer
+	phaseComplete    unsafe.Pointer
+	runUpdater       unsafe.Pointer
 }
 
-// bridgeCB лишається лише для сумісності сигнатур з bridge_service.go /
-// updater_phase.go (обидві платформи приймають *bridgeCallbacksC) — на
-// Linux вона більше НЕ передається в cgo напряму (див. initModule).
-// Поля не заповнюються і не читаються.
+// bridgeCB лишається лише для сумісності сигнатур з bridge_service.go / updater_phase.go.
 var bridgeCB bridgeCallbacksC
 
-// bridgeCBNative — вказівник на BridgeCallbacks, виділену в C-купі
-// (malloc), а не в Go-пам'яті. Заповнюється один раз у initCallbacks і
-// живе до кінця процесу (як і сам bridgeCB на Windows), тому окремого
-// free для неї не передбачено.
+// bridgeCBNative — вказівник на BridgeCallbacks, виділену в C-купі (malloc), а не в Go-пам'яті.
 var bridgeCBNative unsafe.Pointer
 
-// initCallbacks виділяє C-пам'ять під BridgeCallbacks і заповнює її
-// адресами C-обгорток над //export Go-функціями
-// (bridge_callbacks_linux.go). Викликається один раз у main, як і на
-// Windows.
-//
-// ЧОМУ malloc, а не Go-структура: див. розлогий коментар над
-// initModule. Коротко — cgocheck забороняє передавати в C Go-вказівник,
-// що вказує на пам'ять із НЕЗАПІНЕНИМИ Go-вказівниками всередині; поля
-// цієї структури (адреси C-функцій-колбеків) технічно є Go-значеннями
-// типу unsafe.Pointer, тому Go-структура з такими полями під цю
-// заборону підпадає. C-пам'ять (malloc) Go-рантайму не належить, тож
-// cgocheck її не інспектує.
+// initCallbacks виділяє C-пам'ять під BridgeCallbacks і заповнює її адресами C-обгорток над //export Go-функціями.
 func initCallbacks() {
 	p := C.malloc(C.size_t(unsafe.Sizeof(C.BridgeCallbacks{})))
 	cb := (*C.BridgeCallbacks)(p)
 
-	// C.cgoXxx (без викличних дужок) — це значення типу "вказівник на
-	// C-функцію" (cgo генерує для кожного extern-символу тип *[0]byte).
-	// Присвоєння напряму в поля *C.BridgeCallbacks (замість проміжної
-	// Go-структури bridgeCallbacksC) — ключова відмінність від
-	// попередньої версії.
-	// unsafe.Pointer як проміжний каст (а не C.bridge_emit_fn(C.cgoEmit)
-	// напряму) — надійніший шлях між різними версіями cgo для
-	// присвоєння "вказівник на функцію" в поле структури; сама структура
-	// (cb) — валідна C-пам'ять, тому запис у неї Go unsafe.Pointer-значень
-	// безпечний (це не Go-пам'ять, яку інспектує cgocheck).
 	cb.struct_version = 2
 	*(*unsafe.Pointer)(unsafe.Pointer(&cb.emit)) = unsafe.Pointer(C.cgoEmit)
 	*(*unsafe.Pointer)(unsafe.Pointer(&cb.window_create)) = unsafe.Pointer(C.cgoWindowCreate)

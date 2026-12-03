@@ -68,7 +68,7 @@ func (t *tap) Write(b []byte) (int, error) {
 			_, err := t.Conn.Write(nb)
 			return len(b), err
 		}
-		return len(b), nil // «втрачено» в дорозі
+		return len(b), nil
 	}
 	return t.Conn.Write(b)
 }
@@ -147,7 +147,7 @@ func TestMandateIsRequiredAndBound(t *testing.T) {
 		"мандат без підпису": func(p *DialParams) { p.Mandate = social.RemoteMandate{} },
 		"мандат на інший ephemeral": func(p *DialParams) {
 			other, _ := NewEphemeral()
-			p.Mandate = e.mandate(other, nil) // перехоплений мандат + власний ключ рукостискання
+			p.Mandate = e.mandate(other, nil)
 		},
 		"інша операція": func(p *DialParams) {
 			p.Mandate = e.mandate(p.Ephemeral, func(m *social.RemoteMandate) { m.Op = "console_exec" })
@@ -178,14 +178,12 @@ func TestMandateIsRequiredAndBound(t *testing.T) {
 
 func TestOwnerImpersonationFails(t *testing.T) {
 	e := newEnv()
-	// Мережа посередині підставляє «власника» зі своїм ключем: VPS вказав у мандаті ІНШИЙ ключ.
 	_, fakePriv, _ := ed25519.GenerateKey(nil)
 	cli, srvr, _ := handshake(e, nil, e.accept(fakePriv, true))
 	if srvr.err == nil {
 		t.Fatal("підставний власник не мав би прийняти мандат, виданий на інший ключ")
 	}
 	_ = cli
-	// Підставний власник, що все ж відповів би (обходить власну перевірку), клієнт відхиляє за підписом.
 	a, b := net.Pipe()
 	eph, _ := NewEphemeral()
 	done := make(chan error, 1)
@@ -194,7 +192,6 @@ func TestOwnerImpersonationFails(t *testing.T) {
 		done <- err
 	}()
 	go func() {
-		// власна «фейкова» реалізація: читає hello і відповідає підписом не тим ключем
 		mg := make([]byte, len(magic))
 		b.Read(mg)
 		hb, _ := readFrame(b, maxHello)
@@ -235,7 +232,6 @@ func TestNonFriendRejectedLocally(t *testing.T) {
 }
 
 func TestTamperReplayAndDropBreakChannel(t *testing.T) {
-	// підміна біта
 	e := newEnv()
 	cli, srvr, tp := handshake(e, nil, e.accept(e.hostPriv, true))
 	if cli.err != nil || srvr.err != nil {
@@ -247,7 +243,6 @@ func TestTamperReplayAndDropBreakChannel(t *testing.T) {
 		t.Fatal("підмінений кадр прийнято")
 	}
 
-	// повтор кадру
 	e = newEnv()
 	cli, srvr, tp = handshake(e, nil, e.accept(e.hostPriv, true))
 	go cli.c.Send([]byte("say once"))
@@ -257,12 +252,11 @@ func TestTamperReplayAndDropBreakChannel(t *testing.T) {
 	tp.mu.Lock()
 	frame := tp.log[len(tp.log)-1]
 	tp.mu.Unlock()
-	go tp.Conn.Write(frame) // той самий кадр ще раз
+	go tp.Conn.Write(frame)
 	if _, err := srvr.c.Recv(); err == nil {
 		t.Fatal("повторений кадр прийнято")
 	}
 
-	// втрата кадру (перший «зник», другий — вже не той лічильник)
 	e = newEnv()
 	cli, srvr, tp = handshake(e, nil, e.accept(e.hostPriv, true))
 	dropped := false

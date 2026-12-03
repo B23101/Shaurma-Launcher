@@ -9,7 +9,7 @@ import (
 
 func TestTreeTotals(t *testing.T) {
 	list := []procInfo{
-		{pid: 1, ppid: 0, cpuNs: 5, rss: 1}, // чужий
+		{pid: 1, ppid: 0, cpuNs: 5, rss: 1},
 		{pid: 10, ppid: 1, cpuNs: 100, rss: 1 << 20},
 		{pid: 11, ppid: 10, cpuNs: 50, rss: 2 << 20},
 		{pid: 12, ppid: 11, cpuNs: 25, rss: 1 << 20},
@@ -34,11 +34,11 @@ func TestTrackerCPUAndPeaks(t *testing.T) {
 	tr.list = func() []procInfo { return []procInfo{{pid: 10, cpuNs: cpu, rss: rss}} }
 	tr.Sample()
 	now = now.Add(2 * time.Second)
-	cpu += 4_000_000_000 // 2 ядра з 4 за 2 с = 50%
+	cpu += 4_000_000_000
 	rss = 300 << 20
 	tr.Sample()
 	now = now.Add(2 * time.Second)
-	cpu += 400_000_000 // 5%
+	cpu += 400_000_000
 	rss = 200 << 20
 	tr.Sample()
 	s := tr.Snapshot()

@@ -1,10 +1,8 @@
 <script module lang="ts">
   import { App as ServersApi } from '../wails'
-  // Keep only the latest list, not mounted page trees or polling timers.
   let cachedServers: import('../types').ServerView[] | null = null
 
-  // Прогрів кешу: викликається один раз після старту (App.svelte), щоб перший
-  // вхід на сторінку «Сервери» одразу малював картки, а не спінер.
+  // Прогрів кешу: викликається один раз після старту (App.svelte), щоб перший вхід на сторінку «Сервери» одразу малював картки, а не спінер.
   export function warmServerList() {
     if (cachedServers !== null) return
     ServersApi.ListServers()
@@ -12,10 +10,7 @@
       .catch(() => {})
   }
 
-  // Злиття нового списку у ПОТОЧНИЙ реактивний: об'єкти з тим самим id
-  // оновлюються на місці й лише змінені поля, тож картки не перемальовуються
-  // цілком кожні 2 с. Якщо нічого не змінилось — повертаємо той самий масив,
-  // і Svelte не будить жодного залежного $derived/{#each}.
+  // Злиття нового списку у поточний реактивний: об'єкти з тим самим id оновлюються на місці й лише змінені поля, тож картки не.
   export function mergeServers(
     prev: import('../types').ServerView[],
     next: import('../types').ServerView[],
@@ -43,40 +38,24 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // ── Бібліотека серверів ────────────────────────────────────────────────
-  // Редизайн за скаргою «сухо, не красиво, лише існує, а не аналізує».
-  //
-  // Склад сторінки:
-  //   • ПАНЕЛЬ АНАЛІТИКИ: опитування стартує одразу й при кожній зміні набору
-  //     запущених серверів; RAM — купа JVM / виділено / системна, CPU і RAM
-  //     мають міні-графіки (останні ~90 с).
-  //   • БЛОК «АНАЛІЗ»: перевіряє ВСІ сервери й показує, що не так — краші,
-  //     відсутня Java/ядро, конфлікти портів, перевиділення пам'яті, купа
-  //     майже повна, перевантажений CPU, довгі паузи GC, сервер, що не
-  //     відповідає на порту, вимкнений автобекап. Клік — відкриває сервер.
-  //   • Картки — ServerCard із живими смужками CPU/RAM/гравців.
-  //   • Усі тексти — через i18n.
-  //
-  // ЖИВИЙ СТАН: підписка на server:status / server:install-progress +
-  // тихе перечитування списку, поки щось запущене.
   import { untrack, onDestroy } from 'svelte'
   import { App, on } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { t, getLanguage } from '../i18n.svelte'
   import type { ServerView, ServerInstallProgress, ServerLiveStats, SystemInfo, ServerFolder, ServerPreflight, RemoteServer } from '../types'
   import { CORE_META, ONLINE_STATUSES } from './constants'
-  import SelectField from '../SelectField.svelte'
+  import SelectField from '../ui/SelectField.svelte'
   import ServerCard from './components/ServerCard.svelte'
   import ServerDeleteModal from './components/ServerDeleteModal.svelte'
   import ServerPreflightModal from './components/ServerPreflightModal.svelte'
-  import Portal from '../Portal.svelte'
-  import FolderViewModal from '../FolderViewModal.svelte'
-  import FolderEditorModal from '../FolderEditorModal.svelte'
-  import FolderTile from '../FolderTile.svelte'
-  import { safeFolderIcon } from '../folderMeta'
+  import Portal from '../ui/Portal.svelte'
+  import FolderViewModal from '../packs/FolderViewModal.svelte'
+  import FolderEditorModal from '../packs/FolderEditorModal.svelte'
+  import FolderTile from '../packs/FolderTile.svelte'
+  import { safeFolderIcon } from '../packs/folderMeta'
   import { serverIcon } from './utils'
   import { remote as rs, remoteKey, remoteAsView, remoteAct, startRemote } from './remoteServers.svelte'
-  import EmptyState from '../EmptyState.svelte'
+  import EmptyState from '../ui/EmptyState.svelte'
 
   let {
     onOpenServer = () => {},
@@ -85,7 +64,6 @@
   }: {
     onOpenServer?: (id: string, autoStart?: boolean) => void
     onCreateServer?: () => void
-    // Сервер друга → окрема сторінка (старт/стоп/консоль — лише з дозволеного власником).
     onOpenRemote?: (ownerId: string, serverId: string) => void
   } = $props()
 
@@ -97,12 +75,9 @@
   onDestroy(() => { disposed = true; clearTimeout(refreshTimer) })
   let search = $state('')
   let filterCore = $state('all')
-  // Фільтр стану — групами «онлайн / офлайн» (взаємовиключні).
   let filterStatus = $state<'all' | 'online' | 'offline'>('all')
-  // Сортування списку; за замовчуванням — запущені першими.
   let sortBy = $state<'status' | 'name' | 'core' | 'version' | 'port'>('status')
 
-  // Прогрес встановлення ядра на картці (server:install-progress).
   let installProgress = $state<Record<string, ServerInstallProgress>>({})
 
   async function loadServers(silent = false) {
@@ -125,15 +100,13 @@
 
   const runningServers = $derived(servers.filter(s => s.status === 'running'))
   const runningCount = $derived(runningServers.length)
-  // Сервери друзів, до яких мені дали доступ, — у бібліотеці як свої: рахуються у вкладках
-  // «Усі / Онлайн / Офлайн» і не дають показати «серверів ще немає».
+  // Сервери друзів, до яких мені дали доступ, — у бібліотеці як свої: рахуються у вкладках «Усі / Онлайн / Офлайн» і не дають.
   const remoteOn = (r: RemoteServer) => r.ownerOnline && ONLINE_STATUSES.has(r.state)
   const totalCount = $derived(servers.length + rs.servers.length)
-  // «1 сервер», «2 сервери», «5 серверів»: слово відмінюється за числом
-  // (ключі folder.servers.count.one/few/many/other; без них — старий фіксований підпис).
+  // «1 сервер», «2 сервери», «5 серверів»: слово відмінюється за числом.
   function serversWord(n: number): string {
     let cat = 'other'
-    try { cat = new Intl.PluralRules(getLanguage()).select(n) } catch { /* невідома мова */ }
+    try { cat = new Intl.PluralRules(getLanguage()).select(n) } catch { }
     const key = `folder.servers.count.${cat}`
     const s = t(key)
     return s === key ? t('folder.servers.count') : s
@@ -142,17 +115,14 @@
   const offlineCount = $derived(totalCount - onlineCount)
   const busyCount = $derived(servers.filter(s => ['running', 'starting', 'stopping', 'installing'].includes(s.status)).length)
 
-  // ── Живі показники ──────────────────────────────────────────────────
-  const HIST = 30                       // точок історії (30 × 3 с ≈ 90 с)
+  const HIST = 30
   const POLL_MS = 3000
   let statsById = $state<Record<string, ServerLiveStats>>({})
-  let pingById = $state<Record<string, number>>({})      // id → RTT мс (-1 — не відповів)
+  let pingById = $state<Record<string, number>>({})
   let netStats = $state<{ rtt: number; jitter: number; loss: number } | null>(null)
   let cpuHist = $state<number[]>([])
   let ramHist = $state<number[]>([])
   let hostRamMB = $state(0)
-  // Скільки підряд невдалих пінгів по кожному серверу (один збій — це ще не
-  // «не відповідає»: порт міг бути зайнятий збиранням сміття).
   const pingFails = new Map<string, number>()
   const rttRing = new Map<string, number[]>()
   let analyticsBusy = false
@@ -169,13 +139,6 @@
     try {
       const results = await Promise.all(running.map(async (s) => {
         const stats = await App.GetServerStats(s.id).catch(() => null as ServerLiveStats | null)
-        // Час відповіді status-ping — «стабільність передачі пакетів»:
-        // локальний сервер відповідає за одиниці мс; втрата відповідей або
-        // стрибки RTT = нестабільний канал/перевантажений сервер.
-        // PingServer НЕ кидає виняток, коли сервер мовчить — він повертає
-        // {online:false}. Без перевірки online «відмову в з'єднанні» (яка
-        // приходить за 1 мс) було б пораховано як ідеальний пінг, і ні втрата
-        // відповідей, ні «сервер не відповідає» ніколи б не спрацювали.
         let rtt = -1
         const t0 = performance.now()
         try {
@@ -193,7 +156,6 @@
         if (stats) {
           nextStats[s.id] = stats
           cpu += stats.cpuPercent || 0
-          // Купа JVM, а не RSS (див. шапку файлу). Поки GC-лог порожній — RSS.
           ram += stats.heapSource === 'jvm' ? (stats.heapUsedMB || 0) : (stats.ramMB || 0)
         }
         nextPing[s.id] = rtt
@@ -212,7 +174,6 @@
       cpuHist = [...cpuHist, cpu].slice(-HIST)
       ramHist = [...ramHist, ram].slice(-HIST)
 
-      // Середній RTT + джитер (розкид) + частка серверів без відповіді.
       const all: number[] = []
       for (const ring of rttRing.values()) all.push(...ring)
       if (all.length > 0) {
@@ -227,24 +188,19 @@
     }
   }
 
-  // Набір запущених серверів змінився → одразу міряємо (а не чекаємо таймер).
   const runningKey = $derived(runningServers.map(s => s.id).sort().join(','))
   let lastRunningKey = '\u0000'
   $effect(() => {
     const key = runningKey
     if (key === lastRunningKey) return
     lastRunningKey = key
-    // untrack: refreshAnalytics синхронно читає servers/статистику — без цього
-    // вони ставали б залежностями ефекту.
     untrack(() => { void refreshAnalytics() })
   })
 
-  // Системна пам'ять — для оцінки перевиділення (один раз).
   $effect(() => {
     App.GetSystemInfo().then((si: SystemInfo) => { hostRamMB = si?.totalRAMMB || 0 }).catch(() => {})
   })
 
-  // ── Підписка на живі події ──
   $effect(() => {
     const offStatus = on('server:status', (data: any) => {
       const srv = servers.find(s => s.id === data.serverId)
@@ -256,8 +212,6 @@
       srv.exitCode = data.exitCode || 0
       srv.lastError = data.lastError || ''
       if (data.status !== 'installing') delete installProgress[data.serverId]
-      // Ядро могло щойно довантажитись/змінитись loaderVer — після переходу
-      // в stopped тихо перечитаємо список (без спінера).
       if (prev !== 'stopped' && data.status === 'stopped') {
         clearTimeout(refreshTimer)
         refreshTimer = setTimeout(() => loadServers(true), 400)
@@ -274,9 +228,6 @@
     return () => { offStatus?.(); offInstall?.() }
   })
 
-  // Поки є «живі» сервери — тихо перечитуємо список (uptime/статуси);
-  // поки є ЗАПУЩЕНІ — опитуємо навантаження. Таймери окремі: стартуючий
-  // сервер ще не має статистики, а запущений не потребує частого списку.
   $effect(() => {
     if (busyCount === 0) return
     const id = setInterval(() => { if (!document.hidden) void loadServers(true) }, 2000)
@@ -290,7 +241,6 @@
 
   $effect(() => { untrack(() => { void loadServers(cachedServers !== null) }) })
 
-  // ── Фільтри + сортування ──
   const statusRank: Record<string, number> = { running: 0, starting: 1, stopping: 2, installing: 3, crashed: 4, error: 5, stopped: 6 }
   const filtered = $derived.by(() => {
     let result = servers
@@ -304,7 +254,6 @@
     return sortServers(result)
   })
 
-  // Сервери друзів фільтруються тими ж пошуком/ядром/станом, що й власні.
   const remoteVisible = $derived.by(() => {
     let result = rs.servers
     if (search) {
@@ -354,7 +303,6 @@
     { value: 'port', label: t('servers.lib.sort.port'), icon: 'ti-plug' },
   ])
 
-  // ── Підсумки для панелі ──
   const totalCpu = $derived(cpuHist.length ? cpuHist[cpuHist.length - 1] : 0)
   const totalRamUsed = $derived(ramHist.length ? ramHist[ramHist.length - 1] : 0)
   const allocRam = $derived(runningServers.reduce((n, s) => n + (s.ramMB || 0), 0))
@@ -377,7 +325,6 @@
   const cpuSpark = $derived(sparkPath(cpuHist, 100))
   const ramSpark = $derived(sparkPath(ramHist, allocRam))
 
-  // ── Аналіз усієї бібліотеки ─────────────────────────────────────────
   type Insight = { id: string; level: 'error' | 'warn' | 'info'; serverId: string; icon: string; text: string; detail?: string }
   const insights = $derived.by<Insight[]>(() => {
     const out: Insight[] = []
@@ -417,16 +364,16 @@
       }
     }
 
-    // Конфлікт портів: два сервери на одному порту. Якщо обидва ЗАПУЩЕНІ —
-    // це вже помилка (другий не стартує), якщо ні — лише застереження.
     for (const [port, list] of byPort) {
       if (list.length < 2) continue
-      const live = list.filter(s => ONLINE_STATUSES.has(s.status)).length > 1
+      // Спільний порт у вимкнених серверах — норма (майже всі на 25565); заважає лише коли один із них уже працює.
+      const running = list.filter(s => ONLINE_STATUSES.has(s.status)).length
+      if (running === 0) continue
+      const live = running > 1
       out.push({ id: `port:${port}`, level: live ? 'error' : 'warn', serverId: list[0].id, icon: 'ti-plug-connected-x',
         text: t(live ? 'servers.lib.ins.portConflictLive' : 'servers.lib.ins.portConflict', { port, names: list.map(s => s.name).join(', ') }) })
     }
 
-    // Перевиділення пам'яті: сума -Xmx запущених серверів проти системної RAM.
     if (hostRamMB > 0 && allocRam > 0) {
       const ratio = allocRam / hostRamMB
       if (ratio >= 0.85) {
@@ -435,7 +382,6 @@
       }
     }
 
-    // Світи без автобекапу — одним зауваженням, а не по рядку на сервер.
     const noBackup = servers.filter(s => s.hasWorlds && !s.autoBackup?.enabled)
     if (noBackup.length > 0) {
       out.push({ id: 'backup', level: 'info', serverId: noBackup[0].id, icon: 'ti-database-off',
@@ -452,14 +398,9 @@
   const INS_LIMIT = 4
   const shownInsights = $derived(insightsOpen ? insights : insights.slice(0, INS_LIMIT))
 
-  // Той самий шлях, що в консолі/банері сторінки сервера: спершу розумний
-  // аналізатор (порт/RAM/Java/EULA/диск — модалка лише якщо є що показати),
-  // потім App.StartServer. Статус приїздить подією server:status (див.
-  // підписку нижче).
   let pfResult = $state<ServerPreflight | null>(null)
   let pfServerName = $state('')
   let pfResolve: ((ok: boolean) => void) | null = null
-  // Захист від подвійного кліку, поки App.StartServer ще не відповів.
   const startingIds = new Set<string>()
 
   async function runPreflight(id: string, name: string): Promise<boolean> {
@@ -467,7 +408,6 @@
     try {
       res = await App.GetServerLaunchWarnings(id)
     } catch {
-      // Аналізатор недоступний — не блокуємо запуск (як на сторінці сервера).
       return true
     }
     if (!res || !res.warnings || res.warnings.length === 0) return true
@@ -498,7 +438,6 @@
   async function stopServer(id: string) {
     try {
       await App.StopServer(id, true)
-      toast(t('servers.page.stopping'), 'info')
       setTimeout(() => loadServers(true), 500)
     } catch (e: any) {
       toast(String(e), 'error')
@@ -514,7 +453,6 @@
     App.ToggleServerConsoleWindow(id).catch((e: any) => toast(String(e?.message ?? e), 'error'))
   }
 
-  // ── Видалення ──
   let deleteModal = $state<{ open: boolean; id: string; name: string }>({ open: false, id: '', name: '' })
   function askDeleteServer(id: string, name: string) {
     deleteModal = { open: true, id, name }
@@ -536,10 +474,6 @@
     }
   }
 
-  // ── ПАПКИ СЕРВЕРІВ ──────────────────────────────────────────────────────
-  // Як папки збірок: сервер — максимум в одній папці; сервери з папок не
-  // показуються в головному списку, а лише всередині папки. Зберігається
-  // в .build-layout.json (App.GetServerFolders/SaveServerFolders).
   let folders = $state<ServerFolder[]>([])
   let openFolderId = $state<string | null>(null)
   let folderEditor = $state<{ id: string; name: string; color: string; icon: string; mode: 'create' | 'edit'; selected: Set<string> } | null>(null)
@@ -558,16 +492,13 @@
   }
 
   const serverById = $derived(new Map(servers.map(s => [s.id, s])))
-  // Лише існуючі сервери (видалений сервер просто зникає з папки).
   const folderViews = $derived(folders.map(f => ({
     folder: f,
     servers: sortServers(f.serverIds.map(id => serverById.get(id)).filter((s): s is ServerView => !!s)),
   })))
   const inFolder = $derived(new Set(folderViews.flatMap(fv => fv.servers.map(s => s.id))))
   const folderOf = (id: string) => folders.find(f => f.serverIds.includes(id)) ?? null
-  // Папки видно лише без активних фільтрів/пошуку — інакше плоский список.
   const filtersActive = $derived(search !== '' || filterCore !== 'all' || filterStatus !== 'all')
-  // Вкладка «Онлайн» порожня сама по собі (жодного запущеного) — не «нічого не знайдено».
   const noneOnline = $derived(totalCount > 0 && filterStatus === 'online' && !search && filterCore === 'all')
   const looseServers = $derived(filtered.filter(s => !inFolder.has(s.id)))
   const openView = $derived(folderViews.find(fv => fv.folder.id === openFolderId) ?? null)
@@ -605,7 +536,6 @@
     const name = fe.name.trim()
     const icon = fe.icon && fe.icon !== 'ti-folder' ? fe.icon : undefined
     const picked = [...fe.selected].filter(id => serverById.has(id))
-    // Сервер — лише в одній папці: забираємо вибрані з інших.
     const stripped = folders.map(f => ({ ...f, serverIds: f.serverIds.filter(id => !picked.includes(id) || f.id === fe.id) }))
     if (fe.mode === 'create') {
       const id = 'sfld_' + Math.random().toString(36).slice(2, 10)
@@ -613,13 +543,11 @@
       toast(t('folder.servers.created'), 'success')
     } else {
       persistFolders(stripped.map(f => f.id === fe.id
-        // Редагування: склад задає вибір (додати/прибрати), порядок зберігаємо.
         ? { ...f, name, color: fe.color, icon, serverIds: [...f.serverIds.filter(id => picked.includes(id)), ...picked.filter(id => !f.serverIds.includes(id))] }
         : f))
     }
     folderEditor = null
   }
-  // Кандидати в папку: сервери без папки + ті, що вже в цій (при редагуванні).
   const editorCandidates = $derived.by(() => {
     const fe = folderEditor
     if (!fe) return []
@@ -636,14 +564,6 @@
     folderEditor = { ...fe, selected: next }
   }
 
-  // ── Drag-and-drop серверів (pointer-based, як у збірках) ─────────────────
-  // HTML5 draggable у WebView2 ненадійний (dragstart не стартує з вкладених
-  // кнопок/іконок картки) — тому, як і для збірок, власне перетягування на
-  // pointerdown/move/up з порогом 6px: клік відкриває сервер, рух — тягне.
-  //   • картка → плитка папки: покласти (або перенести з іншої папки);
-  //   • картка з відкритої папки за межі вікна папки: витягнути з папки
-  //     (вікно ховається, щойно курсор його покинув — плитки за ним доступні);
-  //   • Esc — скасувати. Дотик (touch) не перехоплюємо, щоб не ламати скрол.
   let dragSrv = $state<{ id: string; fromFolder: boolean; x: number; y: number } | null>(null)
   let dropFolderId = $state<string | null>(null)
   let scrollEl = $state<HTMLElement | null>(null)
@@ -688,7 +608,6 @@
       dragSrv = { ...dragSrv, x: e.clientX, y: e.clientY }
     }
     const el = document.elementFromPoint(e.clientX, e.clientY)
-    // Курсор покинув вікно папки — ховаємо його, щоб плитки за ним стали цілями.
     if (dragSrv.fromFolder && openFolderId && !el?.closest('.folder-modal')) openFolderId = null
     const tid = (el?.closest('[data-srv-folder]') as HTMLElement | null)?.dataset.srvFolder ?? null
     dropFolderId = tid && folderOf(dragSrv.id)?.id !== tid ? tid : null
@@ -702,7 +621,6 @@
       const tid = (el?.closest('[data-srv-folder]') as HTMLElement | null)?.dataset.srvFolder
       if (tid) { if (folderOf(d.id)?.id !== tid) moveToFolder(d.id, tid) }
       else if (d.fromFolder && !el?.closest('.folder-modal')) takeOutOfFolder(d.id)
-      // Після перетягування браузер генерує click — гасимо його, щоб картка не відкрилась.
       const swallow = (ev: Event) => { ev.stopPropagation(); ev.preventDefault() }
       window.addEventListener('click', swallow, { capture: true, once: true })
       setTimeout(() => window.removeEventListener('click', swallow, true), 0)
@@ -728,7 +646,6 @@
   }
   $effect(() => () => endDrag())
 
-  // ПКМ по плитці папки.
   let folderCtx = $state<{ id: string; x: number; y: number } | null>(null)
   function openFolderCtx(e: MouseEvent, id: string) {
     e.preventDefault()
@@ -742,14 +659,9 @@
     return () => { clearTimeout(timer); window.removeEventListener('click', close); window.removeEventListener('blur', close) }
   })
 
-  // ── ПКМ-меню на картці сервера ──
   let ctxMenu = $state<{ id: string; x: number; y: number } | null>(null)
   const ctxSrv = $derived(ctxMenu ? servers.find(s => s.id === ctxMenu?.id) ?? null : null)
 
-  // Реальні розміри меню (bind:clientHeight/Width): висота залежить від
-  // кількості папок і стану сервера, тож захардкоджене H=250 не рахувало
-  // нижні пункти — меню «провалювалось» під край екрана. Тепер позиція
-  // клампиться по виміряному розміру, а дуже високе меню скролиться.
   let ctxH = $state(0)
   let ctxW = $state(0)
   const ctxLeft = $derived(ctxMenu ? Math.max(4, Math.min(ctxMenu.x, window.innerWidth - (ctxW || 220) - 8)) : 0)
@@ -764,8 +676,6 @@
 
   $effect(() => {
     if (!ctxMenu) return
-    // Кнопка «⋯» на картці відкриває меню тим самим кліком, що й закриває
-    // його глобальний слухач — тому закриваємо на наступному тіку.
     const close = () => { ctxMenu = null }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') ctxMenu = null }
     const timer = setTimeout(() => window.addEventListener('click', close), 0)
@@ -823,9 +733,6 @@
 {/snippet}
 
 <div class="sl">
-  <!-- ═══ ДІЇ СТОРІНКИ ═══
-       Назву розділу й іконку вже показує верхня панель — окремий заголовок
-       «Сервери» під нею дублював її. Тут лише дії, як на сторінці збірок. -->
   <div class="page-actions sl-actions">
     <button class="btn btn-ghost" onclick={() => loadServers()} use:launcherTip={t('servers.lib.refresh')} aria-label={t('servers.lib.refresh')}><i class="ti ti-refresh"></i></button>
     <button class="btn btn-ghost" onclick={() => openCreateFolder()}><i class="ti ti-folder-plus"></i> {t('folder.servers.create')}</button>
@@ -833,7 +740,6 @@
   </div>
 
   <div class="sl-scroll" bind:this={scrollEl}>
-    <!-- ═══ ЖИВА АНАЛІТИКА ═══ -->
     {#if servers.length > 0}
       <section class="sl-stats">
         <div class="sls" use:launcherTip={t('servers.lib.stat.serversTip')}>
@@ -884,7 +790,7 @@
         </div>
       </section>
 
-      <!-- ═══ АНАЛІЗ ═══ -->
+      {#if filterStatus === 'all'}
       <section class="sl-ins" class:ok={insights.length === 0}>
         <div class="sl-ins-h">
           <div class="sl-ins-ic" class:err={errCount > 0} class:warn={errCount === 0 && warnCount > 0}><i class="ti ti-stethoscope"></i></div>
@@ -920,9 +826,9 @@
           {/if}
         {/if}
       </section>
+      {/if}
     {/if}
 
-    <!-- ═══ ФІЛЬТРИ: таби як у збірках + пошук і вибори в одному рядку ═══ -->
     <div class="sl-bar">
       <div class="tabbar sl-tabs" role="group" aria-label={t('servers.lib.filter.aria')}>
         <button class="tab-btn" class:active={filterStatus === 'all'} onclick={() => filterStatus = 'all'}>
@@ -953,7 +859,6 @@
       </div>
     </div>
 
-    <!-- ═══ СІТКА ═══ -->
     {#if loading}
       <div class="sl-loading"><i class="ti ti-loader spin"></i> {t('servers.lib.loading')}</div>
     {:else if filtered.length === 0 && remoteVisible.length === 0}
@@ -964,7 +869,6 @@
           {#if totalCount === 0}
             <button class="btn btn-primary" onclick={onCreateServer}><i class="ti ti-plus"></i> {t('servers.lib.create')}</button>
           {:else if filtersActive}
-            <!-- Фільтр нічого не лишив — не порожнеча, а підказка і вихід. -->
             <button class="btn" onclick={() => { search = ''; filterCore = 'all'; filterStatus = 'all' }}>
               <i class="ti ti-filter-off"></i> {noneOnline ? t('servers.lib.showAll') : t('servers.lib.resetFilters')}
             </button>
@@ -992,7 +896,6 @@
           {/each}
         </div>
       {/if}
-      <!-- Сервери друзів — у тій самій сітці, що й власні: друг бачить їх як свої картки. -->
       <div class="sl-grid">
         {#each (filtersActive ? filtered : looseServers) as srv (srv.id)}
           {@render srvCard(srv, false)}
@@ -1001,8 +904,6 @@
           {@render remoteCard(r)}
         {/each}
         {#if servers.length === 0 && !filtersActive}
-          <!-- Власних серверів немає, але є сервери друзів: замість банера «серверів ще немає» —
-               тиха плитка «створити свій» поруч із ними. -->
           <button class="sl-newtile" onclick={onCreateServer}>
             <span class="sl-newtile-ic"><i class="ti ti-plus"></i></span>
             <b>{t('servers.lib.createOwn')}</b>
@@ -1093,7 +994,6 @@
   onconfirm={confirmDeleteServer}
 />
 
-<!-- Розумний аналізатор запуску (модалка перед стартом із бібліотеки) -->
 {#if pfResult}
   <ServerPreflightModal
     result={pfResult}
@@ -1162,12 +1062,8 @@
   .sl { display: flex; flex-direction: column; gap: 14px; padding: 0 8px; height: 100%; overflow: hidden; }
   .sl-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 2px 2px 24px; }
 
-  /* ── Дії сторінки (як «Мої збірки») ── */
   .sl-actions { margin: 0; padding-top: 2px; }
 
-  /* ── Аналітика ── */
-  /* 148px — усі п'ять плиток лишаються в одному рядку вже з ~790px вмісту
-     (ноутбук 1100–1280px із sidebar), а не 4+1, що з'їдало пів екрана. */
   .sl-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 10px; }
   .sls {
     display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 14px 10px;
@@ -1196,7 +1092,6 @@
   .sls-seg span.on { background: #22c55e; }
   .sls-seg span.mid { background: #eab308; }
 
-  /* ── Аналіз ── */
   .sl-ins { border-radius: var(--r-lg); background: var(--bg-card); border: 1px solid var(--border); overflow: hidden; }
   .sl-ins.ok { border-color: color-mix(in srgb, #22c55e 28%, var(--border)); }
   .sl-ins-h { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
@@ -1231,7 +1126,6 @@
   .sl-ins-more { width: 100%; padding: 9px; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text-mute); font: 600 11.5px/1 var(--font-ui); cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; }
   .sl-ins-more:hover { color: var(--text); background: var(--hover); }
 
-  /* ── Фільтри ── */
   .sl-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .sl-tabs { margin: 0; }
   .sl-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
@@ -1249,7 +1143,6 @@
   .sl-reset { background: none; border: none; color: var(--text-dim); font: 600 12px/1 var(--font-ui); cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 8px 4px; }
   .sl-reset:hover { color: var(--orange); }
 
-  /* ── Сітка / стани ── */
   .sl-newtile {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 180px;
     padding: 18px; border-radius: var(--r-lg); cursor: pointer; text-align: center; color: var(--text-mute);
@@ -1262,7 +1155,6 @@
   .sl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; align-content: start; }
   .sl-loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 60px 0; color: var(--text-mute); font-size: 13px; }
 
-  /* ── Папки серверів: плитка, міні-іконки, вибір у редакторі ── */
   .sl-cardwrap { min-width: 0; border-radius: 16px; }
   .sl-cardwrap.dragging { opacity: .35; }
   .sl-grid-modal { grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); }

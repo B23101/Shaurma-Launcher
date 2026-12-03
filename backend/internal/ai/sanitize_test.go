@@ -49,7 +49,7 @@ func TestSanitizeKeepsDiagnosticData(t *testing.T) {
 	for _, k := range keep {
 		got := Sanitize(k, nil)
 		if strings.Contains(k, "localhost") || strings.Contains(k, "127.0.0.1") {
-			continue // їх змінювати не обовʼязково
+			continue
 		}
 		if got != k {
 			t.Errorf("зіпсовано діагностичний текст: %q → %q", k, got)

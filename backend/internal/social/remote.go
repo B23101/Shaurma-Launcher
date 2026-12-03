@@ -1,16 +1,5 @@
 package social
 
-// remote.go — віддалений запуск/зупинка серверів друзів: транспорт (кадри rs_*) і валідація.
-//
-// МОДЕЛЬ ДОВІРИ. VPS переносить команди як непрозорий E2E-конверт (NaCl box між двома
-// лаунчерами — ті самі ключі, що в чаті). Тому:
-//   - команду «від друга» VPS підробити не може (власник розшифровує її ключем ЦЬОГО друга);
-//   - serverId/op, які VPS бачить відкритим текстом, власник ігнорує — береться лише вміст
-//     конверта;
-//   - у конверті є id (= reqId кадру), час і випадковий nonce: повтор перехопленого кадру
-//     відсікається вікном часу й кешем побачених id.
-// Права власник перевіряє сам (пакет remotectl) — VPS лише додатковий фільтр.
-
 import (
 	"encoding/base64"
 	"encoding/json"
@@ -21,9 +10,8 @@ import (
 )
 
 const (
-	RemoteOpStart = "start"
-	RemoteOpStop  = "stop"
-	// P2P-тунель сервера: увімкнути — за правом запуску, вимкнути — за правом зупинки.
+	RemoteOpStart  = "start"
+	RemoteOpStop   = "stop"
 	RemoteOpP2POn  = "p2p_on"
 	RemoteOpP2POff = "p2p_off"
 
@@ -65,14 +53,11 @@ type RemoteServer struct {
 	CanStop     bool   `json:"canStop"`
 	CanConsole  bool   `json:"canConsole,omitempty"`
 	CanExec     bool   `json:"canExec,omitempty"`
-	// Network — serverId проксі, до мережі якого входить сервер ("" — не в мережі).
-	Network string `json:"network,omitempty"`
-	// P2P / P2PAddr — публічна P2P-адреса сервера, якщо піднята.
-	P2P     bool   `json:"p2p,omitempty"`
-	P2PAddr string `json:"p2pAddr,omitempty"`
-	// Icon — пресет-іконка ("ti-…"); Img — data URL PNG-мініатюри, якщо в сервера своя картинка.
-	Icon string `json:"icon,omitempty"`
-	Img  string `json:"img,omitempty"`
+	Network     string `json:"network,omitempty"`
+	P2P         bool   `json:"p2p,omitempty"`
+	P2PAddr     string `json:"p2pAddr,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	Img         string `json:"img,omitempty"`
 }
 
 // RemoteOwnerList — усі мої доступні сервери одного друга.
@@ -97,20 +82,16 @@ type RemoteShare struct {
 	State    string
 	Color    string
 	Core     string
-	// HostKey — base64 публічного ключа Ed25519 для прямого каналу (див. remotechan); "" — без P2P.
-	HostKey string
-	// Network — проксі, до мережі якого входить сервер; P2P/P2PAddr — публічна P2P-адреса.
-	Network string
-	P2P     bool
-	P2PAddr string
-	// Icon — пресет-іконка ("ti-…"); Img — base64 PNG-мініатюри (remoteIconThumb).
-	Icon   string
-	Img    string
-	Grants []RemoteShareGrant
+	HostKey  string
+	Network  string
+	P2P      bool
+	P2PAddr  string
+	Icon     string
+	Img      string
+	Grants   []RemoteShareGrant
 }
 
-// RemoteCommand — розшифрована й перевірена на формат команда друга. Права ще НЕ перевірено —
-// це робить обробник у App (remotectl).
+// RemoteCommand — розшифрована й перевірена на формат команда друга.
 type RemoteCommand struct {
 	From     string
 	ReqID    string
@@ -119,15 +100,13 @@ type RemoteCommand struct {
 	TS       int64
 	SID      string
 	Mandate  *RemoteMandate
-	// Late дозволяє надіслати ще до двох відповідей на ту саму команду (напр. «запуск не вдався»
-	// вже після того, як ми відповіли accepted).
-	Late func(RemoteResult)
+	Late     func(RemoteResult)
 }
 
 // RemoteResult — відповідь власника.
 type RemoteResult struct {
 	OK    bool   `json:"ok"`
-	Code  string `json:"code,omitempty"` // стабільний код (accepted, already_running, not_allowed, …)
+	Code  string `json:"code,omitempty"`
 	State string `json:"state,omitempty"`
 	Final bool   `json:"final,omitempty"`
 }
@@ -144,11 +123,9 @@ type RemoteResultEvent struct {
 	Final    bool   `json:"final"`
 }
 
-// ── Конверт ──────────────────────────────────────────────────────────────
-
 type remoteEnvelope struct {
 	V     int    `json:"v"`
-	K     string `json:"k"` // "cmd" | "res"
+	K     string `json:"k"`
 	ID    string `json:"id"`
 	Op    string `json:"op"`
 	Srv   string `json:"srv"`
@@ -161,7 +138,7 @@ type remoteEnvelope struct {
 	Final bool   `json:"final,omitempty"`
 }
 
-// parseRemoteEnvelope розбирає розшифрований конверт і перевіряє форму. Час НЕ перевіряється тут.
+// parseRemoteEnvelope розбирає розшифрований конверт і перевіряє форму.
 func parseRemoteEnvelope(plain, wantKind string) (remoteEnvelope, bool) {
 	var e remoteEnvelope
 	if len(plain) > MaxPlaintextBytes || json.Unmarshal([]byte(plain), &e) != nil {
@@ -183,8 +160,6 @@ func timeFresh(ts int64, now time.Time) bool {
 	}
 	return d <= remoteTSWindow
 }
-
-// ── Кадри від VPS ────────────────────────────────────────────────────────
 
 type rsServerWire struct {
 	ID         string `json:"id"`
@@ -209,7 +184,7 @@ type rsOwnerWire struct {
 	Servers []rsServerWire `json:"servers"`
 }
 
-// cleanOwnerList санітизує список власника. nil → власник не друг або порожньо.
+// cleanOwnerList санітизує список власника.
 func (p *PresenceClient) cleanOwnerList(w rsOwnerWire) (RemoteOwnerList, bool) {
 	if !ValidAccountID(w.Owner) || !p.isFriend(w.Owner) {
 		return RemoteOwnerList{}, false
@@ -291,7 +266,6 @@ type RemoteResultFrame struct {
 }
 
 func (p *PresenceClient) handleRemoteIncoming(ev inEvent) {
-	// Відправник МУСИТЬ бути другом (VPS це вже перевірив, але не довіряємо і йому).
 	if p.cfg.OnRemoteCmd == nil || !p.isFriend(ev.From) || !remoteReqRe.MatchString(ev.ReqID) ||
 		ev.Ciphertext == "" || len(ev.Ciphertext) > maxCiphertextB64Len || ev.Nonce == "" || len(ev.Nonce) > 40 {
 		return
@@ -313,8 +287,6 @@ func (p *PresenceClient) handleRemoteResult(ev inEvent) {
 	}
 	p.cfg.OnRemoteResult(f)
 }
-
-// ── Кадри до VPS ─────────────────────────────────────────────────────────
 
 // SendRemoteCmd ставить E2E-команду в чергу.
 func (p *PresenceClient) SendRemoteCmd(reqID, ownerID, serverID, op, sid, ct, nonce string) error {
@@ -353,16 +325,13 @@ func (p *PresenceClient) SendRemoteReply(reqID, toID, ct, nonce string) error {
 	return nil
 }
 
-// remoteShares — бажаний стан публікації (власник). Тримається в пам'яті й повторюється після
-// кожного (ре)конекту: VPS нічого не пам'ятає між рестартами.
+// remoteShares — бажаний стан публікації (власник).
 type remoteShares struct {
-	want      map[string]RemoteShare
-	dirty     map[string]bool // потрібен повний rs_set
-	stateOnly map[string]bool // достатньо rs_state
-	clear     map[string]bool // потрібен rs_clear
-	needKeep  bool
-	// maybeStale: VPS міг запам'ятати публікацію з попереднього запуску. Без цього порожній
-	// rs_keep не шлемо — зайвий кадр з'їдає бюджет 5 кадрів/с у тих, хто нічого не публікує.
+	want       map[string]RemoteShare
+	dirty      map[string]bool
+	stateOnly  map[string]bool
+	clear      map[string]bool
+	needKeep   bool
 	maybeStale bool
 }
 
@@ -384,7 +353,7 @@ func sameShare(a, b RemoteShare) bool {
 	return true
 }
 
-// SetShares — повна заміна того, що публікується. Невалідне відкидається.
+// SetShares — повна заміна того, що публікується.
 func (p *PresenceClient) SetShares(list []RemoteShare) {
 	next := map[string]RemoteShare{}
 	for _, s := range list {
@@ -448,8 +417,7 @@ func (p *PresenceClient) SetShares(list []RemoteShare) {
 	p.poke()
 }
 
-// AssumeRemoteStale викликається, коли локально вже є/були права: тоді навіть порожній
-// перелік треба підтвердити rs_keep, щоб VPS забув застарілі описи.
+// AssumeRemoteStale викликається, коли локально вже є/були права.
 func (p *PresenceClient) AssumeRemoteStale() {
 	p.mu.Lock()
 	p.rshares.maybeStale = true
@@ -623,7 +591,7 @@ func (p *PresenceClient) handleRemoteP2PMandate(ev inEvent) {
 	p.cfg.OnRemoteP2PMandate(f)
 }
 
-// SendRemoteP2POpen просить у VPS мандат на пряме підключення до власника. eph — хеш одноразового ключа.
+// SendRemoteP2POpen просить у VPS мандат на пряме підключення до власника.
 func (p *PresenceClient) SendRemoteP2POpen(reqID, ownerID, serverID, eph string) error {
 	if !remoteReqRe.MatchString(reqID) || !ValidAccountID(ownerID) || !remoteIDRe.MatchString(serverID) || len(eph) != 44 {
 		return ErrBadInput

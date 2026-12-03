@@ -7,10 +7,7 @@ import (
 	"testing"
 )
 
-// TestParseModsTomlRealWorld перевіряє, що парсер mods.toml витягує
-// displayName/version/modId з типових Forge-структур (KotlinForForge,
-// GPU Memory Leak Fix тощо) — це корінь проблеми «мод показує версію
-// unknown і не знаходиться на CurseForge».
+// TestParseModsTomlRealWorld перевіряє.
 func TestParseModsTomlRealWorld(t *testing.T) {
 	cases := []struct {
 		name        string

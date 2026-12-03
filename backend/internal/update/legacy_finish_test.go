@@ -128,8 +128,7 @@ func TestFinishLegacyPendingNoTokenOrNothingPending(t *testing.T) {
 	}
 }
 
-// Справжній ключ підпису Pack Manager підтверджує вже опублікований маніфест
-// (резервна копія 2.7.27.1): вшитий ключ — правильний.
+// Справжній ключ підпису Pack Manager підтверджує вже опублікований маніфест (резервна копія 2.7.27.1).
 func TestLegacyKeyMatchesPublishedManifest(t *testing.T) {
 	dir := filepath.Join("..", "..", "..", "releases-frozen", "pre-migration-current", "app-shaurma")
 	payload, err := os.ReadFile(filepath.Join(dir, "launcher-version.publish.json"))

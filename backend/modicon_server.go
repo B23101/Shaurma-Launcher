@@ -1,34 +1,15 @@
 package main
 
-// modicon_server.go — іконки модів як ЗВИЧАЙНІ URL, а не base64 через міст.
-//
-// ПРОБЛЕМА: GetModIcons віддавав іконки як data URL через Wails IPC. Кожна
-// іконка проходила Go-рядок → cgo/C-рядок → JSON → JS-рядок (кілька копій у
-// різних купах), а потім ще жила в JS-кеші та в <img> як ДРУГА копія
-// (рядок + декодований бітмап).
-//
-// ТЕПЕР: бекенд один раз підіймає loopback-сервер (127.0.0.1, випадковий
-// порт, випадковий токен у шляху) і віддає байти іконки як
-// `image/png` з Cache-Control. У JS іде лише короткий URL, а картинку
-// кешує/евіктить сам WebView (дисковий/пам'ятевий кеш браузера), без жодної
-// копії в купі JS і без роботи моста на кожну іконку.
-//
-// Безпека (сервер слухає лише loopback, але на машині є інші процеси і
-// браузерні вкладки):
-//   - токен у шляху (crypto/rand) — стороння сторінка не вгадає URL;
-//   - перевірка Host (захист від DNS rebinding);
-//   - лише GET/HEAD, жодних листингів тек, packID/fileName — тільки basename;
-//   - віддаємо виключно вбудовану іконку jar, довільні файли не читаємо.
-
 import (
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/imagemime"
+	"shaurma-launcher-backend/internal/localhttp"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,15 +20,13 @@ const modIconRoutePrefix = "/modicon/"
 
 var modIconSrv struct {
 	once  sync.Once
-	base  string // http://127.0.0.1:PORT/modicon/TOKEN — порожньо, якщо не вдалось стартувати
+	base  string
 	token string
 	port  int
 	srv   *http.Server
 }
 
-// GetModIconBase повертає базовий URL локального сервера іконок
-// (`http://127.0.0.1:<port>/modicon/<token>`) або "" — тоді UI падає назад
-// на GetModIcons. Сервер стартує ліниво, при першому виклику.
+// GetModIconBase повертає базовий URL локального сервера іконок.
 func (a *App) GetModIconBase() string {
 	modIconSrv.once.Do(func() { a.startModIconServer() })
 	return modIconSrv.base
@@ -85,17 +64,11 @@ func (a *App) startModIconServer() {
 	go func() { _ = srv.Serve(ln) }()
 }
 
-// stopModIconServer закриває сервер при вимкненні бекенду (безпечно, якщо
-// він так і не стартував).
+// stopModIconServer закриває сервер при вимкненні бекенду (безпечно, якщо він так і не стартував).
 func stopModIconServer() {
 	if modIconSrv.srv != nil {
 		_ = modIconSrv.srv.Close()
 	}
-}
-
-func hostAllowed(host string, port int) bool {
-	p := strconv.Itoa(port)
-	return host == "127.0.0.1:"+p || host == "localhost:"+p
 }
 
 func (a *App) serveModIcon(w http.ResponseWriter, r *http.Request, token string, port int) {
@@ -103,11 +76,10 @@ func (a *App) serveModIcon(w http.ResponseWriter, r *http.Request, token string,
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !hostAllowed(r.Host, port) {
+	if !localhttp.HostAllowed(r.Host, port) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	// /modicon/<token>/<packID>/<fileName>
 	rest := strings.TrimPrefix(r.URL.Path, modIconRoutePrefix)
 	parts := strings.SplitN(rest, "/", 3)
 	if len(parts) != 3 {
@@ -132,7 +104,7 @@ func (a *App) serveModIcon(w http.ResponseWriter, r *http.Request, token string,
 		return
 	}
 	dataURL := a.modMgr.IconDataOf(jar)
-	mime, body, ok := decodeImageDataURL(dataURL)
+	mime, body, ok := imagemime.ParseDataURL(dataURL)
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -140,39 +112,10 @@ func (a *App) serveModIcon(w http.ResponseWriter, r *http.Request, token string,
 	h := w.Header()
 	h.Set("Content-Type", mime)
 	h.Set("Content-Length", strconv.Itoa(len(body)))
-	// URL несе ревізію файлу (?v=<розмір>), тож безпечно кешувати надовго.
 	h.Set("Cache-Control", "private, max-age=86400")
 	h.Set("X-Content-Type-Options", "nosniff")
 	if r.Method == http.MethodHead {
 		return
 	}
 	_, _ = w.Write(body)
-}
-
-// decodeImageDataURL розбирає `data:image/<type>;base64,<payload>`.
-// Приймаємо лише image/*, щоб сервер ніколи не віддав html/js.
-func decodeImageDataURL(s string) (mime string, body []byte, ok bool) {
-	const pfx = "data:"
-	if !strings.HasPrefix(s, pfx) {
-		return "", nil, false
-	}
-	comma := strings.IndexByte(s, ',')
-	if comma < 0 {
-		return "", nil, false
-	}
-	meta := s[len(pfx):comma]
-	if !strings.HasSuffix(meta, ";base64") {
-		return "", nil, false
-	}
-	mime = strings.TrimSuffix(meta, ";base64")
-	switch mime {
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
-	default:
-		return "", nil, false
-	}
-	b, err := base64.StdEncoding.DecodeString(s[comma+1:])
-	if err != nil || len(b) == 0 {
-		return "", nil, false
-	}
-	return mime, b, true
 }

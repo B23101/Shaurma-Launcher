@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// ── Розділ 3.1: pre-1.14 watchdog fix ───────────────────────────────────
-// Перенесено з properties.rs::tick_watchdog_disabled_only_below_1_14
-// (рядки 143-159 оригіналу).
-
 func TestIsPre114(t *testing.T) {
 	trueCases := []string{"1.7.10", "1.8", "1.12.2", "1.13.2"}
 	for _, v := range trueCases {
@@ -50,8 +46,6 @@ func TestWriteDefaultServerProperties_TickWatchdogDefaultAt114AndAbove(t *testin
 	if err != nil {
 		t.Fatalf("читання: %v", err)
 	}
-	// Дефолтне зі схеми (60000), НЕ -1: watchdog-фікс не має застосовуватись
-	// до версій ≥1.14.
 	if contains(string(data), "max-tick-time=-1") {
 		t.Errorf("watchdog-фікс застосовано до MC 1.20.1, не мав би:\n%s", data)
 	}
@@ -60,20 +54,12 @@ func TestWriteDefaultServerProperties_TickWatchdogDefaultAt114AndAbove(t *testin
 	}
 }
 
-// ── Розділ 3.2: захист від newline-injection ────────────────────────────
-// Перенесено з properties.rs, три тести:
-// update_properties_rejects_newline_injection_in_an_existing_key,
-// update_properties_rejects_newline_injection_in_a_new_key,
-// update_properties_rejects_newline_in_the_key_itself (рядки 166-217).
-
 func TestWriteServerProperties_RejectsNewlineInjectionInExistingKey(t *testing.T) {
 	dir := t.TempDir()
 	content := "#Minecraft server properties\nmotd=Hello\nonline-mode=true\n"
 	path := filepath.Join(dir, "server.properties")
 	os.WriteFile(path, []byte(content), 0644)
 
-	// Значення для існуючого ключа motd намагається інʼєктувати другий
-	// рядок властивості через \r\n.
 	err := WriteServerProperties(dir, []PropUpdate{
 		{Key: "motd", Value: "Hacked\r\nonline-mode=false"},
 	})
@@ -87,7 +73,6 @@ func TestWriteServerProperties_RejectsNewlineInjectionInExistingKey(t *testing.T
 	}
 	text := string(data)
 
-	// Шкідливе значення не мало створити другий рядок online-mode.
 	onlineModeLines := 0
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "online-mode") {
@@ -101,8 +86,6 @@ func TestWriteServerProperties_RejectsNewlineInjectionInExistingKey(t *testing.T
 		t.Error("інʼєкція спрацювала: online-mode=false зʼявився у файлі")
 	}
 
-	// Весь шкідливий update відкидається повністю, не частково — motd
-	// лишається попереднім значенням.
 	if !contains(text, "motd=Hello") {
 		t.Errorf("motd мав лишитись Hello (update відкинуто цілком), отримали:\n%s", text)
 	}
@@ -165,11 +148,6 @@ func TestWriteServerProperties_RejectsNewlineInTheKeyItself(t *testing.T) {
 	}
 }
 
-// TestWriteServerProperties_NewlineInjectionDoesNotBlockOtherUpdates —
-// перевіряє, що newline-injection (крок 2) НЕ all-or-nothing на відміну
-// від ValidateProperty (крок 1, розділ 3.4): один шкідливий update
-// відкидається, решта легітимних updates з того самого виклику
-// застосовуються нормально.
 func TestWriteServerProperties_NewlineInjectionDoesNotBlockOtherUpdates(t *testing.T) {
 	dir := t.TempDir()
 	content := "#Minecraft server properties\nmotd=Hello\nserver-port=25565\n"
@@ -177,8 +155,8 @@ func TestWriteServerProperties_NewlineInjectionDoesNotBlockOtherUpdates(t *testi
 	os.WriteFile(path, []byte(content), 0644)
 
 	err := WriteServerProperties(dir, []PropUpdate{
-		{Key: "motd", Value: "Hacked\r\nonline-mode=false"}, // відкидається
-		{Key: "server-port", Value: "25577"},                // застосовується
+		{Key: "motd", Value: "Hacked\r\nonline-mode=false"},
+		{Key: "server-port", Value: "25577"},
 	})
 	if err != nil {
 		t.Fatalf("неочікувана помилка: %v", err)
@@ -194,11 +172,7 @@ func TestWriteServerProperties_NewlineInjectionDoesNotBlockOtherUpdates(t *testi
 	}
 }
 
-// TestWriteServerProperties_ValidateStillAllOrNothing — регресійний тест
-// на пункт 3.4: ValidateProperty (тип/діапазон) лишається усе-або-нічого,
-// на відміну від newline-injection перевірки вище. Невалідне числове
-// значення для ОДНОГО ключа має відхилити ВЕСЬ виклик, нічого не
-// записуючи — інша поведінка від newline-injection, і так і має бути.
+// TestWriteServerProperties_ValidateStillAllOrNothing — регресійний тест на пункт 3.4.
 func TestWriteServerProperties_ValidateStillAllOrNothing(t *testing.T) {
 	dir := t.TempDir()
 	content := "#Minecraft server properties\nmotd=Hello\nserver-port=25565\n"
@@ -206,8 +180,8 @@ func TestWriteServerProperties_ValidateStillAllOrNothing(t *testing.T) {
 	os.WriteFile(path, []byte(content), 0644)
 
 	err := WriteServerProperties(dir, []PropUpdate{
-		{Key: "motd", Value: "New Motd"},   // саме по собі валідне
-		{Key: "server-port", Value: "abc"}, // невалідне число
+		{Key: "motd", Value: "New Motd"},
+		{Key: "server-port", Value: "abc"},
 	})
 	if err == nil {
 		t.Fatal("очікували помилку через невалідний server-port")
@@ -245,7 +219,6 @@ view-distance=8
 		t.Fatal("очікували хоча б один запис")
 	}
 
-	// Знаходимо server-port.
 	found := false
 	for _, e := range doc.Entries {
 		if e.Key == "server-port" {
@@ -262,7 +235,6 @@ view-distance=8
 		t.Error("server-port не знайдено")
 	}
 
-	// Перевіряємо збереження коментарів (через Raw).
 	if doc.Raw == "" {
 		t.Error("Raw має бути непорожнім")
 	}
@@ -339,7 +311,6 @@ online-mode=true
 	path := filepath.Join(dir, "server.properties")
 	os.WriteFile(path, []byte(content), 0644)
 
-	// Змінюємо тільки server-port.
 	err := WriteServerProperties(dir, []PropUpdate{
 		{Key: "server-port", Value: "25577"},
 	})
@@ -353,18 +324,15 @@ online-mode=true
 	}
 
 	text := string(data)
-	// Коментарі мають бути збережені.
 	if !contains(text, "# Header comment") {
 		t.Error("коментар # Header comment загублений")
 	}
 	if !contains(text, "# This is the gamemode") {
 		t.Error("коментар # This is the gamemode загублений")
 	}
-	// Порт має бути оновлений.
 	if !contains(text, "server-port=25577") {
 		t.Errorf("port не оновлено: %s", text)
 	}
-	// Інші ключі не змінені.
 	if !contains(text, "gamemode=survival") {
 		t.Error("gamemode змінено")
 	}
@@ -433,12 +401,10 @@ func TestBuildCommand_Fabric(t *testing.T) {
 	if len(args) == 0 {
 		t.Fatal("очікували непорожні аргументи")
 	}
-	// Останній аргумент має бути nogui
 	last := args[len(args)-1]
 	if last != "nogui" {
 		t.Errorf("очікували 'nogui' як останній аргумент, отримали %q", last)
 	}
-	// Повинен бути -jar <dir>/fabric-server-launch.jar
 	found := false
 	for i, a := range args {
 		if strings.HasSuffix(a, "fabric-server-launch.jar") {
@@ -462,13 +428,11 @@ func TestBuildCommand_Velocity(t *testing.T) {
 	os.WriteFile(filepath.Join(srv.Dir, "velocity.jar"), []byte("fake"), 0644)
 
 	args := buildCommand(srv)
-	// Velocity НЕ має --nogui
 	for _, a := range args {
 		if a == "nogui" || a == "--nogui" {
 			t.Error("Velocity не повинен мати --nogui")
 		}
 	}
-	// Повинен бути -jar <dir>/velocity.jar
 	found := false
 	for i, a := range args {
 		if strings.HasSuffix(a, "velocity.jar") {
@@ -484,10 +448,6 @@ func TestBuildCommand_Velocity(t *testing.T) {
 
 func TestBuildCommand_Forge120(t *testing.T) {
 	dir := t.TempDir()
-	// Forge ≥1.17 з args-файлом. Тест проходив лише випадково.
-	// GDLauncher-івський тестовий хелпер write_neoforge_install (той
-	// самий тестовий модуль, рядки 84-91 modloader_launch.rs) якраз пише
-	// ОБИДВА файли з цієї самої причини — той самий підхід тут.
 	forgeDir := filepath.Join(dir, "libraries", "net", "minecraftforge", "forge", "1.20.1-47.4.10")
 	os.MkdirAll(forgeDir, 0755)
 	os.WriteFile(filepath.Join(forgeDir, "win_args.txt"), []byte("--fml.forgeVersion=47.4.10"), 0644)
@@ -502,7 +462,6 @@ func TestBuildCommand_Forge120(t *testing.T) {
 	}
 
 	args := buildCommand(srv)
-	// Повинен використовувати @libraries/.../win_args.txt
 	found := false
 	for _, a := range args {
 		if contains(a, "win_args.txt") || contains(a, "unix_args.txt") {

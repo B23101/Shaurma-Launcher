@@ -1,6 +1,5 @@
 <script lang="ts">
-  // Окреме вікно «Що всередині» (з картки в чаті чи з вікна передачі): та сама ShareContents.
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import { t } from '../i18n.svelte'
   import { shareUi, shareIn } from './shareStore.svelte'
   import ShareContents from './ShareContents.svelte'

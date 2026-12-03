@@ -10,7 +10,7 @@ func TestSearchCacheByteBudget(t *testing.T) {
 	searchCache = map[string]searchCacheItem{}
 	searchCacheMu.Unlock()
 
-	chunk := 1 << 20 // 1 МБ
+	chunk := 1 << 20
 	for i := 0; i < 20; i++ {
 		key := string(rune('a' + i))
 		if _, err := searchCacheGet(key, func() ([]byte, error) { return make([]byte, chunk), nil }); err != nil {

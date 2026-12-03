@@ -6,10 +6,9 @@ import (
 	"testing"
 )
 
-// Google-токен іде в X-Shaurma-Auth як є — жодних мережевих викликів,
-// жодних Microsoft/Minecraft-токенів.
+// Google-токен іде в X-Shaurma-Auth як є — жодних мережевих викликів, жодних Microsoft/Minecraft-токенів.
 func TestApplyIdentityHeaders_GoogleTokenAndOfflineNick(t *testing.T) {
-	c := NewManifestClient("http://127.0.0.1:1", "tok") // недосяжний: мережі бути не повинно
+	c := NewManifestClient("http://127.0.0.1:1", "tok")
 	c.SetAccountsProvider(func() []AccountCred {
 		return []AccountCred{{Token: "g.jwt.token"}, {Nick: "Steve"}}
 	})

@@ -10,10 +10,7 @@ import (
 
 var ErrNotFound = errors.New("shaurmaid: not found")
 
-// protector «запечатує» байти засобами ОС. Windows: DPAPI (прив'язка до користувача Windows).
-// Інші ОС: AES-256-GCM з ключем із HWID та випадкової «солі» (захищає від копіювання файлів на
-// інший ПК; від процесу, що працює від імені того самого користувача, — ні, як і будь-яке
-// файлове сховище без системного keyring).
+// protector «запечатує» байти засобами ОС.
 type protector interface {
 	protect(plain []byte) ([]byte, error)
 	unprotect(sealed []byte) ([]byte, error)

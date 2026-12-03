@@ -2,12 +2,6 @@
 
 package main
 
-// shortcuts_windows.go — три функції, винесені з shortcuts.go (Частина 8,
-// крок 1 плану): вони єдині в файлі, що реально імпортують
-// golang.org/x/sys/windows, а такий імпорт без build tag ламає `GOOS=linux
-// go build` на етапі компіляції. Логіка тут — 1:1 перенесення з
-// shortcuts.go, без жодних змін.
-
 import (
 	"errors"
 	"fmt"
@@ -16,9 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// desktopDir повертає абсолютний шлях до Desktop поточного користувача
-// (FOLDERID_Desktop через KnownFolderPath — коректно працює з OneDrive-
-// редіректом, коли Desktop реально лежить в іншій теці).
+// desktopDir повертає абсолютний шлях до Desktop поточного користувача.
 func desktopDir() (string, error) {
 	if runtime.GOOS != "windows" {
 		return "", errors.New("ярлики підтримуються лише на Windows")
@@ -26,10 +18,7 @@ func desktopDir() (string, error) {
 	return windows.KnownFolderPath(windows.FOLDERID_Desktop, 0)
 }
 
-// createLNK створює .lnk, що вказує на exePath з аргументом args, робочою
-// текою workingDir і іконкою iconLocation ("" = іконка exe за замовчуванням).
-// Нативний COM (IShellLinkW) — див. lnk_com_windows.go; прихований PowerShell
-// більше не запускається (його антивіруси трактують як ознаку шкідника).
+// createLNK створює .lnk.
 func createLNK(lnkPath, exePath, args, workingDir, iconLocation, description string) error {
 	if runtime.GOOS != "windows" {
 		return errors.New("ярлики підтримуються лише на Windows")
@@ -40,8 +29,7 @@ func createLNK(lnkPath, exePath, args, workingDir, iconLocation, description str
 	return nil
 }
 
-// startMenuDir повертає теку меню «Пуск» → Програми поточного користувача
-// (FOLDERID_Programs — %APPDATA%\Microsoft\Windows\Start Menu\Programs).
+// startMenuDir повертає теку меню «Пуск» → Програми поточного користувача.
 func startMenuDir() (string, error) {
 	if runtime.GOOS != "windows" {
 		return "", errors.New("ярлики підтримуються лише на Windows")

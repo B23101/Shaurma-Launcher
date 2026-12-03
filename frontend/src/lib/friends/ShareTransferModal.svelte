@@ -1,20 +1,17 @@
 <script lang="ts">
+  import { formatBytes } from '../ui/format'
   import { tip as launcherTip } from './tooltip'
 
-  // Вікно однієї передачі збірки/сервера — для відправника (стан кожного друга) і для
-  // одержувача (прогрес, швидкість, ETA, пауза/зупинка, підсумок). Відкривається з віджета
-  // передач, картки в чаті, тосту або одразу після «Надіслати». Уся логіка — у бекенді
-  // (share_shaurma.go); тут лише відображення стану зі shareStore та виклики App.Share*.
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import FriendPickerModal from './FriendPickerModal.svelte'
   import FriendAvatar from './FriendAvatar.svelte'
   import { friendColor } from './friendHead'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
   import { shareIn, shareOut, shareUi, shareFriends, closeTransfer, friendName, errText, canPreview, openContents } from './shareStore.svelte'
   import {
-    fmtBytes, fmtEta, pctOf, inReasonText, outReasonText, IN_ACTIVE, REC_FINAL,
+    fmtEta, pctOf, inReasonText, outReasonText, IN_ACTIVE, REC_FINAL,
     type ShareRecipientState,
   } from './shareMsg'
   import type { SocialFriend } from '../types'
@@ -33,7 +30,6 @@
     try { await fn() } catch (e) { err(e) } finally { busy = false }
   }
 
-  // ── Одержувач ──
   const inPct = $derived(inc ? pctOf(inc.progress.bytesDone, inc.progress.bytesTotal || inc.bytes) : 0)
   const inTotal = $derived(inc ? (inc.progress.bytesTotal || inc.bytes) : 0)
   const inEta = $derived(inc && inc.phase === 'downloading' && !inc.progress.reconnecting
@@ -59,7 +55,7 @@
     }
   }
 
-  // ── Відправник ──
+  // Відправник.
   function recStatus(r: ShareRecipientState): { icon: string; tone: string; text: string } {
     if (!REC_FINAL.includes(r.state) && r.offline) return { icon: 'ti-wifi-off', tone: 'warn', text: t('share.out.offline') }
     switch (r.state) {
@@ -87,8 +83,7 @@
   })
   const hashPct = $derived(out ? pctOf(out.hashed, out.hashTotal) : 0)
 
-  // Скасування/зупинка: вікно одразу закривається, тост каже, що сталось (бекенд ще кілька
-  // секунд закриває доступ — це видно у віджеті, а не у «завислому» вікні).
+  // Скасування/зупинка: вікно одразу закривається, тост каже, що сталось.
   async function closeOut() {
     if (!out || busy) return
     const name = out.name
@@ -111,13 +106,11 @@
     } catch (e) { err(e) } finally { busy = false }
   }
 
-  // ── «Додати друга» в уже відкриту передачу (бекенд: ShareInviteMore, ліміт — 3 разом) ──
   const MAX_RECIPIENTS = 3
   let addOpen = $state(false)
   let adding = $state(false)
   const slotsLeft = $derived(out ? MAX_RECIPIENTS - (out.recipients?.length ?? 0) : 0)
   const canAdd = $derived(!!out && out.phase === 'ready' && slotsLeft > 0)
-  // Ті, кому вже надіслано (будь-який стан), — у списку приглушені й не вибираються.
   const already = $derived(new Set((out?.recipients ?? []).map(r => r.id.toLowerCase())))
 
   async function addFriends(friends: SocialFriend[]) {
@@ -134,7 +127,7 @@
         : t('share.out.addedMany', { n: friends.length }), 'success')
       addOpen = false
     } catch (e) {
-      err(e) // вибір лишається — можна виправити й спробувати ще раз
+      err(e)
     } finally { adding = false }
   }
 </script>
@@ -160,14 +153,14 @@
         {#if inc.phase !== 'declined' && (inActive || inc.progress.bytesDone > 0 || inc.phase === 'done')}
           <div class="st-bar"><div class="st-fill {st.tone}" style="width:{inc.phase === 'done' ? 100 : inPct}%"></div></div>
           <div class="st-grid">
-            <div><span>{t('share.stat.received')}</span><b>{fmtBytes(inc.phase === 'done' ? inTotal : inc.progress.bytesDone)} / {fmtBytes(inTotal)}</b></div>
+            <div><span>{t('share.stat.received')}</span><b>{formatBytes(inc.phase === 'done' ? inTotal : inc.progress.bytesDone)} / {formatBytes(inTotal)}</b></div>
             <div><span>{t('share.stat.files')}</span><b>{inc.phase === 'done' ? (inc.progress.filesTotal || inc.files) : inc.progress.filesDone} / {inc.progress.filesTotal || inc.files}</b></div>
             {#if inc.phase === 'downloading' && !inc.progress.reconnecting}
-              <div><span>{t('share.stat.speed')}</span><b>{fmtBytes(inc.progress.speedBps)}/{t('share.unit.s')}</b></div>
+              <div><span>{t('share.stat.speed')}</span><b>{formatBytes(inc.progress.speedBps)}/{t('share.unit.s')}</b></div>
               <div><span>{t('share.stat.eta')}</span><b>{inEta || '—'}</b></div>
             {/if}
             {#if (inc.progress.cdnBytes ?? 0) > 0}
-              <div use:launcherTip={t('share.contents.cdnTip')}><span>{t('share.stat.cdn')}</span><b class="st-cdn"><i class="ti ti-bolt"></i> {fmtBytes(inc.progress.cdnBytes ?? 0)}</b></div>
+              <div use:launcherTip={t('share.contents.cdnTip')}><span>{t('share.stat.cdn')}</span><b class="st-cdn"><i class="ti ti-bolt"></i> {formatBytes(inc.progress.cdnBytes ?? 0)}</b></div>
             {/if}
           </div>
           {#if inc.progress.current && inc.phase === 'downloading'}
@@ -190,14 +183,14 @@
           <div class="st-bar"><div class="st-fill busy" style="width:{hashPct}%"></div></div>
         {:else}
           <div class="st-sum">
-            <span><i class="ti ti-files"></i> {t('share.out.summary', { files: out.files, size: fmtBytes(out.totalBytes) })}</span>
-            {#if outActive && outTotals.speed > 0}<span><i class="ti ti-gauge"></i> {fmtBytes(outTotals.speed)}/{t('share.unit.s')}</span>{/if}
+            <span><i class="ti ti-files"></i> {t('share.out.summary', { files: out.files, size: formatBytes(out.totalBytes) })}</span>
+            {#if outActive && outTotals.speed > 0}<span><i class="ti ti-gauge"></i> {formatBytes(outTotals.speed)}/{t('share.unit.s')}</span>{/if}
             {#if outTotals.n > 1}<span><i class="ti ti-users"></i> {t('share.out.groupDone', { ok: outTotals.ok, n: outTotals.n })}</span>{/if}
           </div>
           {#if (out.cdnFiles ?? 0) > 0}
             <div class="st-cdnchip" use:launcherTip={t('share.contents.cdnTip')}>
               <i class="ti ti-bolt"></i>
-              <b>{t('share.out.cdn', { n: out.cdnFiles ?? 0, size: fmtBytes(out.cdnBytes ?? 0) })}</b>
+              <b>{t('share.out.cdn', { n: out.cdnFiles ?? 0, size: formatBytes(out.cdnBytes ?? 0) })}</b>
               <span>{t('share.out.cdnHint')}</span>
             </div>
           {/if}
@@ -221,9 +214,9 @@
                   {#if r.state !== 'waiting' && r.state !== 'declined' && !(r.state === 'timeout' && r.reason === 'timeout')}
                     <div class="st-bar sm"><div class="st-fill {rs.tone}" style="width:{p}%"></div></div>
                     <div class="st-rsub">
-                      <span>{p}% · {fmtBytes(r.state === 'done' ? out.totalBytes : r.bytesDone)} / {fmtBytes(out.totalBytes)}</span>
+                      <span>{p}% · {formatBytes(r.state === 'done' ? out.totalBytes : r.bytesDone)} / {formatBytes(out.totalBytes)}</span>
                       {#if r.state === 'transferring' && !r.offline && r.speedBps > 0}
-                        <span>{fmtBytes(r.speedBps)}/{t('share.unit.s')} · {fmtEta(out.totalBytes - r.bytesDone, r.speedBps) || '—'}</span>
+                        <span>{formatBytes(r.speedBps)}/{t('share.unit.s')} · {fmtEta(out.totalBytes - r.bytesDone, r.speedBps) || '—'}</span>
                       {/if}
                     </div>
                   {/if}

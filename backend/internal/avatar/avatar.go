@@ -24,7 +24,6 @@ const (
 	cacheTTL      = 1 * time.Hour
 	nameTTL       = 30 * time.Minute
 
-	// MHF_Steve — стабільний ванільний акаунт Mojang зі скіном за замовчуванням.
 	mhfSteve = "c06f89064c8a49119c29ea1dbd1aab82"
 )
 
@@ -37,20 +36,6 @@ type Service struct {
 	mu        sync.Mutex
 	nameCache map[string]nameEntry
 
-	// shaurmaSkinResolver — опціональний хук (встановлюється ззовні, лише
-	// у Shaurma-редакції, див. app.go: a.avatars.SetShaurmaSkinResolver)
-	// для отримання PNG-скіна НЕліцензійного акаунта з сервера скінів
-	// Shaurma (worker/skin.js: GET /api/skin/by-nick/{нік}) замість
-	// справжнього Mojang API. У base-редакції лишається nil — поведінка
-	// Head() для неліцензійних акаунтів НЕ змінюється (Mojang lookup за
-	// ніком).
-	//
-	// Повертає (png, true, nil) якщо на сервері Shaurma є скін для цього
-	// ніка; (nil, false, nil) якщо акаунт не зареєстрований на сервері
-	// скінів чи скіна ще немає (тоді Head() падає на Mojang-логіку як і
-	// без резолвера); (nil, false, err) при мережевій помилці (тоді
-	// Head() теж падає на Mojang-логіку — відсутність зв'язку з
-	// власним сервером не повинна ламати аватарку зовсім).
 	shaurmaSkinResolver func(username string) (png []byte, found bool, err error)
 }
 
@@ -59,8 +44,7 @@ type nameEntry struct {
 	at   time.Time
 }
 
-// renderVersion збільшуємо, коли змінюється рендер голови: кеш зі старою версією ігнорується
-// і голова перемальовується (інакше незмінений скін віддавав би стару картинку вічно).
+// renderVersion збільшуємо, коли змінюється рендер голови.
 const renderVersion = 2
 
 type metaInfo struct {
@@ -77,9 +61,7 @@ func NewService(cacheDir string) *Service {
 	}
 }
 
-// SetShaurmaSkinResolver вмикає видачу скінів з сервера Shaurma для
-// НЕліцензійних акаунтів (виклик з app.go, лише у shaurma-редакції —
-// див. wardrobe_inject.go). Викликати до першого Head().
+// SetShaurmaSkinResolver вмикає видачу скінів з сервера Shaurma для НЕліцензійних акаунтів.
 func (s *Service) SetShaurmaSkinResolver(resolver func(username string) (png []byte, found bool, err error)) {
 	s.mu.Lock()
 	s.shaurmaSkinResolver = resolver
@@ -87,18 +69,6 @@ func (s *Service) SetShaurmaSkinResolver(resolver func(username string) (png []b
 }
 
 // Head повертає data URL 2D-голови (64x64 PNG) для акаунта.
-//
-// Для ліцензійних акаунтів uuid надійний — шкіра береться напряму за ним.
-// Для НЕліцензійних (Шаурма) акаунтів, коли shaurmaSkinResolver
-// встановлено — спершу питаємо СВІЙ сервер скінів за ніком: саме там
-// лежить скін, завантажений через гардероб/«Скін-акаунт», а не на
-// Mojang (де в гравця з таким же ніком міг би бути зовсім інший
-// ліцензійний скін, або нікого немає). Лише якщо резолвера немає
-// (base-редакція) або він каже "нема запису" — фолбек на стару
-// поведінку: пошук того самого ніка серед справжніх ліцензійних
-// акаунтів Mojang, потім дефолтна голова.
-//
-// Будь-яка мережева помилка повертає "" (фронтенд показує запасну голову).
 func (s *Service) Head(uuid, username string, licensed bool) string {
 	if s.cacheDir == "" {
 		return ""
@@ -126,7 +96,6 @@ func (s *Service) Head(uuid, username string, licensed bool) string {
 
 	meta, _ := s.readMeta(metaPath)
 
-	// Свіжий кеш — віддаємо без мережі.
 	if meta != nil && time.Since(meta.FetchedAt) < cacheTTL {
 		if data, err := os.ReadFile(pngPath); err == nil {
 			return dataURL(data)
@@ -144,7 +113,6 @@ func (s *Service) Head(uuid, username string, licensed bool) string {
 		return ""
 	}
 
-	// Скін не змінився — оновлюємо час і віддаємо кеш.
 	if meta != nil && meta.TextureURL == texURL {
 		s.writeMeta(metaPath, metaInfo{TextureURL: texURL, FetchedAt: time.Now()})
 		if data, e := os.ReadFile(pngPath); e == nil {
@@ -152,7 +120,6 @@ func (s *Service) Head(uuid, username string, licensed bool) string {
 		}
 	}
 
-	// Скін змінився або кешу немає — рендеримо заново.
 	head, err := s.renderHead(texURL)
 	if err != nil {
 		if data, e := os.ReadFile(pngPath); e == nil {
@@ -165,14 +132,7 @@ func (s *Service) Head(uuid, username string, licensed bool) string {
 	return dataURL(head)
 }
 
-// headFromShaurmaSkin — гілка Head() для скінів із власного сервера
-// Shaurma. Кеш ключується за НІКОМ (shaurma_<username>.png/.json), а не
-// UUID: UUID неліцензійного акаунта рахується з ніка (generateOfflineUUID)
-// і тому й так унікальний на нік, але окремий namespace ("shaurma_"
-// префікс) виключає будь-яку колізію з кешем ліцензійних UUID у тому ж
-// каталозі. found=false означає "на сервері немає запису для цього ніка
-// (ще не заходив у «Скін-акаунт» чи не завантажив скін) або мережева
-// помилка" — у обох випадках Head() повертається до старої Mojang-логіки.
+// headFromShaurmaSkin — гілка Head() для скінів із власного сервера Shaurma.
 func (s *Service) headFromShaurmaSkin(uuid, username string, resolver func(string) ([]byte, bool, error)) (string, bool) {
 	cacheKey := "shaurma_" + username
 	pngPath := filepath.Join(s.cacheDir, cacheKey+".png")
@@ -187,9 +147,6 @@ func (s *Service) headFromShaurmaSkin(uuid, username string, resolver func(strin
 
 	skinPNG, found, err := resolver(username)
 	if err != nil || !found {
-		// Мережева помилка чи відсутній запис на сервері: якщо є хоч
-		// застарілий кеш — краще він, ніж миттєвий перехід на Mojang
-		// (де могло вже й не бути того самого скіна після TTL).
 		if data, e := os.ReadFile(pngPath); e == nil {
 			return dataURL(data), true
 		}
@@ -209,7 +166,6 @@ func (s *Service) headFromShaurmaSkin(uuid, username string, resolver func(strin
 }
 
 // resolveName пробує знайти реальний UUID за ніком на Mojang.
-// Порожній рядок — гравця з таким ніком не існує (або мережева помилка).
 func (s *Service) resolveName(username string) string {
 	if username == "" {
 		return ""
@@ -229,7 +185,6 @@ func (s *Service) resolveName(username string) string {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		// 204 — нік не існує; кешуємо порожній результат, щоб не бити API.
 		if resp.StatusCode == http.StatusNoContent {
 			s.mu.Lock()
 			s.nameCache[username] = nameEntry{uuid: "", at: time.Now()}
@@ -252,9 +207,6 @@ func (s *Service) resolveName(username string) string {
 }
 
 // defaultHead рендерить дефолтну голову з реального скіна Mojang (MHF_Steve).
-// Дефолтні Стів та Алекс мають ідентичні голови (відрізняються лише руки), тож
-// один рендер покриває обидві моделі; вибір Стів/Алекс — лише за парністю UUID,
-// як це робить Minecraft для офлайн-профілів.
 func (s *Service) defaultHead(uuid string) string {
 	key := "_default_steve"
 	if s.isAlexModel(uuid) {
@@ -283,15 +235,7 @@ func (s *Service) defaultHead(uuid string) string {
 	return dataURL(head)
 }
 
-// Invalidate видаляє закешовану голову акаунта (PNG + метадані), щоб
-// наступний виклик Head() перерендерив її з поточного скіна. uuid чистить
-// кеш ліцензійного/Mojang-шляху; username (якщо не порожній) додатково
-// чистить кеш скіна з сервера Shaurma (headFromShaurmaSkin) — обидва
-// шляхи кешуються під різними ключами, тож для НЕліцензійного акаунта
-// треба чистити обидва: інакше стара іконка лишалась би до TTL навіть
-// після завантаження нового скіна через «Скін-акаунт».
-// Викликається після зміни скіна через гардероб — інакше аватарка
-// показувала б старий скін до закінчення TTL-кешу (1 година).
+// Invalidate видаляє закешовану голову акаунта (PNG + метадані).
 func (s *Service) Invalidate(uuid, username string) {
 	if s.cacheDir == "" {
 		return
@@ -424,10 +368,6 @@ func (s *Service) renderHead(texURL string) ([]byte, error) {
 	return s.renderHeadFromBytes(skinData)
 }
 
-// renderHeadFromBytes — та сама логіка вирізання обличчя+капелюха, що й
-// renderHead, але з уже наявних байтів PNG (без мережевого запиту) —
-// використовується для скінів, отриманих напряму з сервера Shaurma
-// (headFromShaurmaSkin), де PNG приходить готовим у тілі відповіді.
 func (s *Service) renderHeadFromBytes(skinData []byte) ([]byte, error) {
 	skin, _, err := image.Decode(bytes.NewReader(skinData))
 	if err != nil {
@@ -435,7 +375,6 @@ func (s *Service) renderHeadFromBytes(skinData []byte) ([]byte, error) {
 	}
 
 	b := skin.Bounds()
-	// Обличчя (8,8) та накладка капелюха (40,8) в 64x64 (і 64x32) скіні.
 	if b.Dx() < 64 || b.Dy() < 32 {
 		return nil, errors.New("skin: unexpected size")
 	}
@@ -447,8 +386,6 @@ func (s *Service) renderHeadFromBytes(skinData []byte) ([]byte, error) {
 			f := nrgbaAt(skin, b.Min.X+8+x, b.Min.Y+8+y)
 			r, g, bl := int(f.R), int(f.G), int(f.B)
 			if useHat {
-				// Другий шар змішуємо за його АЛЬФОЮ (а не «є піксель / нема»): напівпрозорі пікселі
-				// (скло, окуляри.
 				if h := nrgbaAt(skin, b.Min.X+40+x, b.Min.Y+8+y); h.A > 0 {
 					a := int(h.A)
 					r = (int(h.R)*a + r*(255-a) + 127) / 255
@@ -472,16 +409,12 @@ func (s *Service) renderHeadFromBytes(skinData []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// nrgbaAt — піксель у НЕпремультиплікованому вигляді (image.At віддає premultiplied для
-// напівпрозорих, і тоді RGB «темніє» разом з альфою).
+// nrgbaAt — піксель у НЕпремультиплікованому вигляді.
 func nrgbaAt(img image.Image, x, y int) color.NRGBA {
 	return color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
 }
 
 // hatLayerUsed повторює поведінку гри для другого шару голови.
-// Старі скіни 64x32 не мають окремого шару капелюха: якщо в області (32,0)-(64,32) немає
-// жодного прозорого пікселя, Minecraft вважає її «непрозорою заливкою» і не малює взагалі
-// (doNotchTransparencyHack). Для 64x64 шар використовується як є.
 func hatLayerUsed(skin image.Image) bool {
 	b := skin.Bounds()
 	if b.Dy() != 32 {

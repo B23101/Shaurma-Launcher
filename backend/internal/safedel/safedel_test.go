@@ -27,7 +27,7 @@ func TestProtectedRoots(t *testing.T) {
 	if err := RemoveAll(pack); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveIfEmpty(inst); err != nil { // порожня → можна, не RemoveAll
+	if err := RemoveIfEmpty(inst); err != nil {
 		t.Fatal(err)
 	}
 }

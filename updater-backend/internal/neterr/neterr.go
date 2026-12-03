@@ -1,7 +1,4 @@
-// Package neterr перетворює сирі мережеві помилки Go (dial tcp ...
-// i/o timeout, no such host, connection refused, x509 ...) у текст,
-// зрозумілий звичайному користувачу, а не розробнику. Використовується
-// скрізь, де HTTP-помилка апдейтера може дійти до UI як є.
+// Package neterr перетворює сирі мережеві помилки Go.
 package neterr
 
 import (
@@ -11,15 +8,10 @@ import (
 	"strings"
 )
 
-// TrFunc — функція перекладу uk/en, як core.Callbacks.tr. Приймається як
-// звичайна функція (а не інтерфейс на Callbacks), щоб уникнути
-// циклічного імпорту internal/core <-> internal/download <-> internal/neterr.
+// TrFunc — функція перекладу uk/en, як core.Callbacks.tr.
 type TrFunc func(uk, en string) string
 
-// Friendly перетворює err на людське повідомлення, якщо розпізнає
-// мережеву проблему. Якщо помилка невпізнана (наприклад, логічна
-// помилка застосунку) — повертає err без змін, щоб не втратити
-// корисний контекст.
+// Friendly перетворює err на людське повідомлення, якщо розпізнає мережеву проблему.
 func Friendly(err error, tr TrFunc) error {
 	if err == nil {
 		return nil
@@ -64,16 +56,12 @@ func Friendly(err error, tr TrFunc) error {
 	return err
 }
 
-// bilingual — короткий хелпер: uk-текст + en-текст в одному рядку, для
-// місць без доступу до Callbacks.Lang (наприклад, internal/download,
-// який якає файли без прив'язки до мови UI).
+// bilingual — короткий хелпер.
 func bilingual(uk, en string) string {
 	return uk + " / " + en
 }
 
-// FriendlyPlain — те саме, що Friendly, але без перекладача: повертає
-// повідомлення одразу двома мовами через " / ". Для пакетів, які не
-// мають доступу до налаштувань мови (core.Callbacks.Lang).
+// FriendlyPlain — те саме, що Friendly, але без перекладача.
 func FriendlyPlain(err error) error {
 	return Friendly(err, bilingual)
 }

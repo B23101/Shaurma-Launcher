@@ -13,8 +13,6 @@ func readSettingsFromDB(dbPath string) (string, bool) {
 	}
 	defer db.Close()
 
-	// busy_timeout — щоб читання не падало з SQLITE_BUSY, якщо лаунчер
-	// саме щось пише у WAL-режимі.
 	if _, err := db.Exec(`PRAGMA busy_timeout = 3000`); err != nil {
 		return "", false
 	}

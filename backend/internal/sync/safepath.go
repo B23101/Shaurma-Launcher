@@ -1,19 +1,5 @@
 package sync
 
-// safepath.go — захист завантаження збірок.
-//
-// Усе, що приходить з маніфесту чи з архіву, вважається НЕДОВІРЕНИМ:
-//   - шлях призначення не може вийти за межі теки збірки (path traversal,
-//     zip-slip), бути абсолютним, містити диск/UNC чи NUL;
-//   - у збірку не потрапляють виконувані файли Windows (.exe, .bat, .ps1 …) —
-//     моди це .jar, а запускає гру лаунчер, не файли зі збірки;
-//   - файл без жодного хешу не приймається (інакше його вміст нічим не
-//     підтверджений);
-//   - розмір ліміт: завантажений файл не може бути більшим за заявлений у
-//     маніфесті, а архів — «бомбою» на гігабайти;
-//   - при перенаправленні (redirect) токен воркера не йде на інший хост, а
-//     https не знижується до http.
-
 import (
 	"archive/zip"
 	"errors"
@@ -29,16 +15,15 @@ import (
 
 // Ліміти розпаковки override-архівів (config/, resourcepacks/ …).
 const (
-	maxExtractEntries    = 20000          // файлів в одному архіві
-	maxExtractTotalBytes = 4 << 30        // 4 ГБ розпакованого
-	maxExtractFileBytes  = 2 << 30        // 2 ГБ на один файл
-	maxRedirects         = 5              // ланцюжок перенаправлень
-	sizeSlackBytes       = 0              // допуск понад заявлений розмір
-	maxUnknownSizeBytes  = int64(2) << 30 // стеля, якщо маніфест не дав розмір
+	maxExtractEntries    = 20000
+	maxExtractTotalBytes = 4 << 30
+	maxExtractFileBytes  = 2 << 30
+	maxRedirects         = 5
+	sizeSlackBytes       = 0
+	maxUnknownSizeBytes  = int64(2) << 30
 )
 
-// RequireHashes — відмовлятись від файлів без хешу в маніфесті. Лишається
-// змінною лише для тестів; у проді завжди true.
+// RequireHashes — відмовлятись від файлів без хешу в маніфесті.
 var RequireHashes = true
 
 // blockedExt — розширення, яким не місце у збірці Minecraft.
@@ -61,20 +46,17 @@ func ValidateRelPath(rel string) error {
 	if strings.ContainsRune(rel, 0) {
 		return fmt.Errorf("%w: NUL у шляху", ErrUnsafePath)
 	}
-	// Уніфікуємо роздільники: на Windows '\' теж роздільник, на Unix — ні,
-	// тож перевіряємо найстрогіший варіант (обидва).
 	norm := strings.ReplaceAll(rel, "\\", "/")
 	if strings.HasPrefix(norm, "/") {
 		return fmt.Errorf("%w: абсолютний шлях %q", ErrUnsafePath, rel)
 	}
-	if len(norm) >= 2 && norm[1] == ':' { // C:foo, C:/foo
+	if len(norm) >= 2 && norm[1] == ':' {
 		return fmt.Errorf("%w: шлях з диском %q", ErrUnsafePath, rel)
 	}
 	for _, part := range strings.Split(norm, "/") {
 		if part == ".." {
 			return fmt.Errorf("%w: вихід за межі теки %q", ErrUnsafePath, rel)
 		}
-		// NTFS-альтернативні потоки та кінцеві крапки/пробіли обходять фільтри.
 		if strings.Contains(part, ":") {
 			return fmt.Errorf("%w: двокрапка в імені %q", ErrUnsafePath, rel)
 		}
@@ -87,15 +69,14 @@ func ValidateRelPath(rel string) error {
 
 func checkBlockedExt(norm string) error {
 	base := path.Base(norm)
-	base = strings.TrimRight(base, ". ") // "evil.exe." / "evil.exe " на Windows = evil.exe
+	base = strings.TrimRight(base, ". ")
 	if blockedExt[strings.ToLower(path.Ext(base))] {
 		return fmt.Errorf("%w: виконуваний файл заборонено (%s)", ErrUnsafePath, path.Base(norm))
 	}
 	return nil
 }
 
-// SafeJoin склеює базову теку та відносний шлях з маніфесту і гарантує, що
-// результат лежить усередині base.
+// SafeJoin склеює базову теку та відносний шлях з маніфесту і гарантує, що результат лежить усередині base.
 func SafeJoin(base, rel string) (string, error) {
 	if err := ValidateRelPath(rel); err != nil {
 		return "", err
@@ -104,8 +85,7 @@ func SafeJoin(base, rel string) (string, error) {
 	return full, ensureInside(base, full)
 }
 
-// safeJoinDir — як SafeJoin, але для ТЕКИ (розширення не перевіряємо:
-// "config" чи "resourcepacks" — не файл).
+// safeJoinDir — як SafeJoin, але для теки (розширення не перевіряємо: "config" чи "resourcepacks" — не файл).
 func safeJoinDir(base, rel string) (string, error) {
 	norm := strings.ReplaceAll(rel, "\\", "/")
 	if rel == "" || strings.ContainsRune(rel, 0) || strings.HasPrefix(norm, "/") ||
@@ -119,7 +99,6 @@ func safeJoinDir(base, rel string) (string, error) {
 	}
 	full := filepath.Join(base, filepath.FromSlash(norm))
 	if filepath.Clean(full) == filepath.Clean(base) {
-		// "." / "a/.." — це сама тека збірки: її не можна чистити/замінювати.
 		return "", fmt.Errorf("%w: %q збігається з текою збірки", ErrUnsafePath, rel)
 	}
 	return full, ensureInside(base, full)
@@ -147,10 +126,7 @@ func maxAllowedBytes(t Task) int64 {
 	return maxUnknownSizeBytes
 }
 
-// clientWithSafeRedirects повертає копію клієнта з безпечною політикою
-// перенаправлень: не більше maxRedirects, лише https (або той самий
-// http-хост, що в запиті, для локальних тестів) і без витоку токена воркера
-// на інший хост.
+// clientWithSafeRedirects повертає копію клієнта з безпечною політикою перенаправлень.
 func clientWithSafeRedirects(c *http.Client) *http.Client {
 	cp := *c
 	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -172,8 +148,7 @@ func clientWithSafeRedirects(c *http.Client) *http.Client {
 	return &cp
 }
 
-// checkDownloadURL — зовнішні URL (CDN модів) лише https; http дозволений
-// тільки для localhost (локальні тести/dev).
+// checkDownloadURL — зовнішні URL (CDN модів) лише https.
 func checkDownloadURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
@@ -194,14 +169,12 @@ func checkDownloadURL(raw string) error {
 	return fmt.Errorf("небезпечне посилання (дозволено лише https): %s", u.Scheme+"://"+u.Host)
 }
 
-// isBlockedEntry — запис архіву з виконуваним розширенням: такі файли не
-// розпаковуємо (пропускаємо), решта архіву ставиться як зазвичай.
+// isBlockedEntry — запис архіву з виконуваним розширенням.
 func isBlockedEntry(name string) bool {
 	return checkBlockedExt(strings.ReplaceAll(name, "\\", "/")) != nil
 }
 
-// vetZipEntries перевіряє весь архів ДО запису на диск: жодного виходу за
-// теку (zip-slip), без «бомби» за кількістю та розміром.
+// vetZipEntries перевіряє весь архів ДО запису на диск.
 func vetZipEntries(files []*zip.File) error {
 	if len(files) > maxExtractEntries {
 		return fmt.Errorf("забагато файлів в архіві (%d)", len(files))
@@ -218,7 +191,7 @@ func vetZipEntries(files []*zip.File) error {
 				return fmt.Errorf("%w: %q", ErrUnsafePath, f.Name)
 			}
 		}
-		if f.Mode()&0o170000 == 0o120000 { // символічне посилання
+		if f.Mode()&0o170000 == 0o120000 {
 			return fmt.Errorf("%w: символічне посилання %q", ErrUnsafePath, f.Name)
 		}
 		if f.UncompressedSize64 > maxExtractFileBytes {
@@ -232,6 +205,4 @@ func vetZipEntries(files []*zip.File) error {
 	return nil
 }
 
-// IsBlockedExecutable — чи є ім'я файлу виконуваним (для імпорту збірок у
-// пакеті custompack, який не імпортує внутрішні функції цього пакета).
 func IsBlockedExecutable(name string) bool { return isBlockedEntry(name) }

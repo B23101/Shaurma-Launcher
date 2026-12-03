@@ -1,38 +1,10 @@
-// udp.go — UDP-тунель для ГОЛОСОВИХ ЧАТІВ через P2P (галочка в лаунчері).
-//
-// ── НАВІЩО ────────────────────────────────────────────────────────────
-// Сам Minecraft спілкується TCP — цього досить для гри. Голосові моди
-// (Simple Voice Chat, Plasmo Voice) ходять ОКРЕМИМ UDP-портом (SVC — 24454
-// за замовчуванням). Без UDP-тунелю голос у P2P-кімнаті просто не працює.
-//
-// ── ЯК ────────────────────────────────────────────────────────────────
-// Той самий підхід, що й для TCP, але без «хендшейку» (у UDP його немає):
-//
-//	Хост:  tailnet : <voicePort>  →  127.0.0.1 : <voicePort> (гра)
-//	Гість: 127.0.0.1 : <voicePort> →  tailnet : <hostIP> : <voicePort>
-//
-// Кожне ДЖЕРЕЛО отримує власний сокет-«сесію» (map у udpRelay), бо голос
-// двосторонній: відповідь сервера мусить повернутись саме тому гравцю, чиї
-// пакети ми переслали. Сесія сама закривається, якщо мовчить довше
-// udpPeerIdleTimeout — інакше map ріс би безмежно на кожен новий порт
-// джерела (це і є основний захист від вичерпання ресурсів).
-//
-// ── БЕЗПЕКА (і чому в UI є попередження) ──────────────────────────────
-//   - Слухаємо ЛИШЕ на tailnet-адресі ноди (хост) і ЛИШЕ на 127.0.0.1
-//     (гість): назовні в інтернет нічого не відкривається.
-//   - Форвардимо ЛИШЕ на 127.0.0.1 (хост) — цей код не вміє відправляти
-//     пакети на довільні адреси, тож використати його як UDP-релей в
-//     інтернет неможливо навіть при помилці в конфігурації.
-//   - Але UDP-порт усередині Headscale-мережі видно ВСІМ її нодам (не лише
-//     тому, хто знає адресу-«PIN», як для TCP). Тому фіча вимкнена за
-//     замовчуванням, і в UI є чесне попередження: вмикати лише на час гри
-//     з людьми, яким довіряєш.
+// udp.go — UDP-тунель для голосових чатів через P2P (галочка в лаунчері).
 package p2p
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"errors"
 	"net"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -41,21 +13,15 @@ import (
 )
 
 // udpPeerIdleTimeout — скільки «мовчання» тримаємо UDP-сесію джерела.
-// Голосові моди шлють пакети постійно, поки з'єднання живе, тож тихі
-// сесії — це покинуті клієнти.
 const udpPeerIdleTimeout = 30 * time.Second
 
-// udpDatagramSize — більше за типовий MTU не має сенсу (фрагментація тільки
-// зашкодила б голосу), решту пакета відкидаємо.
+// udpDatagramSize — більше за типовий MTU не має сенсу (фрагментація тільки зашкодила б голосу).
 const udpDatagramSize = 2048
 
 type udpPeer struct {
 	conn net.Conn
 	last time.Time
 
-	// Діагностика: скільки пакетів/байт пішло в кожен бік і коли вперше
-	// прийшла відповідь. «Вийшло N пакетів, повернулось 0» — класична
-	// ознака того, що голосовий мод на іншому кінці нічого не слухає.
 	created           time.Time
 	outPkts, outBytes atomic.Int64
 	inPkts, inBytes   atomic.Int64
@@ -69,13 +35,9 @@ type udpRelay struct {
 	peers  map[string]*udpPeer
 	closed bool
 
-	// label — хто власник релея, для логів ("host h3", "guest prlool-482917").
-	label string
-	// writeErrGate обмежує повторювані помилки запису (голос шле ~50 пак/с).
+	label        string
 	writeErrGate *logGate
 
-	// Сумарні лічильники за весь час життя релея (не зникають із закритими сесіями) —
-	// з них UI показує «голос реально ходить / мод не відповідає».
 	totalOut, totalIn atomic.Int64
 	totalSessions     atomic.Int64
 }
@@ -90,12 +52,7 @@ func (r *udpRelay) withLabel(label string) *udpRelay {
 	return r
 }
 
-// forward пересилає один датаграм від src на ціль (dial створює з'єднання)
-// і повертає відповіді з цієї цілі назад до src через pc.
-//
-// pc — «зовнішній» сокет (tailnet у хоста / локальний слухач у гостя),
-// dial — лінивий коннектор до протилежного боку. Помилки не валять
-// з'єднання: це UDP, тут втрата пакета — норма.
+// forward пересилає один датаграм від src на ціль.
 func (r *udpRelay) forward(pc net.PacketConn, src net.Addr, payload []byte, dial func() (net.Conn, error)) {
 	if r.isClosed() {
 		return
@@ -124,8 +81,6 @@ func (r *udpRelay) forward(pc net.PacketConn, src net.Addr, payload []byte, dial
 			_ = conn.Close()
 			return
 		}
-		// Перегони: інша горутина могла встигнути створити сесію для того
-		// самого джерела — тоді лишаємо одну, другу закриваємо.
 		if existing := r.peers[key]; existing != nil {
 			r.mu.Unlock()
 			_ = conn.Close()
@@ -161,8 +116,6 @@ func (r *udpRelay) forward(pc net.PacketConn, src net.Addr, payload []byte, dial
 }
 
 // readReplies читає відповіді з сесії та повертає їх джерелу через pc.
-// Сесія живе, поки приходять відповіді; тиша довше udpPeerIdleTimeout —
-// закриваємо (наступний пакет створить нову).
 func (r *udpRelay) readReplies(pc net.PacketConn, src net.Addr, peer *udpPeer, key string) {
 	buf := make([]byte, udpDatagramSize)
 	for {
@@ -210,7 +163,7 @@ func (r *udpRelay) drop(key string, peer *udpPeer, reason string) {
 	r.mu.Unlock()
 	_ = peer.conn.Close()
 	if !removed {
-		return // уже закрита іншою горутиною — не дублюємо підсумок
+		return
 	}
 	in, out := peer.inPkts.Load(), peer.outPkts.Load()
 	lvl := launchlog.Info
@@ -226,13 +179,10 @@ func (r *udpRelay) drop(key string, peer *udpPeer, reason string) {
 
 // UDPStats — підсумок роботи UDP-релея для статусу P2P.
 type UDPStats struct {
-	// Sessions — скільки джерел (гостей) відкривали голосову сесію за весь час.
 	Sessions int64 `json:"sessions"`
-	// Active — скільки сесій живе зараз.
-	Active int `json:"active"`
-	// PktsOut — пакети від гостей у локальний голосовий мод; PktsIn — відповіді мода назад.
-	PktsOut int64 `json:"pktsOut"`
-	PktsIn  int64 `json:"pktsIn"`
+	Active   int   `json:"active"`
+	PktsOut  int64 `json:"pktsOut"`
+	PktsIn   int64 `json:"pktsIn"`
 }
 
 // stats повертає знімок лічильників (безпечно для nil).

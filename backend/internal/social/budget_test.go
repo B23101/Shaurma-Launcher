@@ -31,7 +31,6 @@ func TestBudgetAllowUntilLimitThenReset(t *testing.T) {
 	if b.Remaining() != 0 {
 		t.Fatalf("Remaining=%d, очікували 0", b.Remaining())
 	}
-	// Вікно минуло — лічильник скидається.
 	now = now.Add(time.Hour)
 	if !b.Allow() {
 		t.Fatal("після нового вікна запит мав пройти")

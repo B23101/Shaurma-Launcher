@@ -6,14 +6,6 @@ import (
 	"testing"
 )
 
-// Тести визначення «керованої лаунчером» теки Java (isLauncherManagedJava).
-//
-// Фікс «java not found at <тека>\java\bin\javaw.exe». Якщо шляхи розходились
-// (застаріле значення після зміни папки даних, незавершене перенесення в
-// майстрі, легасі-імпорт), лаунчер вважав Java «ручною» і падав, не
-// спробувавши її завантажити. Будь-яка тека користувача без javaw.exe
-// керується лаунчером — Java ставиться саме туди.
-
 func TestIsLauncherManagedJava(t *testing.T) {
 	dir := t.TempDir()
 	cfg := newTestConfig(t, dir)
@@ -22,7 +14,7 @@ func TestIsLauncherManagedJava(t *testing.T) {
 	tests := []struct {
 		name     string
 		path     string
-		setup    func() // підготовка диска (опційно)
+		setup    func()
 		expected bool
 	}{
 		{

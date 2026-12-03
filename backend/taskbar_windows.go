@@ -2,20 +2,6 @@
 
 package main
 
-// taskbar_windows.go — прогрес завантаження/оновлення збірки у панелі
-// завдань Windows (ITaskbarList3::SetProgressValue/SetProgressState).
-//
-// ЧОМУ ТАК (план C2): shell.exe за проєктом «назавжди незмінний» — його
-// не перекомпілюємо. Але backend.dll завантажується В ТОЙ САМИЙ процес
-// (shell.exe робить LoadLibrary), тож з backend.dll ми бачимо HWND
-// головного вікна так само, як focus_windows.go (EnumWindows + PID) — і
-// можемо напряму кликати ITaskbarList3 через COM. Жодних змін у shell.
-//
-// Сценарій: backend агрегує sync:progress (recordSyncProgress, ~300мс) —
-// тут ми малюємо прогрес у taskbar: заповнення за % качки, «нескінченний»
-// (indeterminate) поки % ще невідомий, жовтий на паузі, червоний при
-// помилці, прибирання після завершення.
-
 import (
 	"fmt"
 	"runtime"
@@ -26,11 +12,11 @@ import (
 
 // TBPFLAG — стани прогрес-бара ITaskbarList3.
 const (
-	tbpNoProgress    = 0x0 // прибрати прогрес з кнопки
-	tbpIndeterminate = 0x1 // «нескінченний» прогрес (заповнення біжить)
-	tbpNormal        = 0x2 // звичайний детермінований прогрес
-	tbpError         = 0x4 // червоний (завершилося помилкою)
-	tbpPaused        = 0x8 // жовтий (пауза)
+	tbpNoProgress    = 0x0
+	tbpIndeterminate = 0x1
+	tbpNormal        = 0x2
+	tbpError         = 0x4
+	tbpPaused        = 0x8
 )
 
 var (
@@ -40,7 +26,7 @@ var (
 	procTaskbarCoUninitialize = ole32dll.NewProc("CoUninitialize")
 )
 
-// CLSID_TaskbarList {56FDF344-FD6D-11D0-958A-006097C9A090}
+// CLSID_TaskbarList {56FDF344-FD6D-11D0-958A-006097C9A090}.
 var (
 	clsidTaskbarList = struct {
 		Data1 uint32
@@ -48,7 +34,6 @@ var (
 		Data3 uint16
 		Data4 [8]byte
 	}{0x56FDF344, 0xFD6D, 0x11D0, [8]byte{0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90}}
-	// IID_ITaskbarList3 {EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF}
 	iidTaskbarList3 = struct {
 		Data1 uint32
 		Data2 uint16
@@ -57,37 +42,28 @@ var (
 	}{0xEA1AFB91, 0x9E28, 0x4B86, [8]byte{0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAF}}
 )
 
-// itaskbarList3 — мінімальний vtable-скелет ITaskbarList3 (лише методи,
-// які використовуємо). Layout стандартний COM: IUnknown(3) → ITaskbarList
-// (HrInit,AddTab,DeleteTab,ActivateTab,SetActiveAlt) → ITaskbarList2
-// (MarkFullscreenWindow) → ITaskbarList3 (SetProgressValue,SetProgressState
-// і далі — нас не цікавлять).
+// itaskbarList3 — мінімальний vtable-скелет ITaskbarList3 (лише методи, які використовуємо).
 type itaskbarList3 struct {
 	lpVtbl *taskbarVtbl
 }
 
 type taskbarVtbl struct {
-	// IUnknown
-	queryInterface uintptr
-	addRef         uintptr
-	release        uintptr
-	// ITaskbarList
-	hrInit       uintptr
-	addTab       uintptr
-	deleteTab    uintptr
-	activateTab  uintptr
-	setActiveAlt uintptr
-	// ITaskbarList2
-	markFullscreenWindow uintptr
-	// ITaskbarList3
-	setProgressValue   uintptr
-	setProgressState   uintptr
-	registerTab        uintptr
-	unregisterTab      uintptr
-	setTabOrder        uintptr
-	setTabActive       uintptr
-	thumbBarAddButtons uintptr
-	// Далі — для оверлея-бейджа (taskbar_overlay_windows.go): порядок слотів фіксований COM-контрактом.
+	queryInterface        uintptr
+	addRef                uintptr
+	release               uintptr
+	hrInit                uintptr
+	addTab                uintptr
+	deleteTab             uintptr
+	activateTab           uintptr
+	setActiveAlt          uintptr
+	markFullscreenWindow  uintptr
+	setProgressValue      uintptr
+	setProgressState      uintptr
+	registerTab           uintptr
+	unregisterTab         uintptr
+	setTabOrder           uintptr
+	setTabActive          uintptr
+	thumbBarAddButtons    uintptr
 	thumbBarUpdateButtons uintptr
 	thumbBarSetImageList  uintptr
 	setOverlayIcon        uintptr
@@ -117,37 +93,15 @@ func hresultErr(hr uint32) error {
 	return nil
 }
 
-// newTaskbarIface створює СВІЖИЙ ITaskbarList3 (CoCreateInstance + HrInit)
-// на поточному OS-потоці. Помилки тихі: без taskbar-прогресу лаунчер
-// працює нормально (екзотичні середовища, старий Windows).
-//
-// ВАЖЛИВО: інтерфейс створюється І використовується В ОДНОМУ виклику
-// (див. updateTaskbarProgress), тому завжди на одному потоці. Go-горутини
-// вільно мігрують між OS-потоками, тож кешований sync.Once-інтерфейс міг
-// бути створений на STA-потоці (перший виклик з будь-якої горутини, напр.
-// головного потоку, де Wails/WebView2 уже ініціалізували COM як STA), а
-// потім викликатись з інших потоків — такі COM-виклики мовчки не
-// працювали, і прогрес Shaurma-синку в таскбарі не з'являвся, хоча
-// імпорт модпаків (стабільна горутина) працював. Per-call створення це
-// повністю усуває.
-//
-// Повертає coOwned=true, якщо COM-ініціалізацію зробили МИ: тоді викликач
-// зобов'язаний закінчити її CoUninitialize на ТОМУ Ж потоці (див.
-// updateTaskbarProgress, де потік закріплений через runtime.LockOSThread).
+// newTaskbarIface створює свіжий ITaskbarList3 (CoCreateInstance + HrInit) на поточному OS-потоці.
 func newTaskbarIface() (iface *itaskbarList3, coOwned bool, err error) {
-	// CoInitializeEx повертає RPC_E_CHANGED_MODE (0x80010106), якщо потік уже
-	// ініціалізовано з іншою моделлю (STA) — це НЕ помилка для нас: об'єкт
-	// все одно створюється і використовується на цьому ж потоці.
-	// ВАЖЛИВО: саме STA (COINIT_APARTMENTTHREADED = 2). CLSID_TaskbarList — apartment-threaded
-	// об'єкт: з MTA-потоку COM віддає проксі, для якого немає proxy/stub ITaskbarList3, і
-	// QueryInterface завжди повертає E_NOINTERFACE (0x80004002).
-	hr, _, _ := procCoInitialize.Call(0, 2 /*COINIT_APARTMENTTHREADED*/)
+	hr, _, _ := procCoInitialize.Call(0, 2)
 	coOwned = coInitializedByUs(uint32(hr))
 	var ppv unsafe.Pointer
 	r, _, _ := procCoCreate.Call(
 		uintptr(unsafe.Pointer(&clsidTaskbarList)),
-		0, // pUnkOuter
-		1, // CLSCTX_INPROC_SERVER
+		0,
+		1,
 		uintptr(unsafe.Pointer(&iidTaskbarList3)),
 		uintptr(unsafe.Pointer(&ppv)),
 	)
@@ -158,8 +112,6 @@ func newTaskbarIface() (iface *itaskbarList3, coOwned bool, err error) {
 		return nil, coOwned, fmt.Errorf("CoCreateInstance повернув nil")
 	}
 	iface = (*itaskbarList3)(ppv)
-	// HrInit обов'язковий перед першим використанням. При невдачі
-	// звільняємо об'єкт через Release (vtable[2]) на тому ж поінтері.
 	if err := iface.hrInit(); err != nil {
 		syscall.SyscallN(iface.lpVtbl.release, uintptr(ppv))
 		return nil, coOwned, err
@@ -167,19 +119,12 @@ func newTaskbarIface() (iface *itaskbarList3, coOwned bool, err error) {
 	return iface, coOwned, nil
 }
 
-// coInitializedByUs — HRESULT CoInitializeEx, після якого закінчити
-// ініціалізацію CoUninitialize ЗОБОВ'ЯЗАНИЙ саме ми: S_OK (0) та S_FALSE (1)
-// (потік уже ініціалізований з тією ж моделлю — лічильник усе одно зростає).
-// RPC_E_CHANGED_MODE (0x80010106) та інші помилки — не наш потік, не чіпаємо.
 func coInitializedByUs(hr uint32) bool { return hr == 0 || hr == 1 }
 
 // mainWindowTitle — заголовок головного вікна, яке створює shell (updater_phase.go).
 const mainWindowTitle = "Shaurma Launcher"
 
-// mainWindowHwnd повертає HWND ГОЛОВНОГО вікна лаунчера — того, що має кнопку в панелі завдань.
-// backend.dll живе В ПРОЦЕСІ shell.exe, тож EnumWindows за PID нас знаходить (WebView2 тримає окремі
-// процеси з іншими PID). Але вікон у процесі кілька: віджет сповіщень, splash/оновлення, консолі,
-// службові повідомлення трея. Кеш діє, лише поки HWND ще живий і це вікно з правильним заголовком.
+// mainWindowHwnd повертає HWND головного вікна лаунчера — того, що має кнопку в панелі завдань.
 var (
 	mainHwndMu sync.Mutex
 	mainHwnd   uintptr
@@ -198,7 +143,7 @@ func mainWindowHwnd() uintptr {
 	}
 	const (
 		gwOwner       = 4
-		gwlExStyle    = ^uintptr(19) // -20
+		gwlExStyle    = ^uintptr(19)
 		wsExToolWnd   = 0x00000080
 		titleBufChars = 256
 	)
@@ -217,7 +162,7 @@ func mainWindowHwnd() uintptr {
 			return 1
 		}
 		if owner, _, _ := getWindow.Call(hwnd, gwOwner); owner != 0 {
-			return 1 // вікно з власником кнопки в панелі завдань не має
+			return 1
 		}
 		if ex, _, _ := getLong.Call(hwnd, gwlExStyle); ex&wsExToolWnd != 0 {
 			return 1
@@ -238,19 +183,14 @@ func mainWindowHwnd() uintptr {
 	})
 	user32.NewProc("EnumWindows").Call(enumProc, 0)
 	if exact != 0 {
-		mainHwnd = exact // кешуємо лише точний збіг
+		mainHwnd = exact
 		return exact
 	}
 	return biggest
 }
 
 // updateTaskbarProgress малює прогрес у панелі завдань.
-//
-//	percent: 0..100 (для taskbarNormal)
-//	state:   taskbarNormal/Indeterminate/Paused/Error/None
 func updateTaskbarProgress(percent int, state taskbarState) {
-	// Безпечний режим (safe_mode.go): COM взагалі не чіпаємо — прогрес у
-	// панелі завдань не та фіча, заради якої варто ризикувати стартом.
 	if safeModeActive() {
 		return
 	}
@@ -258,11 +198,6 @@ func updateTaskbarProgress(percent int, state taskbarState) {
 	if hwnd == 0 {
 		return
 	}
-	// КРИТИЧНО: CoInitializeEx, CoCreateInstance, усі vtable-виклики й Release
-	// мусять відбутись на ОДНОМУ OS-потоці. Без LockOSThread горутина Go
-	// вільно мігрує (у т.ч. між CoInitializeEx і CoCreateInstance), і тоді COM
-	// створює/використовує об'єкт у потоці, який ми не ініціалізували —
-	// невизначена поведінка в COM, а не просто «прогрес не показується».
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	taskbarIface, coOwned, err := newTaskbarIface()
@@ -270,7 +205,6 @@ func updateTaskbarProgress(percent int, state taskbarState) {
 		uninitializeComIfOwned(coOwned)
 		return
 	}
-	// Release після використання (vtable[2]) — той самий об'єкт, що й створили.
 	defer func() {
 		syscall.SyscallN(taskbarIface.lpVtbl.release, uintptr(unsafe.Pointer(taskbarIface)))
 		uninitializeComIfOwned(coOwned)
@@ -285,14 +219,12 @@ func updateTaskbarProgress(percent int, state taskbarState) {
 		_ = taskbarIface.setProgressState(hwnd, tbpError)
 	case taskbarIndeterminate:
 		_ = taskbarIface.setProgressState(hwnd, tbpIndeterminate)
-	default: // taskbarNormal
+	default:
 		_ = taskbarIface.setProgressState(hwnd, tbpNormal)
 		_ = taskbarIface.setProgressValue(hwnd, uint64(clampPercent(percent)), 100)
 	}
 }
 
-// uninitializeComIfOwned — симетричний до CoInitializeEx виклик на тому ж
-// потоці (updateTaskbarProgress тримає його LockOSThread до самого кінця).
 func uninitializeComIfOwned(owned bool) {
 	if owned {
 		procTaskbarCoUninitialize.Call()

@@ -1,16 +1,5 @@
 package main
 
-// ai_agent_worldtest.go — автоматичний тест збірки У СВІТІ.
-//
-// Багато крашів з'являються лише коли гра вже у світі (генерація чанків, спавн мобів,
-// ночі, інфекція…), а не в головному меню. start_world_test:
-//   1. робить знімок світів збірки (для режиму world — обов'язково),
-//   2. тимчасово вмикає автовхід (quick-play Minecraft 1.20+) у світ або на сервер,
-//   3. запускає гру, чекає входу, потім «вистоює» N секунд, знімаючи RAM/CPU,
-//   4. збирає помилки консолі, «Can't keep up!», краш-репорти та аварії JVM,
-//   5. зупиняє гру, повертає попередні налаштування автовходу й дає вердикт.
-// Робота йде у фоні; результат — get_world_test(job_id).
-
 import (
 	"errors"
 	"fmt"
@@ -26,11 +15,11 @@ import (
 type AIWorldTest struct {
 	ID          string   `json:"job_id"`
 	PackID      string   `json:"pack_id"`
-	Mode        string   `json:"mode"` // world | server
+	Mode        string   `json:"mode"`
 	Target      string   `json:"target"`
-	Phase       string   `json:"phase"` // snapshot | launching | joining | soaking | stopping | done
+	Phase       string   `json:"phase"`
 	Done        bool     `json:"done"`
-	Verdict     string   `json:"verdict,omitempty"` // ok | warnings | crashed | failed_to_join | failed_to_start | error
+	Verdict     string   `json:"verdict,omitempty"`
 	Message     string   `json:"message,omitempty"`
 	StartedAt   int64    `json:"started_at"`
 	JoinSeconds float64  `json:"join_seconds,omitempty"`
@@ -40,7 +29,7 @@ type AIWorldTest struct {
 	PeakCPU     float64  `json:"peak_cpu_percent,omitempty"`
 	CantKeepUp  int      `json:"cant_keep_up,omitempty"`
 	ErrorLines  []string `json:"error_lines,omitempty"`
-	CrashReport string   `json:"crash_report,omitempty"` // назва файлу
+	CrashReport string   `json:"crash_report,omitempty"`
 	CrashTail   string   `json:"crash_excerpt,omitempty"`
 	Snapshot    string   `json:"snapshot,omitempty"`
 	Hints       []string `json:"hints,omitempty"`
@@ -92,7 +81,6 @@ func (a *App) aiRunWorldTest(j *AIWorldTest, soak int, snapshotFirst bool) {
 	a.aiEditBegin(id, "тест у світі")
 	a.aiEditRecord(id, AIEditChange{Kind: "test", Summary: fmt.Sprintf("Тест у світі: %s %s, %d с", j.Mode, j.Target, soak), OK: true})
 
-	// 1. Знімок світів.
 	if snapshotFirst {
 		touch("snapshot")
 		name, err := a.CreatePackWorldSnapshot(id)
@@ -107,7 +95,6 @@ func (a *App) aiRunWorldTest(j *AIWorldTest, soak int, snapshotFirst bool) {
 		}
 	}
 
-	// 2. Автовхід (запам'ятовуємо старий стан).
 	old := a.GetInstanceConfig(id)
 	cfg := old
 	cfg.ID = id
@@ -134,7 +121,6 @@ func (a *App) aiRunWorldTest(j *AIWorldTest, soak int, snapshotFirst bool) {
 	if j.Mode == "server" {
 		srvAddr = j.Target
 	}
-	// 3. Запуск.
 	touch("launching")
 	a.aiClearConsole(id)
 	start := time.Now()
@@ -155,7 +141,6 @@ func (a *App) aiRunWorldTest(j *AIWorldTest, soak int, snapshotFirst bool) {
 		time.Sleep(2 * time.Second)
 	}
 
-	// 4. Вхід у світ.
 	touch("joining")
 	joined := false
 	joinMarker := "joined the game"
@@ -177,7 +162,6 @@ func (a *App) aiRunWorldTest(j *AIWorldTest, soak int, snapshotFirst bool) {
 		set(func(j *AIWorldTest) { j.JoinSeconds = time.Since(start).Seconds() })
 	}
 
-	// 5. Вистоювання.
 	crashed := !a.aiSessionRunning(id)
 	if joined && !crashed {
 		touch("soaking")
@@ -192,7 +176,6 @@ func (a *App) aiRunWorldTest(j *AIWorldTest, soak int, snapshotFirst bool) {
 		}
 	}
 
-	// 6. Збір показників, зупинка.
 	m := a.GetPackMetrics(id)
 	touch("stopping")
 	if a.aiSessionRunning(id) {
@@ -221,7 +204,6 @@ func (a *App) aiRunWorldTest(j *AIWorldTest, soak int, snapshotFirst bool) {
 	}
 	keepUp := len(a.aiConsolePage(id, 0, 500, "", "Can't keep up", 0).Lines)
 
-	// Краш-репорти, створені під час тесту.
 	var crashName, crashTail string
 	gd := a.gameDir(id)
 	type cf struct {
@@ -323,7 +305,7 @@ func init() {
 					return nil, errors.New("тест цієї збірки вже йде: " + o.ID)
 				}
 			}
-			if len(aiWT.jobs) > 20 { // не накопичувати історію
+			if len(aiWT.jobs) > 20 {
 				for k, o := range aiWT.jobs {
 					if o.Done {
 						delete(aiWT.jobs, k)

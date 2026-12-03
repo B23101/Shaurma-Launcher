@@ -8,13 +8,7 @@ import (
 	"strings"
 )
 
-// ── Сканування ──────────────────────────────────────────────────────────
-
-// Scan знаходить інші лаунчери (Prism Launcher, Modrinth App) у їхніх
-// СТАНДАРТНИХ теках даних. Сканування обмежене відомими шляхами (див.
-// коментар пакета — антивірусна безпека): жодного обходу дисків/чужих
-// каталогів. Повертає завжди обидва лаунчери (з Found=true/false) —
-// фронтенд показує перемикачі лише для знайдених.
+// Scan знаходить інші лаунчери (Prism Launcher, Modrinth App) у їхніх стандартних теках даних.
 func Scan() ScanResult {
 	prism := scanPrism()
 	modrinth := scanModrinth()
@@ -27,8 +21,6 @@ func Scan() ScanResult {
 	}
 	return ScanResult{Launchers: launchers, FoundLaunchers: found}
 }
-
-// ── Файлові помічники ───────────────────────────────────────────────────
 
 func dirExists(path string) bool {
 	st, err := os.Stat(path)
@@ -49,13 +41,12 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// dirSize — сумарний розмір усіх файлів у теці (рекурсивно). Помилки
-// доступу ігноруються (розмір — лише підказка для UI).
+// dirSize — сумарний розмір усіх файлів у теці (рекурсивно).
 func dirSize(root string) int64 {
 	var total int64
 	filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil // недоступний файл не рахуємо
+			return nil
 		}
 		if d.IsDir() {
 			return nil
@@ -68,50 +59,40 @@ func dirSize(root string) int64 {
 	return total
 }
 
-// ── Копіювання теки гри з виключенням кешів ─────────────────────────────
-//
-// Переносимо ВСЕ, крім кешів у теці Minecraft (ТЗ: «ми переносимо все від
-// файлів до налаштувань, крім файлів кешів у папці майнкрафт»). Кеші —
-// теки/файли, які лаунчер/гра відтворюють самі: їх переносити безглуздо
-// (роздувають копію і можуть містити застарілі артефакти). Список — за
-// стандартною структурою теки гри (vanilla .minecraft + Prism + Modrinth).
-
-// cacheDirNames — теки-кеші, які НЕ переносяться (за іменем у корені теки
-// гри). Регістр враховується без урахування регістру (Windows).
+// cacheDirNames — теки-кеші, які НЕ переносяться (за іменем у корені теки гри).
 var cacheDirNames = map[string]bool{
-	"cache":          true, // vanilla cache (game assets кеш)
-	"webcache":       true, // webview/embedded browser кеш
-	"webcache2":      true,
-	"gpu-cache":      true,
-	"gpushadercache": true,
-	"shader_cache":   true,
-	"shaderCache":    true,
-	"logs":           true, // логи гри (не дані користувача)
-	"crash-reports":  true, // звіти про краш
+	"cache":             true,
+	"webcache":          true,
+	"webcache2":         true,
+	"gpu-cache":         true,
+	"gpushadercache":    true,
+	"shader_cache":      true,
+	"shaderCache":       true,
+	"logs":              true,
+	"crash-reports":     true,
 	"crash-reports-old": true,
-	".fabric":        true, // Fabric cache (перестворюється при запуску)
-	"mods-backup":    true, // резервні копії модів (тимчасові, у Prism)
-	"backups":        true,
-	"downloads":      true, // Prism: тека завантажень (не тека гри)
-	"temp":           true,
-	"tmp":            true,
-	"natives":        true, // розпаковані нативки (перестворюються)
-	"bin":            true, // старі нативки vanilla
-	"saves_old":      true,
-	"versions":       true, // завантажені версії (у Prism лежать поза грою)
+	".fabric":           true,
+	"mods-backup":       true,
+	"backups":           true,
+	"downloads":         true,
+	"temp":              true,
+	"tmp":               true,
+	"natives":           true,
+	"bin":               true,
+	"saves_old":         true,
+	"versions":          true,
 }
 
 // cacheFileNames — файли-кеші в корені теки гри, які не переносяться.
 var cacheFileNames = map[string]bool{
-	"usercache.json":        true, // кеш UUID→нік (перестворюється)
-	"usernamecache.json":    true,
-	"launcher_accounts.json": true, // акаунти ванільного лаунчера
+	"usercache.json":         true,
+	"usernamecache.json":     true,
+	"launcher_accounts.json": true,
 	"launcher_profiles.json": true,
-	"servers.dat.bak":       true, // резервна копія серверів
+	"servers.dat.bak":        true,
 }
 
-// CacheExcluded — чи шлях (відносний до кореня теки гри) є кешем і його
-// НЕ треба переносити. path — відносний шлях з / розділювачем.
+// CacheExcluded — чи шлях (відносний до кореня теки гри) є кешем і його НЕ треба переносити.
 func CacheExcluded(path string) bool {
 	path = strings.ReplaceAll(path, "\\", "/")
 	first := path
@@ -122,17 +103,13 @@ func CacheExcluded(path string) bool {
 	if cacheDirNames[lower] {
 		return true
 	}
-	// Файл у корені.
 	if !strings.Contains(path, "/") && cacheFileNames[lower] {
 		return true
 	}
 	return false
 }
 
-// CopyGameDir копіює вміст теки гри (src) у dst (теку .minecraft нової
-// збірки), пропускаючи кеші (CacheExcluded). Створює dst якщо треба.
-// Повертає кількість скопійованих файлів і першу помилку (не зупиняється
-// на одному файлі — щоб один заблокований файл не загубив решту даних).
+// CopyGameDir копіює вміст теки гри (src) у dst (теку .minecraft нової збірки).
 func CopyGameDir(src, dst string) (int, error) {
 	if err := os.MkdirAll(dst, 0755); err != nil {
 		return 0, err
@@ -156,7 +133,7 @@ func CopyGameDir(src, dst string) (int, error) {
 		relSlash := filepath.ToSlash(rel)
 		if CacheExcluded(relSlash) {
 			if d.IsDir() {
-				return filepath.SkipDir // не заходимо в теку-кеш
+				return filepath.SkipDir
 			}
 			return nil
 		}
@@ -164,7 +141,7 @@ func CopyGameDir(src, dst string) (int, error) {
 			return os.MkdirAll(filepath.Join(dst, rel), 0755)
 		}
 		if d.Type()&os.ModeSymlink != 0 {
-			return nil // симлінки не переносимо (можуть вказувати назовні)
+			return nil
 		}
 		if err := copyFile(path, filepath.Join(dst, rel)); err != nil {
 			if firstErr == nil {

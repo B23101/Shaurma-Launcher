@@ -1,43 +1,26 @@
 package main
 
-// ── Браузер контенту ДЛЯ СЕРВЕРІВ ───────────────────────────────────────
-// Для серверів відповідних методів не існувало взагалі — звідси «немає у
-// браузері вкладки встановлення плагінів чи модів для серверів». Тут — та
-// сама логіка (пошук версій тим самим GetBrowserProjectVersions +
-// завантаження тим самим downloadContentFile), але ціль — тека конкретного
-// сервера (mods/ або plugins/).
-
 import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/catalog"
+	"shaurma-launcher-backend/internal/mods"
 	"strings"
 )
 
-// ServerBrowserContextView — що браузер має знати про сервер, щоб шукати
-// СУМІСНИЙ з ним контент (версія MC + лоадер + які теки взагалі доступні).
 type ServerBrowserContextView struct {
-	ServerID  string `json:"serverId"`
-	MCVersion string `json:"mcVersion"`
-	Core      string `json:"core"`
-	// ModsKind / PluginsKind — який projectType/loader передавати у пошук
-	// (порожній рядок = цей тип контенту серверу не підходить).
-	ModLoader    string `json:"modLoader"`
-	PluginLoader string `json:"pluginLoader"`
-	// DefaultKind — що це ядро тримає за замовчуванням: "mods" для
-	// Fabric/Forge/NeoForge/Quilt, "plugins" для Paper/Purpur/Velocity,
-	// "" для vanilla. Фронтенд відкриває браузер одразу на потрібній
-	// вкладці (Velocity → «Плагіни»), замість вкладки «Моди» з помилкою
-	// «ядро не підтримує моди».
-	DefaultKind string `json:"defaultKind"`
-	// Встановлені імена файлів (для бейджа «вже встановлено» у списку).
+	ServerID         string   `json:"serverId"`
+	MCVersion        string   `json:"mcVersion"`
+	Core             string   `json:"core"`
+	ModLoader        string   `json:"modLoader"`
+	PluginLoader     string   `json:"pluginLoader"`
+	DefaultKind      string   `json:"defaultKind"`
 	InstalledMods    []string `json:"installedMods"`
 	InstalledPlugins []string `json:"installedPlugins"`
 }
 
-// serverBrowserTarget відображає (ядро сервера, тип контенту) → параметри
-// пошуку й теку встановлення. Помилка = цей сервер такий контент не
-// підтримує (ванільне ядро не запустить ні мод, ні плагін).
+// serverBrowserTarget відображає (ядро сервера, тип контенту) → параметри пошуку й теку встановлення.
 func serverBrowserTarget(core, kind string) (projectType, loader, contentDir string, err error) {
 	switch kind {
 	case "mods":
@@ -51,8 +34,6 @@ func serverBrowserTarget(core, kind string) (projectType, loader, contentDir str
 		}
 		return "", "", "", fmt.Errorf("ядро «%s» не підтримує моди — потрібне Fabric, Forge, NeoForge або Quilt", core)
 	case "plugins":
-		// Modrinth-лоадер може відрізнятись від id ядра (paper-сумісні
-		// плагіни позначаються як bukkit/spigot/paper), тому мапимо явно.
 		switch strings.ToLower(core) {
 		case "paper":
 			return "plugin", "paper", "plugins", nil
@@ -70,10 +51,7 @@ func serverBrowserTarget(core, kind string) (projectType, loader, contentDir str
 	return "", "", "", fmt.Errorf("невідомий тип контенту сервера: %s", kind)
 }
 
-// normalizeServerKind повертає kind, який ядро реально підтримує: якщо
-// запитаний вид контенту ядру не підходить, а протилежний — підходить,
-// береться протилежний. Для ядер без жодного (vanilla) kind лишається як
-// є — serverBrowserTarget поверне зрозумілу помилку.
+// normalizeServerKind повертає kind, який ядро реально підтримує.
 func normalizeServerKind(core, kind string) string {
 	c := strings.ToLower(core)
 	switch kind {
@@ -131,21 +109,12 @@ func (a *App) ServerBrowserContext(serverID string) (ServerBrowserContextView, e
 	return out, nil
 }
 
-// InstallServerBrowserVersion встановлює КОНКРЕТНУ версію контенту у
-// сервер (versionID="" = найкраща сумісна). kind — "mods" або "plugins":
-// визначає і теку, і facets пошуку (mod/plugin + лоадер ядра).
+// InstallServerBrowserVersion встановлює конкретну версію контенту у сервер (versionID="" = найкраща сумісна).
 func (a *App) InstallServerBrowserVersion(serverID, source, projectID, versionID, kind string, replace bool) (BrowserInstallResult, error) {
 	srv, err := a.srvAPI.GetServer(serverID)
 	if err != nil {
 		return BrowserInstallResult{}, fmt.Errorf("сервер не знайдено: %w", err)
 	}
-	// Страховка від розсинхрону вкладки/типу: Modrinth-плагіни (Paper/
-	// Velocity) у публічному API нерідко мають project_type="mod", тож
-	// фронтенд міг вивести kind="mods" для сервера, ядро якого моди
-	// взагалі не тримає. Замість помилки «ядро velocity не підтримує
-	// моди» (яку користувач отримував при встановленні плагіна, знайденого
-	// самим пошуком) — тихо перемикаємось на єдиний вид контенту, який
-	// це ядро підтримує.
 	kind = normalizeServerKind(srv.Core, kind)
 	projectType, loader, contentDir, err := serverBrowserTarget(srv.Core, kind)
 	if err != nil {
@@ -159,7 +128,7 @@ func (a *App) InstallServerBrowserVersion(serverID, source, projectID, versionID
 	if err != nil {
 		return BrowserInstallResult{}, err
 	}
-	var v *BrowserVersionView
+	var v *catalog.Version
 	if versionID != "" {
 		for i := range versions {
 			if versions[i].ID == versionID {
@@ -172,7 +141,7 @@ func (a *App) InstallServerBrowserVersion(serverID, source, projectID, versionID
 				versionID, srv.MCVersion, loader, srv.Name)
 		}
 	} else if len(versions) > 0 {
-		v = pickBestBrowserVersion(versions)
+		v = catalog.PickBest(versions)
 	}
 	if v == nil {
 		return BrowserInstallResult{}, fmt.Errorf("немає версій під Minecraft %s / %s для сервера «%s»",
@@ -187,16 +156,12 @@ func (a *App) InstallServerBrowserVersion(serverID, source, projectID, versionID
 	if err := os.MkdirAll(destDir, 0755); err != nil {
 		return BrowserInstallResult{}, err
 	}
-	destFile := filepath.Join(destDir, safeFileName(v.FileName, v.VersionNumber+".jar"))
+	destFile := filepath.Join(destDir, mods.SafeFileNameOr(v.FileName, v.VersionNumber+".jar"))
 	if !replace {
 		if _, err := os.Stat(destFile); err == nil {
 			return BrowserInstallResult{}, fmt.Errorf("файл %s уже лежить у теці %s — оберіть «Замінити»", v.FileName, contentDir)
 		}
 	}
-	// Якщо в теці вже є СТАРІША версія цього самого проєкту (файл іншого
-	// імені, але з тим самим sha1 поміж встановлених — Modrinth віддає
-	// sha1 версії) — прибираємо, щоб у mods/ не лишалось двох версій
-	// одного контенту (дубль ламає запуск сервера).
 	if v.SHA1 != "" {
 		if mods, err := a.srvAPI.ListServerMods(serverID); err == nil {
 			for _, m := range mods {
@@ -209,18 +174,16 @@ func (a *App) InstallServerBrowserVersion(serverID, source, projectID, versionID
 			}
 		}
 	}
-	// Завантаження — тим самим шляхом, що й для збірок (ретраї, подія
-	// browser:progress для індикатора).
-	if err := a.downloadContentFileAny(fileURLs, destFile, projectID, "server:"+serverID, v.FileName); err != nil {
+	if err := a.downloadContentFileAny(fileURLs, destFile, v.SHA1, projectID, "server:"+serverID, v.FileName); err != nil {
 		return BrowserInstallResult{}, fmt.Errorf("не вдалося завантажити: %w", err)
 	}
-	// Кеш аналізу «вже встановлено» (сторінка проєкту в браузері, бейдж
-	// «Встановлено»/«Оновити») інвалідуємо одразу — інакше після
-	// встановлення з браузера бейдж лишався б старим до зміни mtime/
-	// розміру, яку InvalidateBrowserInstalledCache саме й перевіряє
-	// (див. GetServerBrowserInstalledMap / browserInstalledMapFor).
+	if source == "curseforge" {
+		_, depsErr := a.installCurseForgeBrowserDependencies("server:"+serverID, destDir, projectID, v.ID, projectType, srv.MCVersion, loader)
+		if depsErr != nil {
+			a.logBrowserDepsErr("server:"+serverID, projectID, v.VersionNumber, depsErr)
+		}
+	}
 	a.InvalidateBrowserInstalledCache("srv-" + serverID)
-	// Список модів/плагінів на сторінці сервера перечитується одразу.
 	a.emit("server:mods-changed", serverID)
 	return BrowserInstallResult{
 		PackID:      serverID,

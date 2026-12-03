@@ -53,7 +53,7 @@ func kindTitle(id string) string {
 
 func re(p string) *regexp.Regexp { return regexp.MustCompile(`(?i)` + p) }
 
-// Залежність у повідомленні Fabric: 'Name' (id) | 'id' | id
+// Залежність у повідомленні Fabric: 'Name' (id) | 'id' | id.
 const depPattern = `(?:'([^']+)' \(([\w.\-]+)\)|'([\w.\-]+)'|([\w.\-]+))`
 
 var (
@@ -79,17 +79,8 @@ var (
 	jvmArguments  = re(`Unrecognized VM option|Unrecognized option:|Error occurred during initialization of VM|Invalid initial heap size|Conflicting collector combinations|Multiple garbage collectors selected|Improperly specified VM option|Could not create the Java Virtual Machine`)
 	jvmCrash      = re(`A fatal error has been detected by the Java Runtime|SIGSEGV|SIGBUS|EXCEPTION_ACCESS_VIOLATION|hs_err_pid\d+`)
 	driverFrame   = re(`atio6axx|atioglxx|nvoglv|ig\d+icd|libnvidia|amdvlk|radeonsi|iris_dri|i965_dri|libGLX|opengl32`)
-	// Графіка: класичні GLFW/OpenGL-помилки + новий рендер-стек MC 26.x.
-	// У 26.x гра пробує OpenGL і Vulkan, і якщо жоден бекенд не піднявся,
-	// LWJGL аварійно завершує JVM у native-коді — без Java-винятку й без
-	// звіту про крах. Без цих підписів такий крах потрапляв у «Невідома
-	// причина», і користувач не бачив підказки про драйвер відеокарти.
-	graphics = re(`no OpenGL context|could not create (?:the )?(?:GL|OpenGL)|GLFW error (?:65542|65543|65544|65545)|failed to create window|Pixel format not accelerated|WGL: The driver does not appear to support OpenGL|OpenGL[^\n]{0,40}not supported|GLX: Failed to create context|Failed to create OpenGL context` +
+	graphics      = re(`no OpenGL context|could not create (?:the )?(?:GL|OpenGL)|GLFW error (?:65542|65543|65544|65545)|failed to create window|Pixel format not accelerated|WGL: The driver does not appear to support OpenGL|OpenGL[^\n]{0,40}not supported|GLX: Failed to create context|Failed to create OpenGL context` +
 		`|Could not find any graphics adapters|No supported graphics backend was found|Failed to create backend (?:OpenGL|Vulkan)|WindowInitFailed|No context is current|FATAL ERROR in native method: \[LWJGL\]`)
-	// graphicsNoAdapter — підпис «ані OpenGL, ані Vulkan не знайшли жодного
-	// адаптера». Майже завжди це драйвер відеокарти (або гру примушено на
-	// недоступну GPU), тому підказка для користувача інша, ніж у решти
-	// графічних збоїв.
 	graphicsNoAdapter = re(`Could not find any graphics adapters|No supported graphics backend was found|Failed to create backend (?:OpenGL|Vulkan)|WindowInitFailed|No context is current|FATAL ERROR in native method: \[LWJGL\]`)
 
 	gameFiles = re(`Could not find or load main class` +
@@ -109,7 +100,6 @@ var (
 		`|net\.fabricmc\.loader\.impl\.FormattedException: (?:java\.lang\.RuntimeException: )?(?:Failed to|Could not)` +
 		`|Loader version [^\n]{0,40}is not compatible|Failed to load (?:FML|ModLauncher)` +
 		`|не вдалося створити jar профілю лоадера|встановлення Forge неможливо продовжити`)
-	// NeoForge (FML 4+): «Mod create requires neoforge 21.1.77 or above\nCurrently, neoforge is 21.1.50».
 	fmlRequires = re(`Mod ([\w.\-]+) requires ([\w.\-]+) ([\w.\-+]+) or above\s*(?:\n\s*)?Currently, ([\w.\-]+) is (not installed|[\w.\-+]+)`)
 
 	corruptedZip = re(`zip END header not found|invalid LOC header|error in opening zip file|ZipException|Invalid or corrupt jarfile|BadZipFile|пошкоджений архів`)
@@ -126,7 +116,6 @@ var (
 	parenID         = regexp.MustCompile(`\(([\w.\-]+)\)`)
 	loaderFileName  = regexp.MustCompile(`(?i)^(?:minecraft|client|forge|neoforge|fabric-loader|quilt-loader)[-.]`)
 
-	// ── Акаунти ──
 	accountRelogin = re(`invalid_grant|AADSTS\d+|Microsoft OAuth|InvalidCredentialsException|Invalid token|Invalid session|Failed to verify username|Bad login|User not premium` +
 		`|(?:sessionserver|authserver|api\.minecraftservices)[^\n]{0,120}\b401\b|токен[^\n]{0,40}(?:прострочен|закінчи|недійсн)|сесі[яю] [^\n]{0,30}(?:прострочен|застаріла)`)
 	accountMissing   = re(`акаунт[^\n]{0,30}не знайдено|Account not found|account no longer available`)

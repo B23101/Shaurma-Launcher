@@ -9,16 +9,6 @@ import (
 )
 
 // processSnapshot — ідентичність процесу на момент знімка.
-//
-// Нам потрібні рівно два факти, щоб БЕЗПЕЧНО впізнати «наш» java після
-// краша лаунчера:
-//   - Alive — процес узагалі існує;
-//   - CreateNs — час створення процесу (не змінюється за все життя).
-//
-// PID сам по собі недостатній: Windows перевикористовує номери, тож
-// «PID 1234 живий» могло б означати зовсім інший процес, і лаунчер
-// привласнив би чужий. Час створення + PID разом дають практично
-// неможливу колізію. Image — додаткова страховка (має бути java).
 type processSnapshot struct {
 	Alive    bool
 	CreateNs int64
@@ -27,9 +17,7 @@ type processSnapshot struct {
 
 const processQueryLimitedInformation = 0x1000
 
-// snapshotProcess читає ідентичність процесу через WinAPI (жодного
-// дочірнього процесу: tasklist/wmic/powershell НЕ викликаються — саме
-// тому цей же підхід уже використовується у stats_windows.go).
+// snapshotProcess читає ідентичність процесу через WinAPI.
 func snapshotProcess(pid int) processSnapshot {
 	if pid <= 0 {
 		return processSnapshot{}
@@ -46,10 +34,6 @@ func snapshotProcess(pid int) processSnapshot {
 	}
 	defer procCloseHandle.Call(h)
 
-	// Процес, який уже завершився, АЛЕ тримає відкриті хендли (напр. тест,
-	// що ще не зібрав Wait()), лишає видимим для OpenProcess/GetProcessTimes.
-	// GetExitCodeProcess повертає STILL_ACTIVE (259) ЛИШЕ для ЖИВОГО — без
-	// цієї перевірки «усиновився» б і процес, що насправді помер.
 	const stillActive = 259
 	procGetExitCode := kernel32.NewProc("GetExitCodeProcess")
 	var exitCode uint32
@@ -79,23 +63,16 @@ func snapshotProcess(pid int) processSnapshot {
 	return processSnapshot{Alive: true, CreateNs: filetimeToUnixNs(creation), Image: image}
 }
 
-// filetimeToUnixNs конвертує FILETIME (100-нс інтервали від 1601-01-01) у
-// unix-наносекунди. Використовується лише для порівняння «той самий
-// процес чи ні», тож будь-яка монотонна конверсія підійшла б, але саме
-// ця дає ще й людський час для логів.
+// filetimeToUnixNs конвертує FILETIME (100-нс інтервали від 1601-01-01) у unix-наносекунди.
 func filetimeToUnixNs(ft syscall.Filetime) int64 {
 	ticks := int64(ft.HighDateTime)<<32 | int64(ft.LowDateTime)
-	// Лічимо ЦІЛИМ ЧИСЛОМ: 1601→1970 у наносекундах (1.16e19) не вміщується
-	// в int64 (max 9.2e18), тож спершу секунди, потім нс у дробі.
-	const filetimeEpochOffsetSec int64 = 11644473600 // 1601 → 1970, с
+	const filetimeEpochOffsetSec int64 = 11644473600
 	sec := ticks/10000000 - filetimeEpochOffsetSec
-	ns := (ticks % 10000000) * 100 // залишок тіків → наносекунди
+	ns := (ticks % 10000000) * 100
 	return sec*1000000000 + ns
 }
 
 // isJavaImage — чи виконуваний файл процесу — java (java.exe/javaw.exe).
-// Регістр не має значення; шлях може бути будь-який (лаунчер ставить
-// власну Java у папку даних).
 func isJavaImage(image string) bool {
 	if image == "" {
 		return false

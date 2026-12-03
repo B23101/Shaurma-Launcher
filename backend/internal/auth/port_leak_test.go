@@ -6,12 +6,7 @@ import (
 	"testing"
 )
 
-// TestStartLoginNoPortLeak — повторні StartLogin не повинні лишати порт зайнятим:
-// порт тепер ОДИН (CallbackPort), тож кожен наступний StartLogin мусить закривати
-// ПОПЕРЕДНІЙ listener, а після CancelLogin порт має бути вільний.
-//
-// Тест толерантний до оточення: якщо порт уже зайнятий ЗОВНІШНІМ процесом
-// (напр. запущений лаунчер) — StartLogin чесно повертає помилку, і це не помилка фіксу.
+// TestStartLoginNoPortLeak — повторні StartLogin не повинні лишати порт зайнятим.
 func TestStartLoginNoPortLeak(t *testing.T) {
 	a := NewAuthenticator()
 

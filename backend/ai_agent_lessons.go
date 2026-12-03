@@ -1,10 +1,5 @@
 package main
 
-// ai_agent_lessons.go — інструкція для ШІ через MCP (get_instructions) і «памʼять уроків»:
-// агент сам записує, чого навчився (add_lesson), і наступні сесії (будь-який ШІ-клієнт) читають це
-// в get_instructions. Уроки — короткі нотатки в ai-lessons.json (до 40 шт., до 300 символів), не код і
-// не права: вони лише підказки й не можуть послабити захист даних чи дозволи користувача.
-
 import (
 	"crypto/sha1"
 	"encoding/hex"
@@ -67,7 +62,7 @@ func aiCleanLesson(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// aiAddLesson зберігає урок; повертає його id. Дублікати (за змістом) не додаються.
+// aiAddLesson зберігає урок; повертає його id.
 func (a *App) aiAddLesson(topic, text string) (aiLesson, error) {
 	text = aiCleanLesson(text)
 	if !utf8.ValidString(text) || utf8.RuneCountInString(text) < 15 {
@@ -137,9 +132,9 @@ func (a *App) aiLessonList() []aiLesson {
 	return append([]aiLesson(nil), aiLessons.list...)
 }
 
-// aiPlaybook — розділи інструкції (topic → текст). Порядок у aiPlaybookOrder.
 var aiPlaybookOrder = []string{"start", "build", "quality", "moderation", "launch_test", "balance", "servers", "safety"}
 
+// aiPlaybook — розділи інструкції (topic → текст).
 var aiPlaybook = map[string]string{
 	"start": "1) Викличте get_overview і get_instructions (ви тут). 2) З'ясуйте, ЩО саме просить користувач, і робіть лише це: " +
 		"жодних непроханих додатків (шейдери, ресурспаки, косметичні моди) без прохання. 3) Про великі кроки коротко повідомляйте. " +
@@ -234,8 +229,8 @@ func init() {
 	})
 }
 
-// GetAILessons — для UI (перегляд і очищення користувачем).
-func (a *App) GetAILessons() []aiLesson { return a.aiLessonList() }
+// getAILessons — для UI (перегляд і очищення користувачем).
+func (a *App) getAILessons() []aiLesson { return a.aiLessonList() }
 
-// DeleteAILesson — користувач прибирає урок.
-func (a *App) DeleteAILesson(id string) bool { return a.aiRemoveLesson(id) }
+// deleteAILesson — користувач прибирає урок.
+func (a *App) deleteAILesson(id string) bool { return a.aiRemoveLesson(id) }

@@ -1,14 +1,5 @@
 package main
 
-// bootstrap_github.go — початкова качка/відновлення компонентів у ЄДИНОМУ
-// лаунчері (без токена CDN). Джерело — GitHub Releases, довіра — маніфест v2,
-// підписаний release-ключем із keyset, який підписано вшитим root-ключем.
-// Той самий контракт, що в оновлювачі (updater-backend/internal/newupdate);
-// адреси будує сам shell із репозиторію в keyset і тега з маніфесту.
-//
-// Звичайно setup єдиного лаунчера ставить усі компоненти сам (-Bundle), тож
-// цей шлях потрібен лише, якщо компоненти зникли (антивірус, ручне видалення).
-
 import (
 	"encoding/base64"
 	"encoding/json"
@@ -26,16 +17,13 @@ import (
 	"shaurma-trust"
 )
 
-// Вшиваються при збірці разом із rootKeys: -X main.embeddedKeyset=<base64 keyset.json>
-// -X main.embeddedKeysetSig=<підпис root>.
+// Вшиваються при збірці разом із rootKeys.
 var (
 	embeddedKeyset    = ""
 	embeddedKeysetSig = ""
 )
 
-// ghReleaseBase — https://github.com/<repo>/releases/download/<tag>, коли
-// качаємо з GitHub (порожньо — старий CDN). Використовують urlOf,
-// checkDownloadURL і клієнт завантаження.
+// ghReleaseBase — https://github.com/<repo>/releases/download/<tag>.
 var ghReleaseBase = ""
 
 // ghAssetHosts — куди GitHub дозволено перенаправляти ассети релізу.
@@ -100,8 +88,7 @@ func latestSigned(repo, name string) ([]byte, string, error) {
 	return data, strings.TrimSpace(string(sig)), nil
 }
 
-// githubManifest — перевірений маніфест останнього стабільного релізу у
-// форматі bootstrapRemoteManifest (роль shell → ім'я поточного exe).
+// githubManifest — перевірений маніфест останнього стабільного релізу у форматі bootstrapRemoteManifest.
 func githubManifest() (*bootstrapRemoteManifest, error) {
 	roots := trust.ParsePublicKeys(rootKeys)
 	if len(roots) == 0 {
@@ -115,7 +102,6 @@ func githubManifest() (*bootstrapRemoteManifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("вшитий keyset: %w", err)
 	}
-	// Новіший keyset з релізу (ротація ключів) — лише з підписом root.
 	if kraw, ksig, err := latestSigned(ks.Sources.Repo, trust.KeysetAsset); err == nil {
 		if nks, err := trust.ParseKeyset(roots, kraw, ksig); err == nil && nks.Version > ks.Version {
 			ks = nks

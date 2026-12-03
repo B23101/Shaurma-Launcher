@@ -8,9 +8,7 @@ import (
 	"shaurma-launcher-backend/internal/modgraph"
 )
 
-// BackupDirName — підтека, у яку Executor.BackupConfigs переносить конфіги
-// (всередині службової теки лаунчера, а не теки гри: експорт збірки не має
-// підхопити резервні копії).
+// BackupDirName — підтека.
 const BackupDirName = "repair-backups"
 
 var depIDRe = regexp.MustCompile(`^[\w.\-]{2,64}$`)

@@ -8,7 +8,6 @@ import (
 )
 
 func TestBaseIncludesSharedFeatures(t *testing.T) {
-	// These methods are the bridge contract used by the shared frontend.
 	app := reflect.TypeOf(&App{})
 	for _, method := range []string{
 		"GetShaurmaAccount", "GetFriendsState", "SendFriendInviteByHandle",

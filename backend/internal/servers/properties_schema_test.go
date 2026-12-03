@@ -63,20 +63,20 @@ func TestSchemaLimitsMatchWiki(t *testing.T) {
 		key, value string
 		wantErr    bool
 	}{
-		{"view-distance", "2", true}, // мінімум 3
+		{"view-distance", "2", true},
 		{"view-distance", "3", false},
 		{"view-distance", "32", false},
 		{"view-distance", "33", true},
 		{"simulation-distance", "2", true},
-		{"op-permission-level", "0", false}, // 0..4
+		{"op-permission-level", "0", false},
 		{"op-permission-level", "5", true},
-		{"function-permission-level", "0", true}, // 1..4
+		{"function-permission-level", "0", true},
 		{"function-permission-level", "4", false},
 		{"server-port", "65534", false},
 		{"server-port", "65535", true},
 		{"rcon.port", "0", true},
 		{"max-players", "0", false},
-		{"max-players", "5000", false}, // раніше ліміт був 1000
+		{"max-players", "5000", false},
 		{"max-players", "2147483647", false},
 		{"max-players", "2147483648", true},
 		{"max-tick-time", "-1", false},
@@ -95,7 +95,7 @@ func TestSchemaLimitsMatchWiki(t *testing.T) {
 		{"rate-limit", "100000", false},
 		{"region-file-compression", "lz4", false},
 		{"region-file-compression", "zip", true},
-		{"log-ips", "yes", true}, // bool, раніше такого ключа в схемі не було
+		{"log-ips", "yes", true},
 		{"log-ips", "false", false},
 		{"text-filtering-version", "2", true},
 		{"unknown-mod-key", "whatever", false},
@@ -124,12 +124,12 @@ func TestMCVersionCompare(t *testing.T) {
 	}{
 		{"1.21.8", "1.21.9", -1, true},
 		{"1.21.9", "1.21.9", 0, true},
-		{"1.21.11", "1.21.9", 1, true}, // 11 > 9, не лексикографічно
-		{"26.3", "1.21.11", 1, true},   // нова нумерація
+		{"1.21.11", "1.21.9", 1, true},
+		{"26.3", "1.21.11", 1, true},
 		{"26.2", "26.3", -1, true},
 		{"1.21", "1.21.0", 0, true},
 		{"1.21.9-rc1", "1.21.9", 0, true},
-		{"24w14a", "1.21.9", 0, false}, // снапшот
+		{"24w14a", "1.21.9", 0, false},
 		{"", "1.21.9", 0, false},
 	}
 	for _, tt := range tests {
@@ -228,7 +228,7 @@ func TestDefaultFileFor263HasExactlyModernKeys(t *testing.T) {
 	}
 	for _, k := range java263Keys {
 		if k == "management-server-secret" {
-			continue // генерує сам сервер
+			continue
 		}
 		if !got[k] {
 			t.Errorf("у згенерованому файлі 26.3 немає %q", k)

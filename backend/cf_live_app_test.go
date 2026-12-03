@@ -1,18 +1,5 @@
 package main
 
-// ── Живі App-тести проти РЕАЛЬНОГО CurseForge API ───────────────────────
-// Покривають саме сценарій «фільтруємо/сортуємо за збіркою» на рівні App:
-//   - GetBrowserCompatiblePacks: які збірки (mcVersion+loader) сумісні з
-//     цим модом CurseForge — forge-мод НЕ пропонується у fabric-збірку і
-//     навпаки, а сумісні версії збірок проходять;
-//   - GetBrowserRecommendedVersion / pickBestBrowserVersion: «остання
-//     сумісна версія» для збірки — останній СТАБІЛЬНИЙ release, а не
-//     найсвіжіша beta (реально: JEI 1.19.2/1.21.1 — beta вище release).
-//
-// Пропускаються без env CF_API_KEY (той самий ключ, що в build.bat).
-//
-//	CF_API_KEY='$2a$10$...' go test . -run TestAppCFLive -v
-
 import (
 	"fmt"
 	"os"
@@ -25,8 +12,7 @@ import (
 	"shaurma-launcher-backend/internal/sync"
 )
 
-// liveCFPacks — PackProvider без шаурма-збірок (порожній індекс): білий
-// список ніколи не спрацьовує, мережевих запитів до CDN Шаурми немає.
+// liveCFPacks — PackProvider без шаурма-збірок (порожній індекс).
 type liveCFPacks struct{}
 
 func (liveCFPacks) GetPackIndex() ([]api.PackIndexEntry, error) { return nil, nil }
@@ -41,15 +27,12 @@ func (liveCFPacks) GetPackWhitelist(packID string) ([]sync.WhitelistEntry, error
 	return nil, nil
 }
 
-// GetPackWiki — у цьому стабі немає шаурма-каталогу, тож вікі теж немає:
-// nil, nil = «вікі не створено», як і 404 з CDN.
+// GetPackWiki — у цьому стабі немає шаурма-каталогу, тож вікі теж немає.
 func (liveCFPacks) GetPackWiki(packID string) (*sync.PackWikiDoc, error) {
 	return nil, nil
 }
 
 // InvalidatePackCache — частина PackProvider; у стабі кешу немає, тож no-op.
-// Без цього методу `go vet` (а отже й `go test`) падав на компіляції
-// інтерфейсу: liveCFPacks does not implement PackProvider.
 func (liveCFPacks) InvalidatePackCache() {}
 
 // appLiveCFKey пропускає тест без ключа і ставить власний ключ користувача.
@@ -64,8 +47,7 @@ func appLiveCFKey(t *testing.T) string {
 	return k
 }
 
-// newAppLiveCF будує App з чотирма кастомними збірками різних
-// (mcVersion, loader) — кандидатами для «куди можна встановити цей мод».
+// newAppLiveCF будує App з чотирма кастомними збірками різних (mcVersion, loader).
 func newAppLiveCF(t *testing.T) *App {
 	t.Helper()
 	dir := t.TempDir()
@@ -99,13 +81,7 @@ func cfPackIDs(packs []BrowserCompatiblePack) []string {
 	return out
 }
 
-// TestAppCFLiveCompatiblePacksFilter — «фільтруємо збірки згідно мода»:
-//   - Sodium (лише fabric) — у forge-збірки НЕ пропонується;
-//   - Fabric API (лише fabric) — те саме;
-//   - JEI (forge 1.19.2/1.20.1/1.21.1 + fabric 1.20.1) — пропонується у
-//     всі сумісні, у несумісні (немає) — ні.
-//
-// Очікування звірені з живим API (2026-09): див. cf_live_test.go.
+// TestAppCFLiveCompatiblePacksFilter — «фільтруємо збірки згідно мода».
 func TestAppCFLiveCompatiblePacksFilter(t *testing.T) {
 	appLiveCFKey(t)
 	a := newAppLiveCF(t)
@@ -133,11 +109,6 @@ func TestAppCFLiveCompatiblePacksFilter(t *testing.T) {
 	}
 }
 
-// TestAppCFLiveRecommendedStableNotBeta — «остання сумісна версія під
-// збірку (mc, loader)» для CurseForge має бути останнім СТАБІЛЬНИМ
-// release. Реально JEI 1.19.2/1.21.1 тримають найсвіжіші beta-файли ВИЩЕ
-// за датою, ніж останній release; до фіксу pickBestBrowserVersion бачив
-// порожній VersionType (CF не заповнювався) і брав versions[0] = beta.
 func TestAppCFLiveRecommendedStableNotBeta(t *testing.T) {
 	appLiveCFKey(t)
 	a := newAppLiveCF(t)
@@ -159,7 +130,6 @@ func TestAppCFLiveRecommendedStableNotBeta(t *testing.T) {
 					break
 				}
 			}
-			// Сценарій має сенс лише коли release взагалі є.
 			if firstRelease == -1 {
 				t.Skipf("release для JEI %s/forge не знайдено (можливо, змінилось на CurseForge)", mc)
 			}

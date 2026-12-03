@@ -13,11 +13,6 @@ import (
 	"testing"
 )
 
-// TestValidateManifestArchitecture — маніфест СТАРОЇ монолітної
-// архітектури (launcher.exe + shrm-updater.exe) має бути відхилений:
-// інакше bootstrap качає старий launcher.exe у нову DLL-установку
-// (реальний інцидент серпня 2026 — застарілий деплой на CDN). Неповний
-// маніфест без обов'язкових компонентів — теж відхиляється.
 func TestValidateManifestArchitecture(t *testing.T) {
 	oldArch := &bootstrapRemoteManifest{Version: "2.0.3", Components: []bootstrapComponent{
 		{Path: "launcher.exe"},
@@ -35,12 +30,6 @@ func TestValidateManifestArchitecture(t *testing.T) {
 		t.Fatal("неповний маніфест (без frontend.zip) має бути відхилений")
 	}
 
-	// Тестові дані використовують backendLibraryName()/updaterLibraryName()
-	// замість буквальних "backend.dll"/"updater.dll" — на Linux ці функції
-	// повертають "backend.so"/"updater.so", і validateManifestArchitecture
-	// звіряє маніфест саме проти імен ПОТОЧНОЇ ОС (той самий контракт, що
-	// й у продакшн-коді bootstrap.go), тож тест лишається коректним на
-	// обох платформах, а не лише на Windows.
 	ok := &bootstrapRemoteManifest{Version: "2.1.0", Components: []bootstrapComponent{
 		{Path: "ShaurmLauncher.exe"},
 		{Path: backendLibraryName()},
@@ -53,11 +42,8 @@ func TestValidateManifestArchitecture(t *testing.T) {
 	}
 }
 
-// TestBootstrapDownload verifies the full bootstrap flow against a local
-// httptest server: manifest fetch, component download with sha256 check,
-// archive extraction, local manifest write.
+// TestBootstrapDownload verifies the full bootstrap flow against a local httptest server.
 func TestBootstrapDownload(t *testing.T) {
-	// 1. Build fake components.
 	updContent := []byte("updater-dll-content-12345")
 	bkContent := []byte("backend-dll-content-67890")
 	zipContent := buildTestZip(t, map[string]string{"index.html": "<html>hi</html>"})
@@ -67,8 +53,6 @@ func TestBootstrapDownload(t *testing.T) {
 		return hex.EncodeToString(s[:])
 	}
 
-	// Поточний exe (у тесті — тестовий бінарник): bootstrapAll має його
-	// пропустити (запущений файл не можна перезаписати).
 	selfExe, _ := os.Executable()
 	manifest := bootstrapRemoteManifest{
 		Version: "9.9.9-boot",
@@ -81,7 +65,6 @@ func TestBootstrapDownload(t *testing.T) {
 	}
 	mj, _ := json.Marshal(manifest)
 
-	// 2. httptest server serving the fake CDN.
 	mux := http.NewServeMux()
 	mux.HandleFunc("/launcher/launcher-version.json", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Shaurma-Token") != "TESTTOKEN" {
@@ -96,20 +79,15 @@ func TestBootstrapDownload(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	// 3. Point the package globals at the test server.
 	oldBase, oldToken := cdnBase, cdnToken
 	cdnBase, cdnToken = srv.URL, "TESTTOKEN"
 	defer func() { cdnBase, cdnToken = oldBase, oldToken }()
 
 	installDir := t.TempDir()
-	// Тестуємо реальний бізнес-шлях bootstrapAll (той самий, що викликає
-	// bootstrapUpdater); лише installDir підставляємо явно (exeDir у тесті
-	// вказав би на теки go test).
 	if err := bootstrapAll(installDir, &manifest); err != nil {
 		t.Fatalf("bootstrap failed: %v", err)
 	}
 
-	// 4. Verify files on disk.
 	assertFile := func(rel, want string) {
 		t.Helper()
 		data, err := os.ReadFile(filepath.Join(installDir, rel))
@@ -122,17 +100,13 @@ func TestBootstrapDownload(t *testing.T) {
 	}
 	assertFile("updater.dll", string(updContent))
 	assertFile("backend.dll", string(bkContent))
-	// Архів після розпаковки прибирається (більше не потрібен — локальний
-	// маніфест вже записаний, Diff порівнює маніфести, а не файли).
 	if _, err := os.Stat(filepath.Join(installDir, "frontend.zip")); err == nil {
 		t.Fatalf("frontend.zip має бути видалений після розпаковки")
 	}
-	// Extracted frontend.
 	idx, err := os.ReadFile(filepath.Join(installDir, "frontend", "index.html"))
 	if err != nil || string(idx) != "<html>hi</html>" {
 		t.Fatalf("frontend/index.html extraction failed: %v", err)
 	}
-	// Local manifest written.
 	lm, err := os.ReadFile(filepath.Join(installDir, "launcher-version.json"))
 	if err != nil {
 		t.Fatalf("local manifest missing: %v", err)
@@ -141,17 +115,12 @@ func TestBootstrapDownload(t *testing.T) {
 	if err := json.Unmarshal(lm, &back); err != nil || back.Version != "9.9.9-boot" {
 		t.Fatalf("local manifest parse failed: %v (%s)", err, lm)
 	}
-	// No leftover .part files.
 	matches, _ := filepath.Glob(filepath.Join(installDir, "*.part"))
 	if len(matches) != 0 {
 		t.Fatalf("leftover .part files: %v", matches)
 	}
 }
 
-// TestBootstrapShaMismatchRejected — SHA256 у маніфесті НЕ збігається з
-// вмістом файлу на CDN (підміна/MitM/неузгоджений деплой). ЗМІНА ПОВЕДІНКИ.
-// Тепер файл відхиляється, не лишається на диску (ні під справжнім ім'ям,
-// ні як .part), встановлення зупиняється з помилкою.
 func TestBootstrapShaMismatchRejected(t *testing.T) {
 	updContent := []byte("updater-dll-content-12345")
 	wrongHash := fmt.Sprintf("%064x", 0)
@@ -182,8 +151,7 @@ func TestBootstrapShaMismatchRejected(t *testing.T) {
 	}
 }
 
-// TestBootstrapRejectsOversizeAndShort — CDN віддає більше/менше байтів, ніж
-// заявлено в маніфесті.
+// TestBootstrapRejectsOversizeAndShort — CDN віддає більше/менше байтів, ніж заявлено в маніфесті.
 func TestBootstrapRejectsOversizeAndShort(t *testing.T) {
 	content := []byte("0123456789")
 	sum := sha256.Sum256(content)
@@ -213,7 +181,6 @@ func TestBootstrapRejectsOversizeAndShort(t *testing.T) {
 		srv.Close()
 	}
 
-	// Позитивний контроль: точні байти проходять.
 	srv := serve(content)
 	defer srv.Close()
 	cdnBase, cdnToken = srv.URL, "T"
@@ -223,8 +190,7 @@ func TestBootstrapRejectsOversizeAndShort(t *testing.T) {
 	}
 }
 
-// TestValidateComponentAndURL — небезпечні шляхи/адреси з маніфесту
-// відхиляються до завантаження; токен не віддається чужому хосту.
+// TestValidateComponentAndURL — небезпечні шляхи/адреси з маніфесту відхиляються до завантаження.
 func TestValidateComponentAndURL(t *testing.T) {
 	oldBase := cdnBase
 	cdnBase = "https://cdn.example.test"
@@ -257,8 +223,7 @@ func TestValidateComponentAndURL(t *testing.T) {
 	}
 }
 
-// TestCDNClientRefusesCrossHostRedirect — токен каналу не має іти на інший
-// хост через редирект.
+// TestCDNClientRefusesCrossHostRedirect — токен каналу не має іти на інший хост через редирект.
 func TestCDNClientRefusesCrossHostRedirect(t *testing.T) {
 	evilHit := false
 	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -283,8 +248,6 @@ func TestCDNClientRefusesCrossHostRedirect(t *testing.T) {
 
 // TestExtractZipZipSlip — zip-slip захист: шляхи типу ../ не виходять за межі.
 func TestExtractZipZipSlip(t *testing.T) {
-	// Створюємо zip з небезпечним ім'ям напряму через zip.Writer (Go дозволяє
-	// писати такі імена в архів; розпаковувач має їх відхилити).
 	badPath := writeTemp(t, "bad.zip", nil)
 	fw, err := os.Create(badPath)
 	if err != nil {

@@ -7,27 +7,13 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// ── Портування модів зі збірки на сервер ────────────────────────────────
-//
-// На відміну від міграції, портування НЕ шукає інших версій: збірка і
-// сервер мусять мати ту саму версію гри й лоадер, і на сервер копіюються
-// ті самі jar-файли, що вже працюють у збірці. Різниця з простим
-// копіюванням — сторона мода: клієнтські моди (міні-карти, шейдери, HUD)
-// на сервер не потрапляють, серверні й спільні вибрані одразу, а моди з
-// невизначеною стороною показуються окремо — рішення за користувачем.
-//
-// Звіт — той самий ModMigrationReport (з полем Side у кожному рядку), а
-// виконання — той самий MigrateMods: копіювання, заміна старих версій і
-// резервні копії замінених файлів спільні з міграцією.
-
 const (
 	modSideServer  = "server"
 	modSideClient  = "client"
 	modSideUnknown = "unknown"
 )
 
-// AnalyzeModPort будує звіт портування модів зі збірки sourcePackID на
-// сервер targetID ("srv:<id>").
+// AnalyzeModPort будує звіт портування модів зі збірки sourcePackID на сервер targetID ("srv:<id>").
 func (a *App) AnalyzeModPort(sourcePackID, targetID string) (model.ModMigrationReport, error) {
 	report := model.ModMigrationReport{Items: []model.MigrationItem{}}
 	if !isServerModTarget(targetID) {
@@ -45,16 +31,10 @@ func (a *App) AnalyzeModPort(sourcePackID, targetID string) (model.ModMigrationR
 		return report, fmt.Errorf("портування можливе лише за однакових версії гри й лоадера: збірка — %s %s, сервер — %s %s. Для різних версій скористайтеся міграцією",
 			src.Loader, src.MCVersion, dst.Loader, dst.MCVersion)
 	}
-	// Однакові лоадер і версія → AnalyzeModMigration іде коротким шляхом
-	// (LocalCopy, без мережевого пошуку версій) і для цілі-сервера сам
-	// визначає сторону кожного мода.
 	return a.AnalyzeModMigration(sourcePackID, targetID, dst.MCVersion, dst.Loader)
 }
 
-// attachModSides визначає сторону кожного мода звіту: спершу з метаданих
-// jar (environment у fabric.mod.json/quilt.mod.json), далі — client_side/
-// server_side проєкту на Modrinth (один batch-запит за sha1 і один за
-// проєктами). Заодно підтягує іконку й джерело для рядків звіту.
+// attachModSides визначає сторону кожного мода звіту.
 func (a *App) attachModSides(sourcePackID string, items []model.MigrationItem) {
 	byFile := map[string]model.ModEntry{}
 	for _, m := range a.scanMigrationSource(sourcePackID) {
@@ -74,7 +54,7 @@ func (a *App) attachModSides(sourcePackID string, items []model.MigrationItem) {
 	}
 	versions, err := a.modrinth.GetVersionsByHashes(hashes)
 	if err != nil || len(versions) == 0 {
-		return // офлайн — сторону визначає лише jar, решту вирішить користувач
+		return
 	}
 	var projIDs []string
 	seen := map[string]bool{}
@@ -100,9 +80,7 @@ func (a *App) attachModSides(sourcePackID string, items []model.MigrationItem) {
 	}
 }
 
-// modSide — сторона мода: явне environment у jar ("client"/"server") —
-// найточніше; «*» чи порожнє уточнюється за server_side проєкту на
-// Modrinth; інакше — не визначено.
+// modSide — сторона мода.
 func modSide(jarEnv, modrinthServerSide string) string {
 	switch strings.ToLower(strings.TrimSpace(jarEnv)) {
 	case "client":

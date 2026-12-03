@@ -1,9 +1,6 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // AccountsCard.svelte — список акаунтів лаунчера. Порядок міняється
-  // перетягуванням за значок ⠿ (pointer-drag з setPointerCapture: HTML5
-  // draggable не спрацьовує через preventDefault на mousedown).
   import { flip } from 'svelte/animate'
   import { t } from '../i18n.svelte'
   import SCard from './SCard.svelte'
@@ -28,9 +25,7 @@
     onaddaccount: () => void
   } = $props()
 
-  // Локально перейменувати можна лише офлайн-акаунт, чий нік НЕ прив'язаний до
-  // скін-сесії Shaurma: такий нік керується з гардероба (інакше нік у лаунчері
-  // і на сервері скінів розійшлися б).
+  // Локально перейменувати можна лише офлайн-акаунт, чий нік НЕ прив'язаний до скін-сесії Shaurma: такий нік керується з гардероба.
   const canRename = (a: Account) =>
     !a.isLicensed && !(skinAuthNick && skinAuthNick.toLowerCase() === (a.username ?? '').trim().toLowerCase())
 
@@ -38,7 +33,7 @@
     e.preventDefault()
     dragAcc = i
     dragOverRow = null
-    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* ок */ }
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { }
   }
   function gripMove(e: PointerEvent) {
     if (dragAcc === null) return
@@ -48,7 +43,7 @@
   function gripUp(e: PointerEvent) {
     const from = dragAcc, to = dragOverRow
     dragAcc = null; dragOverRow = null
-    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId) } catch { /* ок */ }
+    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId) } catch { }
     if (from !== null && to !== null && from !== to) moveAccountTo(from, to)
   }
 </script>

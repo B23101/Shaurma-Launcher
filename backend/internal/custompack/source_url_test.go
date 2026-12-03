@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// makeTestMrpack створює мінімальний mrpack-архів без модів (тільки
-// modrinth.index.json) — імпорт не потребує мережі.
+// makeTestMrpack створює мінімальний mrpack-архів без модів (тільки modrinth.index.json).
 func makeTestMrpack(t *testing.T, name string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.mrpack")
@@ -33,12 +32,7 @@ func makeTestMrpack(t *testing.T, name string) string {
 	return path
 }
 
-// TestImportArchiveKeepsSourceArchiveURL — регресійний тест головного бага
-// «Завантажити не працює»: після імпорту інтернет-збірки фінальний Pack
-// має зберегти SourceArchiveURL (пряме посилання на архів), щоб картка в
-// «Моїх збірках» не втрачала здатність завантажуватись/оновлюватись.
-// До фіксу ImportParams не мав поля SourceArchiveURL, тож фінальний запис
-// його губив (порожній рядок) — кнопка «Завантажити» ставала мертвою.
+// TestImportArchiveKeepsSourceArchiveURL — регресійний тест головного бага «Завантажити не працює».
 func TestImportArchiveKeepsSourceArchiveURL(t *testing.T) {
 	archivePath := makeTestMrpack(t, "TestPack")
 	detected, err := DetectArchive(archivePath)
@@ -78,8 +72,6 @@ func TestImportArchiveKeepsSourceArchiveURL(t *testing.T) {
 		t.Errorf("SourceVersionID = %q, очікувалось ver1", pack.SourceVersionID)
 	}
 
-	// Запис має бути персистентним: перечитати зі сховища (той самий шлях,
-	// що фронтенд бачить після перезапуску).
 	reloaded, ok := store.Get(pack.ID)
 	if !ok {
 		t.Fatalf("pack %s не знайдено у сховищі після перезавантаження", pack.ID)

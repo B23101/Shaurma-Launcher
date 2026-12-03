@@ -10,8 +10,7 @@ import (
 	"shaurma-launcher-backend/internal/safedel"
 )
 
-// MoveTree переносить прийняту теку src у dst. dst не має існувати. Спершу
-// rename (миттєво на одному диску), інакше — копіювання з наступним видаленням src.
+// MoveTree переносить прийняту теку src у dst.
 func MoveTree(src, dst string) error {
 	if _, err := os.Stat(dst); err == nil {
 		return fmt.Errorf("теку призначення вже зайнято: %s", dst)
@@ -37,7 +36,7 @@ func MoveTree(src, dst string) error {
 		return copyFile(p, target)
 	})
 	if err != nil {
-		_ = safedel.RemoveAll(dst) // не лишаємо напів-копію
+		_ = safedel.RemoveAll(dst)
 		return err
 	}
 	return safedel.RemoveAll(src)

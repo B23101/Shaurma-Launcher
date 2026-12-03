@@ -1,8 +1,4 @@
 // diag.go — людські пояснення причин збоїв P2P для launcher.log.
-//
-// Принцип: у лозі має бути НЕ «щось не вийшло», а ЩО САМЕ не працює, НА
-// ЯКОМУ кроці і ЩО З ЦИМ РОБИТИ. Тому кожна точка відмови в guest/node
-// пише сирий текст помилки + пояснення з цього файлу.
 package p2p
 
 import (
@@ -12,8 +8,6 @@ import (
 )
 
 // explainListenErr пояснює, чому не вдалося зайняти адресу:порт (net.Listen).
-// Текстові збіги — навмисно: на Windows код WSAEADDRINUSE (10048) не
-// збігається з syscall.EADDRINUSE, тож errors.Is там не спрацює.
 func explainListenErr(addr string, err error) string {
 	if err == nil {
 		return ""
@@ -39,8 +33,7 @@ func explainListenErr(addr string, err error) string {
 	return "невідома причина відмови ОС при відкритті порту " + addr
 }
 
-// explainLobbyErr пояснює збій запиту до lobby (резолв адреси хоста,
-// auth key). Сирий текст помилки логується окремо.
+// explainLobbyErr пояснює збій запиту до lobby (резолв адреси хоста, auth key).
 func explainLobbyErr(err error) string {
 	if err == nil {
 		return ""

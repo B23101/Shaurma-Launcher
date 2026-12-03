@@ -1,9 +1,5 @@
 package social
 
-// service_chat.go — чат на рівні Service: шифрування/розшифровка локально,
-// відправка через WS, історія через Worker. Усе, що йде назовні, вже
-// зашифроване; розшифрований текст існує лише в пам'яті цього процесу.
-
 import (
 	"crypto/rand"
 	"encoding/hex"
@@ -12,34 +8,28 @@ import (
 	"time"
 )
 
-// ChatEvent — подія нового повідомлення для UI. Ciphertext/nonce НЕ включаємо:
-// UI показує або розшифрований текст, або позначку «не вдалось».
+// ChatEvent — подія нового повідомлення для UI.
 type ChatEvent struct {
 	ChatID        string `json:"chatId"`
 	From          string `json:"from"`
 	ID            int64  `json:"id"`
 	TS            int64  `json:"ts"`
 	Plaintext     string `json:"plaintext,omitempty"`
-	DecryptFailed bool          `json:"decryptFailed,omitempty"`
-	BodyType      string        `json:"bodyType,omitempty"` // server_invite → див. chat:server_invite
-	// ReplyToID — відповідь на повідомлення (0 = ні); UI показує цитату.
-	ReplyToID int64 `json:"replyToId,omitempty"`
-	// Mine — це МОЄ повідомлення, надіслане з іншого мого пристрою (From = я): показати як вихідне.
-	Mine bool `json:"mine,omitempty"`
+	DecryptFailed bool   `json:"decryptFailed,omitempty"`
+	BodyType      string `json:"bodyType,omitempty"`
+	ReplyToID     int64  `json:"replyToId,omitempty"`
+	Mine          bool   `json:"mine,omitempty"`
 }
 
 // ErrChatDisabled — у збірці немає ключів чату (KeyDir не задано).
 var ErrChatDisabled = ErrNotSupported
 
-// onIncomingMessage викликається з WS-горутини: розшифровує (локально) текст і
-// віддає в UI подію.
+// onIncomingMessage викликається з WS-горутини: розшифровує (локально) текст і віддає в UI подію.
 func (s *Service) onIncomingMessage(m IncomingMessage) {
 	ev := ChatEvent{ChatID: m.ChatID, From: m.From, ID: m.ID, TS: m.TS, BodyType: m.BodyType, ReplyToID: m.ReplyToID}
 	s.mu.Lock()
-	me := s.st.Me
+	me := s.meLocked()
 	s.mu.Unlock()
-	// Ехо МОГО повідомлення з іншого мого пристрою: співрозмовник — інша сторона діалогу, а лічильник
-	// непрочитаного не росте (я ж сам це написав).
 	mine := me != "" && m.From == me
 	peer := m.From
 	if mine {
@@ -55,9 +45,6 @@ func (s *Service) onIncomingMessage(m IncomingMessage) {
 			ev.DecryptFailed = true
 		}
 	}
-	// Непрочитане рахуємо тут, на рівні сервісу, а не в UI: діалог може бути
-	// закритий (або вікно згорнуте) — лічильник і бейдж мають працювати завжди.
-	// Якщо діалог відкритий, UI одразу шле MarkRead і лічильник скидається.
 	if m.BodyType == "text" && m.From != "" && !mine {
 		s.mu.Lock()
 		if s.st.Unread == nil {
@@ -73,17 +60,10 @@ func (s *Service) onIncomingMessage(m IncomingMessage) {
 	s.d.Emit("chat:message", ev)
 }
 
-// SendChatMessage шифрує текст для друга й ставить у WS-чергу. Повертає
-// clientMessageId — за ним UI зіставить оптимістичну бульбашку з ack.
-// ── Стан відправки ───────────────────────────────────────────────────────
-// «Не надіслано» показується ЛИШЕ коли сервер явно відмовив (або локально не вдалось поставити
-// в чергу). Мережа/перепідключення/повільне підтвердження — це «очікує», а не помилка: інакше UI
-// писав «не надіслано», хоча повідомлення доходило пізніше.
-
 const sendStateTTL = 30 * time.Minute
 
 type SendState struct {
-	Status string `json:"status"` // "pending" | "acked" | "failed" | "unknown"
+	Status string `json:"status"`
 	ChatID string `json:"chatId,omitempty"`
 	ID     int64  `json:"id,omitempty"`
 	TS     int64  `json:"ts,omitempty"`
@@ -98,7 +78,7 @@ func (s *Service) setSendState(cid string, st SendState) {
 		s.sends = map[string]SendState{}
 	}
 	s.sends[cid] = st
-	for k, v := range s.sends { // GC: пам'ять не росте
+	for k, v := range s.sends {
 		if time.Since(v.at) > sendStateTTL {
 			delete(s.sends, k)
 		}
@@ -130,14 +110,12 @@ func (s *Service) SendChatMessage(peerID, text string) (string, error) {
 	return s.SendChatMessageWithID(peerID, text, "")
 }
 
-// SendChatMessageReply — як SendChatMessage, але з відповіддю на повідомлення
-// (replyToID > 0; 0 = звичайне). UI показує цитату в бульбашці.
+// SendChatMessageReply — як SendChatMessage, але з відповіддю на повідомлення (replyToID > 0; 0 = звичайне).
 func (s *Service) SendChatMessageReply(peerID, text string, replyToID int64) (string, error) {
 	return s.sendChatMessageInner(peerID, text, "", replyToID)
 }
 
-// SendChatMessageWithID — як SendChatMessage, але з наперед заданим clientMessageId. «Повторити» мусить
-// слати з ТИМ САМИМ ID: VPS дедуплікує за ним, тож навіть якщо перша спроба таки дійшла, дубля не буде.
+// SendChatMessageWithID — як SendChatMessage, але з наперед заданим clientMessageId.
 func (s *Service) SendChatMessageWithID(peerID, text, clientMsgID string) (string, error) {
 	return s.sendChatMessageInner(peerID, text, clientMsgID, 0)
 }
@@ -153,7 +131,7 @@ func (s *Service) sendChatMessageInner(peerID, text, clientMsgID string, replyTo
 		return "", ErrBadInput
 	}
 	s.mu.Lock()
-	me, pc := s.st.Me, s.pc
+	me, pc := s.meLocked(), s.pc
 	s.mu.Unlock()
 	if me == "" {
 		return "", ErrNotLoggedIn
@@ -165,7 +143,6 @@ func (s *Service) sendChatMessageInner(peerID, text, clientMsgID string, replyTo
 	if err != nil {
 		return "", err
 	}
-	// Антиспам: до шифрування й черги, щоб потік не навантажував ні CPU, ні VPS/Worker.
 	if err := s.limiter.allowMessage(chatID, text); err != nil {
 		return "", err
 	}
@@ -189,7 +166,7 @@ func (s *Service) sendChatMessageInner(peerID, text, clientMsgID string, replyTo
 // SendTyping — індикатор друку (дружній до бюджету: VPS дроселює сам).
 func (s *Service) SendTyping(peerID string) error {
 	s.mu.Lock()
-	me, pc := s.st.Me, s.pc
+	me, pc := s.meLocked(), s.pc
 	s.mu.Unlock()
 	if pc == nil || me == "" {
 		return ErrNotConnected
@@ -199,7 +176,7 @@ func (s *Service) SendTyping(peerID string) error {
 		return err
 	}
 	if !s.limiter.allowTyping(chatID) {
-		return nil // надто часто — просто пропускаємо, друг нічого не помітить
+		return nil
 	}
 	return pc.SendTyping(chatID)
 }
@@ -210,7 +187,7 @@ func (s *Service) SendServerInvite(peerID, serverAddr, packID, packName string, 
 		return ErrNotLoggedIn
 	}
 	s.mu.Lock()
-	me, pc := s.st.Me, s.pc
+	me, pc := s.meLocked(), s.pc
 	s.mu.Unlock()
 	if pc == nil || me == "" {
 		return ErrNotConnected
@@ -225,7 +202,7 @@ func (s *Service) SendServerInvite(peerID, serverAddr, packID, packName string, 
 // MarkRead — позначити прочитаним до id (у межах бюджету: рідкісна подія).
 func (s *Service) MarkRead(peerID string, upToMessageID int64) error {
 	s.mu.Lock()
-	me, pc := s.st.Me, s.pc
+	me, pc := s.meLocked(), s.pc
 	s.mu.Unlock()
 	if pc == nil || me == "" {
 		return ErrNotConnected
@@ -248,15 +225,12 @@ func (s *Service) MarkRead(peerID string, upToMessageID int64) error {
 	return nil
 }
 
-// ChatHistory читає сторінку історії й РОЗШИФРОВУЄ її локально. Кожне
-// повідомлення, яке не вдалось розшифрувати, лишається з прапорцем
-// DecryptFailed — UI покаже «Не вдалося розшифрувати», а не впаде.
+// ChatHistory читає сторінку історії й розшифровує її локально.
 func (s *Service) ChatHistory(peerID string, before int64, limit int) (ChatPage, error) {
 	return s.chatHistory(peerID, before, 0, limit)
 }
 
-// ChatHistoryAfter — сторінка НОВІШИХ за after (unix ms) повідомлень, за зростанням. Для
-// прокрутки вниз після переходу до старого повідомлення (закріплене тощо). Лише через WS.
+// ChatHistoryAfter — сторінка новіших за after (unix ms) повідомлень, за зростанням.
 func (s *Service) ChatHistoryAfter(peerID string, after int64, limit int) (ChatPage, error) {
 	if after <= 0 {
 		return ChatPage{}, ErrBadInput
@@ -269,7 +243,7 @@ func (s *Service) chatHistory(peerID string, before, after int64, limit int) (Ch
 		return ChatPage{}, ErrNotLoggedIn
 	}
 	s.mu.Lock()
-	me := s.st.Me
+	me := s.meLocked()
 	s.mu.Unlock()
 	if me == "" {
 		return ChatPage{}, ErrNotLoggedIn
@@ -278,8 +252,6 @@ func (s *Service) chatHistory(peerID string, before, after int64, limit int) (Ch
 	if err != nil {
 		return ChatPage{}, err
 	}
-	// Джерело правди — VPS: він віддає і ще не збережені у Worker повідомлення.
-	// HTTP до Worker — лише запасний шлях, коли WS недоступний (без after/закріплених).
 	s.mu.Lock()
 	pc := s.pc
 	s.mu.Unlock()
@@ -316,7 +288,6 @@ func (s *Service) decryptMessages(me, peerID string, msgs []ChatMessage) {
 		if m.BodyType != "text" {
 			continue
 		}
-		// Відправник у межах цього чату: якщо це я — співрозмовник peerID.
 		other := m.From
 		if other == me {
 			other = peerID
@@ -334,8 +305,7 @@ func (s *Service) decryptMessages(me, peerID string, msgs []ChatMessage) {
 	}
 }
 
-// DeleteChatMessage видаляє СВОЄ повідомлення в обох (і з серверу). Чужі видалити «для всіх»
-// не можна — UI ховає їх лише локально.
+// DeleteChatMessage видаляє своє повідомлення в обох (і з серверу).
 func (s *Service) DeleteChatMessage(peerID string, messageID int64) error {
 	chatID, pc, err := s.chatOpTarget(peerID)
 	if err != nil {
@@ -344,8 +314,7 @@ func (s *Service) DeleteChatMessage(peerID string, messageID int64) error {
 	return pc.RequestOp("delete_message", chatID, messageID, nil)
 }
 
-// EditChatMessage змінює текст СВОГО повідомлення в обох. Текст шифрується локально, як і при
-// відправці; сервер лише підміняє шифротекст. Подія chat:edited прийде обом (і моїм іншим пристроям).
+// EditChatMessage змінює текст свого повідомлення в обох.
 func (s *Service) EditChatMessage(peerID string, messageID int64, text string) error {
 	if s.crypto == nil {
 		return ErrChatDisabled
@@ -375,7 +344,6 @@ func (s *Service) PinChatMessage(peerID string, messageID int64, pin bool) error
 }
 
 // ReactChatMessage ставить/прибирає реакцію на повідомлення (один емодзі на акаунт).
-// Порожній emoji = прибрати свою реакцію. Повертається після op_result від сервера.
 func (s *Service) ReactChatMessage(peerID string, messageID int64, emoji string) error {
 	chatID, pc, err := s.chatOpTarget(peerID)
 	if err != nil {
@@ -392,7 +360,7 @@ func (s *Service) chatOpTarget(peerID string) (string, *PresenceClient, error) {
 		return "", nil, ErrNotLoggedIn
 	}
 	s.mu.Lock()
-	me, pc := s.st.Me, s.pc
+	me, pc := s.meLocked(), s.pc
 	s.mu.Unlock()
 	if me == "" {
 		return "", nil, ErrNotLoggedIn
@@ -415,14 +383,13 @@ func (s *Service) onMessageDeleted(e DeletedEvent) {
 // onMessageEdited розшифровує нову версію тексту й віддає її в UI (подія chat:edited).
 func (s *Service) onMessageEdited(e EditedEvent) {
 	s.mu.Lock()
-	me := s.st.Me
+	me := s.meLocked()
 	s.mu.Unlock()
 	peer := OtherPartyInChat(e.ChatID, me)
 	switch {
 	case s.crypto == nil || !ValidAccountID(peer):
 		e.DecryptFailed = true
 	default:
-		// Автор правки — я або співрозмовник; ключ діалогу той самий, тож розшифровуємо з боку peer.
 		if pt, err := s.crypto.DecryptFrom(peer, e.Ciphertext, e.Nonce); err == nil {
 			e.Plaintext = pt
 		} else {
@@ -435,7 +402,7 @@ func (s *Service) onMessageEdited(e EditedEvent) {
 // onPinsUpdated розшифровує закріплені й віддає в UI повний актуальний список.
 func (s *Service) onPinsUpdated(e PinsEvent) {
 	s.mu.Lock()
-	me := s.st.Me
+	me := s.meLocked()
 	s.mu.Unlock()
 	if peer := OtherPartyInChat(e.ChatID, me); peer != "" {
 		s.decryptMessages(me, peer, e.Pinned)
@@ -446,8 +413,6 @@ func (s *Service) onPinsUpdated(e PinsEvent) {
 	s.d.Emit("chat:pins", e)
 }
 
-// onReactionsUpdated — віддає в UI ПОВНИЙ актуальний список реакцій одного
-// повідомлення (емодзі — відкритий текст, розшифровка не потрібна).
 func (s *Service) onReactionsUpdated(e ReactionsEvent) {
 	if e.Reactions == nil {
 		e.Reactions = []Reaction{}
@@ -463,7 +428,6 @@ type errNotConnected struct{}
 func (errNotConnected) Error() string { return "social:not_connected" }
 
 // randomClientMsgID — ідемпотентний id повідомлення (ретрай не дублює запис).
-// Формат відповідає Worker: /^[a-zA-Z0-9_-]{1,64}$/.
 func randomClientMsgID() string {
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
@@ -471,8 +435,6 @@ func randomClientMsgID() string {
 	}
 	return hex.EncodeToString(buf)
 }
-
-// ── Групи (groups.go) ───────────────────────────────────────────────────
 
 // GroupEvent — жива подія групи для UI: тип кадру й його JSON як є (UI екранує текст при показі).
 type GroupEvent struct {
@@ -493,7 +455,7 @@ func (s *Service) groupClient() (*PresenceClient, error) {
 	return pc, nil
 }
 
-// GroupOp виконує операцію над групами (див. PresenceClient.GroupOp) і повертає JSON відповіді.
+// GroupOp виконує операцію над групами і повертає JSON відповіді.
 func (s *Service) GroupOp(op string, fields map[string]any) (json.RawMessage, error) {
 	pc, err := s.groupClient()
 	if err != nil {

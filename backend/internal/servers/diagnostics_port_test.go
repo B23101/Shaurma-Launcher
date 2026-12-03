@@ -1,14 +1,16 @@
 package servers
 
 import (
+	"net"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
-// Рядки netstat -ano, зняті з реального Windows: перший — звичайний слухач,
-// другий — ВИХІДНЕ з'єднання на локальному порту 65017 (саме воно валило
-// сервер з «Address already in use: bind», хоча LISTENING-рядка немає).
+// Рядки netstat -ano, зняті з реального Windows.
 const netstatSample = `Активні з'єднання
 
   Ім'я    Локальна адреса      Зовнішня адреса          Стан            PID
@@ -27,7 +29,6 @@ func TestScanWindowsPortRows(t *testing.T) {
 	if busy, holder := scanWindowsPortRows(lines, 65017); !busy || !strings.Contains(holder, "12568") {
 		t.Fatalf("вихідне з'єднання на 65017 не розпізнано: busy=%v holder=%q", busy, holder)
 	}
-	// TIME_WAIT — не привід блокувати старт (інакше лаунчер «вічно» бачив зайняте).
 	if busy, holder := scanWindowsPortRows(lines, 49999); busy {
 		t.Fatalf("TIME_WAIT хибно вважається зайнятістю: %q", holder)
 	}
@@ -47,5 +48,75 @@ func TestScanFreePortSkipsEphemeral(t *testing.T) {
 	}
 	if p := ScanFreePort(65017, nil, "", nil); inEphemeralPortRange(p) {
 		t.Fatalf("запит ефемерного 65017 дав ефемерний %d замість порту з безпечного діапазону", p)
+	}
+}
+
+func TestCreateServerAssignsDistinctPorts(t *testing.T) {
+	api := NewAPI(t.TempDir(), nil, nil)
+	used := map[int]bool{25565: true}
+	for _, name := range []string{"First", "Second"} {
+		view, err := api.CreateServer(NewServerRequest{
+			Name: name, Core: CoreVanilla, MCVersion: "1.20.1", AcceptEULA: true,
+			Port: 25565,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.Port <= 0 || used[view.Port] {
+			t.Fatalf("invalid or already assigned port %d", view.Port)
+		}
+		used[view.Port] = true
+		if got := parsePropertiesFile(filepath.Join(view.Dir, "server.properties"))["server-port"]; got != strconv.Itoa(view.Port) {
+			t.Fatalf("server.properties port = %q, want %d", got, view.Port)
+		}
+	}
+}
+
+func TestCreateServerSavesInitialProperties(t *testing.T) {
+	const javaMajor = 17
+	previous, hadPrevious := javaPathCache.Swap(javaMajor, javaPathCacheEntry{at: time.Now()})
+	t.Cleanup(func() {
+		if hadPrevious {
+			javaPathCache.Store(javaMajor, previous)
+		} else {
+			javaPathCache.Delete(javaMajor)
+		}
+	})
+	api := NewAPI(t.TempDir(), nil, nil)
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	onlineMode, commandBlocks := false, true
+	maxPlayers, motd := 42, "Shaurma test server"
+	req := NewServerRequest{
+		Name: "Custom settings", Core: CoreVanilla, MCVersion: "1.20.1", AcceptEULA: true,
+		Port: port, RequirePort: true, JavaMajor: javaMajor, OnlineMode: &onlineMode, CommandBlocks: &commandBlocks,
+		MaxPlayers: &maxPlayers, MOTD: &motd,
+	}
+	view, err := api.CreateServer(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Port != port {
+		t.Fatalf("server port = %d, want %d", view.Port, port)
+	}
+	got := parsePropertiesFile(filepath.Join(view.Dir, "server.properties"))
+	want := map[string]string{
+		"server-port": strconv.Itoa(port), "allow-flight": "true", "online-mode": "false",
+		"enable-command-block": "true", "max-players": "42", "motd": motd,
+	}
+	for key, value := range want {
+		if got[key] != value {
+			t.Errorf("%s = %q, want %q", key, got[key], value)
+		}
+	}
+	req.Name = "Conflicting settings"
+	if _, err := api.CreateServer(req); err == nil {
+		t.Fatalf("explicit port %d was already reserved by another server", port)
 	}
 }

@@ -26,34 +26,19 @@ import (
 	"shaurma-launcher-backend/internal/shaurmpack"
 )
 
-// ── .shaurmpack — власний формат модпаків (import/export) ──────────────
-// Окремий шлях від ImportModpackArchive/ExportPack (.mrpack/.zip/curseforge):
-// той конвеєр (custompack.ImportArchive) заточений під чужі формати й має
-// власну чергу/паузу/резюм, тут — простіший прямий виклик
-// internal/shaurmpack.Export/Import (уже виправлений: Modrinth → CurseForge,
-// заблоковані автором CF-моди йдуть у bundled/ без спроби довантаження —
-// див. internal/shaurmpack/pack.go, unpack.go).
-
-// ShaurmpackExtensions — розширення, які розпізнає вкладка «Імпортувати»
-// і файловий діалог нижче.
+// ShaurmpackExtensions — розширення, які розпізнає вкладка «Імпортувати» і файловий діалог нижче.
 const (
 	shaurmpackExt   = ".shaurmpack"
 	shaurmbundleExt = ".shaurmbundle"
 )
 
-// BrowseShaurmpackFile відкриває діалог вибору .shaurmpack/.shaurmbundle —
-// окремий фільтр від BrowseModpackArchive (mrpack/zip), щоб не змішувати
-// формати в одному діалозі.
+// BrowseShaurmpackFile відкриває діалог вибору .shaurmpack/.shaurmbundle.
 func (a *App) BrowseShaurmpackFile() (string, error) {
 	return bridgeDialogOpenFile("Виберіть Shaurma-збірку", false, map[string][]string{
 		"Shaurma-збірки (*.shaurmpack;*.shaurmbundle)": {"shaurmpack", "shaurmbundle"},
 	}), nil
 }
 
-// ShaurmpackPreview — те, що показується на прев'ю-екрані вкладки
-// "Імпортувати" одразу після вибору .shaurmpack файлу, ще до самого
-// імпорту. Дзеркалить shaurmpack.Manifest у плаский, зручний для Wails-
-// серіалізації вигляд (той самий підхід, що DetectedPack для mrpack/zip).
 type ShaurmpackPreview struct {
 	PackID        string   `json:"packId"`
 	Name          string   `json:"name"`
@@ -68,13 +53,10 @@ type ShaurmpackPreview struct {
 	BundledCount  int      `json:"bundledCount"`
 	ResolvedCount int      `json:"resolvedCount"`
 	LauncherName  string   `json:"launcherName,omitempty"`
-	// IconDataURL — вбудована іконка збірки (icon.png у корені архіву) як
-	// data URL для прев'ю у формі імпорту. Порожній, якщо іконки немає.
-	IconDataURL string `json:"iconDataUrl,omitempty"`
+	IconDataURL   string   `json:"iconDataUrl,omitempty"`
 }
 
-// PreviewShaurmpack читає manifest.json з .shaurmpack БЕЗ розпаковування —
-// швидка операція для прев'ю (аналог DetectModpackArchive).
+// PreviewShaurmpack читає manifest.json з .shaurmpack без розпаковування.
 func (a *App) PreviewShaurmpack(path string) (*ShaurmpackPreview, error) {
 	m, err := shaurmpack.ReadManifest(path)
 	if err != nil {
@@ -98,16 +80,13 @@ func (a *App) PreviewShaurmpack(path string) (*ShaurmpackPreview, error) {
 		ResolvedCount: shaurmpackResolvedCount(m),
 		LauncherName:  m.Launcher.Name,
 	}
-	// Вбудована іконка збірки — для прев'ю у формі імпорту (та сама
-	// поведінка, що mrpack/zip через DetectedPack.iconDataUrl).
 	if data := readShaurmpackRootIcon(path); data != nil {
 		preview.IconDataURL = "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
 	}
 	return preview, nil
 }
 
-// shaurmpackResolvedCount — скільки файлів паку мають онлайн-джерело (качаються
-// при імпорті). Нові паки пишуть resolvedCount; для старих рахуємо з Files.
+// shaurmpackResolvedCount — скільки файлів паку мають онлайн-джерело (качаються при імпорті).
 func shaurmpackResolvedCount(m *shaurmpack.Manifest) int {
 	if m.ResolvedCount > 0 {
 		return m.ResolvedCount
@@ -121,12 +100,7 @@ func shaurmpackResolvedCount(m *shaurmpack.Manifest) int {
 	return n
 }
 
-// registerShaurmpackPlaceholder створює теку збірки й РЕЄСТРУЄ збірку-
-// заготовку у сховищі (щоб вона одразу з'явилась у списку, поки йде
-// розпаковування й завантаження). Спільна частина синхронного імпорту
-// (ImportShaurmpackFile) і фонового (StartShaurmpackImport). Повертає
-// заготовку та шлях до .minecraft. Якщо збірку створено, а далі щось
-// пішло не так — прибирає її викликач (customPacks.Delete).
+// registerShaurmpackPlaceholder створює теку збірки й реєструє збірку- заготовку у сховищі.
 func (a *App) registerShaurmpackPlaceholder(path, name, color, iconSrcPath, icon string, m *shaurmpack.Manifest) (custompack.Pack, string, error) {
 	packName := strings.TrimSpace(name)
 	if packName == "" {
@@ -159,9 +133,6 @@ func (a *App) registerShaurmpackPlaceholder(path, name, color, iconSrcPath, icon
 	if icon != "" {
 		placeholder.Icon = icon
 	}
-	// Персистентність: оригінальна іконка (icon.png у корені архіву)
-	// відновлюється в теці збірки. Пріоритет: явно обраний PNG
-	// (iconSrcPath) > пресет (icon) > вбудована іконка архіву.
 	if placeholder.IconPath == "" && icon == "" {
 		if data := readShaurmpackRootIcon(path); data != nil {
 			if err := os.WriteFile(filepath.Join(packDir, "icon.png"), data, 0644); err == nil {
@@ -169,7 +140,6 @@ func (a *App) registerShaurmpackPlaceholder(path, name, color, iconSrcPath, icon
 			}
 		}
 	}
-	// Вітання з personalization.json (якщо є).
 	if p, perr := shaurmpack.ReadPersonalization(path); perr == nil && p != nil {
 		if p.WelcomeMessage != "" && placeholder.Description == "" {
 			placeholder.Description = p.WelcomeMessage
@@ -182,10 +152,7 @@ func (a *App) registerShaurmpackPlaceholder(path, name, color, iconSrcPath, icon
 	return placeholder, gameDir, nil
 }
 
-// ImportShaurmpackFile імпортує .shaurmpack у нову кастомну збірку —
-// СИНХРОННО (вкладка «Імпортувати»: виклик повертається, коли все готово).
-// Для двічі-кліку по файлу і взагалі «як модпак з браузера» — з прогресом
-// на картці збірки — див. StartShaurmpackImport.
+// ImportShaurmpackFile імпортує .shaurmpack у нову кастомну збірку — синхронно.
 func (a *App) ImportShaurmpackFile(path, name, color, iconSrcPath, icon string) (custompack.Pack, error) {
 	if !strings.EqualFold(filepath.Ext(path), shaurmpackExt) {
 		return custompack.Pack{}, fmt.Errorf("очікувався файл %s", shaurmpackExt)
@@ -236,11 +203,7 @@ func (a *App) ImportShaurmpackFile(path, name, color, iconSrcPath, icon string) 
 	return pack, nil
 }
 
-// StartShaurmpackImport — ФОНОВИЙ імпорт .shaurmpack «як модпак з браузера»
-// (двічі клік по файлу в Провіднику): одразу повертає нову збірку (фронтенд
-// переходить на її сторінку), а розпакування й завантаження модів іде у
-// фоні з прогресом через sync:progress — та сама картка/прогрес-бар, паузa/
-// скасування й таскбар-прогрес, що й в ImportModpackArchive. Жодної модалки.
+// StartShaurmpackImport — фоновий імпорт .shaurmpack «як модпак з браузера» (двічі клік по файлу в Провіднику).
 func (a *App) StartShaurmpackImport(path string) (custompack.Pack, error) {
 	if !strings.EqualFold(filepath.Ext(path), shaurmpackExt) {
 		return custompack.Pack{}, fmt.Errorf("очікувався файл %s", shaurmpackExt)
@@ -261,9 +224,7 @@ func (a *App) StartShaurmpackImport(path string) (custompack.Pack, error) {
 	return placeholder, nil
 }
 
-// resumeShaurmpackImport — «Продовжити» після паузи для збірки, імпортованої
-// з .shaurmpack (див. ResumeModpackImport): повторний прохід з того самого
-// файлу; уже завантажені цілі файли пропускаються.
+// resumeShaurmpackImport — «Продовжити» після паузи для збірки, імпортованої з .shaurmpack.
 func (a *App) resumeShaurmpackImport(pack custompack.Pack) (custompack.Pack, error) {
 	m, err := shaurmpack.ReadManifest(pack.ArchivePath)
 	if err != nil {
@@ -283,11 +244,10 @@ func (a *App) startShaurmpackImportRun(pack custompack.Pack, gameDir string, m *
 	delete(a.customImportPaused, id)
 	a.customImportMu.Unlock()
 
-	// Перша подія одразу — картка показує «Розпаковуємо…» без затримки.
 	a.reportShaurmpackProgress(ctx, pack, shaurmpack.ImportProgress{Stage: shaurmpack.ImportStageExtracting})
 
 	go func() {
-		defer crashguard.Recover("shaurmpack_api.go:startShaurmpackImportRun")
+		defer crashguard.Recover("startShaurmpackImportRun")
 		defer func() {
 			cancel()
 			a.customImportMu.Lock()
@@ -308,9 +268,6 @@ func (a *App) startShaurmpackImportRun(pack custompack.Pack, gameDir string, m *
 		})
 		if err != nil {
 			if ctx.Err() != nil {
-				// Пауза або скасування користувачем — не помилка. Скасування
-				// вже повністю прибрало збірку (cancelCustomImport); для
-				// паузи виставляємо «останнє слово» стану «Пауза».
 				a.finalizeCustomPaused(id)
 				return
 			}
@@ -340,10 +297,7 @@ func (a *App) startShaurmpackImportRun(pack custompack.Pack, gameDir string, m *
 	}()
 }
 
-// reportShaurmpackProgress транслює прогрес імпорту в UI тими самими
-// каналами, що й custompack-імпорт: dlTransient (картка, таскбар) +
-// sync:progress. Після паузи/скасування (ctx) нічого не пише — пізній тік
-// не має затерти стан «Пауза».
+// reportShaurmpackProgress транслює прогрес імпорту в UI тими самими каналами, що й custompack-імпорт.
 func (a *App) reportShaurmpackProgress(ctx context.Context, pack custompack.Pack, p shaurmpack.ImportProgress) {
 	if ctx.Err() != nil {
 		return
@@ -363,10 +317,7 @@ func (a *App) reportShaurmpackProgress(ctx context.Context, pack custompack.Pack
 	a.emit("sync:progress", payload)
 }
 
-// failShaurmpackImport — справжня помилка фонового імпорту: термінальна
-// sync:progress (картка не лишається в downloading), фантомну збірку з
-// теками прибираємо (як для локального імпорту модпаку), помилка йде в
-// download:error (тост).
+// failShaurmpackImport — справжня помилка фонового імпорту.
 func (a *App) failShaurmpackImport(pack custompack.Pack, err error) {
 	id := pack.ID
 	a.dlTransientMu.Lock()
@@ -385,12 +336,7 @@ func (a *App) failShaurmpackImport(pack custompack.Pack, err error) {
 	a.emit("download:error", map[string]string{"packId": id, "message": err.Error()})
 }
 
-// shaurmpackDownloadResolver повертає функцію довантаження resolved-файлів
-// (Modrinth/CurseForge) для shaurmpack.Import — прямі URL уже лежать у
-// маніфесті (записані при Export), тож тут просто якаємо по DownloadURL і
-// нічого не резолвимо заново. Заблоковані CurseForge-файли (Blocked=true)
-// НІКОЛИ сюди не доходять — internal/shaurmpack сам відсіює їх на bundled-
-// шлях ще до виклику цього резолвера (guard у unpack.go).
+// shaurmpackDownloadResolver повертає функцію довантаження resolved-файлів.
 func (a *App) shaurmpackDownloadResolver() func(destPath string, pf shaurmpack.PackFile) error {
 	return func(destPath string, pf shaurmpack.PackFile) error {
 		url, err := shaurmpackSourceURL(pf)
@@ -401,13 +347,6 @@ func (a *App) shaurmpackDownloadResolver() func(destPath string, pf shaurmpack.P
 	}
 }
 
-// shaurmpackDownloadToFile — просте (без резюму/ретраїв — bundled fallback
-// у shaurmpack.Import уже покриває збій) завантаження файлу за прямим URL.
-// Той самий заголовок x-api-key для CurseForge CDN, що й у
-// custompack.downloadOneAttempt (приватна, тому не використовується напряму
-// — тут навмисно спрощена копія того самого протоколу запиту, оскільки
-// bundled fallback уже страхує від помилок мережі; повний ретрай/резюм
-// доречний для великих модпаків з чергою файлів, тут резолв послідовний).
 func validatePackDownloadURL(raw string) error {
 	u, err := neturl.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
@@ -419,9 +358,7 @@ func validatePackDownloadURL(raw string) error {
 	return fmt.Errorf("untrusted pack download host")
 }
 
-// shaurmpackHTTP — ЄДИНИЙ клієнт для всіх завантажень модів з .shaurmpack.
-// DisableCompression — щоб байти на диску збігались із розміром і SHA-1 з
-// маніфесту.
+// shaurmpackHTTP — єдиний клієнт для всіх завантажень модів з .shaurmpack.
 var shaurmpackHTTP = &http.Client{
 	Timeout: 5 * time.Minute,
 	Transport: &http.Transport{
@@ -450,8 +387,7 @@ var shaurmpackHTTP = &http.Client{
 	},
 }
 
-// shaurmpackSourceURL обирає робочий прямий URL з маніфесту (Modrinth →
-// CurseForge без блокування).
+// shaurmpackSourceURL обирає робочий прямий URL з маніфесту (Modrinth → CurseForge без блокування).
 func shaurmpackSourceURL(pf shaurmpack.PackFile) (string, error) {
 	switch {
 	case pf.Modrinth != nil && pf.Modrinth.DownloadURL != "":
@@ -486,9 +422,7 @@ func shaurmpackOpenURL(url string) (*http.Response, error) {
 	return resp, nil
 }
 
-// shaurmpackDownloadResolverHashed — швидкий шлях для shaurmpack.Import
-// (ImportOptions.ResolveDownloadHashed): SHA-1 рахується потоково під час
-// завантаження, без повторного читання файлу й копіювання між теками.
+// shaurmpackDownloadResolverHashed — швидкий шлях для shaurmpack.Import (ImportOptions.ResolveDownloadHashed).
 func (a *App) shaurmpackDownloadResolverHashed() func(destPath string, pf shaurmpack.PackFile) (string, error) {
 	return func(destPath string, pf shaurmpack.PackFile) (string, error) {
 		url, err := shaurmpackSourceURL(pf)
@@ -499,10 +433,7 @@ func (a *App) shaurmpackDownloadResolverHashed() func(destPath string, pf shaurm
 	}
 }
 
-// shaurmpackDownloadHashed качає url просто в destPath (тимчасове ім'я,
-// яке Import потім атомарно перейменовує після звірки) і повертає SHA-1
-// отриманих байтів. Файл створюється з O_EXCL — не слідуємо за чужим
-// symlink. При помилці частковий файл видаляється.
+// shaurmpackDownloadHashed качає url просто в destPath.
 func shaurmpackDownloadHashed(url, destPath string, size int64) (string, error) {
 	resp, err := shaurmpackOpenURL(url)
 	if err != nil {
@@ -569,9 +500,7 @@ func shaurmpackDownloadToFile(url, destPath string, size int64) error {
 	return os.Rename(tmp, destPath)
 }
 
-// readShaurmpackRootIcon читає вбудовану іконку збірки (icon.png у корені
-// .shaurmpack-архіву — конвенція експорту через ExportOptions.IconFile).
-// Повертає байти або nil, якщо іконки немає/завелика (>2MB).
+// readShaurmpackRootIcon читає вбудовану іконку збірки.
 func readShaurmpackRootIcon(path string) []byte {
 	r, err := zip.OpenReader(path)
 	if err != nil {
@@ -599,15 +528,6 @@ func readShaurmpackRootIcon(path string) []byte {
 	return nil
 }
 
-// ── Batch-резолвери для ExportShaurmpack/ExportShaurmbundle ─────────────
-// internal/shaurmpack навмисно не залежить від internal/api чи
-// internal/custompack — САМІ мережеві виклики робить цей шар. Резолвери
-// викликаються по одному разу на весь експорт з унікальними хешами:
-// Modrinth — POST /version_files (чанки по 200 хешів усередині клієнта),
-// CurseForge — POST /fingerprints, далі GetModFile лише там, де потрібні
-// DownloadURL/Blocked (файлу немає на Modrinth), паралельно (ліміт 10;
-// частоту стримує rate-limiter клієнта CF).
-
 // shaurmpackModrinthBatchResolver — ResolveModrinthBatch для shaurmpack.
 func (a *App) shaurmpackModrinthBatchResolver() shaurmpack.ModrinthBatchResolver {
 	return func(ctx context.Context, sha1s []string) map[string]*shaurmpack.ModrinthSource {
@@ -617,14 +537,12 @@ func (a *App) shaurmpackModrinthBatchResolver() shaurmpack.ModrinthBatchResolver
 		}
 		versions, err := a.modrinth.GetVersionsByHashes(sha1s)
 		if err != nil {
-			return out // мережа/API недоступні → файли підуть у bundled/
+			return out
 		}
 		for h, v := range versions {
 			if v == nil {
 				continue
 			}
-			// Файл версії з ТИМ САМИМ хешем (версія може мати кілька файлів);
-			// інакше — primary / перший.
 			idx := -1
 			for i, f := range v.Files {
 				if strings.EqualFold(f.Sha1, h) {
@@ -659,11 +577,6 @@ func (a *App) shaurmpackModrinthBatchResolver() shaurmpack.ModrinthBatchResolver
 }
 
 // shaurmpackCurseForgeBatchResolver — ResolveCurseForgeBatch для shaurmpack.
-// CurseForge НЕ шукає за SHA-1 (лише Murmur2 fingerprint, який рахує
-// shaurmpack-пул воркерів), тому: fingerprints → (projectId, fileId), а
-// потім GetModFile (DownloadURL, Blocked) лише для CFLookup.NeedDetails.
-// Шукає за fingerprint, тож знаходить файли в будь-яких підтеках
-// (mods/sub, resourcepacks, shaderpacks).
 func (a *App) shaurmpackCurseForgeBatchResolver() shaurmpack.CurseForgeBatchResolver {
 	cf := a.cfClient()
 	return func(ctx context.Context, files []shaurmpack.CFLookup) map[string]*shaurmpack.CurseForgeSource {
@@ -684,7 +597,7 @@ func (a *App) shaurmpackCurseForgeBatchResolver() shaurmpack.CurseForgeBatchReso
 			}
 			m, err := cf.ResolveFingerprints(fps)
 			if err != nil {
-				return out // немає ключа/API → без CF-джерел
+				return out
 			}
 			for k, v := range m {
 				matches[k] = v
@@ -702,8 +615,6 @@ func (a *App) shaurmpackCurseForgeBatchResolver() shaurmpack.CurseForgeBatchReso
 				continue
 			}
 			if !f.NeedDetails {
-				// Файл уже має робоче Modrinth-джерело: лише ідентифікатори
-				// для атрибуції, без запиту GetModFile.
 				out[f.SHA1] = &shaurmpack.CurseForgeSource{
 					ProjectID: m.ProjectID, FileID: m.FileID, FileName: m.FileName, Required: true,
 				}
@@ -722,12 +633,11 @@ func (a *App) shaurmpackCurseForgeBatchResolver() shaurmpack.CurseForgeBatchReso
 			wg.Add(1)
 			sem <- struct{}{}
 			go func(p pending) {
+				defer crashguard.Recover("shaurmpackCurseForgeBatchResolver")
 				defer wg.Done()
 				defer func() { <-sem }()
 				info, err := cf.GetModFileCtx(ctx, p.match.ProjectID, p.match.FileID)
 				if err != nil || info == nil {
-					// Деталі не отримано — краще не писати джерело взагалі
-					// (файл піде в bundled/), ніж неповне/хибне.
 					return
 				}
 				mu.Lock()
@@ -735,7 +645,7 @@ func (a *App) shaurmpackCurseForgeBatchResolver() shaurmpack.CurseForgeBatchReso
 					ProjectID:   p.match.ProjectID,
 					FileID:      p.match.FileID,
 					FileName:    p.match.FileName,
-					DownloadURL: info.DownloadURL, // порожній, якщо Blocked
+					DownloadURL: info.DownloadURL,
 					Required:    true,
 					Blocked:     info.Blocked,
 				}
@@ -747,23 +657,17 @@ func (a *App) shaurmpackCurseForgeBatchResolver() shaurmpack.CurseForgeBatchReso
 	}
 }
 
-// shaurmpackSHA1Of — кешований SHA-1 для експорту: для файлів у mods/
-// використовує персистентний кеш модів лаунчера (за розміром+mtime), для
-// решти повертає "" (shaurmpack порахує сам — щоб не засмічувати службову
-// теку кешу файлами для довільних тек).
+// shaurmpackSHA1Of — кешований SHA-1 для експорту.
 func (a *App) shaurmpackSHA1Of() func(absPath string) (string, error) {
 	return func(absPath string) (string, error) {
 		if a.modMgr == nil || filepath.Base(filepath.Dir(absPath)) != "mods" {
 			return "", nil
 		}
-		return a.modMgr.Sha1Of(absPath), nil // "" → shaurmpack порахує сам
+		return a.modMgr.Sha1Of(absPath), nil
 	}
 }
 
 // ExportShaurmpackRequest — параметри експорту в .shaurmpack з фронтенду.
-//
-// Included/Excluded — ТОЙ САМИЙ вибір папок/файлів, що й у mrpack-експорті
-// (ExportPackRequest).
 type ExportShaurmpackRequest struct {
 	PackID      string   `json:"packId"`
 	Name        string   `json:"name"`
@@ -785,11 +689,7 @@ type ExportShaurmpackResult struct {
 	ResolvedFiles int    `json:"resolvedFiles"`
 }
 
-// ExportShaurmpack експортує кастомну збірку у .shaurmpack (аналог
-// ExportPack для .mrpack/.zip/curseforge, окремий метод — інший формат,
-// інший результат). Той самий заборонний виняток для офіційних Shaurma-
-// збірок, що і в ExportPack (errExportForbidden) — на бекенді, не лише в
-// UI, щоб пряме звернення до методу теж не дозволяло обійти обмеження.
+// ExportShaurmpack експортує кастомну збірку у .shaurmpack.
 func (a *App) ExportShaurmpack(req ExportShaurmpackRequest) (ExportShaurmpackResult, error) {
 	build, err := a.resolveLaunchBuild(req.PackID)
 	if err != nil {
@@ -825,14 +725,10 @@ func (a *App) ExportShaurmpack(req ExportShaurmpackRequest) (ExportShaurmpackRes
 		return ExportShaurmpackResult{}, errExportNotFound
 	}
 
-	// «Єдине джерело» модів: ПЕРЕД пакуванням оновлюємо mods/ із джерел.
 	if err := a.syncSourcesForExport(req.PackID); err != nil {
 		return ExportShaurmpackResult{}, err
 	}
 
-	// Іконка збірки: IconPath відносний до кореня теки збірки (поруч з
-	// .minecraft/) — резолвимо в абсолютний шлях для ExportOptions.IconFile.
-	// Легасі-записи можуть тримати абсолютний шлях — залишаємо як є.
 	packDir := a.packDir(req.PackID, "")
 	var iconFile string
 	if cp.IconPath != "" {
@@ -844,14 +740,13 @@ func (a *App) ExportShaurmpack(req ExportShaurmpackRequest) (ExportShaurmpackRes
 	}
 
 	result, err := shaurmpack.Export(shaurmpack.ExportOptions{
-		GameDir:     gameDir,
-		IconFile:    iconFile,
-		PackID:      req.PackID,
-		Name:        req.Name,
-		VersionID:   version,
-		Description: firstNonEmpty(req.Description, cp.Description),
-		Authors:     req.Authors,
-		// Вибір користувача з модалки експорту — інакше пакується вся тека.
+		GameDir:                gameDir,
+		IconFile:               iconFile,
+		PackID:                 req.PackID,
+		Name:                   req.Name,
+		VersionID:              version,
+		Description:            firstNonEmpty(req.Description, cp.Description),
+		Authors:                req.Authors,
 		IncludePaths:           req.Included,
 		ExcludePaths:           req.Excluded,
 		GameVersion:            cp.MCVersion,

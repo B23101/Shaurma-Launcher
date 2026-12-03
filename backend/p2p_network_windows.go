@@ -10,8 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ShellExecuteEx retains a process handle so success means the helper finished,
-// not merely that the UAC dialog opened. No shell, scripts or DLL loading.
+// ShellExecuteEx retains a process handle so success means the helper finished.
 func elevateP2PFirewall() error {
 	exe, err := os.Executable()
 	if err != nil {

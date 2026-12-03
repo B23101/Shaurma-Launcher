@@ -1,8 +1,4 @@
 <script lang="ts">
-  // Великі векторні сцени для лівої панелі майстра. Кожна сцена — власний
-  // SVG з одноразовою появою і тихим «живим» рухом. Кольори беруться з
-  // теми (--orange = поточний акцент), тому сцена одразу підхоплює
-  // обраний акцент і тему. Голови гравців — справжні PNG-скіни.
   import { t } from '../i18n.svelte'
   import PlayerHead from './PlayerHead.svelte'
   import appIcon from '../../assets/images/appicon.png'
@@ -211,7 +207,6 @@
   }
   @keyframes glow { 0%, 100% { transform: scale(1); opacity: .8 } 50% { transform: scale(1.12); opacity: 1 } }
 
-  /* Голови поверх SVG: координати у % від квадратної сцени. */
   .h { position: absolute; z-index: 2; transform: translate(-50%, -50%); animation: pop .6s cubic-bezier(.34, 1.56, .64, 1) backwards; }
   .h :global(.ph) { animation: bob 4s ease-in-out infinite; }
   @keyframes pop { from { opacity: 0; transform: translate(-50%, -50%) scale(.3) } }
@@ -233,10 +228,8 @@
   .h-a4 { left: 78.5%; top: 72.5%; animation-delay: .65s } .h-a4 :global(.ph) { animation-delay: -3s }
   .h-a5 { left: 50%; top: 17.5%; animation-delay: .75s } .h-a5 :global(.ph) { animation-delay: -2s }
 
-  /* ── загальне ── */
   @keyframes float { 0%, 100% { translate: 0 0 } 50% { translate: 0 -10px } }
 
-  /* ── welcome ── */
   .ring circle { fill: none; stroke: rgba(var(--orange-rgb), .35); stroke-width: 1.5; stroke-dasharray: 2 10; stroke-linecap: round; }
   .ring { transform-origin: 200px 200px; animation: spin 40s linear infinite, fade-in 1s ease backwards; }
   .r2 { animation-duration: 28s, 1s; animation-direction: reverse, normal; }
@@ -251,7 +244,6 @@
   .sparks rect { fill: rgba(var(--orange-rgb), .9); animation: twinkle 3s ease-in-out infinite var(--d); transform-box: fill-box; transform-origin: center; }
   @keyframes twinkle { 0%, 100% { opacity: .15; transform: scale(.6) rotate(0) } 50% { opacity: 1; transform: scale(1.2) rotate(45deg) } }
 
-  /* ── look ── */
   .win { animation: win-in .8s cubic-bezier(.22, 1, .36, 1) backwards; transform-origin: 200px 190px; }
   @keyframes win-in { from { opacity: 0; transform: translateY(24px) scale(.94) } }
   .w-frame { fill: var(--bg-window); stroke: var(--border-hi); stroke-width: 1.5; filter: drop-shadow(0 24px 40px rgba(0, 0, 0, .45)); transition: fill .4s; }
@@ -306,7 +298,6 @@
     100% { fill: #d62438 }
   }
 
-  /* ── account ── */
   .links path { stroke: rgba(var(--orange-rgb), .6); stroke-width: 2; stroke-dasharray: 4 7; stroke-linecap: round; fill: none; animation: dash 1.6s linear infinite, fade-in .8s ease backwards .3s; }
   @keyframes dash { to { stroke-dashoffset: -22 } }
   .halo { fill: none; stroke: rgba(var(--orange-rgb), .5); stroke-width: 2; transform-origin: 200px 200px; animation: halo 2.8s ease-out infinite; }
@@ -319,7 +310,6 @@
   .bub-dot { fill: var(--text-mute); animation: typing 1.2s ease-in-out infinite var(--d); }
   @keyframes typing { 0%, 100% { opacity: .3; transform: translateY(0) } 50% { opacity: 1; transform: translateY(-3px) } }
 
-  /* ── files ── */
   .fold { animation: fade-up .7s cubic-bezier(.22, 1, .36, 1) backwards .1s; }
   .f-back { fill: color-mix(in srgb, var(--orange) 55%, #000); }
   .f-front { fill: var(--orange); filter: drop-shadow(0 -6px 18px rgba(0, 0, 0, .35)); }
@@ -337,7 +327,6 @@
   .s2 .src-ico { stroke: #1bd96a; } .src-dot { fill: #1bd96a; }
   .arc { fill: none; stroke: rgba(var(--orange-rgb), .7); stroke-width: 2.5; stroke-dasharray: 4 8; stroke-linecap: round; animation: dash 1.2s linear infinite reverse, fade-in .8s backwards .6s; }
 
-  /* ── game ── */
   .g-track { fill: none; stroke: var(--hover-strong); stroke-width: 14; stroke-linecap: round; }
   .g-fill { fill: none; stroke: var(--orange); stroke-width: 14; stroke-linecap: round; transition: stroke-dasharray .45s cubic-bezier(.22, 1, .36, 1); filter: drop-shadow(0 0 10px rgba(var(--orange-rgb), .6)); animation: fade-in .6s backwards .2s; }
   .g-num { text-anchor: middle; font-size: 46px; font-weight: 800; fill: var(--text); font-family: var(--font-mono); }
@@ -348,7 +337,6 @@
   .s-chip.on { fill: var(--orange); filter: drop-shadow(0 0 6px rgba(var(--orange-rgb), .8)); }
   .s-pin { fill: #d8b25a; } .s-notch { fill: var(--bg-window); }
 
-  /* ── notify ── */
   .bell { animation: fade-in .6s backwards; }
   .bell-body { transform-origin: 0 -38px; animation: ring 2.6s ease-in-out infinite .6s; }
   .bell-fill { fill: var(--orange); filter: drop-shadow(0 10px 24px rgba(var(--orange-rgb), .5)); transition: fill .3s; }
@@ -374,7 +362,6 @@
   .tc-ico { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; background: rgba(16, 185, 129, .16); color: var(--green); font-size: 16px; flex-shrink: 0; }
   @keyframes toast-in { from { opacity: 0; transform: translateX(40px) } }
 
-  /* ── behavior ── */
   .bh-chip { animation: pop-c .55s cubic-bezier(.34, 1.56, .64, 1) backwards; transform-box: fill-box; transform-origin: center; }
   .c1 { animation-delay: .35s } .c2 { animation-delay: .5s }
   .chip-bg { fill: var(--bg-card); stroke: var(--border-hi); stroke-width: 1.5; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .35)); }
@@ -404,7 +391,6 @@
   .tray { transform-box: fill-box; transform-origin: center; animation: tray 7s ease-in-out infinite 1.6s; }
   @keyframes tray { 0%, 40% { transform: scale(1) } 48% { transform: scale(1.35) } 56%, 100% { transform: scale(1) } }
 
-  /* ── done ── */
   .done-ring { fill: rgba(16, 185, 129, .12); stroke: var(--green); stroke-width: 6; stroke-dasharray: 466; stroke-dashoffset: 466; transform: rotate(-90deg); transform-origin: 200px 190px; animation: draw .8s cubic-bezier(.65, 0, .35, 1) forwards .1s; }
   .done-ring2 { fill: none; stroke: var(--green); stroke-width: 2; transform-origin: 200px 190px; animation: halo 2.4s ease-out infinite 1s; opacity: 0; }
   .done-check { fill: none; stroke: var(--green); stroke-width: 12; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 110; stroke-dashoffset: 110; animation: draw .5s cubic-bezier(.65, 0, .35, 1) forwards .75s; }

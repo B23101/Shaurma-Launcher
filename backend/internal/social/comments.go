@@ -1,10 +1,5 @@
 package social
 
-// comments.go — коментарі в профілі друга (клієнтська частина). Ліміти примусово тримає сервер
-// (vps/internal/friends/comments.go); тут — санітизація відповіді (сервер не довірений для
-// відображення, див. types.go) і швидка клієнтська перевірка довжини, щоб не слати очевидно
-// негідні запити.
-
 import (
 	"net/http"
 	"net/url"
@@ -18,7 +13,7 @@ const MaxCommentRunes = 40
 // maxCommentsShown — скільки коментарів показуємо максимум (сервер віддає не більше 30).
 const maxCommentsShown = 30
 
-// CommentEmoji — набір реакцій під коментарем. Рядки мають збігатися із сервером символ-у-символ.
+// CommentEmoji — набір реакцій під коментарем.
 var CommentEmoji = []string{"👍", "❤️", "😂", "😮", "😢", "🔥"}
 
 func validCommentEmoji(e string) bool {
@@ -32,21 +27,18 @@ func validCommentEmoji(e string) bool {
 
 // ProfileComment — один коментар у профілі.
 type ProfileComment struct {
-	ID        int64  `json:"id"`
-	AuthorID  string `json:"authorId"`
-	Nickname  string `json:"nickname"`
-	Handle    string `json:"handle,omitempty"`
-	Text      string `json:"text"`
-	CreatedAt int64  `json:"createdAt"`
-	// Reactions — кількість реакцій за емодзі; Mine — моя реакція (порожньо, якщо немає).
+	ID        int64          `json:"id"`
+	AuthorID  string         `json:"authorId"`
+	Nickname  string         `json:"nickname"`
+	Handle    string         `json:"handle,omitempty"`
+	Text      string         `json:"text"`
+	CreatedAt int64          `json:"createdAt"`
 	Reactions map[string]int `json:"reactions,omitempty"`
 	Mine      string         `json:"mine,omitempty"`
 	CanDelete bool           `json:"canDelete"`
 }
 
-// ProfileActivityEvent — подія profile:activity: друг залишив коментар (Kind=comment) або поставив
-// реакцію під коментарем (Kind=reaction) у моєму профілі. Text — текст коментаря (для реакції —
-// коментаря, під яким її поставили), Emoji — лише для реакції.
+// ProfileActivityEvent — подія profile:activity.
 type ProfileActivityEvent struct {
 	Kind      string `json:"kind"`
 	From      string `json:"from"`
@@ -58,9 +50,8 @@ type ProfileActivityEvent struct {
 // ProfileComments — відповідь GET /friends/comments/{id}.
 type ProfileComments struct {
 	Comments []ProfileComment `json:"comments"`
-	// MyCount — мої живі коментарі в цьому профілі; CanPost — чи можна написати ще один.
-	MyCount int  `json:"myCount"`
-	CanPost bool `json:"canPost"`
+	MyCount  int              `json:"myCount"`
+	CanPost  bool             `json:"canPost"`
 }
 
 func sanitizeComments(in ProfileComments) ProfileComments {
@@ -101,7 +92,7 @@ func sanitizeComments(in ProfileComments) ProfileComments {
 	return out
 }
 
-// ListProfileComments читає коментарі профілю. Помилки сервера: 403 not_friends.
+// ListProfileComments читає коментарі профілю.
 func (c *Client) ListProfileComments(accountID string) (ProfileComments, error) {
 	if !ValidAccountID(accountID) {
 		return ProfileComments{}, ErrBadInput
@@ -113,7 +104,7 @@ func (c *Client) ListProfileComments(accountID string) (ProfileComments, error) 
 	return sanitizeComments(res), nil
 }
 
-// PostProfileComment залишає коментар у профілі друга. Довжину й порожнечу перевіряємо і тут, і на сервері.
+// PostProfileComment залишає коментар у профілі друга.
 func (c *Client) PostProfileComment(accountID, text string) error {
 	if !ValidAccountID(accountID) {
 		return ErrBadInput

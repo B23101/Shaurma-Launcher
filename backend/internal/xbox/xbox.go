@@ -1,14 +1,10 @@
-// Пакет xbox реалізує клієнти соціальних Xbox Live API для розділу
-// «Друзі» лаунчера: список друзів (People Hub), присутність (presence) і
-// налаштування приватності. Авторизація — XBL3.0 токеном, який лаунчер
-// отримує під час входу Microsoft (див. auth.Authenticator.authenticateSocialXSTS):
-//
-//	Authorization: XBL3.0 x=<uhs>;<xsts-token>
+// Пакет xbox реалізує клієнти соціальних Xbox Live API для розділу «Друзі» лаунчера.
 package xbox
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,20 +15,37 @@ import (
 )
 
 const (
-	peopleHubURL = "https://peoplehub.xboxlive.com/users/me/people/social"
-	presenceURL  = "https://userpresence.xboxlive.com/users/batch"
-	privacyURL   = "https://privacy.xboxlive.com/users/me/privacy/settings"
-	// Minecraft Bedrock (Xbox) titleId — для кнопки «Приєднатися».
+	peopleHubURL            = "https://peoplehub.xboxlive.com/users/me/people/social"
+	presenceURL             = "https://userpresence.xboxlive.com/users/batch"
+	privacyURL              = "https://privacy.xboxlive.com/users/me/privacy/settings"
 	minecraftTitleID uint32 = 438140
 )
 
-// Домен (напр. hypixel.net) або IPv4 з валідними октетами (0–255), щоб
-// не ловити дати/версії на кшталт 1.20.1.0 чи 2025.12.31.5.
+// Домен або IPv4 з валідними октетами (0–255), щоб не ловити дати/версії на кшталт 1.20.1.0 чи 2025.12.31.5.
 var hostRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9-]+\.)+[a-z]{2,}|(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?::\d{1,5})?\b`)
+
+// ErrUnauthorized — токен Xbox прострочений або відкликаний (HTTP 401).
+var ErrUnauthorized = errors.New("xbox: unauthorized")
+
+// HTTPError — відповідь Xbox API з кодом помилки.
+type HTTPError struct {
+	URL    string
+	Status int
+	Body   string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("xbox API %s: HTTP %d: %s", e.URL, e.Status, e.Body)
+}
+
+// Is дозволяє перевіряти 401 через errors.Is(err, ErrUnauthorized).
+func (e *HTTPError) Is(target error) bool {
+	return target == ErrUnauthorized && e.Status == http.StatusUnauthorized
+}
 
 type Client struct {
 	hc   *http.Client
-	lang string // Accept-Language (мова UI лаунчера)
+	lang string
 }
 
 func NewClient() *Client {
@@ -40,12 +53,8 @@ func NewClient() *Client {
 }
 
 // SetLang задає значення Accept-Language для запитів (мова UI лаунчера).
-// People Hub відхиляє запити БЕЗ цього заголовка (HTTP 400 «Required header
-// Accept-Language must have a value») — значення обов'язкове, тож при
-// порожній мові використовується "en-US".
 func (c *Client) SetLang(l string) { c.lang = l }
 
-// auth — заголовки соціальних API Xbox.
 func authHeader(uhs, token string) string { return "XBL3.0 x=" + uhs + ";" + token }
 
 func (c *Client) do(token, uhs, method, url, contract string, body io.Reader) ([]byte, error) {
@@ -55,7 +64,6 @@ func (c *Client) do(token, uhs, method, url, contract string, body io.Reader) ([
 	}
 	req.Header.Set("Authorization", authHeader(uhs, token))
 	req.Header.Set("x-xbl-contract-version", contract)
-	// Accept-Language ОБОВ'ЯЗКОВИЙ для People Hub (без нього HTTP 400).
 	lang := c.lang
 	if lang == "" {
 		lang = "en-US"
@@ -71,7 +79,7 @@ func (c *Client) do(token, uhs, method, url, contract string, body io.Reader) ([
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("xbox API %s: HTTP %d: %s", url, resp.StatusCode, string(data))
+		return nil, &HTTPError{URL: url, Status: resp.StatusCode, Body: string(data)}
 	}
 	return data, nil
 }
@@ -81,7 +89,7 @@ type Friend struct {
 	XUID          string `json:"xuid"`
 	Gamertag      string `json:"gamertag"`
 	DisplayPicRaw string `json:"displayPicRaw"`
-	PresenceState string `json:"presenceState"` // Online | Away | Offline
+	PresenceState string `json:"presenceState"`
 	PresenceText  string `json:"presenceText"`
 	DisplayName   string `json:"displayName"`
 	RealName      string `json:"realName"`
@@ -105,18 +113,16 @@ func (c *Client) People(token, uhs string) ([]Friend, error) {
 // PresenceInfo — присутність одного друга (стан + поточна гра).
 type PresenceInfo struct {
 	XUID         string `json:"xuid"`
-	State        string `json:"state"` // Online | Away | Offline
+	State        string `json:"state"`
 	Title        string `json:"title"`
 	TitleID      uint32 `json:"titleId"`
 	RichPresence string `json:"richPresence"`
 }
 
-// batchLimit — ліміт xuid в одному batch-запиті presence (API відкидає
-// занадто великі пачки; для великих списків друзів ділимо на частини).
+// batchLimit — ліміт xuid в одному batch-запиті presence.
 const batchLimit = 100
 
-// Presence повертає присутність для списку xuid (batch-запит, з чанкінгом
-// по 100, щоб не впертись у ліміт запиту на великих списках друзів).
+// Presence повертає присутність для списку xuid.
 func (c *Client) Presence(token, uhs string, xuids []string) ([]PresenceInfo, error) {
 	out := make([]PresenceInfo, 0, len(xuids))
 	for start := 0; start < len(xuids); start += batchLimit {
@@ -182,8 +188,7 @@ func (c *Client) presenceBatch(token, uhs string, xuids []string) ([]PresenceInf
 	return out, nil
 }
 
-// SearchByGamertag знаходить людину за gamertag через People Hub search
-// (для кнопки «Додати друга»). Повертає знайденого друга або помилку.
+// SearchByGamertag знаходить людину за gamertag через People Hub search (для кнопки «Додати друга»).
 func (c *Client) SearchByGamertag(token, uhs, gamertag string) (Friend, error) {
 	g := strings.TrimSpace(gamertag)
 	if g == "" {
@@ -207,8 +212,7 @@ func (c *Client) SearchByGamertag(token, uhs, gamertag string) (Friend, error) {
 	return out.People[0], nil
 }
 
-// AddFriend знаходить гравця за gamertag і додає його в друзі (соціальний
-// граф через Social API: PUT users/me/people/xuid({xuid})).
+// AddFriend знаходить гравця за gamertag і додає його в друзі.
 func (c *Client) AddFriend(token, uhs, gamertag string) (Friend, error) {
 	f, err := c.SearchByGamertag(token, uhs, gamertag)
 	if err != nil {
@@ -226,9 +230,7 @@ func (c *Client) AddFriend(token, uhs, gamertag string) (Friend, error) {
 
 // PrivacySettings — глобальні дозволи приватності Xbox Live користувача.
 type PrivacySettings struct {
-	// ShareFriendsList — хто бачить твій список друзів (Everyone/OnlyMe/...).
-	ShareFriendsList string `json:"shareFriendsList"`
-	// AllowFriendRequests — хто може надсилати запити в друзі.
+	ShareFriendsList    string `json:"shareFriendsList"`
 	AllowFriendRequests string `json:"allowFriendRequests"`
 }
 
@@ -263,11 +265,6 @@ func (c *Client) Privacy(token, uhs string) (*PrivacySettings, error) {
 }
 
 // SetPrivacy оновлює одне або кілька налаштувань приватності Xbox Live.
-// Використовує PUT /users/me/privacy/settings з тілом:
-//
-//	{"settings":[{"setting":"ShareFriendsList","value":"Everyone"},...]}
-//
-// Допустимі значення: "Everyone" | "FriendsOnly" | "Blocked"
 func (c *Client) SetPrivacy(token, uhs string, settings map[string]string) error {
 	type entry struct {
 		Setting string `json:"setting"`
@@ -282,9 +279,7 @@ func (c *Client) SetPrivacy(token, uhs string, settings map[string]string) error
 	return err
 }
 
-// JoinAddress витягує IP/домен з тексту активності (richPresence), якщо
-// там є адреса сервера (напр. "На сервері hypixel.net"). Повертає "" якщо
-// адреси немає.
+// JoinAddress витягує IP/домен з тексту активності (richPresence), якщо там є адреса сервера.
 func JoinAddress(rich string) string {
 	if rich == "" {
 		return ""
@@ -293,7 +288,6 @@ func JoinAddress(rich string) string {
 	if m == "" {
 		return ""
 	}
-	// Відкидаємо підозрілі «домени» з крапкою всередині слова (без крапки).
 	if !strings.Contains(m, ".") {
 		return ""
 	}

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const clkTck = 100 // USER_HZ на всіх сучасних ядрах Linux
+const clkTck = 100
 
 func listProcs() []procInfo {
 	entries, err := os.ReadDir("/proc")
@@ -43,15 +43,13 @@ func listProcs() []procInfo {
 	return out
 }
 
-// parseStat читає ppid, utime, stime з /proc/<pid>/stat (назва в дужках може
-// містити пробіли й дужки, тому розбір іде після останньої ')').
+// parseStat читає ppid.
 func parseStat(s string) (procInfo, bool) {
 	i := strings.LastIndexByte(s, ')')
 	if i < 0 {
 		return procInfo{}, false
 	}
 	f := strings.Fields(s[i+1:])
-	// f[0]=state f[1]=ppid ... f[11]=utime f[12]=stime
 	if len(f) < 13 {
 		return procInfo{}, false
 	}

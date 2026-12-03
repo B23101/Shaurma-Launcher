@@ -1,19 +1,5 @@
 package minecraft
 
-// Контрольні точки Forge/NeoForge: РЕАЛЬНИЙ запуск гри тим самим шляхом,
-// що й лаунчер (Launcher.Launch з повним LaunchConfig як в app.go), для
-// кожного встановленого лоадер-профілю у спільній базі %APPDATA%\.shaurm\
-// minecraft. Виконується ТІЛЬКИ при SHAURMA_LAUNCH_TEST=1 (або "dry"):
-//   SHAURMA_LAUNCH_TEST=1          — реальний запуск кожної контрольної точки
-//   SHAURMA_LAUNCH_TEST=dry        — лише збір команд java без запуску
-//   SHAURMA_LAUNCH_TIMEOUT=180     — таймаут очікування меню (с), за замовч. 120
-//   SHAURMA_LAUNCH_ONLY=1.17.1     — запустити лише одну контрольну точку (ID)
-//
-// Успіх = процес гри живий після таймауту (вікно відкрилось, меню
-// завантажується). Повний вивід пишеться у
-// %APPDATA%\.shaurm\test-launch\<id>\console.log, latest.log — туди ж у
-// <id>\.minecraft\logs\latest.log (SaveLogs=true).
-
 import (
 	"encoding/json"
 	"fmt"
@@ -29,15 +15,11 @@ import (
 )
 
 type controlPoint struct {
-	// ID — назва профілю в versions/ (напр. "1.12.2-forge-14.23.5.2864").
-	ID string
-	// Loader — "forge" | "neoforge" (для isForgeLike у Launcher).
+	ID     string
 	Loader string
 }
 
-// controlPoints — версії, які юзер уже встановив у лаунчері як контрольні
-// точки для Forge/NeoForge. Те, що вже запускається, не чіпаємо — кожну
-// контрольну точку додаємо сюди лише коли треба перевірити/полагодити.
+// controlPoints — версії, які юзер уже встановив у лаунчері як контрольні точки для Forge/NeoForge.
 var controlPoints = []controlPoint{
 	{ID: "1.12.2-forge-14.23.5.2864", Loader: "forge"},
 	{ID: "1.17.1-forge-37.0.0", Loader: "forge"},
@@ -46,9 +28,7 @@ var controlPoints = []controlPoint{
 	{ID: "neoforge-21.1.233", Loader: "neoforge"},
 }
 
-// fatalMarkers — рядки у виводі гри, які означають, що запуск уже не вдасться
-// (процес ще може бути живим, але вікно/меню не з'являться). Потрібні для
-// швидкого переривання на провал, щоб не чекати весь таймаут.
+// fatalMarkers — рядки у виводі гри.
 var fatalMarkers = []string{
 	"Exception in thread",
 	"FAILED TO LAUNCH",
@@ -80,7 +60,6 @@ var successMarkers = []string{
 }
 
 // TestControlPointLaunches — реальний запуск контрольних точок Forge/NeoForge.
-// Скіпається без SHAURMA_LAUNCH_TEST (щоб звичайний go test не запускав гру).
 func TestControlPointLaunches(t *testing.T) {
 	if os.Getenv("SHAURMA_LAUNCH_TEST") == "" {
 		t.Skip("встановіть SHAURMA_LAUNCH_TEST=1 (або =dry для збору команд) для реального запуску контрольних точок")
@@ -103,10 +82,8 @@ func TestControlPointLaunches(t *testing.T) {
 	}
 }
 
-// runControlPoint — одна контрольна точка: валідація, резолв Java, запуск,
-// моніторинг, вердикт.
+// runControlPoint — одна контрольна точка: валідація, резолв Java, запуск, моніторинг, вердикт.
 func runControlPoint(t *testing.T, base, mcBase string, cp controlPoint) {
-	// 1. Профіль на диску.
 	jsonPath := filepath.Join(mcBase, "versions", cp.ID, cp.ID+".json")
 	data, err := os.ReadFile(jsonPath)
 	if err != nil {
@@ -117,26 +94,16 @@ func runControlPoint(t *testing.T, base, mcBase string, cp controlPoint) {
 		t.Fatalf("парсинг профілю: %v", err)
 	}
 
-	// 2. Батьківська ванилла-версія (vanilla-база для RecommendedMajor).
 	chain := versionChain(&vjson, mcBase)
 	if vjson.InheritsFrom != "" && len(chain) < 2 {
 		t.Fatalf("БАЗА ЗАБЛОКОВАНА: батьківська ванилла-версія %q не встановлена в versions/ — потрібно встановити її спершу (EnsureVersion/EnsureLoader)", vjson.InheritsFrom)
 	}
 	baseMC := chain[len(chain)-1].ID
 
-	// 2a. Догочити встановлення тим самим кодом, що й лаунчер: app.go перед
-	// запуском викликає a.inst.EnsureVersion(launchVersion), який качає
-	// відсутні бібліотеки ВСЬОГО ланцюга InheritsFrom (vanilla-батько +
-	// loader), клієнтський jar, асети і нативки. Без цього запуск впаде на
-	// першій же бібліотеці, якої бракує на диску (напр. LWJGL 3.2.1 для
-	// 1.17.1-forge) — і це буде хибний вердикт, бо справжній лаунчер
-	// завжди робить EnsureVersion перед стартом.
 	installer := NewInstaller(mcBase)
 	if _, err := installer.EnsureVersion(cp.ID); err != nil {
 		t.Fatalf("EnsureVersion(%s) не зміг догочити встановлення: %v", cp.ID, err)
 	}
-	// EnsureVersion міг перезаписати meta-файл (докачані libraries тощо) —
-	// перечитаємо json, щоб launch/classpath бачили актуальний стан.
 	data, err = os.ReadFile(jsonPath)
 	if err != nil {
 		t.Fatalf("перечитати профіль після EnsureVersion: %s", jsonPath)
@@ -145,12 +112,6 @@ func runControlPoint(t *testing.T, base, mcBase string, cp controlPoint) {
 		t.Fatalf("перепарсити профіль після EnsureVersion: %v", err)
 	}
 
-	// 3. Резолв Java — точно як app.go: RecommendedMajor + override
-	//    EffectiveJavaMajor з version.json (джерело істини). Для 1.17.x
-	//    (Forge 37.0.0) vanilla-батько декларує Java 16 — її і беремо,
-	//    БЕЗ підняття до 17: нові збірки JDK 17 зламали старий
-	//    bootstraplauncher через ManifestEntryVerifier (NoSuchMethodError),
-	//    а Java 16 не зачеплена.
 	recommended := java.RecommendedMajor(baseMC)
 	effective := EffectiveJavaMajor(&vjson, mcBase)
 	if effective > 0 && effective != recommended {
@@ -161,43 +122,38 @@ func runControlPoint(t *testing.T, base, mcBase string, cp controlPoint) {
 		t.Fatalf("Java %d не встановлена за версією гри: %s (потрібна за RecommendedMajor/EffectiveJavaMajor для %s)", recommended, javaPath, baseMC)
 	}
 
-	// 4. Робоча тека гри (окрема під тест — не чіпаємо реальні installations/).
 	gameDir := filepath.Join(base, "test-launch", cp.ID, ".minecraft")
 	os.MkdirAll(gameDir, 0755)
 
-	// 5. Офлайн-акаунт (з profiles.json або фолбек).
 	account := loadOfflineAccount(base)
 
-	// 6. LaunchConfig точно як у app.LaunchInstance.
 	inst := model.Instance{
 		ID:            cp.ID,
 		Name:          cp.ID,
-		MCVersion:     cp.ID, // launchVersion = loader-профіль
+		MCVersion:     cp.ID,
 		Loader:        cp.Loader,
 		LoaderVersion: "",
 	}
 	cfg := LaunchConfig{
-		Instance:    inst,
-		JavaPath:    javaPath,
-		MaxRAM:      4096,
-		MinRAM:      0,
-		JavaArgs:    "",
-		Account:     account,
-		GameDir:     gameDir,
+		Instance:     inst,
+		JavaPath:     javaPath,
+		MaxRAM:       4096,
+		MinRAM:       0,
+		JavaArgs:     "",
+		Account:      account,
+		GameDir:      gameDir,
 		MinecraftDir: mcBase,
-		VersionJSON: &vjson,
-		SaveLogs:    true,
-		WindowWidth: 854,
+		VersionJSON:  &vjson,
+		SaveLogs:     true,
+		WindowWidth:  854,
 		WindowHeight: 480,
 	}
 
-	// dry-run: лише вивести команду java, не запускати.
 	if strings.EqualFold(os.Getenv("SHAURMA_LAUNCH_TEST"), "dry") {
 		printDryCommand(t, cfg, mcBase, cp)
 		return
 	}
 
-	// 7. Запуск + моніторинг.
 	ok, why, tail := launchAndMonitor(t, cfg)
 	if !ok {
 		t.Errorf("ПРОВАЛ: %s\n--- останні %d рядків виводу ---\n%s", why, len(tail), strings.Join(tail, "\n"))
@@ -206,10 +162,7 @@ func runControlPoint(t *testing.T, base, mcBase string, cp controlPoint) {
 	t.Logf("УСПІХ: %s", why)
 }
 
-// launchAndMonitor запускає гру через Launcher.Launch і чекає вердикту:
-//   - процес завершився раніше таймауту        → провал (з tail виводу)
-//   - fatal-маркер у виводі + процес завершився → провал
-//   - процес живий до таймауту (меню)          → успіх, прибираємо процес
+// launchAndMonitor запускає гру через Launcher.Launch і чекає вердикту.
 func launchAndMonitor(t *testing.T, cfg LaunchConfig) (ok bool, why string, tail []string) {
 	timeout := 120 * time.Second
 	if v := os.Getenv("SHAURMA_LAUNCH_TIMEOUT"); v != "" {
@@ -251,12 +204,9 @@ func launchAndMonitor(t *testing.T, cfg LaunchConfig) (ok bool, why string, tail
 			mu.Lock()
 			snap := append([]string(nil), lines...)
 			mu.Unlock()
-			// Швидкий провал з fatal-маркером має приємніший діагноз.
 			if f := firstFatalMarker(snap); f != "" {
 				return false, fmt.Sprintf("процес завершився (код %d) з fatal-маркером %q через %s", code, f, time.Since(start)), tailLines(&mu, &lines)
 			}
-			// Меню вже було досягнуте (success-маркер у виводі), а процес
-			// вийшов пізніше — юзер сам закрив вікно гри. Це успіх.
 			if m := firstSuccessMarker(snap); m != "" {
 				return true, fmt.Sprintf("меню було досягнуте (маркер %q), потім процес завершився (код %d) через %s — вікно закрили", m, code, time.Since(start)), nil
 			}
@@ -280,8 +230,6 @@ func launchAndMonitor(t *testing.T, cfg LaunchConfig) (ok bool, why string, tail
 				mu.Unlock()
 				seenFatal = firstFatalMarker(snap)
 			}
-			// Fatal-маркер без завершення процесу: гра ще "жива", але вже
-			// зрозуміло що меню не буде — не чекаємо весь таймаут.
 			if seenFatal != "" {
 				return false, fmt.Sprintf("fatal-маркер %q у виводі (процес ще живий)", seenFatal), tailLines(&mu, &lines)
 			}
@@ -321,10 +269,8 @@ func firstSuccessMarker(lines []string) string {
 	return ""
 }
 
-// printDryCommand збирає і друкує команду java тим самим кодом, що Launcher.Launch
-// (BuildClassPath + jsonChainArgs), без запуску.
+// printDryCommand збирає і друкує команду java тим самим кодом.
 func printDryCommand(t *testing.T, cfg LaunchConfig, mcBase string, cp controlPoint) {
-	// Те саме, що робить Launch до запуску процесу.
 	versionForClasspath := ""
 	if chainUsesBootstrap(versionChain(cfg.VersionJSON, mcBase)) {
 		ensureLoaderClientJar(mcBase, cfg.VersionJSON)
@@ -356,8 +302,7 @@ func printDryCommand(t *testing.T, cfg LaunchConfig, mcBase string, cp controlPo
 	t.Logf("DRY підсумок: %d JVM-аргів, %d game-аргів, %d classpath-елементів", len(jvm), len(game), len(strings.Split(cpv, string(os.PathListSeparator))))
 }
 
-// loadOfflineAccount повертає перший OFFLINE-акаунт з profiles.json
-// (fallback — тестовий Steve).
+// loadOfflineAccount повертає перший OFFLINE-акаунт з profiles.json (fallback — тестовий Steve).
 func loadOfflineAccount(base string) model.Account {
 	acc := model.Account{Username: "Steve", UUID: "00000000-0000-0000-0000-000000000000", AccessToken: "0", Type: "offline"}
 	data, err := os.ReadFile(filepath.Join(base, "profiles.json"))

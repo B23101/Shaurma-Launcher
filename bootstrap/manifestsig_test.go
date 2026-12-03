@@ -14,7 +14,7 @@ func signFor(priv ed25519.PrivateKey, payload []byte) string {
 func TestVerifyManifestSig(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	pub2, _, _ := ed25519.GenerateKey(rand.Reader)
-	keys := base64.StdEncoding.EncodeToString(pub2) + "," + base64.StdEncoding.EncodeToString(pub) // ротація: другий — справжній
+	keys := base64.StdEncoding.EncodeToString(pub2) + "," + base64.StdEncoding.EncodeToString(pub)
 	payload := []byte(`{"version":"1.2.3"}`)
 	sig := signFor(priv, payload)
 
@@ -32,7 +32,6 @@ func TestVerifyManifestSig(t *testing.T) {
 			t.Fatalf("некоректний підпис %q пройшов", bad)
 		}
 	}
-	// Підпис без доменного префікса (наприклад, підпис інсталятора) не підходить.
 	raw := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, payload))
 	if err := verifyManifestSigWith(keys, payload, raw); err == nil {
 		t.Fatal("підпис без доменного префікса пройшов")

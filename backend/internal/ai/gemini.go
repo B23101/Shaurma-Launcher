@@ -1,14 +1,4 @@
 // Package ai — клієнт Google Gemini API для аналізу крашів гри.
-//
-// Архітектура: ВЕСЬ аналіз виконує виключно Gemini. Тип проблеми (kind),
-// факти, причину та рекомендовану дію модель визначає САМА з наданого
-// логу.
-//
-// Моделі: спершу розумна й дешева gemini-2.5-flash (високі ліміти
-// безкоштовного тарифу — не "з'їсть" ліміти за пару крашів), потім
-// gemini-2.5-flash-lite (найдешевша), і лише потім gemini-2.5-pro.
-// Fallback-ланцюжок виконується ПОСЛІДОВНО (не паралельно): якщо одна
-// модель недоступна/перевищила ліміт — пробується наступна.
 package ai
 
 import (
@@ -29,34 +19,17 @@ import (
 const geminiEndpoint = "https://generativelanguage.googleapis.com/v1beta/models"
 
 // DefaultModels — порядок спроб моделей (послідовно, перша успішна виграє).
-// Лише БЕЗКОШТОВНІ/дешеві: gemini-2.5-pro тут НАВМИСНО немає — це платна
-// модель, а консоль має працювати на безкоштовному тарифі (Groq першим,
-// Gemini flash/lite фолбеком).
-//
-// ПОРЯДОК = за щедрістю безкоштовних лімітів (щоб рідше впиратись у rate
-// limit): спершу Lite-моделі — у них значно більші квоти, новіші перед
-// старішими. Звичайні flash — фолбек на випадок, якщо lite недоступна (інша
-// версія API/регіон); їх кілька, щоб збільшити шанс знайти вільну від rate limit
-// модель у межах загального дедлайну.
-//
-// Якщо при аналізі краша з'являється «модель недоступна» — звірте id з
-// каталогом https://ai.google.dev/gemini-api/docs/models.
 var DefaultModels = []string{
-	"gemini-3.5-flash-lite", // 15 RPM / 500 RPD — найбільші ліміти
-	"gemini-3.1-flash-lite", // 15 RPM / 500 RPD
-	"gemini-2.5-flash-lite", // 10 RPM / 20 RPD (стара, але стабільна)
-	"gemini-3.7-flash",      // 5 RPM / 20 RPD (найновіший flash)
-	"gemini-3.6-flash",      // 5 RPM / 20 RPD
-	"gemini-3.5-flash",      // 5 RPM / 20 RPD
-	"gemini-2.5-flash",      // 5 RPM / 20 RPD (останній фолбек)
+	"gemini-3.5-flash-lite",
+	"gemini-3.1-flash-lite",
+	"gemini-2.5-flash-lite",
+	"gemini-3.7-flash",
+	"gemini-3.6-flash",
+	"gemini-3.5-flash",
+	"gemini-2.5-flash",
 }
 
-// DefaultAPIKey — ключ API за замовчуванням, вбудований у backend.dll на
-// етапі збірки через -ldflags (-X ...internal/ai.DefaultAPIKey=...).
-// ВИХІДНИЙ КОД НІКОЛИ НЕ МІСТИТЬ САМОГО КЛЮЧА (тільки параметр збірки
-// build.ps1 -GeminiApiKey / env GEMINI_API_KEY) — щоб ключ не потрапив у
-// публічний репозиторій. Завжди можна перевизначити через змінну
-// середовища GEMINI_API_KEY або файл <configDir>/gemini.key.
+// DefaultAPIKey — ключ API за замовчуванням.
 var DefaultAPIKey string
 
 // Client — HTTP-клієнт Gemini.
@@ -67,9 +40,7 @@ type Client struct {
 	timeout time.Duration
 }
 
-// NewClient створює клієнт. apiKey="" → брати з env GEMINI_API_KEY, потім
-// з файлу <configDir>/gemini.key, потім DefaultAPIKey. models=nil →
-// DefaultModels.
+// NewClient створює клієнт.
 func NewClient(apiKey, configDir string, models []string) *Client {
 	if apiKey == "" {
 		apiKey = ResolveAPIKey(configDir)
@@ -81,12 +52,11 @@ func NewClient(apiKey, configDir string, models []string) *Client {
 		apiKey:  apiKey,
 		models:  models,
 		http:    &http.Client{Timeout: 20 * time.Second},
-		timeout: 15 * time.Second, // таймаут запиту (спінер у UI не висить вічно)
+		timeout: 15 * time.Second,
 	}
 }
 
-// ResolveAPIKey визначає ключ: env GEMINI_API_KEY → файл gemini.key →
-// вбудований дефолт.
+// ResolveAPIKey визначає ключ: env GEMINI_API_KEY → файл gemini.key → вбудований дефолт.
 func ResolveAPIKey(configDir string) string {
 	if k := os.Getenv("GEMINI_API_KEY"); k != "" {
 		return strings.TrimSpace(k)
@@ -101,8 +71,7 @@ func ResolveAPIKey(configDir string) string {
 	return DefaultAPIKey
 }
 
-// SaveAPIKey записує ключ у <configDir>/gemini.key (щоб не хардкодити у
-// конфізі користувача і мати змогу його змінити).
+// SaveAPIKey записує ключ у <configDir>/gemini.key.
 func SaveAPIKey(configDir, key string) error {
 	if configDir == "" || key == "" {
 		return nil
@@ -121,49 +90,26 @@ func orNone(v string) string {
 	return v
 }
 
-// CrashContext — дані про збірку, які бекенд підкладає у промт ШІ разом
-// із самим логом: версія гри, лоадер (+версія), список модів і типи
-// кнопок-дій, доступних у консолі лаунчера. Модель має будувати діагноз
-// (конфлікти, залежності, версійні несумісності), спираючись на реальні
-// дані збірки, а рекомендовану дію обирати ЛИШЕ серед AvailableActions —
-// інакше консоль не зможе виконати рекомендацію (ApplyAIFix розуміє лише
-// increase_ram | disable_mod | download_dependency | repair).
+// CrashContext — дані про збірку, які бекенд підкладає у промт ШІ разом із самим логом.
 type CrashContext struct {
-	LogWindow        string   // crash-report АБО останні значущі рядки консолі
-	MCVersion        string   // версія Minecraft, напр. "1.21.1"
-	Loader           string   // fabric | forge | neoforge | quilt | vanilla
-	LoaderVersion    string   // версія лоадера, напр. "0.16.9"
-	Mods             []string // файли модів з теки mods/ збірки
-	AvailableActions []string // типи кнопок-дій консолі (див. вище)
-	// HasCrashReport — чи знайдено crash-report файл Minecraft (або маркер
-	// "Game crashed!" у логу). Без нього ШІ НЕ має права стверджувати, що
-	// гра технічно впала: вихід із ненульовим кодом буває і без крашу.
-	HasCrashReport bool
-	// HasErrorLines — чи є у логу консолі рядки рівня ERROR (exception /
-	// stack trace тощо). Якщо немає — у логу ЛИШЕ попередження WARN, і це
-	// НЕ привід звинувачувати моди.
-	HasErrorLines bool
-	// Private — точні значення, які НЕ повинні потрапити в ШІ (ніки акаунтів, адреси
-	// своїх серверів тощо): sanitize.go замінює їх на <hidden>. Сам список у промт не йде.
-	Private []string
+	LogWindow        string
+	MCVersion        string
+	Loader           string
+	LoaderVersion    string
+	Mods             []string
+	AvailableActions []string
+	HasCrashReport   bool
+	HasErrorLines    bool
+	Private          []string
 }
 
-// AnalyzeCrash викликає Gemini з системним промтом, парсить структуровану
-// JSON-відповідь (kind/cause/facts/recommendedAction модель визначає САМА
-// з наданих даних). Проходить моделями по черзі; якщо всі недоступні —
-// повертає помилку з поясненням (фронтенд покаже помилку з кнопкою
-// «Повторити»).
+// AnalyzeCrash викликає Gemini з системним промтом.
 func (c *Client) AnalyzeCrash(ctx context.Context, lang string, cc CrashContext) (model.AIResult, error) {
 	if c.apiKey == "" {
 		return model.AIResult{}, fmt.Errorf("Gemini API ключ не задано")
 	}
 	prompt := buildSystemPrompt(lang, cc)
 
-	// Загальний дедлайн на ВЕСЬ ланцюжок фолбеків (8 моделей × 15с таймаут
-	// кожної дали б до 120с очікування). 25с — щоб кнопка «Проаналізувати»
-	// не висіла вічно: після цього фронтенд показує базовий локальний аналіз.
-	// Ланцюжок упорядкований так, що найщедріші за лімітами моделі йдуть
-	// першими, тож на практиці успіх зазвичай настає з першої-другої спроби.
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
@@ -210,15 +156,9 @@ func (c *Client) generateContent(ctx context.Context, modelName, prompt string) 
 	data, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
-		// 401 = ключ недійсний/відкликаний — розбірливе повідомлення
-		// замість сирого JSON від Google (користувач бачив у консолі
-		// «Request had invalid authentication credentials...» без жодної
-		// підказки, що робити). 429 = ліміт, інші 4xx = модель недоступна
-		// — тих це не стосується, лишаємо короткий технічний опис.
 		if resp.StatusCode == http.StatusUnauthorized {
 			return model.AIResult{}, fmt.Errorf("недійсний Gemini API-ключ (HTTP 401). Перевірте власний ключ у Налаштуваннях → Консоль (поле «Gemini API ключ») або файл gemini.key")
 		}
-		// 429 = ліміт, 4xx = модель недоступна/ключ — пробуємо наступну.
 		return model.AIResult{}, fmt.Errorf("Gemini %s HTTP %d: %s", modelName, resp.StatusCode, truncate(string(data), 200))
 	}
 
@@ -239,7 +179,6 @@ func (c *Client) generateContent(ctx context.Context, modelName, prompt string) 
 	}
 	text := geminiResp.Candidates[0].Content.Parts[0].Text
 
-	// Gemini іноді обгортає JSON у markdown-код-блок — стрипаємо.
 	text = stripMarkdownFence(text)
 	if text == "" {
 		return model.AIResult{}, fmt.Errorf("Gemini %s: порожній текст відповіді", modelName)
@@ -252,13 +191,8 @@ func (c *Client) generateContent(ctx context.Context, modelName, prompt string) 
 	return result, nil
 }
 
-// buildSystemPrompt будує промт: ШІ отримує сирі дані (crash-report АБО
-// останні значущі рядки консолі) + контекст збірки (версія гри, лоадер,
-// список модів, доступні кнопки-дії) і визначає ВСЕ САМ — тип проблеми,
-// факти, причину, рекомендовану дію. Ніякого машинного аналізу на бекенді
-// більше немає.
+// buildSystemPrompt будує промт.
 func buildSystemPrompt(lang string, cc CrashContext) string {
-	// Усе, що йде в ШІ, спершу очищається від приватних даних (див. sanitize.go).
 	cc = SanitizeCrashContext(cc)
 	languageName := map[string]string{
 		"uk": "українська",
@@ -271,9 +205,6 @@ func buildSystemPrompt(lang string, cc CrashContext) string {
 	if logWindow == "" {
 		logWindow = "(немає даних)"
 	}
-	// Контекст збірки для ШІ: версія гри/лоадера та список модів. Це
-	// дає моделі реальні факти (конфлікти модів, залежності, версійна
-	// сумісність), а не здогади з порожнього логу.
 	ctxBlock := "Контекст збірки:"
 	ctxBlock += "\n- Версія Minecraft: " + orNone(cc.MCVersion)
 	ctxBlock += "\n- Завантажувач: " + orNone(strings.TrimSpace(cc.Loader+" "+cc.LoaderVersion))
@@ -285,16 +216,11 @@ func buildSystemPrompt(lang string, cc CrashContext) string {
 	} else {
 		ctxBlock += "\n- Встановлені моди: (не виявлені — можливо, тека mods порожня)"
 	}
-	// Доступні кнопки-дії: модель має обирати recommendedAction.type ЛИШЕ
-	// серед них (решта значень бекенд не зможе виконати в консолі).
 	actions := strings.TrimSpace(strings.Join(cc.AvailableActions, ", "))
 	if actions == "" {
 		actions = "none"
 	}
 	ctxBlock += "\n- Кнопки-дії, доступні у консолі лаунчера (обирай recommendedAction.type ЛИШЕ серед них): " + actions
-	// Факти про «чи справді це краш» — головний захист від хибних діагнозів:
-	// без crash-report і без ERROR-рядків у логу ШІ має повернути UNKNOWN,
-	// а не вигадувати винного мода з WARN-попереджень.
 	if cc.HasCrashReport {
 		ctxBlock += "\n- Crash-report Minecraft: ЗНАЙДЕНО (у даних вище повний текст краш-репорту)"
 	} else {
@@ -357,7 +283,7 @@ func buildSystemPrompt(lang string, cc CrashContext) string {
 - Не вигадуй назви модів, класів чи залежностей, яких немає в даних.`, languageName, ctxBlock, logWindow)
 }
 
-// stripMarkdownFence прибирає ```json ... ``` обгортку, якщо вона є.
+// stripMarkdownFence прибирає ```json ...
 func stripMarkdownFence(text string) string {
 	text = strings.TrimSpace(text)
 	if strings.HasPrefix(text, "```") {

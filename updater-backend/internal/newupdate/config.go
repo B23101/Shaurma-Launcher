@@ -1,17 +1,4 @@
 // Package newupdate — нова система оновлень лаунчера (план §5, §5А, §8).
-//
-// Звідки береться оновлення:
-//
-//  1. Сигнал від нового worker (SignalURL/v1/update/check) — лише ім'я
-//     версії, тег і темп роздачі. Жодних адрес.
-//  2. Якщо worker мовчить — GitHub напряму:
-//     https://github.com/<repo>/releases/latest/download/launcher-manifest.json
-//  3. Файли — лише з того самого релізу GitHub; адресу будує клієнт сам із
-//     Sources.Repo і тега.
-//
-// Довіра: root-ключ вшито в клієнт; keyset (підписаний root) називає
-// release-ключі; маніфест підписує release. Будь-яка невдача перевірки
-// означає «не оновлюватись», без фолбеку на непідписане.
 package newupdate
 
 import (
@@ -26,22 +13,13 @@ import (
 
 // Вшиваються при збірці (-ldflags -X shrm-updater-backend/internal/newupdate.<Var>=...).
 var (
-	// RootKeys — публічні root-ключі (base64 через кому). Порожньо — нова
-	// система вимкнена (dev-збірка), працює лише старий шлях.
-	RootKeys = ""
-	// EmbeddedKeyset / EmbeddedKeysetSig — початковий набір ключів
-	// (base64 від keyset.json) і його підпис root.
+	RootKeys          = ""
 	EmbeddedKeyset    = ""
 	EmbeddedKeysetSig = ""
-	// EmbeddedCert — base64 від master.cert. Лише в повній збірці мосту R1:
-	// оновлювач розпаковує його в теку лаунчера ДО будь-якого оновлення
-	// (ворота сертифіката, §14 етап B), бо наступна версія backend/updater
-	// вже не міститиме вшитого сертифіката.
-	EmbeddedCert = ""
+	EmbeddedCert      = ""
 )
 
-// Початкові джерела, якщо keyset їх не задає (той самий репозиторій і домен
-// нового worker; змінюються лише новим keyset, підписаним root).
+// Початкові джерела, якщо keyset їх не задає.
 const (
 	DefaultRepo      = "B23101/Shaurma-Launcher"
 	DefaultSignalURL = "https://api.shaurma-launcher.org"
@@ -59,9 +37,7 @@ const StateFileName = "update-state.json"
 // HealthFileName — backend пише сюди версію після успішного старту (§8.3).
 const HealthFileName = "update-health.json"
 
-// AccessFileName — backend пише сюди дані активованого пристрою (без
-// приватного ключа). Його наявність = активація завершена, cert більше не
-// потрібен.
+// AccessFileName — backend пише сюди дані активованого пристрою (без приватного ключа).
 const AccessFileName = "access-device.json"
 
 // Enabled — чи зібрано клієнт із root-ключем (нова система активна).

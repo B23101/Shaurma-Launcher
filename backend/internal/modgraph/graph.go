@@ -11,8 +11,7 @@ import (
 // MaxMods — стеля кількості jar, які аналізуємо (захист від гігантських тек).
 const MaxMods = 600
 
-// Формат вимкненого мода в лаунчері: "X.jar.disabled" (+ застарілий префікс
-// ".disabled." зі старого JavaFX-лаунчера).
+// Формат вимкненого мода в лаунчері.
 const (
 	disabledSuffix       = ".disabled"
 	legacyDisabledPrefix = ".disabled."
@@ -23,12 +22,10 @@ type ModFile struct {
 	File    string
 	Enabled bool
 	Manifest
-	// MTime — час зміни файлу (unix-секунди): за ним «найновіша копія» дубліката.
 	MTime int64
 }
 
 // Scan читає теку mods/ і повертає розібрані jar (відсортовані за іменем).
-// Підтеки, симлінки та не-jar/zip файли пропускаються.
 func Scan(modsDir string) ([]ModFile, error) {
 	info, err := os.Lstat(modsDir)
 	if err != nil {
@@ -87,16 +84,11 @@ type Node struct {
 	Enabled      bool         `json:"enabled"`
 	Loader       string       `json:"loader"`
 	Corrupted    bool         `json:"corrupted"`
-	// Description — опис із маніфесту (може бути порожнім).
-	Description string `json:"description,omitempty"`
-	// Color — домінантний колір іконки (#RRGGBB); заповнює бекенд-обгортка,
-	// порожній, якщо в моду нема іконки.
+	Description  string       `json:"description,omitempty"`
 	Color        string       `json:"color,omitempty"`
 	Dependencies []Dependency `json:"dependencies"`
-	// Dependents — скільки увімкнених модів вимагають цей (для швидкого огляду).
-	Dependents int `json:"dependents"`
-	// ViaConnector — Fabric/Quilt-мод, який у цій збірці запускає Sinytra Connector.
-	ViaConnector bool `json:"viaConnector,omitempty"`
+	Dependents   int          `json:"dependents"`
+	ViaConnector bool         `json:"viaConnector,omitempty"`
 }
 
 // Edge — залежність «From потребує To».
@@ -107,26 +99,22 @@ type Edge struct {
 	Constraint string `json:"constraint"`
 }
 
-// Missing — залежність, якої немає серед УВІМКНЕНИХ модів.
+// Missing — залежність, якої немає серед увімкнених модів.
 type Missing struct {
-	ID         string `json:"id"`
-	RequiredBy string `json:"requiredBy"`
-	// RequiredByAll — усі мод-ID, яким вона потрібна (RequiredBy — перший).
+	ID            string   `json:"id"`
+	RequiredBy    string   `json:"requiredBy"`
 	RequiredByAll []string `json:"requiredByAll"`
 	Optional      bool     `json:"optional"`
-	// DisabledFile — якщо залежність є, але вимкнена: ім'я її файлу.
-	DisabledFile string `json:"disabledFile,omitempty"`
+	DisabledFile  string   `json:"disabledFile,omitempty"`
 }
 
 // Graph — повний граф залежностей збірки.
 type Graph struct {
-	Nodes   []Node    `json:"nodes"`
-	Edges   []Edge    `json:"edges"`
-	Missing []Missing `json:"missing"`
-	// Cycles — кола обов'язкових залежностей (рідкість, але лоадер їх не любить).
-	Cycles [][]string `json:"cycles"`
-	// Connector — у збірці увімкнено Sinytra Connector (Fabric-моди на Forge/NeoForge).
-	Connector bool `json:"connector"`
+	Nodes     []Node     `json:"nodes"`
+	Edges     []Edge     `json:"edges"`
+	Missing   []Missing  `json:"missing"`
+	Cycles    [][]string `json:"cycles"`
+	Connector bool       `json:"connector"`
 }
 
 // BuildGraph будує граф за текою mods/.
@@ -147,8 +135,7 @@ func aliases(id string) []string {
 // Index — швидкий пошук мода за ID з урахуванням provides та вкладених jar.
 type Index map[string]int
 
-// BuildIndex індексує моди (за індексом у зрізі) за основним ID, provides та
-// embedded. Основний ID має пріоритет над provides.
+// BuildIndex індексує моди (за індексом у зрізі) за основним ID, provides та embedded.
 func BuildIndex(mods []ModFile, enabledOnly bool) Index {
 	idx := Index{}
 	add := func(id string, i int, override bool) {
@@ -236,7 +223,6 @@ func FromMods(mods []ModFile) Graph {
 				}
 				continue
 			}
-			// Під-модулі Fabric API лежать jar-in-jar усередині самого API.
 			if strings.HasPrefix(did, "fabric-") && did != "fabric-api" {
 				if _, ok := enabled.Lookup("fabric-api"); ok {
 					continue
@@ -246,7 +232,6 @@ func FromMods(mods []ModFile) Graph {
 			if k, ok := missingIdx[key]; ok {
 				cur := &g.Missing[k]
 				cur.RequiredByAll = appendUnique(cur.RequiredByAll, from)
-				// обов'язкова вимога «перебиває» опціональну
 				cur.Optional = cur.Optional && d.Optional
 				continue
 			}
@@ -313,17 +298,12 @@ func appendUnique(list []string, v string) []string {
 
 // Impact — що зламається, якщо прибрати мод.
 type Impact struct {
-	ModID string `json:"modId"`
-	// Breaks — моди, які ВИМАГАЮТЬ цей мод (транзитивно) і перестануть
-	// завантажуватись; у порядку віддалення від видаленого.
-	Breaks []string `json:"breaks"`
-	// Degrades — моди, що лише опційно використовують його (втратять
-	// інтеграцію, але запустяться). Лише прямі опційні зв'язки.
+	ModID    string   `json:"modId"`
+	Breaks   []string `json:"breaks"`
 	Degrades []string `json:"degrades"`
 }
 
-// RemovalImpact — зворотний обхід графа за ОБОВ'ЯЗКОВИМИ ребрами (метод
-// Nivora removal_impact), опційні зв'язки виділено окремо.
+// RemovalImpact — зворотний обхід графа за обов'язковими ребрами (метод Nivora removal_impact).
 func RemovalImpact(g Graph, modID string) Impact {
 	start := strings.ToLower(strings.TrimSpace(modID))
 	reverse := map[string][]string{}
@@ -391,7 +371,6 @@ func findCycles(edges []Edge) [][]string {
 			case white:
 				visit(next)
 			case grey:
-				// коло: від next до вершини стека
 				for i := len(stack) - 1; i >= 0; i-- {
 					if stack[i] == next {
 						cyc := append([]string{}, stack[i:]...)

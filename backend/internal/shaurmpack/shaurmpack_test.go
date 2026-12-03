@@ -7,33 +7,30 @@ import (
 )
 
 func TestExportImportRoundtrip(t *testing.T) {
-	// Створюємо фейкову .minecraft/ збірку
 	gameDir := t.TempDir()
 	modsDir := filepath.Join(gameDir, "mods")
 	configDir := filepath.Join(gameDir, "config")
 	os.MkdirAll(modsDir, 0755)
 	os.MkdirAll(configDir, 0755)
 
-	// Додаємо файли
 	os.WriteFile(filepath.Join(modsDir, "fabric-api.jar"), []byte("fake fabric api content"), 0644)
 	os.WriteFile(filepath.Join(modsDir, "sodium.jar"), []byte("fake sodium content"), 0644)
 	os.WriteFile(filepath.Join(configDir, "video.txt"), []byte("renderDistance:12"), 0644)
 
-	// Експортуємо
 	outPath := filepath.Join(t.TempDir(), "test-pack.shaurmpack")
 	result, err := Export(ExportOptions{
-		GameDir:       gameDir,
-		PackID:        "test-pack",
-		Name:          "Test Pack",
-		VersionID:     "1.0.0",
-		Description:   "Тестовий пак",
-		Authors:       []string{"TestUser"},
-		GameVersion:   "1.20.1",
-		Loader:        "fabric",
-		LoaderVersion: "0.15.11",
-		Color:         "#ff0000",
-		OutPath:       outPath,
-		LauncherName:  "Shaurma Launcher",
+		GameDir:         gameDir,
+		PackID:          "test-pack",
+		Name:            "Test Pack",
+		VersionID:       "1.0.0",
+		Description:     "Тестовий пак",
+		Authors:         []string{"TestUser"},
+		GameVersion:     "1.20.1",
+		Loader:          "fabric",
+		LoaderVersion:   "0.15.11",
+		Color:           "#ff0000",
+		OutPath:         outPath,
+		LauncherName:    "Shaurma Launcher",
 		LauncherVersion: "1.0.0",
 	})
 	if err != nil {
@@ -42,12 +39,10 @@ func TestExportImportRoundtrip(t *testing.T) {
 	t.Logf("Exported: %d files (%d bundled, %d resolved), %d bytes, hash=%s",
 		result.TotalFiles, result.BundledFiles, result.ResolvedFiles, result.TotalSize, result.Hash)
 
-	// Перевіряємо що файл створився
 	if _, err := os.Stat(outPath); err != nil {
 		t.Fatalf(" файл не створено: %v", err)
 	}
 
-	// Читаємо manifest
 	manifest, err := ReadManifest(outPath)
 	if err != nil {
 		t.Fatalf("ReadManifest: %v", err)
@@ -70,7 +65,6 @@ func TestExportImportRoundtrip(t *testing.T) {
 	if len(manifest.Files) != 3 {
 		t.Errorf("Files count = %d, want 3", len(manifest.Files))
 	}
-	// Без резолверів: 2 jar-и → bundled/, config/video.txt → overrides/.
 	if manifest.BundledCount != 2 {
 		t.Errorf("BundledCount = %d, want 2 (jar-и без резолвера)", manifest.BundledCount)
 	}
@@ -78,7 +72,6 @@ func TestExportImportRoundtrip(t *testing.T) {
 		t.Errorf("OverrideCount = %d, want 1 (config)", manifest.OverrideCount)
 	}
 
-	// Імпортуємо в нову теку
 	targetDir := t.TempDir()
 	result2, err := Import(ImportOptions{
 		ShaurmPackPath: outPath,
@@ -89,7 +82,6 @@ func TestExportImportRoundtrip(t *testing.T) {
 	}
 	t.Logf("Imported: %d files copied, %d linked", result2.FilesCopied, result2.FilesLinked)
 
-	// Перевіряємо що файли розпаковані
 	for _, f := range manifest.Files {
 		path := filepath.Join(targetDir, filepath.FromSlash(f.Path))
 		if _, err := os.Stat(path); err != nil {
@@ -121,7 +113,6 @@ func TestCompareVersions(t *testing.T) {
 }
 
 func TestValidateManifest(t *testing.T) {
-	// Валідний
 	m := &Manifest{
 		Version:     1,
 		PackID:      "test",
@@ -133,19 +124,16 @@ func TestValidateManifest(t *testing.T) {
 		t.Errorf("ValidateManifest(valid) = %v", err)
 	}
 
-	// Без packId
 	m2 := &Manifest{Version: 1, Name: "Test", GameVersion: "1.20.1", Loader: "fabric"}
 	if err := ValidateManifest(m2); err == nil {
 		t.Error("очікували помилку для порожнього packId")
 	}
 
-	// Без name
 	m3 := &Manifest{Version: 1, PackID: "test", GameVersion: "1.20.1", Loader: "fabric"}
 	if err := ValidateManifest(m3); err == nil {
 		t.Error("очікували помилку для порожнього name")
 	}
 
-	// nil
 	if err := ValidateManifest(nil); err == nil {
 		t.Error("очікували помилку для nil маніфесту")
 	}
@@ -172,7 +160,6 @@ func TestDetectFileType(t *testing.T) {
 }
 
 func TestPersonalization(t *testing.T) {
-	// Експортуємо з персоналізацією
 	gameDir := t.TempDir()
 	os.MkdirAll(filepath.Join(gameDir, "mods"), 0755)
 	os.WriteFile(filepath.Join(gameDir, "mods", "test.jar"), []byte("test"), 0644)
@@ -194,7 +181,6 @@ func TestPersonalization(t *testing.T) {
 		t.Fatalf("Export: %v", err)
 	}
 
-	// Читаємо персоналізацію
 	p, err := ReadPersonalization(outPath)
 	if err != nil {
 		t.Fatalf("ReadPersonalization: %v", err)
@@ -207,10 +193,7 @@ func TestPersonalization(t *testing.T) {
 	}
 }
 
-// ── .shaurmbundle тести ──
-
 func TestBundleExportImportRoundtrip(t *testing.T) {
-	// Створюємо дві фейкові збірки
 	pack1Dir := t.TempDir()
 	pack2Dir := t.TempDir()
 	os.MkdirAll(filepath.Join(pack1Dir, "mods"), 0755)
@@ -221,7 +204,6 @@ func TestBundleExportImportRoundtrip(t *testing.T) {
 	os.WriteFile(filepath.Join(pack2Dir, "mods", "mod2.jar"), []byte("mod2 content"), 0644)
 	os.WriteFile(filepath.Join(pack2Dir, "resourcepacks", "faithful.zip"), []byte("rp content"), 0644)
 
-	// Експортуємо бандл
 	outPath := filepath.Join(t.TempDir(), "test.shaurmbundle")
 	pack1JSON := []byte(`{"id":"pack1","name":"Pack One","color":"#ff0000","mcVersion":"1.20.1","loader":"fabric"}`)
 	pack2JSON := []byte(`{"id":"pack2","name":"Pack Two","color":"#00ff00","mcVersion":"1.21.1","loader":"forge"}`)
@@ -233,7 +215,7 @@ func TestBundleExportImportRoundtrip(t *testing.T) {
 		},
 		LauncherName:    "Shaurma Launcher",
 		LauncherVersion: "1.0.0",
-		OutPath:        outPath,
+		OutPath:         outPath,
 	})
 	if err != nil {
 		t.Fatalf("ExportBundle: %v", err)
@@ -244,7 +226,6 @@ func TestBundleExportImportRoundtrip(t *testing.T) {
 		t.Errorf("PackCount = %d, want 2", result.PackCount)
 	}
 
-	// Читаємо bundle manifest
 	bundle, err := ReadBundleManifest(outPath)
 	if err != nil {
 		t.Fatalf("ReadBundleManifest: %v", err)
@@ -259,7 +240,6 @@ func TestBundleExportImportRoundtrip(t *testing.T) {
 		t.Errorf("Launcher.Name = %q", bundle.Launcher.Name)
 	}
 
-	// Імпортуємо бандл
 	targetDir := t.TempDir()
 	importResult, err := ImportBundle(BundleImportOptions{
 		ShaurmBundlePath: outPath,
@@ -272,7 +252,6 @@ func TestBundleExportImportRoundtrip(t *testing.T) {
 		t.Errorf("Imported packs = %d, want 2", len(importResult.Packs))
 	}
 
-	// Перевіряємо що папки створені
 	for _, p := range importResult.Packs {
 		packDir := filepath.Join(targetDir, p.PackID)
 		if _, err := os.Stat(packDir); err != nil {

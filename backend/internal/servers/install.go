@@ -1,11 +1,4 @@
-// install.go — завантаження та встановлення ядра сервера (Vanilla/Paper/
-// Purpur/Fabric/Quilt/Forge/NeoForge/Velocity).
-//
-// Провайдер-абстракція (coreInstaller/coreInstallers нижче) і
-// LaunchConfig-персистентність перенесені з GDLauncher Carbon
-// (crates/carbon_app/src/managers/server/provider.rs,
-// modloader_install.rs) — детальні коментарі-причини на місці кожного
-// перенесеного рішення.
+// install.go — завантаження та встановлення ядра сервера.
 package servers
 
 import (
@@ -24,49 +17,25 @@ import (
 )
 
 // ServerInstallProgress — структурований прогрес встановлення ядра сервера.
-// Дзеркалює java.Progress/minecraft.InstallProgress для клієнтського запуску.
-// Стрімиться окремим каналом "server:install-progress" (а НЕ "server:line"),
-// тому консоль сервера лишається чистою до першого реального виводу java.
 type ServerInstallProgress struct {
-	Stage   string `json:"stage"`   // "java" | "core"
-	Percent int    `json:"percent"` // 0-100, -1 = невідомо (без шкали)
+	Stage   string `json:"stage"`
+	Percent int    `json:"percent"`
 	Message string `json:"message"`
 }
 
-// ServerInstallProgressFunc — колбек прогресу для InstallCore та
-// пов'язаних функцій. Замінює старий InstallProgress func(text string).
+// ServerInstallProgressFunc — колбек прогресу для InstallCore та пов'язаних функцій.
 type ServerInstallProgressFunc func(p ServerInstallProgress)
 
-// InstallProgress — застарілий тип, зберігається для сумісності з
-// installLogAdapter (installPurpur використовує інтерфейс Logf).
+// InstallProgress — застарілий тип.
 type InstallProgress func(text string)
 
-// coreInstaller — єдиний внутрішній інтерфейс встановлення ядра. Кожне
-// ядро реєструє свою реалізацію в coreInstallers нижче; CoreInstalled і
-// InstallCore лише диспетчерять через мапу замість дублювання switch на
-// 8 кейсів у двох місцях.
-//
-// Перенесено концептуально з provider.rs::ServerProvider (Rust trait
-// object) — Go-варіант через map[string]coreInstaller, оскільки в Go
-// немає прямого відповідника trait-об'єктів для цього випадку (звичайний
-// switch на 8 галузей і так вимагав би того самого dispatch-у; мапа з
-// одним інтерфейсом прибирає дублювання, не додаючи абстракції, якої тут
-// не було б і в ідіоматичному Go).
-//
-// install повертає (loaderVer, launchConfig, err): loaderVer — фактично
-// встановлена версія лоадера (порожньо, якщо ядро її не має, напр.
-// Vanilla/Paper/Purpur), launchConfig — розділ 1.1/1.2: ЩО саме запускати,
-// вирахуване один раз тут, а не при кожному Start().
+// coreInstaller — єдиний внутрішній інтерфейс встановлення ядра.
 type coreInstaller interface {
-	// installed повідомляє, чи ядро вже встановлене на диску (без мережі).
 	installed(srv *Server) bool
-	// install якає та встановлює ядро. ctx дозволяє скасувати мережевий
-	// запит чи дочірній процес інсталятора (розділ 1.4).
 	install(ctx context.Context, srv *Server, javaPath string, onProgress ServerInstallProgressFunc) (loaderVer string, launchConfig LaunchConfig, err error)
 }
 
-// coreInstallers — реєстр coreInstaller за ядром. Заповнюється в init()
-// нижче, по одному запису на кожен switch-кейс.
+// coreInstallers — реєстр coreInstaller за ядром.
 var coreInstallers map[string]coreInstaller
 
 func init() {
@@ -82,25 +51,16 @@ func init() {
 	}
 }
 
-// CoreInstalled перевіряє, чи ядро сервера вже встановлене на диску
-// (тобто чи можна одразу запускати java, не якаючи нічого заново).
+// CoreInstalled перевіряє.
 func CoreInstalled(srv *Server) bool {
 	inst, ok := coreInstallers[srv.Core]
 	if !ok {
-		return fileExists(filepath.Join(srv.Dir, "server.jar")) // невідоме ядро — фолбек, як vanilla
+		return fileExists(filepath.Join(srv.Dir, "server.jar"))
 	}
 	return inst.installed(srv)
 }
 
-// InstallCore качає та встановлює ядро вказаного сервера. Ідемпотентно:
-// якщо ядро вже стоїть (CoreInstalled), одразу повертає nil без мережі.
-// javaPath — шлях до виконуваного файлу Java, отриманий з java.Installer
-// (той самий, що використовує клієнтський запуск — БЕЗ системного пошуку).
-//
-// Публічна сигнатура — жорсткий контракт з api.go (не приймає
-// context.Context: викликається синхронно з єдиного місця, скасування
-// зсередини використовує context.Background() — розділ 1.4 нижче описує,
-// де саме контекст РЕАЛЬНО поширюється).
+// InstallCore качає та встановлює ядро вказаного сервера.
 func InstallCore(srv *Server, javaPath string, onProgress ServerInstallProgressFunc) error {
 	if onProgress == nil {
 		onProgress = func(ServerInstallProgress) {}
@@ -125,13 +85,6 @@ func InstallCore(srv *Server, javaPath string, onProgress ServerInstallProgressF
 		srv.LoaderVer = loaderVer
 	}
 
-	// Розділ 1.1: зберігаємо знайдений launch-конфіг ОДИН РАЗ тут, а не
-	// перевираховуємо його в process.go при кожному Start(). Порожній
-	// launchConfig (Vanilla/Paper/Purpur/Velocity — ядра, де install не
-	// повертає нічого специфічного) зберігається так само: наступний
-	// resolveLaunchConfig побачить конфіг, що "нічого не називає", і для
-	// цих ядер це й правильно — вони не проходять через LaunchConfig
-	// узагалі, buildCommand визначає їхній jar напряму (розділ 2.2).
 	if launchConfig.namesSomethingToLaunch() {
 		if err := saveLaunchConfig(srv.Dir, launchConfig); err != nil {
 			return fmt.Errorf("збереження launch_config.json: %w", err)
@@ -141,9 +94,7 @@ func InstallCore(srv *Server, javaPath string, onProgress ServerInstallProgressF
 	return nil
 }
 
-// installLogAdapter підлаштовує InstallProgress під сигнатуру
-// interface{ Logf(string, ...any) }, яку очікує installPurpur (написана під
-// тестовий t.Logf ще з часів, коли install викликався лише з тестів).
+// installLogAdapter підлаштовує InstallProgress під сигнатуру interface{ Logf.
 type installLogAdapter struct{ fn InstallProgress }
 
 func (a installLogAdapter) Logf(format string, args ...any) {
@@ -151,8 +102,6 @@ func (a installLogAdapter) Logf(format string, args ...any) {
 		a.fn(fmt.Sprintf(format, args...))
 	}
 }
-
-// ── Vanilla ────────────────────────────────────────────────────────────
 
 type vanillaInstaller struct{}
 
@@ -213,8 +162,6 @@ func installVanillaCore(ctx context.Context, dir, mcVersion string, onProgress S
 	return nil
 }
 
-// ── Paper ──────────────────────────────────────────────────────────────
-
 type paperInstaller struct{}
 
 func (paperInstaller) installed(srv *Server) bool {
@@ -269,8 +216,6 @@ func installPaperCore(ctx context.Context, dir, mcVersion string, onProgress Ser
 	return nil
 }
 
-// ── Purpur ─────────────────────────────────────────────────────────────
-
 type purpurInstaller struct{}
 
 func (purpurInstaller) installed(srv *Server) bool {
@@ -285,8 +230,6 @@ func (purpurInstaller) install(ctx context.Context, srv *Server, javaPath string
 	err := installPurpur(installLogAdapter{fn: textProgress}, srv.Dir, srv.MCVersion)
 	return "", LaunchConfig{}, err
 }
-
-// ── Fabric ─────────────────────────────────────────────────────────────
 
 type fabricInstaller struct{}
 
@@ -359,8 +302,6 @@ func installFabricCore(ctx context.Context, dir, mcVersion, loaderVer string, ja
 	return loaderVer, nil
 }
 
-// ── Quilt (той самий installer-протокол, що і Fabric) ─────────────────
-
 type quiltInstaller struct{}
 
 func (quiltInstaller) installed(srv *Server) bool {
@@ -401,10 +342,6 @@ func installQuiltCore(ctx context.Context, dir, mcVersion, loaderVer string, jav
 	}
 
 	if loaderVer == "" {
-		// meta.quiltmc.org v3 кладе версію loader у loader.version (як
-		// meta.fabricmc.net v2) — читати з верхнього рівня означало б
-		// порожній loaderVer, і quilt-installer падав асинхронно
-		// («loader version X was not found» → exit 0 без jar).
 		var loaderEntries []struct {
 			Loader struct {
 				Version string `json:"version"`
@@ -421,11 +358,6 @@ func installQuiltCore(ctx context.Context, dir, mcVersion, loaderVer string, jav
 	}
 
 	onProgress(ServerInstallProgress{Stage: "core", Percent: -1, Message: fmt.Sprintf("Встановлення Quilt %s (loader %s)...", mcVersion, loaderVer)})
-	// Синтаксис quilt-installer (перевірено на v0.15.1):
-	//   install server <mc> [<loader>] --install-dir=<dir> --download-server
-	// Однотире "-dir=" не розпізнається (мовчки ігнорується — інсталятор
-	// ставив сервер у <CWD>/server, а не в теку сервера), тож jar не
-	// з'являвся там, де його шукав лаунчер.
 	cmd := exec.CommandContext(ctx, javaPath, "-jar", installerPath, "install", "server",
 		mcVersion, loaderVer, "--install-dir="+dir, "--download-server")
 	cmd.Dir = dir
@@ -441,8 +373,6 @@ func installQuiltCore(ctx context.Context, dir, mcVersion, loaderVer string, jav
 	onProgress(ServerInstallProgress{Stage: "core", Percent: 100, Message: "Quilt встановлено"})
 	return loaderVer, nil
 }
-
-// ── Forge ──────────────────────────────────────────────────────────────
 
 type forgeInstaller struct{}
 
@@ -468,22 +398,12 @@ func (forgeInstaller) install(ctx context.Context, srv *Server, javaPath string,
 	return ver, launchConfig, err
 }
 
-// forgePromotions — promotions_slim.json: офіційне джерело "яка версія
-// Forge зараз recommended/latest для конкретної MC", яке Forge підтримує
-// синхронізованим із реально опублікованими на Maven файлами. Це надійніше
-// за "взяти останній рядок з maven-metadata.xml" — metadata іноді містить
-// версії, чиї файли ще не залито на CDN або вже прибрано, через що пряме
-// завантаження installer.jar для "останньої за списком" версії може дати
-// 404 (реальний кейс: forge 1.20.1-47.4.10 у метаданих, але без файлів).
+// forgePromotions — promotions_slim.json.
 func forgePromotions(ctx context.Context) (map[string]string, error) {
 	var data struct {
 		Promos map[string]string `json:"promos"`
 	}
-	// files.minecraftforge.net інколи віддає 403 без "схожого на браузер"
-	// User-Agent для automated-клієнтів — той самий UA, що й для решти
-	// запитів install.go, вже це враховує.
 	if err := fetchJSONWithUARealCtx(ctx, "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json", &data); err != nil {
-		// Дзеркало на maven.minecraftforge.net як запасний варіант.
 		if err2 := fetchJSONWithUARealCtx(ctx, "https://maven.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json", &data); err2 != nil {
 			return nil, fmt.Errorf("%w (дзеркало: %v)", err, err2)
 		}
@@ -491,11 +411,7 @@ func forgePromotions(ctx context.Context) (map[string]string, error) {
 	return data.Promos, nil
 }
 
-// forgeCandidateVersions повертає версії Forge для mcVersion, від
-// найімовірніше-робочої до менш імовірної: спершу promotions_slim.json
-// (recommended, потім latest — це версії, які Forge сам вважає готовими),
-// далі решта версій з maven-metadata.xml від найновішої до найстарішої, як
-// фолбек-ланцюжок для installForgeCore.
+// forgeCandidateVersions повертає версії Forge для mcVersion, від найімовірніше-робочої до менш імовірної.
 func forgeCandidateVersions(ctx context.Context, mcVersion string) ([]string, error) {
 	ordered := make([]string, 0, 8)
 	seen := map[string]bool{}
@@ -507,9 +423,6 @@ func forgeCandidateVersions(ctx context.Context, mcVersion string) ([]string, er
 	}
 
 	if promos, err := forgePromotions(ctx); err == nil {
-		// promotions_slim.json повертає ЛИШЕ номер Forge-збірки (напр. "47.4.10"),
-		// а Maven-шлях потребує формат MC_VERSION-FORGE_VERSION
-		// ("1.20.1-47.4.10"). Додаємо префікс MC-версії, якщо його ще немає.
 		for _, key := range []string{mcVersion + "-recommended", mcVersion + "-latest"} {
 			if v := promos[key]; v != "" {
 				if !strings.Contains(v, "-") {
@@ -532,11 +445,9 @@ func forgeCandidateVersions(ctx context.Context, mcVersion string) ([]string, er
 		if len(ordered) == 0 {
 			return nil, fmt.Errorf("forge metadata: %w", err)
 		}
-		return ordered, nil // promotions спрацювали — metadata як бонус не критична
+		return ordered, nil
 	}
 	prefix := mcVersion + "-"
-	// maven-metadata.xml перелічує версії від старих до нових — йдемо в
-	// зворотному порядку, щоб фолбек пробував спершу найновіші.
 	for i := len(xmlData.Versioning.Versions.Version) - 1; i >= 0; i-- {
 		v := xmlData.Versioning.Versions.Version[i]
 		if strings.HasPrefix(v, prefix) && !strings.Contains(v, "-beta") && !strings.Contains(v, "-rc") {
@@ -549,27 +460,12 @@ func forgeCandidateVersions(ctx context.Context, mcVersion string) ([]string, er
 	return ordered, nil
 }
 
-// installerRunResult — результат однієї спроби встановлення інсталятором
-// (Forge/NeoForge) для однієї версії-кандидата. Використовується
-// tryInstallerCandidateChain (розділ 1.5) — спільний хелпер, що пробує
-// список версій по черзі й повертає першу вдалу.
 type installerRunResult struct {
 	loaderVer    string
 	launchConfig LaunchConfig
 }
 
-// tryInstallerCandidateChain пробує candidates по черзі (той самий
-// ланцюжок, що forgeCandidateVersions/neoForgeCandidateVersions вже
-// будували правильно за логікою — recommended → latest → maven metadata
-// зверху вниз), зупиняючись на першій вдалій спробі. attempt виконує
-// одну спробу для однієї версії; його друге повернене значення (bool) —
-// чи варто пробувати наступного кандидата при помилці (завжди true тут,
-// параметр лишений для симетрії з можливим майбутнім "фатальна помилка,
-// не пробувати далі").
-//
-// Перенесено з двох майже ідентичних циклів (installForgeCore/
-// installNeoForgeCore до рефакторингу) — розділ 1.5 запиту прямо просить
-// звести їх до одного хелпера замість дублювання.
+// tryInstallerCandidateChain пробує candidates по черзі.
 func tryInstallerCandidateChain(
 	candidates []string,
 	onProgress ServerInstallProgressFunc,
@@ -598,14 +494,8 @@ func installForgeCore(ctx context.Context, dir, mcVersion, loaderVer string, jav
 		return "", LaunchConfig{}, fmt.Errorf("Java не знайдена для запуску forge-installer")
 	}
 
-	// Кандидати для спроби — якщо loaderVer заданий явно (користувач обрав
-	// конкретну версію в UI), пробуємо лише її, без фолбеку на інші версії
-	// (підміняти вибір користувача мовчки не можна). Якщо не заданий —
-	// пробуємо ланцюжок recommended → latest → решта, поки щось не спрацює.
 	var candidates []string
 	if loaderVer != "" {
-		// Якщо користувач вказав «голу» версію Forge ("47.4.10" замість
-		// "1.20.1-47.4.10"), додаємо MC-префікс для коректного Maven-шляху.
 		if !strings.Contains(loaderVer, "-") {
 			loaderVer = mcVersion + "-" + loaderVer
 		}
@@ -636,20 +526,12 @@ func installForgeCore(ctx context.Context, dir, mcVersion, loaderVer string, jav
 			return installerRunResult{}, fmt.Errorf("forge-installer %s: %v\n%s", ver, runErr, out)
 		}
 
-		// Розділ 1.1/1.2: одразу після успішного встановлення визначаємо
-		// launch-конфіг тим самим порядком перевірок, що
-		// existingInstallLaunchConfig використовує для самозцілення —
-		// launcher-jar (шим/universal) на корені має пріоритет, бо він
-		// самодостатній і не потребує args-файлу.
 		if jar, ok := findForgeLauncherJar(dir); ok {
 			return installerRunResult{loaderVer: ver, launchConfig: LaunchConfig{JarPath: jar}}, nil
 		}
 		if argsFile, ok := findLoaderArgsFile(dir, filepath.Join("net", "minecraftforge", "forge"), ver); ok {
 			return installerRunResult{loaderVer: ver, launchConfig: LaunchConfig{ArgsFile: argsFile}}, nil
 		}
-		// Інсталятор відпрацював без помилки, але не лишив ані launcher-jar,
-		// ані args-файлу — вигадувати vanilla-фолбек тут не можна: сервер
-		// без Forge буде недоступний для форжевих клієнтів. Явна помилка.
 		return installerRunResult{}, fmt.Errorf("forge-installer %s завершився без помилки, але не створив ані launcher-jar, ані args-файл", ver)
 	})
 	if result.loaderVer == "" {
@@ -661,8 +543,6 @@ func installForgeCore(ctx context.Context, dir, mcVersion, loaderVer string, jav
 	onProgress(ServerInstallProgress{Stage: "core", Percent: 100, Message: "Forge встановлено"})
 	return result.loaderVer, result.launchConfig, nil
 }
-
-// ── NeoForge ───────────────────────────────────────────────────────────
 
 type neoForgeInstaller struct{}
 
@@ -684,10 +564,7 @@ func (neoForgeInstaller) install(ctx context.Context, srv *Server, javaPath stri
 	return installNeoForgeCore(ctx, srv.Dir, srv.MCVersion, srv.LoaderVer, javaPath, onProgress)
 }
 
-// neoForgeCandidateVersions повертає версії NeoForge для mcVersion від
-// найновішої до найстарішої (той самий принцип фолбеку, що forgeCandidate-
-// Versions — деякі версії у maven-metadata.xml можуть не мати опублікованих
-// файлів на CDN).
+// neoForgeCandidateVersions повертає версії NeoForge для mcVersion від найновішої до найстарішої.
 func neoForgeCandidateVersions(ctx context.Context, mcVersion string) ([]string, error) {
 	metadataURL := "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
 	var xmlData struct {
@@ -700,16 +577,12 @@ func neoForgeCandidateVersions(ctx context.Context, mcVersion string) ([]string,
 	if err := fetchXMLRealCtx(ctx, metadataURL, &xmlData); err != nil {
 		return nil, fmt.Errorf("neoforge metadata: %w", err)
 	}
-	// NeoForge версії мають формат <mc-minor>.<mc-patch>.<build>, без
-	// префіксу повної MC-версії (напр. "21.1.100" під MC 1.21.1).
 	mcParts := strings.SplitN(strings.TrimPrefix(mcVersion, "1."), ".", 2)
 	prefix := mcParts[0] + "."
 	if len(mcParts) > 1 {
 		prefix = mcParts[0] + "." + mcParts[1] + "."
 	}
 	out := make([]string, 0, 8)
-	// Список іде від старих до нових — розвертаємо, щоб пробувати спершу
-	// найновіші (найімовірніше стабільно опубліковані).
 	for i := len(xmlData.Versioning.Versions.Version) - 1; i >= 0; i-- {
 		v := xmlData.Versioning.Versions.Version[i]
 		if strings.HasPrefix(v, prefix) && !strings.Contains(v, "-beta") {
@@ -756,8 +629,6 @@ func installNeoForgeCore(ctx context.Context, dir, mcVersion, loaderVer string, 
 			return installerRunResult{}, fmt.Errorf("neoforge-installer %s: %v\n%s", ver, runErr, out)
 		}
 
-		// NeoForge завжди запускається через args-файл під libraries/ —
-		// немає self-contained launcher-jar, як у Forge (розділ 1.2).
 		if argsFile, ok := findLoaderArgsFile(dir, filepath.Join("net", "neoforged", "neoforge"), ver); ok {
 			return installerRunResult{loaderVer: ver, launchConfig: LaunchConfig{ArgsFile: argsFile}}, nil
 		}
@@ -773,8 +644,6 @@ func installNeoForgeCore(ctx context.Context, dir, mcVersion, loaderVer string, 
 	return result.loaderVer, result.launchConfig, nil
 }
 
-// ── Velocity ───────────────────────────────────────────────────────────
-
 type velocityInstaller struct{}
 
 func (velocityInstaller) installed(srv *Server) bool {
@@ -788,7 +657,6 @@ func (velocityInstaller) install(ctx context.Context, srv *Server, javaPath stri
 
 // installVelocityCore качає velocity.jar з fill.papermc.io v3.
 func installVelocityCore(ctx context.Context, dir, loaderVer string, onProgress ServerInstallProgressFunc) error {
-	// 1. Версія проксі: явна (з UI) або рекомендована стабільна.
 	ver := loaderVer
 	if ver == "" {
 		onProgress(ServerInstallProgress{Stage: "core", Percent: -1, Message: "Пошук останньої версії Velocity..."})
@@ -803,8 +671,6 @@ func installVelocityCore(ctx context.Context, dir, loaderVer string, onProgress 
 		ver = rec.Version
 	}
 
-	// 2. Білди версії (v3: масив білдів з downloads.server:default прямо в
-	// тілі відповіді). Обираємо останній STABLE (або просто найновіший).
 	onProgress(ServerInstallProgress{Stage: "core", Percent: -1, Message: fmt.Sprintf("Пошук білдів Velocity %s...", ver)})
 	type fillBuild struct {
 		ID        int    `json:"id"`
@@ -843,7 +709,6 @@ func installVelocityCore(ctx context.Context, dir, loaderVer string, onProgress 
 		return fmt.Errorf("Velocity %s (build %d): немає server:default download", ver, chosen.ID)
 	}
 
-	// 3. Качаємо як velocity.jar.
 	onProgress(ServerInstallProgress{Stage: "core", Percent: -1, Message: fmt.Sprintf("Завантаження Velocity %s (build %d)...", ver, chosen.ID)})
 	if err := downloadFileWithProgressCtx(ctx, dl.URL, filepath.Join(dir, "velocity.jar"), func(pct int) {
 		onProgress(ServerInstallProgress{Stage: "core", Percent: pct, Message: fmt.Sprintf("Завантаження Velocity %s (build %d)... %d%%", ver, chosen.ID, pct)})
@@ -854,40 +719,12 @@ func installVelocityCore(ctx context.Context, dir, loaderVer string, onProgress 
 	return nil
 }
 
-// ── HTTP-хелпери (продакшн-версії; у тестах є власні дублікати з іменами
-// без суфіксу Real, тому конфлікту символів немає — різні файли/build tags) ──
-//
-// Розділ 1.4: усі приймають context.Context і передають його в
-// http.NewRequestWithContext/exec.CommandContext (де застосовно), щоб
-// скасування InstallCore (у майбутньому — коли якийсь виклик передасть
-// не context.Background(), а реальний скасовуваний контекст) переривало
-// мережевий запит чи дочірній процес, а не чекало його природного
-// завершення.
-
-func downloadFileReal(url, path string) error {
-	return downloadFileWithProgress(url, path, nil)
-}
-
 // downloadFileWithProgress завантажує файл з прогресом у відсотках.
-// Якщо onPct == nil або сервер не віддає Content-Length — працює як
-// звичайний downloadFileReal (без %). Throttling: onPct викликається
-// не частіше ніж раз на 100мс (як лічильник файлів у minecraft.Installer).
-//
-// Сигнатура БЕЗ context.Context — навмисно: purpur.go (поза списком
-// файлів, які можна змінювати) викликає цю функцію в наявній 3-аргументній
-// формі, і чіпати purpur.go заборонено умовами завдання. Розділ 1.4
-// (скасування) реалізовано через downloadFileWithProgressCtx нижче —
-// новий контекст-обізнаний варіант, яким користується весь новий код
-// цього файлу; ця функція лишається тонкою обгорткою над ним з
-// context.Background() для сумісності зі старим викликачем.
 func downloadFileWithProgress(url, path string, onPct func(pct int)) error {
 	return downloadFileWithProgressCtx(context.Background(), url, path, onPct)
 }
 
-// downloadFileWithProgressCtx — те саме, що downloadFileWithProgress, але
-// приймає context.Context (розділ 1.4): скасування контексту перериває
-// мережевий запит через http.NewRequestWithContext, а не чекає його
-// природного завершення.
+// downloadFileWithProgressCtx — те саме, що downloadFileWithProgress, але приймає context.Context (розділ 1.4).
 func downloadFileWithProgressCtx(ctx context.Context, url, path string, onPct func(pct int)) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -910,12 +747,11 @@ func downloadFileWithProgressCtx(ctx context.Context, url, path string, onPct fu
 		_, err = io.Copy(f, resp.Body)
 		return err
 	}
-	// Звичайний варіант з %.
 	total := resp.ContentLength
 	var written int64
 	var lastPct int
 	var lastTime time.Time
-	buf := make([]byte, 64*1024) // 64KB буфер
+	buf := make([]byte, 64*1024)
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
@@ -924,7 +760,6 @@ func downloadFileWithProgressCtx(ctx context.Context, url, path string, onPct fu
 			if writeErr != nil {
 				return writeErr
 			}
-			// Throttled % callback.
 			if onPct != nil {
 				pct := int(math.Min(100, float64(written)*100/float64(total)))
 				now := time.Now()
@@ -948,17 +783,6 @@ func downloadFileWithProgressCtx(ctx context.Context, url, path string, onPct fu
 	return nil
 }
 
-// fetchJSONReal/fetchXMLReal/fetchJSONWithUAReal лишаються БЕЗ
-// context.Context у публічній (пакетній) сигнатурі — versions.go (поза
-// списком файлів, які можна змінювати) викликає fetchJSONWithUAReal у
-// наявній 2-аргументній формі. Кожна — тонка обгортка над *Ctx-варіантом
-// із context.Background(); увесь новий код цього файлу викликає *Ctx
-// напряму й реально поширює скасування (розділ 1.4).
-
-func fetchJSONReal(url string, v interface{}) error {
-	return fetchJSONRealCtx(context.Background(), url, v)
-}
-
 func fetchJSONRealCtx(ctx context.Context, url string, v interface{}) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -973,10 +797,6 @@ func fetchJSONRealCtx(ctx context.Context, url string, v interface{}) error {
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, url)
 	}
 	return json.NewDecoder(resp.Body).Decode(v)
-}
-
-func fetchXMLReal(url string, v interface{}) error {
-	return fetchXMLRealCtx(context.Background(), url, v)
 }
 
 func fetchXMLRealCtx(ctx context.Context, url string, v interface{}) error {

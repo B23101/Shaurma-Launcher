@@ -8,16 +8,10 @@ import (
 )
 
 // CompareVersions порівнює дві версії (semver або date-based).
-// Повертає:
-//   - 1 якщо a > b
-//   - -1 якщо a < b
-//   - 0 якщо a == b
 func CompareVersions(a, b string) int {
-	// Спроба semver порівняння
 	if av, bv, ok := parseSemver(a, b); ok {
 		return compareSemver(av, bv)
 	}
-	// Fallback: строкове порівняння
 	if a > b {
 		return 1
 	}
@@ -66,7 +60,6 @@ func compareSemver(a, b [3]int) int {
 }
 
 // FormatLauncherVersion повертає поточну версію лаунчера.
-// Фактична версія підставляється з build-time ldflags.
 var CurrentLauncherVersion = "dev"
 var CurrentLauncherBuild = 0
 

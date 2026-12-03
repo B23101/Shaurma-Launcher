@@ -7,7 +7,7 @@ import (
 )
 
 // ServerPluginInfo — інформація про плагін сервера.
-type ServerPluginInfo = ServerModInfo // той самий формат що й моди
+type ServerPluginInfo = ServerModInfo
 
 // ListServerPlugins повертає список плагінів з папки plugins/.
 func ListServerPlugins(serverDir string) []ServerPluginInfo {
@@ -16,9 +16,6 @@ func ListServerPlugins(serverDir string) []ServerPluginInfo {
 }
 
 // ToggleServerPlugin вмикає/вимикає плагін (plugins/ папка).
-// Використовує той самий toggleServerFile, що й моди: стан береться з
-// реального імені на диску, дубльовані суфікси .disabled лікуються
-// (див. коментар у mods.go — плагіни мали ту саму помилку).
 func ToggleServerPlugin(serverDir, fileName string) error {
 	return toggleServerFile(filepath.Join(serverDir, "plugins"), fileName)
 }

@@ -173,8 +173,6 @@ func TestTailFile_WaitsForFileToAppear(t *testing.T) {
 
 // aliveFn — перевірка «процес ще живий» для тестів (kill -0).
 func aliveFn(pid int) bool {
-	// Зомбі (завершений, але не зібраний батьком) сигнал 0 приймає, тож
-	// додатково дивимось /proc/<pid>/stat.
 	if syscall.Kill(pid, 0) != nil {
 		return false
 	}
@@ -182,7 +180,6 @@ func aliveFn(pid int) bool {
 	if err != nil {
 		return false
 	}
-	// формат: pid (comm) S ...
 	i := strings.LastIndex(string(b), ")")
 	if i < 0 || i+2 >= len(b) {
 		return false
@@ -190,22 +187,15 @@ func aliveFn(pid int) bool {
 	return b[i+2] != 'Z'
 }
 
-// ГОЛОВНИЙ СЦЕНАРІЙ БАГУ: гру запустили, лаунчер закрили повністю, гра
-// лишилась жити й далі пише в консоль; лаунчер відкрили знову — консоль має
-// показати І те, що було до закриття, І те, що гра написала за час, поки
-// лаунчера не було, І нові рядки після відкриття.
+// головний сценарій багу.
 func TestRestartLauncher_ReattachesToGameConsole(t *testing.T) {
 	gameDir := t.TempDir()
 
-	// «Гра»: пише лічильник раз на 100 мс у stdout і кожен 3-й — у stderr.
 	script := `i=0; while [ $i -lt 600 ]; do echo "tick $i"; if [ $((i % 3)) -eq 0 ]; then echo "err $i" 1>&2; fi; i=$((i+1)); sleep 0.1; done`
 	cmd := exec.Command("sh", "-c", script)
 	cmd.Dir = gameDir
-	// Окрема група процесів: «гру» не повинен зачепити наш тестовий Ctrl+C.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
-	// Те саме, що робить Launch: stdout+stderr → файл, дескриптор
-	// успадковується дитиною.
 	logf, err := attachConsoleLog(cmd, gameDir)
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +210,6 @@ func TestRestartLauncher_ReattachesToGameConsole(t *testing.T) {
 		cmd.Wait()
 	})
 
-	// ── Перший «сеанс» лаунчера ──
 	first := &lineSink{}
 	l1 := NewLauncher()
 	l1.SetOutputHandler(first.add)
@@ -232,21 +221,17 @@ func TestRestartLauncher_ReattachesToGameConsole(t *testing.T) {
 	}()
 	waitFor(t, 3*time.Second, "перші рядки гри", func() bool { return first.has("tick 3") })
 
-	// ── Лаунчер «закрили повністю»: tail зупинено, усе, що було у
-	// процесі лаунчера, зникло. Гра (окремий процес) далі живе. ──
 	close(stop1)
 	<-done1
 	beforeClose := len(first.snapshot())
 	if beforeClose == 0 {
 		t.Fatal("до закриття не отримано жодного рядка")
 	}
-	// Гра пише далі, поки лаунчера немає.
 	time.Sleep(800 * time.Millisecond)
 	if !aliveFn(pid) {
 		t.Fatal("гра мала лишитись живою після закриття лаунчера")
 	}
 
-	// ── Лаунчер «відкрили знову»: новий Launcher усиновлює PID. ──
 	second := &lineSink{}
 	exited := make(chan int, 1)
 	l2 := NewLauncher()
@@ -259,18 +244,14 @@ func TestRestartLauncher_ReattachesToGameConsole(t *testing.T) {
 		t.Fatal("усиновлений Launcher має бути running")
 	}
 
-	// 1) Історія відновлена: рядки, написані ДО закриття, є.
 	waitFor(t, 3*time.Second, "історія tick 0", func() bool { return second.has("tick 0") })
 	waitFor(t, 3*time.Second, "історія stderr 'err 0'", func() bool { return second.has("err 0") })
-	// 2) Рядки, написані, поки лаунчера НЕ БУЛО, теж є.
 	waitFor(t, 3*time.Second, "рядки за час без лаунчера", func() bool {
 		return second.has(fmt.Sprintf("tick %d", beforeClose+3))
 	})
-	// 3) Нові рядки після відкриття теж йдуть у живому режимі.
 	n := len(second.snapshot())
 	waitFor(t, 3*time.Second, "нові рядки після відкриття", func() bool { return len(second.snapshot()) > n+3 })
 
-	// 4) Порядок і цілісність: tick-и без пропусків і дублікатів.
 	last := -1
 	for _, line := range second.snapshot() {
 		var v int
@@ -282,9 +263,8 @@ func TestRestartLauncher_ReattachesToGameConsole(t *testing.T) {
 		}
 	}
 
-	// 5) Завершення процесу відстежується: onExit прийде, tail дочитає хвіст.
 	syscall.Kill(pid, syscall.SIGKILL)
-	cmd.Wait() // збираємо зомбі, як це зробив би init
+	cmd.Wait()
 	select {
 	case <-exited:
 	case <-time.After(6 * time.Second):
@@ -319,7 +299,7 @@ func TestAdoptProcess_DrainsTailOnExit(t *testing.T) {
 	if !l.AdoptProcess(pid, gameDir, aliveFn) {
 		t.Fatal("AdoptProcess=false")
 	}
-	go cmd.Wait() // збирає зомбі, щоб aliveFn побачив завершення
+	go cmd.Wait()
 
 	select {
 	case <-exited:
@@ -329,11 +309,9 @@ func TestAdoptProcess_DrainsTailOnExit(t *testing.T) {
 	if !sink.has("Game crashed") || !sink.has("at net.minecraft.Foo") {
 		t.Fatalf("краш-хвіст загублено: %v", sink.snapshot())
 	}
-	// І onExit прийшов ПІСЛЯ рядків (перевірено вже тим, що вони є до нього).
 }
 
-// Регресія живого запуску (не відновлення): Launch-шлях через
-// finishLaunch/waitExit читає той самий файл і віддає код виходу.
+// Регресія живого запуску (не відновлення).
 func TestLiveLaunchPath_TailsFileAndReportsExitCode(t *testing.T) {
 	gameDir := t.TempDir()
 	cmd := exec.Command("sh", "-c", `echo hello; echo boom 1>&2; exit 3`)
@@ -368,7 +346,6 @@ func TestLiveLaunchPath_TailsFileAndReportsExitCode(t *testing.T) {
 	if !sink.has("hello") || !sink.has("boom") {
 		t.Fatalf("вивід (stdout+stderr) не дійшов: %v", sink.snapshot())
 	}
-	// Рядок виходу має прийти ПІСЛЯ всього виводу — гарантує waitExit.
 }
 
 // SaveLogs: вивід дублюється у logs/latest.log.

@@ -18,14 +18,12 @@ import (
 )
 
 const (
-	nameLookupURL  = "https://api.mojang.com/users/profiles/minecraft/%s"
-	sessionURL     = "https://sessionserver.mojang.com/session/minecraft/profile/%s"
-	uploadSkinURL  = "https://api.minecraftservices.com/minecraft/profile/skins"
-	activeCapeURL  = "https://api.minecraftservices.com/minecraft/profile/capes/active"
-	profileURL     = "https://api.minecraftservices.com/minecraft/profile"
-	// Mojang CDN (textures.minecraft.net) віддає 403 без браузерного
-	// User-Agent (Go-http-client/1.1 не приймає), тож слаємо звичайний.
-	userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
+	nameLookupURL = "https://api.mojang.com/users/profiles/minecraft/%s"
+	sessionURL    = "https://sessionserver.mojang.com/session/minecraft/profile/%s"
+	uploadSkinURL = "https://api.minecraftservices.com/minecraft/profile/skins"
+	activeCapeURL = "https://api.minecraftservices.com/minecraft/profile/capes/active"
+	profileURL    = "https://api.minecraftservices.com/minecraft/profile"
+	userAgent     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
 )
 
 // uaRoundTripper підставляє браузерний User-Agent у всі запити Mojang.
@@ -40,10 +38,8 @@ func (t *uaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 var (
-	// ErrPlayerNotFound — гравця з таким ніком не існує (Mojang 204/404).
 	ErrPlayerNotFound = errors.New("wardrobe: player not found")
-	// ErrNoOwnSkin — гравець існує, але sessionserver не повернув текстуру.
-	ErrNoOwnSkin = errors.New("wardrobe: player has no custom skin")
+	ErrNoOwnSkin      = errors.New("wardrobe: player has no custom skin")
 )
 
 type mojangClient struct {
@@ -57,10 +53,7 @@ func newMojangClient() *mojangClient {
 	}}
 }
 
-// LookupByNickname реалізує фічу "Скопіювати скін гравця":
-//  1. api.mojang.com/users/profiles/minecraft/{nick} → UUID
-//  2. sessionserver.mojang.com/session/minecraft/profile/{uuid} → властивість
-//     "textures" (Base64 JSON) → SKIN.url (+ metadata.model) і CAPE.url.
+// LookupByNickname реалізує фічу "Скопіювати скін гравця": 1.
 func (c *mojangClient) LookupByNickname(nick string) (*model.PlayerProfile, error) {
 	uuid, realNick, err := c.resolveUUID(nick)
 	if err != nil {
@@ -127,7 +120,7 @@ type texturePayload struct {
 		SKIN struct {
 			URL      string `json:"url"`
 			Metadata struct {
-				Model string `json:"model"` // "" = classic, "slim" = slim
+				Model string `json:"model"`
 			} `json:"metadata"`
 		} `json:"SKIN"`
 		CAPE struct {
@@ -189,9 +182,7 @@ func (c *mojangClient) DownloadTexture(texURL string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 }
 
-// UploadSkin застосовує PNG-скін на ліцензійний акаунт гравця
-// (api.minecraftservices.com/minecraft/profile/skins, POST multipart,
-// потребує дійсний accessToken акаунта Minecraft — не MS access token).
+// UploadSkin застосовує PNG-скін на ліцензійний акаунт гравця.
 func (c *mojangClient) UploadSkin(accessToken string, skinPNG []byte, slim bool) error {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
@@ -233,12 +224,7 @@ func (c *mojangClient) UploadSkin(accessToken string, skinPNG []byte, slim bool)
 	return nil
 }
 
-// FetchOwnActiveTextures повертає URL активного скіна і активного плаща
-// власного акаунта (profile-ендпоінт, поля skins[]/capes[] зі state=ACTIVE),
-// а також тип моделі скіна (classic/slim) з поля variant.
-// Використовується, щоб підсвітити у гардеробі пресет, який вже фактично
-// застосований на акаунт (порівнянням хешів вмісту, а не URL), і щоб
-// показати поточний вигляд акаунта, коли жоден пресет не збігається.
+// FetchOwnActiveTextures повертає URL активного скіна і активного плаща власного акаунта.
 func (c *mojangClient) FetchOwnActiveTextures(accessToken string) (skinURL, capeURL string, slim bool, err error) {
 	req, err := http.NewRequest("GET", profileURL, nil)
 	if err != nil {
@@ -259,7 +245,7 @@ func (c *mojangClient) FetchOwnActiveTextures(accessToken string) (skinURL, cape
 		Skins []struct {
 			State   string `json:"state"`
 			URL     string `json:"url"`
-			Variant string `json:"variant"` // "CLASSIC" | "SLIM"
+			Variant string `json:"variant"`
 		} `json:"skins"`
 		Capes []struct {
 			State string `json:"state"`
@@ -305,7 +291,7 @@ func (c *mojangClient) FetchOwnedCapes(accessToken string) ([]model.CapeInfo, er
 	var pr struct {
 		Capes []struct {
 			ID    string `json:"id"`
-			State string `json:"state"` // "ACTIVE" | "INACTIVE"
+			State string `json:"state"`
 			URL   string `json:"url"`
 			Alias string `json:"alias"`
 		} `json:"capes"`
@@ -364,12 +350,7 @@ func formatUUID(id string) string {
 	return id[0:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:32]
 }
 
-
-// mojangStatusError перетворює відповідь API Mojang на зрозуміле
-// повідомлення: називає реальну причину (і що вона на боці Mojang), а не
-// показує сирий JSON на кшталт {"path":"/minecraft/profile/skins"}.
-// Технічні деталі (статус і тіло) лишаються в кінці в дужках — для логів
-// і звітів, але головне речення читається людиною.
+// mojangStatusError перетворює відповідь API Mojang на зрозуміле повідомлення.
 func mojangStatusError(action string, resp *http.Response, body []byte) error {
 	detail := strings.TrimSpace(string(body))
 	if len(detail) > 300 {

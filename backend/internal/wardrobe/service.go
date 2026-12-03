@@ -1,11 +1,4 @@
-// Package wardrobe реалізує сторінку "Гардероб": збереження пресетів
-// скінів/плащів локально та інтеграцію з Mojang API (застосування скіна
-// на ліцензійний акаунт, керування плащами, пошук скіна іншого гравця
-// за ніком).
-//
-// Перенесено з JavaFX-версії (WardrobeScreen.java, MojangSkinService.java,
-// SkinPresetStore.java, SkinPreset.java) — формат presets.json свідомо
-// сумісний зі старим лаунчером.
+// Package wardrobe реалізує сторінку "Гардероб".
 package wardrobe
 
 import (
@@ -16,15 +9,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/imagemime"
 	"strings"
 
 	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/store"
 )
 
-// TokenRefresher — колбек у App, що освіжає Microsoft/Minecraft токен
-// акаунта за потреби (уникає циклічного імпорту wardrobe↔auth↔config).
-// Повертає актуальний model.Account з дійсним AccessToken.
+// TokenRefresher — колбек у App.
 type TokenRefresher func(accountID string) (model.Account, error)
 
 type Service struct {
@@ -44,9 +36,7 @@ func NewService(skinsDir string, refresh TokenRefresher) *Service {
 	}
 }
 
-// NewServiceDB створює сервіс гардеробу, чиї пресети зберігаються в SQLite
-// (таблиця wardrobe_presets) замість presets.json; PNG-файли скінів/плащів
-// лишаються в skinsDir (постійні дані користувача).
+// NewServiceDB створює сервіс гардеробу.
 func NewServiceDB(st *store.Store, skinsDir string, refresh TokenRefresher) *Service {
 	return &Service{
 		store:    NewStoreDB(st, skinsDir),
@@ -56,8 +46,6 @@ func NewServiceDB(st *store.Store, skinsDir string, refresh TokenRefresher) *Ser
 	}
 }
 
-// ── Пресети (локальне сховище, окреме для кожного акаунта) ──────────────
-
 func (s *Service) ListPresets(username string) []model.SkinPreset { return s.store.List(username) }
 
 func (s *Service) DeletePreset(username, id string) error { return s.store.Delete(username, id) }
@@ -65,26 +53,20 @@ func (s *Service) DeletePreset(username, id string) error { return s.store.Delet
 // SkinsDir — каталог PNG-текстур пресетів (для maintenance-бота).
 func (s *Service) SkinsDir() string { return s.store.SkinsDir() }
 
-// AllReferencedTextures — усі PNG (skin/cape), на які посилаються пресети
-// будь-якого акаунта. Файли в skins/, яких тут немає, — сироти після
-// видалення пресетів; бот-прибиральник їх видаляє.
+// AllReferencedTextures — усі PNG (skin/cape), на які посилаються пресети будь-якого акаунта.
 func (s *Service) AllReferencedTextures() []string { return s.store.AllReferencedTextures() }
 
-// ReorderPresets переставляє пресети акаунта у порядок, заданий повним
-// списком presetIDs (drag&drop у гардеробі). Повертає оновлений список.
+// ReorderPresets переставляє пресети акаунта у порядок.
 func (s *Service) ReorderPresets(username string, presetIDs []string) []model.SkinPreset {
 	return s.store.Reorder(username, presetIDs)
 }
 
-// RenameAccountPresets переносить пресети гардеробу зі старого ніка
-// офлайн-акаунта на новий (виклик при перейменуванні — див.
-// App.RenameOfflineAccount).
+// RenameAccountPresets переносить пресети гардеробу зі старого ніка офлайн-акаунта на новий.
 func (s *Service) RenameAccountPresets(oldUsername, newUsername string) error {
 	return s.store.RenameAccount(oldUsername, newUsername)
 }
 
-// SaveLocalSkin створює/оновлює пресет із PNG-байтів скіна, завантажених
-// користувачем вручну (аналог AddSkinCardComponent + drag&drop у Java).
+// SaveLocalSkin створює/оновлює пресет із PNG-байтів скіна.
 func (s *Service) SaveLocalSkin(username, name string, skinPNG []byte, slim bool) (model.SkinPreset, error) {
 	skinPath, err := s.writeTexture("skin", skinPNG)
 	if err != nil {
@@ -98,10 +80,7 @@ func (s *Service) SaveLocalSkin(username, name string, skinPNG []byte, slim bool
 	})
 }
 
-// uniqueName повертає назву пресета, що НЕ збігається з жодним існуючим
-// пресетом акаунта: до зайнятої назви додаємо суфікс " (2)", " (3)" тощо.
-// Використовується для АВТО-назв (копіювання скіна гравця, дефолтні скіни,
-// завантаження файлу) — щоб пресет не перезаписував дублем назву іншого.
+// uniqueName повертає назву пресета, що НЕ збігається з жодним існуючим пресетом акаунта.
 func (s *Service) uniqueName(username, base string) string {
 	taken := map[string]bool{}
 	for _, p := range s.store.List(username) {
@@ -118,11 +97,7 @@ func (s *Service) uniqueName(username, base string) string {
 	}
 }
 
-// UpdatePresetSkin оновлює СКІН існуючого пресету (кнопка «Обрати файл» у
-// редакторі пресету, коли пресет уже існує): новий PNG записується в кеш,
-// preset.SkinPath/SlimArms оновлюються НА МІСЦІ — без створення нового
-// пресету (баг: «редагую пресет, змінюю скін — створюється новий пресет,
-// а не змінюється скін цього»). Повертає оновлений пресет.
+// UpdatePresetSkin оновлює скін існуючого пресету.
 func (s *Service) UpdatePresetSkin(username, presetID string, skinPNG []byte, slim bool) (model.SkinPreset, error) {
 	list := s.store.List(username)
 	var preset *model.SkinPreset
@@ -144,11 +119,7 @@ func (s *Service) UpdatePresetSkin(username, presetID string, skinPNG []byte, sl
 	return s.store.Save(username, *preset)
 }
 
-// UpdatePreset оновлює існуючий пресет: назва, тип рук і плащ (кнопка
-// «Зберегти» у редакторі пресету). Якщо capeURL порожній — плащ з пресету
-// знімається; інакше плащ завантажується з Mojang-CDN у локальний кеш
-// (capePath) і прив'язується до пресету, щоб картка/3D одразу показали
-// новий вигляд.
+// UpdatePreset оновлює існуючий пресет: назва, тип рук і плащ (кнопка «Зберегти» у редакторі пресету).
 func (s *Service) UpdatePreset(username, presetID, name string, slim bool, capeURL string) (model.SkinPreset, error) {
 	list := s.store.List(username)
 	var preset *model.SkinPreset
@@ -172,8 +143,6 @@ func (s *Service) UpdatePreset(username, presetID, name string, slim bool, capeU
 		preset.CapePath = ""
 		preset.CapeURL = ""
 	} else if capeURL != preset.CapeURL {
-		// Плащ не змінився — не качаємо його знову з мережі (БЕЗ зайвого
-		// round-trip при простому перейменуванні пресету).
 		capeBytes, err := s.mojang.DownloadTexture(capeURL)
 		if err != nil {
 			return model.SkinPreset{}, err
@@ -189,11 +158,7 @@ func (s *Service) UpdatePreset(username, presetID, name string, slim bool, capeU
 	return s.store.Save(username, *preset)
 }
 
-// ── "Скопіювати скін гравця" (нова фіча) ─────────────────────────────────
-
-// LookupPlayer шукає гравця за ніком на Mojang і повертає превʼю
-// (нік, UUID, classic/slim, наявність плаща) БЕЗ створення пресету —
-// фронтенд викликає це під час набору ніку в модалці (з debounce).
+// LookupPlayer шукає гравця за ніком на Mojang і повертає превʼю.
 func (s *Service) LookupPlayer(nickname string) (*model.PlayerProfile, error) {
 	if len(nickname) < 3 || len(nickname) > 16 {
 		return nil, errors.New("wardrobe: invalid nickname length")
@@ -201,9 +166,7 @@ func (s *Service) LookupPlayer(nickname string) (*model.PlayerProfile, error) {
 	return s.mojang.LookupByNickname(nickname)
 }
 
-// CopyPlayerSkin завершує фічу "Скопіювати скін гравця": завантажує PNG
-// скіна (і опційно плаща) знайденого гравця, зберігає локально і
-// створює новий SkinPreset для вказаного акаунта.
+// CopyPlayerSkin завершує фічу "Скопіювати скін гравця".
 func (s *Service) CopyPlayerSkin(username string, profile model.PlayerProfile, includeCape bool) (model.SkinPreset, error) {
 	skinBytes, err := s.mojang.DownloadTexture(profile.SkinURL)
 	if err != nil {
@@ -215,8 +178,6 @@ func (s *Service) CopyPlayerSkin(username string, profile model.PlayerProfile, i
 	}
 
 	preset := model.SkinPreset{
-		// Унікальна назва: якщо пресет з ніком гравця вже існує —
-		// "Steve (2)", "Steve (3)"… (авто-назва, суфікс завжди додаємо).
 		Name:       s.uniqueName(username, profile.Nickname),
 		SkinPath:   skinPath,
 		SlimArms:   profile.SlimArms,
@@ -226,7 +187,7 @@ func (s *Service) CopyPlayerSkin(username string, profile model.PlayerProfile, i
 
 	if includeCape && profile.CapeURL != "" {
 		capeBytes, err := s.mojang.DownloadTexture(profile.CapeURL)
-		if err == nil { // плащ не критичний — при помилці просто зберігаємо без нього
+		if err == nil {
 			capePath, err := s.writeTexture("cape", capeBytes)
 			if err == nil {
 				preset.CapePath = capePath
@@ -238,11 +199,7 @@ func (s *Service) CopyPlayerSkin(username string, profile model.PlayerProfile, i
 	return s.store.Save(username, preset)
 }
 
-// ── Застосування на власний акаунт ───────────────────────────────────────
-
 // ApplyPreset вивантажує скін пресету на ліцензійний акаунт користувача.
-// accountID передається з фронтенду (активний акаунт); токен освіжається
-// через колбек TokenRefresher так само, як перед запуском гри в app.go.
 func (s *Service) ApplyPreset(accountID string, presetID string) error {
 	account, err := s.refresh(accountID)
 	if err != nil {
@@ -276,9 +233,6 @@ func (s *Service) ApplyPreset(accountID string, presetID string) error {
 	}
 
 	if preset.CapePath != "" {
-		// Плащ можна активувати лише якщо він вже виданий акаунту Mojang —
-		// звірка відбувається на боці FetchOwnedCapes/SetActiveCape нижче,
-		// тут просто пробуємо застосувати найближчий відповідний плащ.
 		capes, err := s.mojang.FetchOwnedCapes(account.AccessToken)
 		if err == nil {
 			for _, c := range capes {
@@ -293,13 +247,15 @@ func (s *Service) ApplyPreset(accountID string, presetID string) error {
 	return nil
 }
 
-// ActiveMatchingPresetID шукає серед збережених пресетів той, чия текстура
-// скіна (і плаща, якщо є) БАЙТ-В-БАЙТ збігається з тим, що зараз реально
-// стоїть на акаунті гравця на Mojang. Використовується, щоб автоматично
-// підсвітити у гардеробі пресет, який вже фактично застосований —
-// порівняння за вмістом файлу, а не за назвою/ID, тому працює навіть
-// якщо той самий скін завантажили як два різні пресети з різними іменами.
+// ActiveMatchingPresetID шукає серед збережених пресетів той.
 func (s *Service) ActiveMatchingPresetID(accountID string) (string, error) {
+	return s.ActiveMatchingPresetIDWith(accountID, nil)
+}
+
+// CapeMatcher вирішує збіг плаща пресету зі станом на сервері Шаурми.
+type CapeMatcher func(p model.SkinPreset) (decided, match bool)
+
+func (s *Service) ActiveMatchingPresetIDWith(accountID string, capeMatch CapeMatcher) (string, error) {
 	account, err := s.refresh(accountID)
 	if err != nil {
 		return "", err
@@ -341,6 +297,15 @@ func (s *Service) ActiveMatchingPresetID(accountID string) (string, error) {
 			continue
 		}
 
+		if capeMatch != nil {
+			if decided, ok := capeMatch(p); decided {
+				if ok {
+					return p.ID, nil
+				}
+				continue
+			}
+		}
+
 		presetHasCape := p.CapePath != ""
 		if presetHasCape != hasRemoteCape {
 			continue
@@ -374,14 +339,7 @@ func (s *Service) SetActiveCape(accountID, capeID string) error {
 	return s.mojang.SetActiveCape(account.AccessToken, capeID)
 }
 
-// ── Снапшот вигляду акаунта (для «Скіна збірки») ────────────────────────
-
-// SnapshotActiveLook знімає ПОТОЧНИЙ вигляд ліцензійного акаунта до
-// застосування пресета збірки: сирий PNG-байт скіна (порожній, якщо
-// власного скіна не було), тип рук та ID активного плаща (порожній +
-// hasCape=false, якщо плаща не було). Це все потрібно, щоб після зупинки
-// збірки повернути гравцю попередній скін і плащ «навіть якщо той вигляд
-// не збережений як пресет».
+// SnapshotActiveLook знімає поточний вигляд ліцензійного акаунта до застосування пресета збірки.
 func (s *Service) SnapshotActiveLook(accountID string) (skinPNG []byte, slim bool, capeID string, hasCape bool, err error) {
 	account, err := s.refresh(accountID)
 	if err != nil {
@@ -401,8 +359,6 @@ func (s *Service) SnapshotActiveLook(accountID string) (skinPNG []byte, slim boo
 		}
 	}
 
-	// Активний плащ шукаємо в списку плащів акаунта (Active == true) —
-	// ID потрібен, щоб потім включити саме його SetActiveCape.
 	if capes, cerr := s.mojang.FetchOwnedCapes(account.AccessToken); cerr == nil {
 		for _, c := range capes {
 			if c.Active {
@@ -415,11 +371,7 @@ func (s *Service) SnapshotActiveLook(accountID string) (skinPNG []byte, slim boo
 	return skinPNG, slim, capeID, hasCape, nil
 }
 
-// RestoreLook повертає акаунту вигляд зі снапшота «Скіна збірки»:
-// завантажує збережений скін (якщо він був — порожній skinPNG означає
-// дефолтний Steve, якого API не вміє «зняти») і відновлює плащ: вмикає
-// збережений capeID або знімає активний плащ, якщо до застосування його
-// не було (SetActiveCape("") = DELETE активного плаща).
+// RestoreLook повертає акаунту вигляд зі снапшота «Скіна збірки».
 func (s *Service) RestoreLook(accountID string, skinPNG []byte, slim bool, capeID string, hasCape bool) error {
 	account, err := s.refresh(accountID)
 	if err != nil {
@@ -440,8 +392,6 @@ func (s *Service) RestoreLook(accountID string, skinPNG []byte, slim bool, capeI
 			return fmt.Errorf("restore cape: %w", err)
 		}
 	} else if !hasCape {
-		// До застосування плаща не було — знімаємо активний плащ (якщо
-		// пресет збірки його ввімкнув).
 		if err := s.mojang.SetActiveCape(account.AccessToken, ""); err != nil {
 			return fmt.Errorf("clear cape: %w", err)
 		}
@@ -449,12 +399,7 @@ func (s *Service) RestoreLook(accountID string, skinPNG []byte, slim bool, capeI
 	return nil
 }
 
-// ── Поточний вигляд акаунта (як у старому лаунчері) ─────────────────────
-
-// ActiveLook повертає те, що зараз реально стоїть на Mojang-акаунті
-// (активний скін + активний плащ) як data URL для прев'ю в гардеробі,
-// коли жоден збережений пресет не збігається з поточним виглядом акаунта.
-// Повертає nil, якщо акаунт не ліцензійний або в нього немає власного скіна.
+// ActiveLook повертає те.
 func (s *Service) ActiveLook(accountID string) (*model.ActiveLook, error) {
 	account, err := s.refresh(accountID)
 	if err != nil {
@@ -488,9 +433,7 @@ func (s *Service) ActiveLook(accountID string) (*model.ActiveLook, error) {
 	return look, nil
 }
 
-// SaveActiveLookPreset створює пресет з поточного вигляду власного акаунта
-// (кнопка "Редагувати скін", коли поточний скін/плащ не мають збереженого
-// пресету). Те саме, що CopyPlayerSkin, але з акаунта самого користувача.
+// SaveActiveLookPreset створює пресет з поточного вигляду власного акаунта.
 func (s *Service) SaveActiveLookPreset(accountID, name string) (model.SkinPreset, error) {
 	account, err := s.refresh(accountID)
 	if err != nil {
@@ -540,10 +483,7 @@ func (s *Service) SaveActiveLookPreset(accountID, name string) (model.SkinPreset
 	return s.store.Save(account.Username, preset)
 }
 
-// ── Допоміжне ─────────────────────────────────────────────────────────
-
-// writeTexture зберігає PNG у ~/.shaurma/skins/{sha256}.png — дедуплікація
-// за вмістом (як ActiveSkinStore.java у старому лаунчері хешував текстуру).
+// writeTexture зберігає PNG у ~/.shaurma/skins/{sha256}.png.
 func (s *Service) writeTexture(kind string, data []byte) (string, error) {
 	if err := os.MkdirAll(s.skinsDir, 0o755); err != nil {
 		return "", err
@@ -552,7 +492,7 @@ func (s *Service) writeTexture(kind string, data []byte) (string, error) {
 	name := kind + "-" + hex.EncodeToString(sum[:8]) + ".png"
 	path := filepath.Join(s.skinsDir, name)
 	if _, err := os.Stat(path); err == nil {
-		return path, nil // вже збережено раніше — не пишемо повторно
+		return path, nil
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return "", err
@@ -560,19 +500,29 @@ func (s *Service) writeTexture(kind string, data []byte) (string, error) {
 	return path, nil
 }
 
-// TextureDataURL читає PNG з диска і повертає data URL для показу у
-// фронтенді (аналог avatar.Service.Head, але для повних текстур скіна).
+// TextureDataURL читає PNG з диска і повертає data URL для показу у фронтенді.
 func (s *Service) TextureDataURL(path string) (string, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !st.Mode().IsRegular() || st.Size() > maxTextureBytes {
+		return "", errors.New("wardrobe: texture file is too large")
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data), nil
+	if imagemime.Sniff(data) == "" {
+		return "", errors.New("wardrobe: not an image")
+	}
+	return imagemime.DataURL(data, path), nil
 }
 
-// CapeDataURL завантажує плащ за Mojang-CDN URL і повертає data URL для
-// превʼю на 3D-моделі в редакторі (плащі з акаунта приходять як remote URL,
-// без цього методу фронтенд не міг би їх показати через CORS).
+// maxTextureBytes — найбільший файл текстури чи іконки, який можна прочитати з диска.
+const maxTextureBytes = 16 << 20
+
+// CapeDataURL завантажує плащ за Mojang-CDN URL і повертає data URL для превʼю на 3D-моделі в редакторі.
 func (s *Service) CapeDataURL(capeURL string) (string, error) {
 	if capeURL == "" {
 		return "", errors.New("wardrobe: empty cape url")
@@ -584,11 +534,7 @@ func (s *Service) CapeDataURL(capeURL string) (string, error) {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data), nil
 }
 
-// RemoteSkinDataURL завантажує довільну текстуру скіна за Mojang-CDN URL
-// (skinUrl іншого гравця з PlayerProfile) і повертає data URL. Потрібен,
-// бо THREE.Texture не може напряму завантажити зображення з Mojang CDN
-// через CORS — фронтенд у модалці "Скопіювати скін гравця" проксує запит
-// через бекенд так само, як це вже робиться для плащів (CapeDataURL).
+// RemoteSkinDataURL завантажує довільну текстуру скіна за Mojang-CDN URL.
 func (s *Service) RemoteSkinDataURL(skinURL string) (string, error) {
 	if skinURL == "" {
 		return "", errors.New("wardrobe: empty skin url")
@@ -600,8 +546,7 @@ func (s *Service) RemoteSkinDataURL(skinURL string) (string, error) {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data), nil
 }
 
-// SetPresetCapeSystem задає пресету систему плаща: mojang (плащ Mojang із CapeURL, як було) або
-// shaurma (плащ каталогу Шаурми за id; порожній id — без плаща). Сам плащ Шаурми призначає сервер.
+// SetPresetCapeSystem задає пресету систему плаща.
 func (s *Service) SetPresetCapeSystem(username, presetID, system, shaurmaCapeID string) (model.SkinPreset, error) {
 	if system != "mojang" && system != "shaurma" {
 		return model.SkinPreset{}, errors.New("wardrobe: unknown cape system")

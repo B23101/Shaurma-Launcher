@@ -5,13 +5,6 @@ import (
 	"testing"
 )
 
-// Тести контексту краш-діагнозу: головний захист від хибних діагнозів —
-// ШІ має знати, ЧИ був краш взагалі (crash-report + ERROR-рядки), і не
-// звинувачувати моди за попередження.
-
-// TestPromptNoCrashFacts — без crash-report і без ERROR-рядків промт має
-// чесно сказати моделі, що краш не зафіксовано, і містити жорстке правило
-// «попередження — не краш».
 func TestPromptNoCrashFacts(t *testing.T) {
 	cc := CrashContext{
 		MCVersion:      "1.20.1",
@@ -33,8 +26,7 @@ func TestPromptNoCrashFacts(t *testing.T) {
 	}
 }
 
-// TestPromptCrashFacts — при знайденому crash-report і ERROR-рядках промт
-// підтверджує їх наявність.
+// TestPromptCrashFacts — при знайденому crash-report і ERROR-рядках промт підтверджує їх наявність.
 func TestPromptCrashFacts(t *testing.T) {
 	cc := CrashContext{
 		MCVersion:      "1.20.1",
@@ -53,8 +45,6 @@ func TestPromptCrashFacts(t *testing.T) {
 	}
 }
 
-// TestPromptNoCrashRulePresent — правило «не звинувачуй мод без явного
-// exception/stack trace» є у промті ЗАВЖДИ (і для краш-випадку також).
 func TestPromptNoCrashRulePresent(t *testing.T) {
 	cc := CrashContext{
 		MCVersion:      "1.20.1",

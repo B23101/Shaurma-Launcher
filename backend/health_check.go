@@ -1,11 +1,5 @@
 package main
 
-// health_check.go — Pack Doctor: агрегатор перевірок здоров'я збірки.
-//
-// Збирає результати вже існуючих перевірок (Java, диск, дублікати модів,
-// RAM) в один HealthCheckReport. Новий код — лише агрегація; самі
-// перевірки виконуються методами, що вже існують в інших файлах.
-
 import (
 	"fmt"
 	"path/filepath"
@@ -13,11 +7,9 @@ import (
 
 	"shaurma-launcher-backend/internal/java"
 	"shaurma-launcher-backend/internal/minecraft"
+	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/servers"
-	"shaurma-launcher-backend/internal/sysinfo"
 )
-
-// ── Типи ────────────────────────────────────────────────────────────────
 
 // HealthCheckSeverity — рівень серйозності пункту перевірки.
 type HealthCheckSeverity string
@@ -28,26 +20,23 @@ const (
 	HealthError   HealthCheckSeverity = "error"
 )
 
-// HealthCheckItem — один пункт звіту: що перевіряли, що знайшли, чи можна
-// виправити автоматично.
+// HealthCheckItem — один пункт звіту: що перевіряли, що знайшли, чи можна виправити автоматично.
 type HealthCheckItem struct {
-	ID          string              `json:"id"`
-	Severity    HealthCheckSeverity `json:"severity"`
-	Title       string              `json:"title"`
-	Detail      string              `json:"detail,omitempty"`
-	Fixable     bool                `json:"fixable"`
-	FixActionID string              `json:"fixActionId,omitempty"`
-	// RAM-пункт: числа для повзунка прямо у вікні діагностики (МБ).
-	AllocatedMB   int   `json:"allocatedMb,omitempty"`
-	AvailableMB   int64 `json:"availableMb,omitempty"`
-	RecommendedMB int   `json:"recommendedMb,omitempty"`
-	TotalMB       int64 `json:"totalMb,omitempty"`
-	SuggestedMB   int   `json:"suggestedMb,omitempty"`
+	ID            string              `json:"id"`
+	Severity      HealthCheckSeverity `json:"severity"`
+	Title         string              `json:"title"`
+	Detail        string              `json:"detail,omitempty"`
+	Fixable       bool                `json:"fixable"`
+	FixActionID   string              `json:"fixActionId,omitempty"`
+	AllocatedMB   int                 `json:"allocatedMb,omitempty"`
+	AvailableMB   int64               `json:"availableMb,omitempty"`
+	RecommendedMB int                 `json:"recommendedMb,omitempty"`
+	TotalMB       int64               `json:"totalMb,omitempty"`
+	SuggestedMB   int                 `json:"suggestedMb,omitempty"`
+	RAMIssue      string              `json:"ramIssue,omitempty"`
 }
 
-// suggestRAM — безпечне значення пам'яті для збірки: рекомендоване (або
-// поточне), але не більше за вільну зараз пам'ять мінус запас для системи,
-// округлене вниз до 512 МБ і не менше 2 ГБ.
+// suggestRAM — безпечне значення пам'яті для збірки.
 func suggestRAM(allocated, recommended int, available int64) int {
 	want := recommended
 	if want <= 0 {
@@ -73,20 +62,10 @@ type HealthCheckReport struct {
 	Overall HealthCheckSeverity `json:"overall"`
 }
 
-// ── Головна точка входу ──────────────────────────────────────────────────
-
-// RunPackHealthCheck виконує всі перевірки здоров'я збірки і повертає
-// зведений звіт. Викликається з фронту: (1) перед запуском гри, якщо
-// overall != ok; (2) вручну через кнопку «Перевірити збірку».
+// RunPackHealthCheck виконує всі перевірки здоров'я збірки і повертає зведений звіт.
 func (a *App) RunPackHealthCheck(packID string) HealthCheckReport {
 	items := []HealthCheckItem{}
 
-	// ── 1. Java — свідомо НЕ перевіряємо ─────────────────────────────────
-	//
-	// Java тут не перевіряється: LaunchInstance сам ставить потрібний мажор
-	// (ensureJavaForLaunch) з прогресом і fallback на вбудовану Java.
-
-	// ── 2. Вільне місце на диску (поріг: 2 ГБ = 2048 МБ) ───────────────
 	storage := a.GetStorageUsage()
 	const diskThresholdMB = 2048
 	if storage.FreeDiskMB < diskThresholdMB {
@@ -110,7 +89,6 @@ func (a *App) RunPackHealthCheck(packID string) HealthCheckReport {
 		})
 	}
 
-	// ── 3. Дублікати модів ───────────────────────────────────────────────
 	issues := a.CheckPreLaunchModIssues(packID)
 	if len(issues.Duplicates) > 0 {
 		names := make([]string, 0, len(issues.Duplicates))
@@ -137,36 +115,8 @@ func (a *App) RunPackHealthCheck(packID string) HealthCheckReport {
 		})
 	}
 
-	// ── 4. RAM: рекомендована vs ефективна ──────────────────────────────
-	// Обидва випадки — ПОПЕРЕДЖЕННЯ, а не помилка: «вільно зараз» стрибає
-	// щохвилини (браузер, Discord), а Java не займає весь -Xmx одразу. Гравець
-	// може виправити це прямо у вікні повзунком (FixActionID "set_ram").
-	w := a.GetLaunchWarnings(packID)
-	total := sysinfo.Collect(a.cfg.Dir()).TotalRAMMB
-	ramItem := func(title, detail string) HealthCheckItem {
-		return HealthCheckItem{
-			ID: "ram", Severity: HealthWarning, Title: title, Detail: detail,
-			Fixable: true, FixActionID: "set_ram",
-			AllocatedMB: w.EffectiveRAMMB, AvailableMB: w.AvailableRAMMB, RecommendedMB: w.RecommendedRAMMB, TotalMB: total,
-			SuggestedMB: suggestRAM(w.EffectiveRAMMB, w.RecommendedRAMMB, w.AvailableRAMMB),
-		}
-	}
-	if w.RecommendedRAMMB > 0 && w.EffectiveRAMMB > 0 && w.EffectiveRAMMB < w.RecommendedRAMMB {
-		items = append(items, ramItem(
-			"Збірці може не вистачити пам'яті",
-			fmt.Sprintf("Зараз виділено %d МБ, а автор збірки радить %d МБ. Можна підняти пам'ять повзунком нижче.",
-				w.EffectiveRAMMB, w.RecommendedRAMMB)))
-	} else if w.AvailableRAMMB > 0 && int64(w.EffectiveRAMMB) > w.AvailableRAMMB {
-		items = append(items, ramItem(
-			"Збірці виділено більше пам'яті, ніж зараз вільно",
-			fmt.Sprintf("Виділено %d МБ, а вільно %d МБ. Закрийте зайві програми або зменште пам'ять повзунком — тоді гра не вилетить.",
-				w.EffectiveRAMMB, w.AvailableRAMMB)))
-	} else {
-		items = append(items, HealthCheckItem{
-			ID:       "ram",
-			Severity: HealthOK,
-			Title:    fmt.Sprintf("RAM в нормі (%d МБ)", w.EffectiveRAMMB),
-		})
+	if ram := healthRAMItem(a.GetLaunchWarnings(packID)); ram != nil {
+		items = append(items, *ram)
 	}
 
 	return HealthCheckReport{
@@ -176,10 +126,37 @@ func (a *App) RunPackHealthCheck(packID string) HealthCheckReport {
 	}
 }
 
-// packJavaMajor повертає потрібний мажор Java для збірки — той самий, що
-// буде використаний при реальному запуску гри. Логіка ідентична AnalyzeUnusedJava:
-// спочатку читаємо version.json профілю (loader → vanilla), потім fallback
-// на RecommendedMajor за номером MC-версії.
+func healthRAMItem(w model.LaunchWarnings) *HealthCheckItem {
+	if !w.WarningsEnabled {
+		return nil
+	}
+
+	item := &HealthCheckItem{
+		ID: "ram", Severity: HealthOK, Title: fmt.Sprintf("Ліміт пам’яті гри: %d МБ", w.EffectiveRAMMB),
+		AllocatedMB: w.EffectiveRAMMB, AvailableMB: w.AvailableRAMMB, RecommendedMB: w.RecommendedRAMMB, TotalMB: w.TotalRAMMB,
+	}
+	switch {
+	case w.ShowLowRam:
+		item.RAMIssue = "low"
+		item.Title = "Ліміт гри перевищує доступну RAM"
+	case w.ShowRecommended:
+		item.RAMIssue = "recommended"
+		item.Title = "Ліміт гри нижчий за рекомендований"
+	default:
+		return item
+	}
+
+	item.Severity = HealthWarning
+	item.Fixable = true
+	item.FixActionID = "set_ram"
+	item.SuggestedMB = suggestRAM(w.EffectiveRAMMB, w.RecommendedRAMMB, w.AvailableRAMMB)
+	if w.TotalRAMMB > 0 && int64(item.SuggestedMB) > w.AvailableRAMMB-1024 {
+		item.SuggestedMB = 0
+	}
+	return item
+}
+
+// packJavaMajor повертає потрібний мажор Java для збірки.
 func (a *App) packJavaMajor(packID string) int {
 	builds := a.GetBuilds()
 	mcBase := filepath.Join(a.cfg.Dir(), "minecraft")
@@ -187,29 +164,22 @@ func (a *App) packJavaMajor(packID string) int {
 		if v.Build.ID != packID {
 			continue
 		}
-		// 1. version.json loader-профілю (Forge/Fabric/etc.)
 		if j, err := loadVersionJSON(mcBase, minecraft.LoaderVersionID(v.Build.Loader, v.Build.MCVersion, v.Build.LoaderVersion)); err == nil {
 			if m := minecraft.EffectiveJavaMajor(j, mcBase); m > 0 {
 				return m
 			}
 		}
-		// 2. version.json vanilla
 		if j, err := loadVersionJSON(mcBase, v.Build.MCVersion); err == nil {
 			if m := minecraft.EffectiveJavaMajor(j, mcBase); m > 0 {
 				return m
 			}
 		}
-		// 3. Евристика за номером MC-версії
 		return java.RecommendedMajor(v.Build.MCVersion)
 	}
-	// Збірку не знайдено — повертаємо типовий мажор
 	return 21
 }
 
-// ── Автофікс ─────────────────────────────────────────────────────────────
-
 // RunHealthCheckFix виконує один автоматичний виправник (fix action).
-// Після успіху фронт повторно викликає RunPackHealthCheck для оновлення списку.
 func (a *App) RunHealthCheckFix(packID, actionID string) error {
 	switch actionID {
 	case "cleanup_storage":
@@ -239,7 +209,6 @@ func (a *App) RunHealthCheckFix(packID, actionID string) error {
 		return nil
 
 	case "install_java":
-		// EnsureMajor встановлює саме той мажор, що потрібен збірці.
 		major := a.packJavaMajor(packID)
 		_, err := a.javaInst.EnsureMajor(major)
 		servers.InvalidateJavaPathCache()
@@ -249,8 +218,6 @@ func (a *App) RunHealthCheckFix(packID, actionID string) error {
 		return fmt.Errorf("невідомий actionID: %s", actionID)
 	}
 }
-
-// ── Хелпери ──────────────────────────────────────────────────────────────
 
 func worstSeverity(items []HealthCheckItem) HealthCheckSeverity {
 	result := HealthOK

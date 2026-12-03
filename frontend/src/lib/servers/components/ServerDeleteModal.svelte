@@ -1,10 +1,5 @@
 <script lang="ts">
-  // ── Модалка видалення сервера ─────────────────────────────────────────
-  // confirmDialog() (toast.svelte.ts) не підтримує чекбокс, тож для опції
-  // «видалити й файли на диску» потрібна власна модалка — але зроблена
-  // на спільному UiModal, а не власний .modal-overlay/.modal з нуля (як
-  // було раніше в ServersLibraryPage).
-  import UiModal from '../../UiModal.svelte'
+  import UiModal from '../../ui/UiModal.svelte'
   import { t } from '../../i18n.svelte'
 
   let {
@@ -21,7 +16,6 @@
 
   let deleteFiles = $state(false)
 
-  // Скидаємо чекбокс щоразу, як модалка відкривається для нового сервера.
   $effect(() => { if (open) deleteFiles = false })
 
   function confirm() {

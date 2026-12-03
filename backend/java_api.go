@@ -8,7 +8,6 @@ import (
 )
 
 // JavaCheck — результат перевірки Java, яку користувач обрав сам.
-// Status: ok | newer | too_old | legacy (див. java.Compat) або not_java.
 type JavaCheck struct {
 	OK       bool   `json:"ok"`
 	Path     string `json:"path"`
@@ -22,8 +21,7 @@ type JavaCheck struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// InspectJava перевіряє, чи шлях (java/javaw.exe або тека Java) — справжня
-// Java, і чи підходить вона для mcVersion (порожній — без перевірки версії).
+// InspectJava перевіряє, чи шлях (java/javaw.exe або тека Java).
 func (a *App) InspectJava(path, mcVersion string) JavaCheck {
 	exe := a.cfg.ResolveJavaExe(path)
 	info, err := java.Inspect(exe)
@@ -42,7 +40,6 @@ func (a *App) InspectJava(path, mcVersion string) JavaCheck {
 		res.Required = java.RecommendedMajor(mcVersion)
 		res.Status = java.Compat(info.Major, res.Required)
 	}
-	// 32-бітна Java не дасть гри більше ~1.5 ГБ пам'яті — гра падає з OOM.
 	if info.Bits == 32 && res.Status == java.CompatOK {
 		res.Status = "32bit"
 	}

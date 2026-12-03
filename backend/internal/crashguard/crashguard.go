@@ -1,13 +1,4 @@
-// Package crashguard — перехоплення паніків горутин, фатальних помилок
-// рантайму (crash.log) і маркер аварійного завершення попередньої сесії.
-//
-// Відновлено за API, який використовує backend:
-//
-//	crashguard.OnPanic = appendError   // func(source, message, detail string)
-//	crashguard.Init(logsDir)
-//	defer crashguard.Recover("where")
-//	crashguard.Report("where", r, stack)
-//	crashguard.MarkCleanExit()
+// Package crashguard.
 package crashguard
 
 import (
@@ -20,7 +11,7 @@ import (
 	"time"
 )
 
-// OnPanic — необов'язковий хук (напр. запис у буфер помилок лаунчера).
+// OnPanic — необов'язковий хук.
 var OnPanic func(source, message, detail string)
 
 var (
@@ -35,7 +26,6 @@ const (
 )
 
 // Init викликається один раз на старті після ініціалізації логів.
-// Якщо маркер попередньої сесії лишився — вона завершилась аварійно.
 func Init(dir string) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -55,7 +45,6 @@ func Init(dir string) {
 	}
 	_ = os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644)
 
-	// Фатальні помилки рантайму (fatal error, не перехоплювані recover) → crash.log.
 	if f, err := os.OpenFile(filepath.Join(dir, crashLogName),
 		os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
 		crashFile = f
@@ -96,7 +85,7 @@ func Report(where string, r any, stack []byte) {
 	}
 	if hook := OnPanic; hook != nil {
 		func() {
-			defer func() { _ = recover() }() // хук не має валити обробник паніки
+			defer func() { _ = recover() }()
 			hook(where, msg, string(stack))
 		}()
 	}

@@ -14,9 +14,7 @@ var (
 	githubRepo = "B23101/Shaurma-Launcher"
 )
 
-// checkNew — версія з сигналу нового worker, якщо він мовчить — з маніфесту
-// останнього релізу GitHub. Підпис тут не перевіряється: це лише напис
-// «доступна версія X», встановлення робить updater з усіма перевірками.
+// checkNew — версія з сигналу нового worker, якщо він мовчить — з маніфесту останнього релізу GitHub.
 func (c *Checker) checkNew() (*UpdateInfo, error) {
 	ver := ""
 	q := url.Values{"channel": {c.channel}, "current": {c.currentVer}}

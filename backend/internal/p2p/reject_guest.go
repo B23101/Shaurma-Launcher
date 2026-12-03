@@ -1,5 +1,4 @@
-// reject_guest.go — сторона гостя: перетворення помилок на причини відмови і
-// відповідь гравцеві (див. reject.go).
+// reject_guest.go — сторона гостя: перетворення помилок на причини відмови і відповідь гравцеві.
 package p2p
 
 import (
@@ -13,8 +12,7 @@ import (
 	"shaurma-launcher-backend/internal/launchlog"
 )
 
-// rejectErr несе причину відмови разом із помилкою, щоб вона пережила
-// будь-які обгортки fmt.Errorf("…: %w").
+// rejectErr несе причину відмови разом із помилкою, щоб вона пережила будь-які обгортки fmt.Errorf("…: %w").
 type rejectErr struct {
 	reason RejectReason
 	err    error
@@ -63,11 +61,7 @@ func (g *GuestService) reasonFor(err error) RejectReason {
 	return RejInternal
 }
 
-// reasonForLobby — причина за відповіддю VPS. Режим доступу (access) VPS віддає
-// лише тоді, коли гравця не пустив САМ режим (не чорний список), тож за ним
-// можна чесно сказати «лише друзі» / «лише список». Для 404 різниці між
-// «офлайн», «немає такої адреси» і «закрита кімната для анонімів» VPS
-// навмисно не робить (захист від перебору адрес) — текст теж загальний.
+// reasonForLobby — причина за відповіддю VPS.
 func (g *GuestService) reasonForLobby(le *LobbyError) RejectReason {
 	switch {
 	case errors.Is(le, ErrTunnelDisabled):
@@ -92,7 +86,6 @@ func (g *GuestService) reasonForLobby(le *LobbyError) RejectReason {
 		}
 		return RejHostOffline
 	case le.IsGateDenied():
-		// 403 без пояснення — це шлюз/Cloudflare, а не рішення власника (власник = p2p_not_allowed вище).
 		return RejGateDenied
 	case le.Status == 403:
 		return RejNotAllowed
@@ -100,8 +93,7 @@ func (g *GuestService) reasonForLobby(le *LobbyError) RejectReason {
 	return RejLobbyUnreachable
 }
 
-// reasonForResolveErr — причина для помилки самого запиту до VPS: це може бути
-// відповідь VPS (LobbyError) або збій мережі/DNS/TLS/таймаут.
+// reasonForResolveErr — причина для помилки самого запиту до VPS.
 func (g *GuestService) reasonForResolveErr(err error) RejectReason {
 	if le, ok := AsLobbyError(err); ok {
 		return g.reasonForLobby(le)
@@ -109,8 +101,7 @@ func (g *GuestService) reasonForResolveErr(err error) RejectReason {
 	return RejLobbyUnreachable
 }
 
-// negTTL — на скільки запам'ятати відмову для ПІНГУ списку серверів.
-// Збій самого VPS короткий: щойно він піднявся, гравець має це побачити.
+// negTTL — на скільки запам'ятати відмову для пінгу списку серверів.
 func (g *GuestService) negTTL(err error) time.Duration {
 	switch g.reasonFor(err) {
 	case RejHostOffline, RejHostOfflineAnon, RejNotAllowed, RejOnlyFriends, RejOnlyList, RejOnlyAccounts:
@@ -136,16 +127,14 @@ func (g *GuestService) rejectClient(conn net.Conn, hs Handshake, reason RejectRe
 	launchlog.Info(compGuest, "[%s] відмова гравцеві: %s (надіслано=%v, стан=%s)", cid, RejectKey(reason), sent, nextStateName(hs.NextState))
 }
 
-// resolveHost дістає IP/порт хоста й ЗАВЖДИ питає VPS (паралельні запити
-// на ту саму адресу зливаються в один).
+// resolveHost дістає IP/порт хоста й завжди питає VPS (паралельні запити на ту саму адресу зливаються в один).
 func (g *GuestService) resolveHost(address, tag string) (*RoomInfo, error) {
 	return g.resolver.do(ticketKey(address), resolveFresh, g.negTTL, func() (*RoomInfo, error) {
 		return g.resolveHostOnce(address, tag)
 	})
 }
 
-// resolveHostPing — те саме для пінгу списку серверів: дозволено короткий кеш
-// (див. resolve_gate.go), тож оновлення списку не б'є по VPS щоразу.
+// resolveHostPing — те саме для пінгу списку серверів.
 func (g *GuestService) resolveHostPing(address, tag string) (*RoomInfo, error) {
 	return g.resolver.do(ticketKey(address), resolvePing, g.negTTL, func() (*RoomInfo, error) {
 		return g.resolveHostOnce(address, tag)
@@ -153,11 +142,6 @@ func (g *GuestService) resolveHostPing(address, tag string) (*RoomInfo, error) {
 }
 
 // statusTransit — пінг списку серверів «наскрізь» до хоста/кімнати.
-//
-// Послідовно (а не наосліп через pipe): пересилаємо хендшейк і Status Request,
-// дивимось на ПЕРШІ байти відповіді. Маркер відмови хоста або мовчазне закриття —
-// і ми самі віддаємо MOTD з причиною та відповідаємо на ping. Інакше решта
-// трафіку йде звичайним pipe.
 func (g *GuestService) statusTransit(conn net.Conn, hs Handshake, upstream net.Conn, address, cid string) {
 	sw := startWatch()
 	tuneConn(upstream)
@@ -165,17 +149,12 @@ func (g *GuestService) statusTransit(conn net.Conn, hs Handshake, upstream net.C
 		g.rejectClient(conn, hs, RejHostNoResponse, cid, false)
 		return
 	}
-	// Справжній пінг списку серверів шле Status Request — рівно 01 00. Передача збірок/серверів
-	// (internal/share) теж відкривається зі state=1 (щоб не займати слот кімнати), але далі
-	// говорить по HTTP: перший байт «G»/«P» читався як довжина фрейму > 64, з'єднання тихо
-	// закривалось і одержувач вічно висів на «Підключення…». Усе, що не схоже на Status
-	// Request, віддаємо звичайним тунелем.
 	if bc, ok := conn.(*bufConn); ok {
 		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 		head, perr := bc.r.Peek(2)
 		_ = conn.SetReadDeadline(time.Time{})
 		if perr != nil {
-			return // клієнт пішов, нічого не надіславши
+			return
 		}
 		if !(head[0] == 0x01 && head[1] == 0x00) {
 			sniff := newRejectSniffConn(upstream, func(r RejectReason) {
@@ -191,7 +170,7 @@ func (g *GuestService) statusTransit(conn net.Conn, hs Handshake, upstream net.C
 	raw, _, err := readFrame(conn, 64)
 	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
-		return // клієнт пішов, не попросивши статус
+		return
 	}
 	if _, err := upstream.Write(raw); err != nil {
 		g.rejectClient(conn, hs, RejHostNoResponse, cid, true)

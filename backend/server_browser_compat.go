@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/catalog"
+	"shaurma-launcher-backend/internal/crashguard"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,29 +13,20 @@ import (
 	"shaurma-launcher-backend/internal/custompack"
 )
 
-// ── Сумісність контенту з серверами (діалог «Встановити» браузера) ──────
-
 // BrowserServerCompat — результат GetBrowserServerCompat.
 type BrowserServerCompat struct {
-	// ClientSide/ServerSide — required | optional | unsupported | unknown
-	// (Modrinth); для CurseForge порожні.
-	ClientSide string `json:"clientSide"`
-	ServerSide string `json:"serverSide"`
-	// ClientOnly — мод працює лише на клієнті (на сервер не ставиться).
-	ClientOnly bool `json:"clientOnly"`
-	// ServerOnly — мод лише серверний (у клієнтській збірці нічого не дає).
+	ClientSide string                     `json:"clientSide"`
+	ServerSide string                     `json:"serverSide"`
+	ClientOnly bool                       `json:"clientOnly"`
 	ServerOnly bool                       `json:"serverOnly"`
 	Servers    []BrowserServerCompatEntry `json:"servers"`
 }
 
 // BrowserServerCompatEntry — сумісність з одним сервером.
 type BrowserServerCompatEntry struct {
-	ServerID   string `json:"serverId"`
-	Compatible bool   `json:"compatible"`
-	// Unconfirmed — запит версій не вдався (мережа/ключ CurseForge): сервер
-	// лишається доступним, встановлення перевірить ще раз.
-	Unconfirmed bool `json:"unconfirmed,omitempty"`
-	// Reason — чому несумісний: clientOnly | noVersion | unsupportedCore.
+	ServerID          string `json:"serverId"`
+	Compatible        bool   `json:"compatible"`
+	Unconfirmed       bool   `json:"unconfirmed,omitempty"`
 	Reason            string `json:"reason,omitempty"`
 	AlreadyInstalled  bool   `json:"alreadyInstalled,omitempty"`
 	InstalledFileName string `json:"installedFileName,omitempty"`
@@ -50,8 +43,7 @@ type serverTargetFiles struct {
 	err        error
 }
 
-// GetBrowserServerCompat перевіряє сумісність контенту з усіма серверами
-// лаунчера. projectType — тип запису браузера (mod/plugin/…).
+// GetBrowserServerCompat перевіряє сумісність контенту з усіма серверами лаунчера.
 func (a *App) GetBrowserServerCompat(source, projectID, projectType string) BrowserServerCompat {
 	out := BrowserServerCompat{Servers: []BrowserServerCompatEntry{}}
 	kind := "mods"
@@ -59,11 +51,11 @@ func (a *App) GetBrowserServerCompat(source, projectID, projectType string) Brow
 		kind = "plugins"
 	}
 
-	// Сторона мода з Modrinth — паралельно з переліком серверів.
 	var sideWG sync.WaitGroup
 	if source == "modrinth" && kind == "mods" {
 		sideWG.Add(1)
 		go func() {
+			defer crashguard.Recover("GetBrowserServerCompat")
 			defer sideWG.Done()
 			if d, err := a.modrinth.GetProjectDetail(projectID); err == nil && d != nil {
 				out.ClientSide, out.ServerSide = d.ClientSide, d.ServerSide
@@ -100,7 +92,6 @@ func (a *App) GetBrowserServerCompat(source, projectID, projectType string) Brow
 		targets = append(targets, target{idx: i, projectType: pt, loader: loader, dir: dir, key: srv.MCVersion + "|" + pt + "|" + loader})
 	}
 
-	// Один запит на унікальну пару (mc, тип, лоадер), паралельно.
 	files := map[string]serverTargetFiles{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -115,6 +106,7 @@ func (a *App) GetBrowserServerCompat(source, projectID, projectType string) Brow
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(key, mc, pt, loader string) {
+			defer crashguard.Recover("GetBrowserServerCompat")
 			defer wg.Done()
 			defer func() { <-sem }()
 			r := a.serverTargetFilesFor(source, projectID, pt, mc, loader)
@@ -159,10 +151,7 @@ func (a *App) GetBrowserServerCompat(source, projectID, projectType string) Brow
 	return out
 }
 
-// serverTargetFilesFor — чи є версія під (mc, лоадер) і чи вона суто
-// клієнтська. Для CurseForge сторону беремо з міток Client/Server у
-// gameVersions файлів: файли з мітками, серед яких жодного Server, —
-// клієнтський мод.
+// serverTargetFilesFor — чи є версія під (mc, лоадер) і чи вона суто клієнтська.
 func (a *App) serverTargetFilesFor(source, projectID, projectType, mc, loader string) serverTargetFiles {
 	if source != "curseforge" {
 		versions, err := a.GetBrowserProjectVersions(source, projectID, projectType, mc, loader)
@@ -181,11 +170,14 @@ func (a *App) serverTargetFilesFor(source, projectID, projectType, mc, loader st
 	if !custompack.CurseForgeAvailable() {
 		return serverTargetFiles{err: errNoCurseForgeKey}
 	}
+	if !catalog.CurseForgeLoaderSupported(projectType, loader) {
+		return serverTargetFiles{}
+	}
 	id, err := strconv.Atoi(projectID)
 	if err != nil {
 		return serverTargetFiles{err: err}
 	}
-	cfFiles, err := a.cfClient().GetModFiles(id, mc, effectiveLoaderForType(projectType, loader))
+	cfFiles, err := a.cfClient().GetModFiles(id, mc, catalog.EffectiveLoader(projectType, loader))
 	if err != nil {
 		return serverTargetFiles{err: err}
 	}

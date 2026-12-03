@@ -1,10 +1,6 @@
 <script lang="ts">
   import { tip as launcherTip } from './tooltip'
 
-  // Картка запрошення на сервер / тимчасовий доступ у чаті. Та сама мова оформлення, що й
-  // ModCard (обкладинка з пігулками, іконка, заголовок, статистика, кнопки) — щоб обидві
-  // «поширені» картки виглядали як одна родина. Уся логіка (вхід, запуск, копіювання)
-  // лишається в ShaurmaChat: тут лише розмітка й колбеки.
   import { t } from '../i18n.svelte'
   import { tip } from './tooltip'
 
@@ -17,7 +13,6 @@
     title: string
     kind?: string
     temp?: boolean
-    // Постійна P2P-кімната сервера: online | offline | deleted (порожньо — звичайне запрошення).
     status?: string
     dead?: boolean
     deadText?: string

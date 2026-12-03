@@ -54,11 +54,9 @@ func TestRestoreFromCorrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Записуємо дані для backup
 	st.SaveSettingsRaw(`{"language":"uk"}`)
 	st.Close()
 
-	// Псуємо JSON файл
 	jsonPath := filepath.Join(dir, FileName)
 	if err := os.WriteFile(jsonPath, []byte("GARBAGE NOT JSON {{{{"), 0644); err != nil {
 		t.Fatal(err)

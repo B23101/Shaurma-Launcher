@@ -1,77 +1,29 @@
 <script lang="ts">
+  import { formatBytes } from '../ui/format'
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // StorageSection.svelte — розділ «Сховище»: скільки місця займає лаунчер,
-  // які збірки найважчі і що можна безпечно прибрати. Логіка (аналіз,
-  // очищення) лишається в App.svelte — тут лише відображення й колбеки.
   import { t } from '../i18n.svelte'
   import { App } from '../wails'
-  import { packAsset } from '../packAssets.svelte'
-  import UiModal from '../UiModal.svelte'
+  import { storage, loadStorageInfo, clearPackLogs, openVersionsModal, analyzeStorageVersions, cleanupUnusedVersions, openJavaModal, analyzeUnusedJava, cleanupUnusedJava, openOrphanLibsModal, analyzeOrphanLibs, cleanupOrphanLibs, openOrphanAssetsModal, analyzeOrphanAssets, cleanupOrphanAssets } from './storageStore.svelte'
+  import { packAsset } from '../packs/packAssets.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import SCard from './SCard.svelte'
   import Setting from './Setting.svelte'
-  import type { Settings, SettingDef, StorageInfo, StoragePackEntry, StorageVersionsInfo, StorageSuggestion, StorageLibrariesInfo, StorageAssetsInfo, UnusedJavaInfo } from '../types'
+  import type { Settings, SettingDef } from '../types'
 
   let {
     settings, settingsSchema, updateSetting,
-    storageInfo, storageScan, storageLoading, storageVersions, storagePacks, storageSuggestions,
-    orphanLibs, orphanLibsBusy, orphanAssets, orphanAssetsBusy,
-    javaBusy, javaProgress, unusedJava, versionsBusy,
-    versionsModalOpen = $bindable(false), javaModalOpen = $bindable(false),
-    orphanLibsModalOpen = $bindable(false), orphanAssetsModalOpen = $bindable(false),
-    loadStorageInfo, clearCache, clearPackLogs, deletePackFromStorage,
-    openVersionsModal, analyzeStorageVersions, cleanupUnusedVersions,
-    openJavaModal, analyzeUnusedJava, cleanupUnusedJava,
-    openOrphanLibsModal, analyzeOrphanLibs, cleanupOrphanLibs,
-    openOrphanAssetsModal, analyzeOrphanAssets, cleanupOrphanAssets,
+    clearCache, deletePackFromStorage,
     fmtPlaytime,
   }: {
     settings: Settings
     settingsSchema: SettingDef[]
     updateSetting: (key: string, v: any) => void
-    storageInfo: StorageInfo | null
-    storageScan: { done: number; total: number; label: string } | null
-    storageLoading: boolean
-    storageVersions: StorageVersionsInfo | null
-    storagePacks: StoragePackEntry[]
-    storageSuggestions: StorageSuggestion[]
-    orphanLibs: StorageLibrariesInfo | null
-    orphanLibsBusy: boolean
-    orphanAssets: StorageAssetsInfo | null
-    orphanAssetsBusy: boolean
-    javaBusy: boolean
-    javaProgress: { done: number; total: number; major: number } | null
-    unusedJava: UnusedJavaInfo | null
-    versionsBusy: boolean
-    versionsModalOpen?: boolean
-    javaModalOpen?: boolean
-    orphanLibsModalOpen?: boolean
-    orphanAssetsModalOpen?: boolean
-    loadStorageInfo: (force?: boolean) => void
     clearCache: () => void
-    clearPackLogs: () => void
     deletePackFromStorage: (id: string) => void
-    openVersionsModal: () => void
-    analyzeStorageVersions: () => void
-    cleanupUnusedVersions: () => void
-    openJavaModal: () => void
-    analyzeUnusedJava: () => void
-    cleanupUnusedJava: () => void
-    openOrphanLibsModal: () => void
-    analyzeOrphanLibs: () => void
-    cleanupOrphanLibs: () => void
-    openOrphanAssetsModal: () => void
-    analyzeOrphanAssets: () => void
-    cleanupOrphanAssets: () => void
     fmtPlaytime: (seconds: number) => string
   } = $props()
 
-  function fmtBytes(b: number): string {
-    if (b < 1024) return `${b} ${t('st.unit.b')}`
-    if (b < 1024 ** 2) return `${(b / 1024).toFixed(1)} ${t('st.unit.kb')}`
-    if (b < 1024 ** 3) return `${(b / 1024 ** 2).toFixed(1)} ${t('st.unit.mb')}`
-    return `${(b / 1024 ** 3).toFixed(2)} ${t('st.unit.gb')}`
-  }
   const SEG_COLORS = ['#f97316', '#7b4dff', '#10b981', '#3b82f6', '#ef4444', '#eab308']
   const SEG_ICONS: Record<string, string> = {
     installations: 'ti-packages', java: 'ti-coffee', minecraft: 'ti-cube', cache: 'ti-bolt', logs: 'ti-file-text', avatars: 'ti-user-circle',
@@ -82,17 +34,15 @@
     const v = t(k)
     return v === k ? name : v
   }
-  // Кільце на SVG: кожен сегмент — дуга з stroke-dasharray, що плавно
-  // «намальовується» при появі (лише stroke-dashoffset — дешево для GPU).
   const RING_R = 62
   const RING_C = 2 * Math.PI * RING_R
   let hoverSeg = $state(-1)
   let drawn = $state(false)
-  $effect(() => { if (storageInfo) { drawn = false; const id = requestAnimationFrame(() => (drawn = true)); return () => cancelAnimationFrame(id) } })
+  $effect(() => { if (storage.storageInfo) { drawn = false; const id = requestAnimationFrame(() => (drawn = true)); return () => cancelAnimationFrame(id) } })
   const usage = $derived.by(() => {
-    if (!storageInfo) return null
-    const total = Math.max(1, storageInfo.totalBytes)
-    const segs = storageInfo.entries.filter((e) => e.bytes > 0).sort((a, b) => b.bytes - a.bytes)
+    if (!storage.storageInfo) return null
+    const total = Math.max(1, storage.storageInfo.totalBytes)
+    const segs = storage.storageInfo.entries.filter((e) => e.bytes > 0).sort((a, b) => b.bytes - a.bytes)
     let acc = 0
     const arcs = segs.map((e, i) => {
       const frac = e.bytes / total
@@ -100,30 +50,29 @@
       acc += frac
       return arc
     })
-    const freeBytes = storageInfo.freeDiskMB * 1024 * 1024
-    const diskShare = storageInfo.totalBytes / Math.max(1, storageInfo.totalBytes + freeBytes)
+    const freeBytes = storage.storageInfo.freeDiskMB * 1024 * 1024
+    const diskShare = storage.storageInfo.totalBytes / Math.max(1, storage.storageInfo.totalBytes + freeBytes)
     return { arcs, total, freeBytes, diskShare }
   })
-  const maxPackBytes = $derived(Math.max(1, ...storagePacks.map((p) => p.bytes)))
-  const sortedPacks = $derived([...storagePacks].sort((a, b) => b.bytes - a.bytes))
-  const packsTotal = $derived(storagePacks.reduce((a, p) => a + p.bytes, 0))
+  const maxPackBytes = $derived(Math.max(1, ...storage.storagePacks.map((p) => p.bytes)))
+  const sortedPacks = $derived([...storage.storagePacks].sort((a, b) => b.bytes - a.bytes))
+  const packsTotal = $derived(storage.storagePacks.reduce((a, p) => a + p.bytes, 0))
   const cleanupDef = $derived(settingsSchema.find((d) => d.key === 'cleanupAfterPackDelete'))
   const hashDef = $derived(settingsSchema.find((d) => d.key === 'hashOldPacks'))
 </script>
 
-<!-- ══ Скільки місця займає лаунчер ══ -->
 <SCard id="x:storageUsage" icon="ti-database" tone="green" title={t('st.c.usage')} desc={t('st.c.usage.d')}>
   {#snippet actions()}
-    <button class="st-iconbtn" onclick={() => loadStorageInfo(true)} disabled={storageLoading}
+    <button class="st-iconbtn" onclick={() => loadStorageInfo(true)} disabled={storage.storageLoading}
             use:launcherTip={t('st.refresh')} aria-label={t('st.refresh')}>
-      <i class="ti {storageLoading ? 'ti-loader-2 spin' : 'ti-refresh'}"></i>
+      <i class="ti {storage.storageLoading ? 'ti-loader-2 spin' : 'ti-refresh'}"></i>
     </button>
     <button class="btn btn-danger btn-sm" onclick={clearCache}><i class="ti ti-eraser"></i> {t('st.storage.clearCache')}</button>
   {/snippet}
   <div class="st-pad">
-    {#if storageInfo && usage}
+    {#if storage.storageInfo && usage}
       <div class="sv-hero">
-        <div class="sv-ring" role="img" aria-label="{t('st.storage.total')}: {fmtBytes(storageInfo.totalBytes)}">
+        <div class="sv-ring" role="img" aria-label="{t('st.storage.total')}: {formatBytes(storage.storageInfo.totalBytes)}">
           <svg viewBox="0 0 160 160" aria-hidden="true">
             <circle class="sv-ring-track" cx="80" cy="80" r={RING_R} />
             {#each usage.arcs as arc (arc.e.name)}
@@ -140,7 +89,7 @@
               <b style="color:{h.color}">{Math.round(h.frac * 100)}%</b>
               <span>{segName(h.e.name)}</span>
             {:else}
-              <b>{fmtBytes(storageInfo.totalBytes)}</b>
+              <b>{formatBytes(storage.storageInfo.totalBytes)}</b>
               <span>{t('st.storage.total')}</span>
             {/if}
           </div>
@@ -148,8 +97,8 @@
 
         <div class="sv-side">
           <div class="sv-chips">
-            <div class="sv-chip green"><i class="ti ti-device-floppy"></i><div><b>{(storageInfo.freeDiskMB / 1024).toFixed(1)} {t('st.unit.gb')}</b><span>{t('st.storage.free')}</span></div></div>
-            <div class="sv-chip orange"><i class="ti ti-package"></i><div><b>{storagePacks.length}</b><span>{t('st.storage.packs')}</span></div></div>
+            <div class="sv-chip green"><i class="ti ti-device-floppy"></i><div><b>{(storage.storageInfo.freeDiskMB / 1024).toFixed(1)} {t('st.unit.gb')}</b><span>{t('st.storage.free')}</span></div></div>
+            <div class="sv-chip orange"><i class="ti ti-package"></i><div><b>{storage.storagePacks.length}</b><span>{t('st.storage.packs')}</span></div></div>
           </div>
           <div class="sv-disk" use:launcherTip={t('st.storage.diskShare', { pct: (usage.diskShare * 100).toFixed(1) })}>
             <div class="sv-disk-bar"><div style="width:{drawn ? Math.max(1.5, usage.diskShare * 100) : 0}%"></div></div>
@@ -161,7 +110,7 @@
                 <span class="sv-leg-ic"><i class="ti {SEG_ICONS[arc.e.name] ?? 'ti-folder'}"></i></span>
                 <span class="sv-leg-name">{segName(arc.e.name)}</span>
                 <span class="sv-leg-bar"><i style="width:{drawn ? arc.frac * 100 : 0}%"></i></span>
-                <span class="sv-leg-size">{fmtBytes(arc.e.bytes)}</span>
+                <span class="sv-leg-size">{formatBytes(arc.e.bytes)}</span>
               </div>
             {/each}
           </div>
@@ -170,12 +119,12 @@
       <div class="sv-foot">
         <button class="btn btn-ghost btn-sm" onclick={clearPackLogs}><i class="ti ti-file-text"></i> {t('st.storage.clearLogs')}</button>
       </div>
-    {:else if storageLoading}
+    {:else if storage.storageLoading}
       <div class="storage-loading">
         <div class="sl-title"><i class="ti ti-loader-2 spin"></i> {t('st.storage.scanning')}</div>
-        {#if storageScan}
-          <div class="sl-bar"><div style="width:{storageScan.total > 0 ? Math.round(((storageScan.done + 1) / storageScan.total) * 100) : 8}%"></div></div>
-          <div class="sl-sub">{storageScan.label} · {storageScan.done + 1}/{storageScan.total}</div>
+        {#if storage.storageScan}
+          <div class="sl-bar"><div style="width:{storage.storageScan.total > 0 ? Math.round(((storage.storageScan.done + 1) / storage.storageScan.total) * 100) : 8}%"></div></div>
+          <div class="sl-sub">{storage.storageScan.label} · {storage.storageScan.done + 1}/{storage.storageScan.total}</div>
         {/if}
       </div>
     {:else}
@@ -184,19 +133,18 @@
   </div>
 </SCard>
 
-<!-- ══ Збірки, в які майже не грають ══ -->
-{#if storageSuggestions.some((s) => s.recommended)}
+{#if storage.storageSuggestions.some((s) => s.recommended)}
   <SCard icon="ti-trending-down" tone="violet" title={t('st.c.suggestions')} desc={t('st.c.suggestions.d')}>
     <div class="st-pad">
       <div class="storage-packs">
-        {#each storageSuggestions.filter((s) => s.recommended) as sp (sp.id)}
+        {#each storage.storageSuggestions.filter((s) => s.recommended) as sp (sp.id)}
           {@const sic = packAsset(sp.iconUrl)}
           <div class="sp-row" use:launcherTip={sp.name} style="--pcol:{sp.color || 'var(--orange)'}">
             <span class="sp-ic" class:has-icon={!!sic} style="--pcol:{sp.color || 'var(--orange)'}">
               {#if sic}<img src={sic} alt="" />{:else}<i class="ti {sp.icon || 'ti-package'}"></i>{/if}
             </span>
             <span class="sp-name">{sp.name}</span>
-            <span class="sp-size">{fmtBytes(sp.bytes)}</span>
+            <span class="sp-size">{formatBytes(sp.bytes)}</span>
             <span class="sp-badge">{t('st.storage.played', { t: fmtPlaytime(sp.playSeconds) })}</span>
             <button aria-label={t('st.delete')} class="icon-btn danger" use:launcherTip={t('st.delete')} onclick={() => deletePackFromStorage(sp.id)}><i class="ti ti-trash"></i></button>
           </div>
@@ -206,14 +154,13 @@
   </SCard>
 {/if}
 
-<!-- ══ Встановлені збірки ══ -->
-<SCard id="x:storagePacks" icon="ti-package" title={t('st.c.storagePacks')} desc={t('st.c.storagePacks.d')}>
+<SCard id="x:storage.storagePacks" icon="ti-package" title={t('st.c.storagePacks')} desc={t('st.c.storagePacks.d')}>
   <div class="st-pad">
-    {#if storagePacks.length === 0}
+    {#if storage.storagePacks.length === 0}
       <div class="st-note"><i class="ti ti-info-circle"></i> {t('st.storage.noPacks')}</div>
     {:else}
       <div class="sv-packs-head">
-        <span>{t('st.storage.packsTotal', { n: storagePacks.length, size: fmtBytes(packsTotal) })}</span>
+        <span>{t('st.storage.packsTotal', { n: storage.storagePacks.length, size: formatBytes(packsTotal) })}</span>
       </div>
       <div class="storage-packs sv-packs">
         {#each sortedPacks as sp, i (sp.id)}
@@ -226,7 +173,7 @@
               <span class="sp-name">{sp.name}</span>
               <span class="sv-pack-bar"><i style="width:{(sp.bytes / maxPackBytes) * 100}%"></i></span>
             </span>
-            <span class="sp-size">{fmtBytes(sp.bytes)}</span>
+            <span class="sp-size">{formatBytes(sp.bytes)}</span>
             <button class="icon-btn danger" use:launcherTip={t('st.delete')} aria-label={t('st.delete')} onclick={() => deletePackFromStorage(sp.id)}><i class="ti ti-trash"></i></button>
           </div>
         {/each}
@@ -235,16 +182,15 @@
   </div>
 </SCard>
 
-<!-- ══ Очищення ══ -->
 <SCard id="x:cleanup" icon="ti-sparkles" tone="blue" title={t('st.c.cleanup')} desc={t('st.c.cleanup.d')}>
   <div class="cleanup-grid">
     <button class="cleanup-tile" onclick={openVersionsModal}>
       <div class="ct-ic green"><i class="ti ti-box"></i></div><i class="ti ti-chevron-right ct-go" aria-hidden="true"></i>
       <div class="ct-title">{t('st.storage.mcVersions')}</div>
-      {#if storageVersions}
-        {#if (storageVersions.unused ?? []).length > 0}
-          <div class="ct-status warn">{t('st.storage.unusedCount', { n: storageVersions.unused.length })}</div>
-          <div class="ct-sub">{t('st.storage.canFree', { size: fmtBytes(storageVersions.totalBytes) })}</div>
+      {#if storage.storageVersions}
+        {#if (storage.storageVersions.unused ?? []).length > 0}
+          <div class="ct-status warn">{t('st.storage.unusedCount', { n: storage.storageVersions.unused.length })}</div>
+          <div class="ct-sub">{t('st.storage.canFree', { size: formatBytes(storage.storageVersions.totalBytes) })}</div>
         {:else}
           <div class="ct-status ok"><i class="ti ti-circle-check"></i> {t('st.storage.allUsed')}</div>
         {/if}
@@ -256,15 +202,15 @@
     <button class="cleanup-tile" onclick={openJavaModal}>
       <div class="ct-ic orange"><i class="ti ti-coffee"></i></div><i class="ti ti-chevron-right ct-go" aria-hidden="true"></i>
       <div class="ct-title">Java</div>
-      {#if javaBusy && !unusedJava}
+      {#if storage.javaBusy && !storage.unusedJava}
         <div class="ct-status"><i class="ti ti-loader-2 spin"></i> {t('st.storage.checking')}</div>
-      {:else if unusedJava && unusedJava.installed.length === 0}
+      {:else if storage.unusedJava && storage.unusedJava.installed.length === 0}
         <div class="ct-status">{t('st.storage.javaEmpty')}</div>
-      {:else if unusedJava && unusedJava.unused.length === 0}
+      {:else if storage.unusedJava && storage.unusedJava.unused.length === 0}
         <div class="ct-status ok"><i class="ti ti-circle-check"></i> {t('st.storage.allUsed')}</div>
-      {:else if unusedJava}
-        <div class="ct-status warn">{t('st.storage.unusedCount', { n: unusedJava.unused.length })}</div>
-        <div class="ct-sub">{t('st.storage.canFree', { size: fmtBytes(unusedJava.totalBytes) })}</div>
+      {:else if storage.unusedJava}
+        <div class="ct-status warn">{t('st.storage.unusedCount', { n: storage.unusedJava.unused.length })}</div>
+        <div class="ct-sub">{t('st.storage.canFree', { size: formatBytes(storage.unusedJava.totalBytes) })}</div>
       {:else}
         <div class="ct-status">{t('st.storage.check')}</div>
       {/if}
@@ -273,12 +219,12 @@
     <button class="cleanup-tile" onclick={openOrphanLibsModal}>
       <div class="ct-ic violet"><i class="ti ti-stack-2"></i></div><i class="ti ti-chevron-right ct-go" aria-hidden="true"></i>
       <div class="ct-title">{t('st.storage.libs')}</div>
-      {#if orphanLibsBusy && !orphanLibs}
+      {#if storage.orphanLibsBusy && !storage.orphanLibs}
         <div class="ct-status"><i class="ti ti-loader-2 spin"></i> {t('st.storage.checking')}</div>
-      {:else if orphanLibs && orphanLibs.orphanFiles > 0}
-        <div class="ct-status warn">{t('st.storage.unusedFiles', { n: orphanLibs.orphanFiles })}</div>
-        <div class="ct-sub">{t('st.storage.canFree', { size: fmtBytes(orphanLibs.orphanBytes) })}</div>
-      {:else if orphanLibs}
+      {:else if storage.orphanLibs && storage.orphanLibs.orphanFiles > 0}
+        <div class="ct-status warn">{t('st.storage.unusedFiles', { n: storage.orphanLibs.orphanFiles })}</div>
+        <div class="ct-sub">{t('st.storage.canFree', { size: formatBytes(storage.orphanLibs.orphanBytes) })}</div>
+      {:else if storage.orphanLibs}
         <div class="ct-status ok"><i class="ti ti-circle-check"></i> {t('st.storage.nothingExtra')}</div>
       {:else}
         <div class="ct-status">{t('st.storage.check')}</div>
@@ -288,12 +234,12 @@
     <button class="cleanup-tile" onclick={openOrphanAssetsModal}>
       <div class="ct-ic blue"><i class="ti ti-photo"></i></div><i class="ti ti-chevron-right ct-go" aria-hidden="true"></i>
       <div class="ct-title">{t('st.storage.assets')}</div>
-      {#if orphanAssetsBusy && !orphanAssets}
+      {#if storage.orphanAssetsBusy && !storage.orphanAssets}
         <div class="ct-status"><i class="ti ti-loader-2 spin"></i> {t('st.storage.checking')}</div>
-      {:else if orphanAssets && orphanAssets.orphanObjects > 0}
-        <div class="ct-status warn">{t('st.storage.unusedFiles', { n: orphanAssets.orphanObjects })}</div>
-        <div class="ct-sub">{t('st.storage.canFree', { size: fmtBytes(orphanAssets.orphanBytes) })}</div>
-      {:else if orphanAssets}
+      {:else if storage.orphanAssets && storage.orphanAssets.orphanObjects > 0}
+        <div class="ct-status warn">{t('st.storage.unusedFiles', { n: storage.orphanAssets.orphanObjects })}</div>
+        <div class="ct-sub">{t('st.storage.canFree', { size: formatBytes(storage.orphanAssets.orphanBytes) })}</div>
+      {:else if storage.orphanAssets}
         <div class="ct-status ok"><i class="ti ti-circle-check"></i> {t('st.storage.nothingExtra')}</div>
       {:else}
         <div class="ct-status">{t('st.storage.check')}</div>
@@ -320,32 +266,31 @@
   {/if}
 </SCard>
 
-              <!-- ══ Модалка: Версії Minecraft ══ -->
-              {#if versionsModalOpen}
+              {#if storage.versionsModalOpen}
                 <UiModal
                   open={true}
                   size="md"
                   title={t('settings.storage.mcModalTitle')}
                   icon="ti-box"
                   color="var(--green)"
-                  onclose={() => (versionsModalOpen = false)}
+                  onclose={() => (storage.versionsModalOpen = false)}
                 >
-                      {#if versionsBusy && !storageVersions}
+                      {#if storage.versionsBusy && !storage.storageVersions}
                         <div class="java-modal-analyzing">
                           <div class="jma-ring"></div>
                           <div class="jma-title"><i class="ti ti-box"></i> {t('settings.storage.mcAnalyzing')}</div>
                           <div class="jma-sub">{t('settings.storage.mcAnalyzingHint')}</div>
                         </div>
-                      {:else if storageVersions}
-                        {#if (storageVersions.installed ?? []).length === 0}
+                      {:else if storage.storageVersions}
+                        {#if (storage.storageVersions.installed ?? []).length === 0}
                           <div class="java-none"><i class="ti ti-box"></i> {t('settings.storage.mcEmpty')}</div>
                         {:else}
                           <div class="java-list" style="max-height:340px;overflow-y:auto">
-                            {#each storageVersions.installed ?? [] as v (v.id)}
+                            {#each storage.storageVersions.installed ?? [] as v (v.id)}
                               <div class="java-row" class:unused={!v.used}>
                                 <i class="ti {v.inherit ? 'ti-stack-2' : 'ti-cube'} ji" style="color:var(--green)"></i>
                                 <span class="j-name">{v.id}</span>
-                                <span class="j-size">{fmtBytes(v.bytes)}</span>
+                                <span class="j-size">{formatBytes(v.bytes)}</span>
                                 {#if v.used}
                                   <span class="j-badge used"><i class="ti ti-check"></i> {t('settings.storage.javaUsed')}</span>
                                 {:else}
@@ -355,19 +300,19 @@
                             {/each}
                           </div>
                           <div class="java-total">
-                            <span>{t('settings.storage.mcVersionsTotal')} ({(storageVersions.installed ?? []).length})</span>
-                            <b style="color:var(--text-mute)">{fmtBytes((storageVersions.installed ?? []).reduce((s, v) => s + v.bytes, 0))}</b>
+                            <span>{t('settings.storage.mcVersionsTotal')} ({(storage.storageVersions.installed ?? []).length})</span>
+                            <b style="color:var(--text-mute)">{formatBytes((storage.storageVersions.installed ?? []).reduce((s, v) => s + v.bytes, 0))}</b>
                           </div>
-                          {#if (storageVersions.unused ?? []).length > 0}
-                            <button class="btn btn-danger" style="width:100%; justify-content:center; margin-top:14px" disabled={versionsBusy} onclick={cleanupUnusedVersions}>
-                              <i class="ti {versionsBusy ? 'ti-loader-2 spin' : 'ti-trash'}"></i>
-                              {t('settings.storage.cleanVersionsModalBtn', { n: storageVersions.unused.length, size: fmtBytes(storageVersions.totalBytes) })}
+                          {#if (storage.storageVersions.unused ?? []).length > 0}
+                            <button class="btn btn-danger" style="width:100%; justify-content:center; margin-top:14px" disabled={storage.versionsBusy} onclick={cleanupUnusedVersions}>
+                              <i class="ti {storage.versionsBusy ? 'ti-loader-2 spin' : 'ti-trash'}"></i>
+                              {t('settings.storage.cleanVersionsModalBtn', { n: storage.storageVersions.unused.length, size: formatBytes(storage.storageVersions.totalBytes) })}
                             </button>
                           {:else}
                             <div class="java-none"><i class="ti ti-circle-check" style="color:var(--green)"></i> {t('settings.storage.mcAllUsed')}</div>
                           {/if}
                           <button class="btn btn-ghost btn-sm" style="margin-top:12px" onclick={analyzeStorageVersions}>
-                            <i class="ti {versionsBusy ? 'ti-loader-2 spin' : 'ti-refresh'}"></i> {t('settings.storage.javaReanalyze')}
+                            <i class="ti {storage.versionsBusy ? 'ti-loader-2 spin' : 'ti-refresh'}"></i> {t('settings.storage.javaReanalyze')}
                           </button>
                         {/if}
                       {:else}
@@ -376,37 +321,35 @@
                 </UiModal>
               {/if}
 
-              {#if javaModalOpen}
+              {#if storage.javaModalOpen}
                 <UiModal
                   open={true}
                   size="md"
                   title={t('settings.storage.javaModalTitle')}
                   icon="ti-coffee"
                   color="var(--orange)"
-                  onclose={() => (javaModalOpen = false)}
+                  onclose={() => (storage.javaModalOpen = false)}
                 >
-                      {#if javaBusy && !unusedJava}
-                        <!-- Процес аналізу: спінер + ЖИВИЙ прогрес (який мажор
-                             сканується, скільки лишилось) поки бекенд рахує. -->
+                      {#if storage.javaBusy && !storage.unusedJava}
                         <div class="java-modal-analyzing">
                           <div class="jma-ring"></div>
                           <div class="jma-title"><i class="ti ti-coffee"></i> {t('settings.storage.javaAnalyzing')}</div>
                           <div class="jma-sub">{t('settings.storage.javaAnalyzingHint')}</div>
-                          {#if javaProgress && javaProgress.total > 0}
-                            <div class="ja-bar" style="width:100%;margin-top:16px"><div style="width:{Math.round(((javaProgress.done + 1) / javaProgress.total) * 100)}%"></div></div>
-                            <div class="ja-sub" style="text-align:center">{t('settings.storage.javaScanItem', { major: javaProgress.major, n: javaProgress.done + 1, total: javaProgress.total })}</div>
+                          {#if storage.javaProgress && storage.javaProgress.total > 0}
+                            <div class="ja-bar" style="width:100%;margin-top:16px"><div style="width:{Math.round(((storage.javaProgress.done + 1) / storage.javaProgress.total) * 100)}%"></div></div>
+                            <div class="ja-sub" style="text-align:center">{t('settings.storage.javaScanItem', { major: storage.javaProgress.major, n: storage.javaProgress.done + 1, total: storage.javaProgress.total })}</div>
                           {/if}
                         </div>
-                      {:else if unusedJava}
-                        {#if (unusedJava.installed ?? []).length === 0}
+                      {:else if storage.unusedJava}
+                        {#if (storage.unusedJava.installed ?? []).length === 0}
                           <div class="java-none"><i class="ti ti-coffee-off"></i> {t('settings.storage.javaEmpty')}</div>
                         {:else}
                           <div class="java-list">
-                            {#each unusedJava.installed ?? [] as j, i (j.major + '-' + j.bytes + '-' + i)}
+                            {#each storage.unusedJava.installed ?? [] as j, i (j.major + '-' + j.bytes + '-' + i)}
                               <div class="java-row" class:unused={!j.used}>
                                 <i class="ti ti-coffee ji"></i>
                                 <span class="j-name">Java {j.major}</span>
-                                <span class="j-size">{fmtBytes(j.bytes)}</span>
+                                <span class="j-size">{formatBytes(j.bytes)}</span>
                                 {#if j.used}
                                   <span class="j-badge used"><i class="ti ti-check"></i> {t('settings.storage.javaUsed')}</span>
                                 {:else}
@@ -415,20 +358,20 @@
                               </div>
                             {/each}
                           </div>
-                          {#if (unusedJava.unused ?? []).length > 0}
+                          {#if (storage.unusedJava.unused ?? []).length > 0}
                             <div class="java-total">
                               <span>{t('settings.storage.javaCanFreeTotal')}</span>
-                              <b style="color:var(--red)">{fmtBytes(unusedJava.totalBytes)}</b>
+                              <b style="color:var(--red)">{formatBytes(storage.unusedJava.totalBytes)}</b>
                             </div>
-                            <button class="btn btn-danger" style="width:100%; justify-content:center; margin-top:14px" disabled={javaBusy} onclick={cleanupUnusedJava}>
-                              <i class="ti {javaBusy ? 'ti-loader-2 spin' : 'ti-trash'}"></i>
-                              {t('settings.storage.cleanJavaModalBtn', { n: unusedJava.unused.length })}
+                            <button class="btn btn-danger" style="width:100%; justify-content:center; margin-top:14px" disabled={storage.javaBusy} onclick={cleanupUnusedJava}>
+                              <i class="ti {storage.javaBusy ? 'ti-loader-2 spin' : 'ti-trash'}"></i>
+                              {t('settings.storage.cleanJavaModalBtn', { n: storage.unusedJava.unused.length })}
                             </button>
                           {:else}
                             <div class="java-none"><i class="ti ti-circle-check" style="color:var(--green)"></i> {t('settings.storage.cleanJavaNone')}</div>
                           {/if}
                           <button class="btn btn-ghost btn-sm" style="margin-top:12px" onclick={analyzeUnusedJava}>
-                            <i class="ti {javaBusy ? 'ti-loader-2 spin' : 'ti-refresh'}"></i> {t('settings.storage.javaReanalyze')}
+                            <i class="ti {storage.javaBusy ? 'ti-loader-2 spin' : 'ti-refresh'}"></i> {t('settings.storage.javaReanalyze')}
                           </button>
                         {/if}
                       {:else}
@@ -437,40 +380,39 @@
                 </UiModal>
               {/if}
 
-              <!-- ══ Модалка: Бібліотеки-сироти (нове) ══ -->
-              {#if orphanLibsModalOpen}
+              {#if storage.orphanLibsModalOpen}
                 <UiModal
                   open={true}
                   size="md"
                   title={t('settings.storage.orphanLibsModalTitle')}
                   icon="ti-stack-2"
                   color="var(--violet)"
-                  onclose={() => (orphanLibsModalOpen = false)}
+                  onclose={() => (storage.orphanLibsModalOpen = false)}
                 >
-                      {#if orphanLibsBusy && !orphanLibs}
+                      {#if storage.orphanLibsBusy && !storage.orphanLibs}
                         <div class="java-modal-analyzing">
                           <div class="jma-ring"></div>
                           <div class="jma-title"><i class="ti ti-stack-2"></i> {t('settings.storage.orphanScanning')}</div>
                           <div class="jma-sub">{t('settings.storage.orphanLibsHint')}</div>
                         </div>
-                      {:else if orphanLibs}
-                        {#if orphanLibs.error}
-                          <div class="java-none"><i class="ti ti-alert-circle"></i> {orphanLibs.error}</div>
-                        {:else if orphanLibs.orphanFiles === 0}
+                      {:else if storage.orphanLibs}
+                        {#if storage.orphanLibs.error}
+                          <div class="java-none"><i class="ti ti-alert-circle"></i> {storage.orphanLibs.error}</div>
+                        {:else if storage.orphanLibs.orphanFiles === 0}
                           <div class="java-none"><i class="ti ti-circle-check" style="color:var(--green)"></i> {t('settings.storage.orphanLibsNone')}</div>
                         {:else}
                           <div class="java-total" style="margin-bottom:0">
-                            <span>{t('settings.storage.orphanLibsCount', { n: orphanLibs.orphanFiles })}</span>
-                            <b style="color:var(--red)">{fmtBytes(orphanLibs.orphanBytes)}</b>
+                            <span>{t('settings.storage.orphanLibsCount', { n: storage.orphanLibs.orphanFiles })}</span>
+                            <b style="color:var(--red)">{formatBytes(storage.orphanLibs.orphanBytes)}</b>
                           </div>
                           <div class="rl-sub" style="font-size:11px;margin-top:8px">{t('settings.storage.orphanLibsHint')}</div>
-                          <button class="btn btn-danger" style="width:100%; justify-content:center; margin-top:14px" disabled={orphanLibsBusy} onclick={cleanupOrphanLibs}>
-                            <i class="ti {orphanLibsBusy ? 'ti-loader-2 spin' : 'ti-trash'}"></i>
-                            {t('settings.storage.cleanLibs')} ({orphanLibs.orphanFiles}) · {fmtBytes(orphanLibs.orphanBytes)}
+                          <button class="btn btn-danger" style="width:100%; justify-content:center; margin-top:14px" disabled={storage.orphanLibsBusy} onclick={cleanupOrphanLibs}>
+                            <i class="ti {storage.orphanLibsBusy ? 'ti-loader-2 spin' : 'ti-trash'}"></i>
+                            {t('settings.storage.cleanLibs')} ({storage.orphanLibs.orphanFiles}) · {formatBytes(storage.orphanLibs.orphanBytes)}
                           </button>
                         {/if}
                         <button class="btn btn-ghost btn-sm" style="margin-top:12px" onclick={analyzeOrphanLibs}>
-                          <i class="ti {orphanLibsBusy ? 'ti-loader-2 spin' : 'ti-refresh'}"></i> {t('settings.storage.javaReanalyze')}
+                          <i class="ti {storage.orphanLibsBusy ? 'ti-loader-2 spin' : 'ti-refresh'}"></i> {t('settings.storage.javaReanalyze')}
                         </button>
                       {:else}
                         <div class="java-none"><i class="ti ti-alert-circle"></i> {t('settings.storage.orphanFailed')}</div>
@@ -478,40 +420,39 @@
                 </UiModal>
               {/if}
 
-              <!-- ══ Модалка: Асети-сироти (нове) ══ -->
-              {#if orphanAssetsModalOpen}
+              {#if storage.orphanAssetsModalOpen}
                 <UiModal
                   open={true}
                   size="md"
                   title={t('settings.storage.orphanAssetsModalTitle')}
                   icon="ti-photo"
                   color="var(--blue)"
-                  onclose={() => (orphanAssetsModalOpen = false)}
+                  onclose={() => (storage.orphanAssetsModalOpen = false)}
                 >
-                      {#if orphanAssetsBusy && !orphanAssets}
+                      {#if storage.orphanAssetsBusy && !storage.orphanAssets}
                         <div class="java-modal-analyzing">
                           <div class="jma-ring"></div>
                           <div class="jma-title"><i class="ti ti-photo"></i> {t('settings.storage.orphanScanning')}</div>
                           <div class="jma-sub">{t('settings.storage.orphanAssetsHint')}</div>
                         </div>
-                      {:else if orphanAssets}
-                        {#if orphanAssets.error}
-                          <div class="java-none"><i class="ti ti-alert-circle"></i> {orphanAssets.error}</div>
-                        {:else if orphanAssets.orphanObjects === 0}
+                      {:else if storage.orphanAssets}
+                        {#if storage.orphanAssets.error}
+                          <div class="java-none"><i class="ti ti-alert-circle"></i> {storage.orphanAssets.error}</div>
+                        {:else if storage.orphanAssets.orphanObjects === 0}
                           <div class="java-none"><i class="ti ti-circle-check" style="color:var(--green)"></i> {t('settings.storage.orphanAssetsNone')}</div>
                         {:else}
                           <div class="java-total" style="margin-bottom:0">
-                            <span>{t('settings.storage.orphanAssetsCount', { n: orphanAssets.orphanObjects })}</span>
-                            <b style="color:var(--red)">{fmtBytes(orphanAssets.orphanBytes)}</b>
+                            <span>{t('settings.storage.orphanAssetsCount', { n: storage.orphanAssets.orphanObjects })}</span>
+                            <b style="color:var(--red)">{formatBytes(storage.orphanAssets.orphanBytes)}</b>
                           </div>
                           <div class="rl-sub" style="font-size:11px;margin-top:8px">{t('settings.storage.orphanAssetsHint')}</div>
-                          <button class="btn btn-danger" style="width:100%; justify-content:center; margin-top:14px" disabled={orphanAssetsBusy} onclick={cleanupOrphanAssets}>
-                            <i class="ti {orphanAssetsBusy ? 'ti-loader-2 spin' : 'ti-trash'}"></i>
-                            {t('settings.storage.cleanAssets')} ({orphanAssets.orphanObjects}) · {fmtBytes(orphanAssets.orphanBytes)}
+                          <button class="btn btn-danger" style="width:100%; justify-content:center; margin-top:14px" disabled={storage.orphanAssetsBusy} onclick={cleanupOrphanAssets}>
+                            <i class="ti {storage.orphanAssetsBusy ? 'ti-loader-2 spin' : 'ti-trash'}"></i>
+                            {t('settings.storage.cleanAssets')} ({storage.orphanAssets.orphanObjects}) · {formatBytes(storage.orphanAssets.orphanBytes)}
                           </button>
                         {/if}
                         <button class="btn btn-ghost btn-sm" style="margin-top:12px" onclick={analyzeOrphanAssets}>
-                          <i class="ti {orphanAssetsBusy ? 'ti-loader-2 spin' : 'ti-refresh'}"></i> {t('settings.storage.javaReanalyze')}
+                          <i class="ti {storage.orphanAssetsBusy ? 'ti-loader-2 spin' : 'ti-refresh'}"></i> {t('settings.storage.javaReanalyze')}
                         </button>
                       {:else}
                         <div class="java-none"><i class="ti ti-alert-circle"></i> {t('settings.storage.orphanFailed')}</div>
@@ -520,7 +461,6 @@
               {/if}
 
 <style>
-  /* ── «Використання диска»: кільце + легенда (редизайн) ── */
   .sv-hero { display: grid; grid-template-columns: 172px 1fr; gap: 26px; align-items: center; }
   .sv-ring { position: relative; width: 172px; height: 172px; }
   .sv-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
@@ -564,7 +504,6 @@
   .sv-leg-size { font: 700 12px/1 var(--font-mono); color: var(--text); text-align: right; min-width: 64px; font-variant-numeric: tabular-nums; }
   .sv-foot { display: flex; justify-content: flex-end; margin-top: 14px; }
 
-  /* ── Встановлені збірки: від найважчої, зі смужкою відносного розміру ── */
   .sv-packs-head { margin: -2px 0 10px; font-size: 12px; color: var(--text-mute); }
   .sv-packs { gap: 2px; padding: 4px; max-height: 340px; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--r-md); }
   .sv-packs :global(.sp-row) { background: transparent; border-color: transparent; border-radius: 10px; animation: sv-row-in .35s cubic-bezier(.16,1,.3,1) both; animation-delay: calc(var(--ri, 0) * 25ms); }
@@ -574,7 +513,6 @@
   .sv-pack-bar i { display: block; height: 100%; border-radius: inherit; background: var(--pcol, var(--orange)); opacity: .85; }
   @keyframes sv-row-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
-  /* ── Плитки очищення: стрілка-підказка й кольоровий ободок при наведенні ── */
   :global(.cleanup-tile) { position: relative; }
   .ct-go { position: absolute; top: 14px; right: 12px; color: var(--text-dim); font-size: 15px; transition: transform .2s cubic-bezier(.34,1.56,.64,1), color .15s; }
   :global(.cleanup-tile:hover) .ct-go { transform: translateX(3px); color: var(--orange); }

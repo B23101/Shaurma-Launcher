@@ -184,7 +184,6 @@ func TestRedirectDoesNotLeakToken(t *testing.T) {
 	}))
 	defer first.Close()
 
-	// 127.0.0.1:порт1 → 127.0.0.1:порт2 — різні Host, токен має зникнути.
 	c := clientWithSafeRedirects(&http.Client{})
 	req, _ := http.NewRequest(http.MethodGet, first.URL, nil)
 	req.Header.Set("X-Shaurma-Token", "SECRET")

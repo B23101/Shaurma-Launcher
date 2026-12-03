@@ -1,12 +1,11 @@
 <script lang="ts">
-  // ── Пігулка статусу з "живою" крапкою ────────────────────────────────
-  // Той самий візуал, що на сторінці збірки (BuildsPage) — .status-pill з
-  // кольоровою крапкою й підписом. Використовується і в бібліотеці
-  // серверів (як маленький бейдж), і на банері сторінки сервера.
   import { statusColor, statusLabel } from '../utils'
-  let { status = 'stopped', size = 'md' as 'sm' | 'md' }: { status?: string; size?: 'sm' | 'md' } = $props()
+  import { t } from '../../i18n.svelte'
+  let { status = 'stopped', size = 'md' as 'sm' | 'md', stage = '' }: { status?: string; size?: 'sm' | 'md'; stage?: string } = $props()
   const color = $derived(statusColor(status))
-  const label = $derived(statusLabel(status))
+  // Під час встановлення — поточний крок: Java / ядро / міграція модів.
+  const label = $derived(status === 'installing' && stage === 'java' ? t('servers.status.installingJava')
+    : status === 'installing' && stage === 'mods' ? t('servers.status.migratingMods') : statusLabel(status))
   const busy = $derived(status === 'starting' || status === 'stopping' || status === 'installing')
 </script>
 

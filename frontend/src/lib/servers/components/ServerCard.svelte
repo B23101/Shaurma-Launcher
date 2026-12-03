@@ -1,17 +1,9 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
+  import InstallSteps from './InstallSteps.svelte'
+  import ServerErrorBox from './ServerErrorBox.svelte'
+  import IdleCountdown from './IdleCountdown.svelte'
 
-  // ── Картка сервера в бібліотеці ───────────────────────────────────────
-  // Картка:
-  //   • шапка — іконка з живою крапкою, назва, ядро · версія, пігулка статусу;
-  //   • чіпи — порт, Java, RAM, що є на сервері (моди/плагіни);
-  //   • ТІЛО ЗАЛЕЖИТЬ ВІД СТАНУ:
-  //       запущений    → живі смужки CPU / RAM (купа JVM) / гравці + uptime;
-  //       встановлення → прогрес завантаження ядра/Java;
-  //       краш/помилка → текст помилки;
-  //       зупинений    → спокійна підказка;
-  //   • футер — Старт/Стоп, окреме вікно консолі, тека, меню.
-  // Живі цифри приходять із бібліотеки (одне опитування на всі картки).
   import type { ServerView, ServerInstallProgress, ServerLiveStats } from '../../types'
   import { serverIcon, coreLabel, formatUptimeShort } from '../utils'
   import { t } from '../../i18n.svelte'
@@ -39,8 +31,6 @@
     onOpenFolder?: () => void
     onOpenConsole?: () => void
     onContextMenu?: (e: MouseEvent) => void
-    // Сервер друга, до якого мені дали доступ: та сама картка, але без метрик/папки/меню,
-    // кнопки — лише те, що дозволив власник.
     remote?: { nick: string; online: boolean; canStart: boolean; canStop: boolean; canConsole: boolean; busy: boolean } | null
   } = $props()
 
@@ -50,11 +40,16 @@
   const installing = $derived(srv.status === 'installing')
   const transient = $derived(srv.status === 'starting' || srv.status === 'stopping')
   const failed = $derived(srv.status === 'crashed' || srv.status === 'error')
+  // Значок етапу для кнопки під час встановлення/запуску.
+  const stage = $derived(
+    installing ? { icon: 'ti-download', cls: 'st-inst' }
+      : srv.status === 'starting' ? { icon: 'ti-rocket', cls: 'st-start' }
+      : srv.status === 'stopping' ? { icon: 'ti-player-stop', cls: 'st-stop' }
+      : failed ? { icon: 'ti-alert-triangle', cls: 'st-fail' }
+      : null,
+  )
   const isVelocity = $derived(srv.core === 'velocity')
 
-  // Живі показники. RAM — КУПА JVM (heapSource==='jvm'), а не RSS процесу:
-  // RSS завищений (метадані, off-heap, резерв JVM) і розходився з цифрою на
-  // сторінці сервера. Поки GC-лог порожній — показуємо RSS без відсотка.
   const cpu = $derived(Math.min(100, Math.round(stats?.cpuPercent ?? 0)))
   const heap = $derived(stats?.heapSource === 'jvm')
   const ramUsed = $derived(heap ? (stats?.heapUsedMB ?? 0) : (stats?.ramMB ?? 0))
@@ -72,12 +67,33 @@
   function act(e: Event, fn: () => void) { e.stopPropagation(); fn() }
 </script>
 
+{#snippet metrics(ghost: boolean)}
+  <div class="sc-metrics" class:ghost>
+    <div class="sc-m" class:hot={!ghost && cpu > 85}>
+      <div class="sc-m-h"><span><i class="ti ti-cpu"></i> CPU</span><b>{!ghost && stats ? cpu + '%' : '—'}</b></div>
+      <div class="sc-bar">{#if !ghost}<div class="sc-fill" style="width:{cpu}%"></div>{/if}</div>
+    </div>
+    <div class="sc-m" class:hot={!ghost && heap && ramPct >= 95}>
+      <div class="sc-m-h"><span><i class="ti ti-device-sd-card"></i> RAM</span><b>{!ghost && stats ? ramText : `—/${(srv.ramMB / 1024).toFixed(srv.ramMB % 1024 ? 1 : 0)} GB`}</b></div>
+      <div class="sc-bar">{#if !ghost}{#if heap}<div class="sc-fill" style="width:{ramPct}%"></div>{:else}<div class="sc-fill indet"></div>{/if}{/if}</div>
+    </div>
+    <div class="sc-m">
+      <div class="sc-m-h"><span><i class="ti ti-users"></i> {t('servers.metrics.players')}</span><b>{!ghost && stats ? `${players}/${maxPlayers}` : `—/${maxPlayers}`}</b></div>
+      <div class="sc-bar">{#if !ghost}<div class="sc-fill ok" style="width:{playersPct}%"></div>{/if}</div>
+    </div>
+  </div>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
 <article
   class="sc rise-in"
   class:running
   class:installing
   class:failed
+  class:glow-green={running}
+  class:glow-orange={transient}
+  class:glow-pcol={installing && installProgress?.stage === 'mods'}
+  class:glow-red={failed || (installing && installProgress?.stage !== 'mods')}
   onclick={onOpen}
   oncontextmenu={onContextMenu}
   style="--pcol:{pcol}"
@@ -86,7 +102,7 @@
   onkeydown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen() }}
 >
   <header class="sc-head">
-    <div class="sc-ic">
+    <div class="sc-ic" class:blink={installing}>
       {#if ic.src}
         <img src={ic.src} alt="" />
       {:else}
@@ -101,7 +117,7 @@
     {#if remote && !remote.online}
       <span class="sc-offpill"><i class="ti ti-plug-off"></i> {t('servers.remote.offlinePill')}</span>
     {:else}
-      <ServerStatusBadge status={srv.status} size="sm" />
+      <ServerStatusBadge status={srv.status} stage={installProgress?.stage} size="sm" />
     {/if}
   </header>
 
@@ -126,34 +142,19 @@
     {:else if remote && running}
       <div class="sc-idle"><i class="ti ti-server-bolt"></i> {t('servers.remote.running')}</div>
     {:else if installing}
-      <div class="sc-bar">
-        {#if installProgress && installProgress.percent >= 0}
-          <div class="sc-fill" style="width:{installProgress.percent}%"></div>
-        {:else}
-          <div class="sc-fill indet"></div>
-        {/if}
-      </div>
-      <div class="sc-install-msg"><i class="ti ti-download"></i> {installProgress?.message || t('servers.status.installing')}</div>
+      <InstallSteps progress={installProgress} core={srv.core} />
     {:else if running}
-      <div class="sc-metrics">
-        <div class="sc-m" class:hot={cpu > 85}>
-          <div class="sc-m-h"><span><i class="ti ti-cpu"></i> CPU</span><b>{stats ? cpu + '%' : '—'}</b></div>
-          <div class="sc-bar"><div class="sc-fill" style="width:{cpu}%"></div></div>
-        </div>
-        <div class="sc-m" class:hot={heap && ramPct >= 95}>
-          <div class="sc-m-h"><span><i class="ti ti-device-sd-card"></i> RAM</span><b>{stats ? ramText : '—'}</b></div>
-          <div class="sc-bar">{#if heap}<div class="sc-fill" style="width:{ramPct}%"></div>{:else}<div class="sc-fill indet"></div>{/if}</div>
-        </div>
-        <div class="sc-m">
-          <div class="sc-m-h"><span><i class="ti ti-users"></i> {t('servers.metrics.players')}</span><b>{stats ? `${players}/${maxPlayers}` : '—'}</b></div>
-          <div class="sc-bar"><div class="sc-fill ok" style="width:{playersPct}%"></div></div>
-        </div>
-      </div>
+      {@render metrics(false)}
       {#if uptime}<div class="sc-uptime"><i class="ti ti-clock"></i> {t('servers.card.uptime', { time: uptime })}</div>{/if}
+      {#if srv.id !== 'preview' && !remote}<IdleCountdown serverId={srv.id} compact />{/if}
     {:else if failed}
-      <div class="sc-fail"><i class="ti ti-alert-triangle"></i><span>{srv.lastError || t(srv.status === 'crashed' ? 'servers.status.crashed' : 'servers.status.error')}</span></div>
+      <ServerErrorBox text={srv.lastError || t(srv.status === 'crashed' ? 'servers.status.crashed' : 'servers.status.error')} maxLines={3} />
     {:else if transient}
-      <div class="sc-idle"><i class="ti ti-loader-2 spin"></i> {t(srv.status === 'starting' ? 'servers.status.starting' : 'servers.status.stopping')}</div>
+      <div class="sc-bar"><div class="sc-fill indet shimmer orange"></div></div>
+      {@render metrics(true)}
+    {:else if !remote}
+      <!-- Зупинений: та сама сітка метрик, приглушена — картки однакові за структурою й висотою. -->
+      {@render metrics(true)}
     {/if}
   </div>
 
@@ -174,7 +175,13 @@
     {#if running}
       <button class="sc-btn sc-stop" onclick={(e) => act(e, onStop)}><i class="ti ti-player-stop"></i> {t('servers.card.stop')}</button>
     {:else if transient || installing}
-      <button class="sc-btn" disabled><i class="ti ti-loader-2 spin"></i> {t('servers.actions.working')}</button>
+      <!-- Як кнопка збірки під час завантаження/запуску: етап, відсоток і заливка прогресом. -->
+      <button class="sc-btn sc-busy" class:inst={installing} disabled
+              style="--p:{installing && installProgress && installProgress.percent >= 0 ? installProgress.percent : 0}%">
+        <i class="ti {stage?.icon ?? 'ti-loader-2'}" class:fly={srv.status === 'starting'} class:spin={!stage}></i>
+        {#if installing}{installProgress && installProgress.percent >= 0 ? `${Math.round(installProgress.percent)}%` : t('servers.status.installing')}
+        {:else}{t(srv.status === 'starting' ? 'servers.status.starting' : 'servers.status.stopping')}{/if}
+      </button>
     {:else}
       <button class="sc-btn sc-play" onclick={(e) => act(e, onStart)}><i class="ti ti-player-play"></i> {t('servers.card.start')}</button>
     {/if}
@@ -224,7 +231,7 @@
   .sc-chip-feat { font-family: var(--font-ui); color: var(--pcol); background: color-mix(in srgb, var(--pcol) 10%, transparent); border-color: color-mix(in srgb, var(--pcol) 30%, transparent); }
   .sc-chip-feat i { color: var(--pcol); }
 
-  .sc-body { min-height: 66px; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+  .sc-body { flex: 1; min-height: 66px; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
   .sc-metrics { display: flex; flex-direction: column; gap: 7px; }
   .sc-m-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
   .sc-m-h span { display: inline-flex; align-items: center; gap: 5px; font: 700 var(--fs-min)/1 var(--font-ui); letter-spacing: .5px; text-transform: uppercase; color: var(--text-dim); }
@@ -240,11 +247,6 @@
   .sc-uptime { display: flex; align-items: center; gap: 5px; font: 600 var(--fs-min)/1 var(--font-ui); color: var(--text-mute); }
   .sc-uptime i { font-size: 12px; color: var(--green); }
 
-  .sc-install-msg { display: flex; align-items: center; gap: 6px; font: 500 11px/1.3 var(--font-ui); color: var(--text-mute); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sc-install-msg i { color: var(--orange); font-size: 13px; flex-shrink: 0; }
-  .sc-fail { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 10px; font: 500 11.5px/1.4 var(--font-ui); color: #ff9a9a; background: rgba(239, 68, 68, .1); border: 1px solid rgba(239, 68, 68, .3); }
-  .sc-fail i { margin-top: 1px; font-size: 14px; color: #ef4444; flex-shrink: 0; }
-  .sc-fail span { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
   .sc-idle { display: flex; align-items: center; gap: 9px; font: 500 12px/1.4 var(--font-ui); color: var(--text-dim); }
   .sc-idle i { font-size: 18px; }
 
@@ -270,10 +272,32 @@
   }
   .sc-ico:hover { background: var(--hover); color: var(--text); border-color: var(--border); }
 
-  @media (prefers-reduced-motion: reduce) { .sc-fill.indet { animation: none !important; } .sc { transition: border-color .2s; } .sc:hover { transform: none; } }
+  /* Світіння іконки за станом — як у плитки збірки (keyframes sb-glow — глобальні). */
+  .sc.glow-green .sc-ic  { --glow-c: rgba(16, 185, 129, .8); animation: sb-glow 2.2s ease-in-out infinite; }
+  .sc.glow-orange .sc-ic { --glow-c: rgba(var(--orange-rgb), .85); animation: sb-glow 1.6s ease-in-out infinite; }
+  .sc.glow-pcol .sc-ic   { --glow-c: color-mix(in srgb, var(--pcol) 80%, transparent); animation: sb-glow 1.8s ease-in-out infinite; }
+  .sc.glow-red .sc-ic    { --glow-c: rgba(239, 68, 68, .8); animation: sb-glow 1.3s ease-in-out infinite; }
+  .sc-ic.blink img, .sc-ic.blink > i { animation: sc-blink 1s ease-in-out infinite; }
+  @keyframes sc-blink { 50% { opacity: .45; } }
+  .sc-fill.shimmer { position: relative; overflow: hidden; }
+  .sc-fill.orange { background: linear-gradient(90deg, var(--orange), color-mix(in srgb, var(--orange) 60%, #fff)); }
+  .sc-fill.shimmer::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.25), transparent);
+    transform: translateX(-100%); animation: prog-shimmer 1.6s ease-in-out infinite; }
+  .sc-busy { position: relative; overflow: hidden; color: var(--text); background: color-mix(in srgb, var(--orange) 16%, var(--bg-input)); opacity: 1 !important; }
+  /* Кнопка-смуга: уся кнопка видима (фон + рамка), прогрес заливає її зсередини — без «хвоста»-риски праворуч. */
+  .sc-busy.inst { min-width: 112px; justify-content: center; background: var(--hover); border-color: var(--border); isolation: isolate; }
+  .sc-busy.inst::before { content: ''; position: absolute; inset: 0; width: var(--p); z-index: -1;
+    background: color-mix(in srgb, var(--pcol) 55%, transparent); transition: width .45s cubic-bezier(.22, 1, .36, 1); }
+  .sc-busy i { color: var(--orange); }
+  /* Ракета під час запуску «злітає», а не крутиться. */
+  .sc-busy i.fly { display: inline-block; animation: sc-fly 1.1s ease-in-out infinite; }
+  @keyframes sc-fly { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(1.5px, -2.5px); } }
+  .sc-busy.inst i { color: #fff; }
+  @media (prefers-reduced-motion: reduce) { .sc .sc-ic, .sc-ic.blink img, .sc-ic.blink > i, .sc-fill.shimmer::after, .sc-busy i.fly { animation: none !important; } .sc-fill.indet { animation: none !important; } .sc { transition: border-color .2s; } .sc:hover { transform: none; } }
   .sc-offpill {
     display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
     font: 700 var(--fs-min)/1 var(--font-ui); white-space: nowrap; color: var(--text-dim);
     border: 1px solid var(--border); background: rgba(0, 0, 0, .35);
   }
+  .sc-metrics.ghost { opacity: .4; }
 </style>

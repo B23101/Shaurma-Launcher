@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// Тести експорту списку модів (порт Prism ExportToModList):
-// перевіряємо, що кожен формат коректно збирає рядки з опційними полями.
-
 func TestExportModsMarkdown(t *testing.T) {
 	rows := []modRow{
 		{name: "Sodium", version: "0.5.8", authors: "jellysquid3", fileName: "sodium-0.5.8.jar", url: "https://modrinth.com/mod/sodium"},
@@ -27,7 +24,6 @@ func TestExportModsMarkdown(t *testing.T) {
 	if !strings.Contains(lines[0], "[0.5.8]") || !strings.Contains(lines[0], "by jellysquid3") {
 		t.Errorf("перший рядок має містити версію та автора: %q", lines[0])
 	}
-	// Без URL — просто назва без лінка.
 	if !strings.Contains(lines[1], "Iris") || strings.Contains(lines[1], "(") {
 		t.Errorf("другий рядок без URL не має містити дужок: %q", lines[1])
 	}
@@ -36,7 +32,6 @@ func TestExportModsMarkdown(t *testing.T) {
 func TestExportModsHTML(t *testing.T) {
 	rows := []modRow{{name: "Sodium <b>", version: "", authors: "", fileName: "", url: ""}}
 	out := exportModsHTML(rows, ModListExportOptions{Format: "html"})
-	// HTML-екранування: <b> не має потрапити в розмітку як тег.
 	if strings.Contains(out, "<b>") || !strings.Contains(out, "&lt;b&gt;") {
 		t.Errorf("HTML має екранувати назву мода: %q", out)
 	}
@@ -58,7 +53,6 @@ func TestExportModsJSON(t *testing.T) {
 	if len(parsed) != 1 || parsed[0]["name"] != "Sodium" || parsed[0]["version"] != "0.5.8" {
 		t.Errorf("JSON-вміст неправильний: %+v", parsed)
 	}
-	// Без опцій — лише name.
 	out2, _ := exportModsJSON(rows, ModListExportOptions{Format: "json"})
 	var parsed2 []map[string]string
 	json.Unmarshal([]byte(out2), &parsed2)

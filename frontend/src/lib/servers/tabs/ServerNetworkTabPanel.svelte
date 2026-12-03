@@ -1,25 +1,9 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Вкладка "Мережа" ──────────────────────────────────────────────────
-  // Тут лише МЕРЕЖА — тобто доступ до сервера:
-  //   • локальна адреса (ServerIpBar);
-  //   • публічний доступ через власну P2P-систему (ServerP2PWidget) і
-  //     P2P-кімната (ServerP2PAccess: режим доступу, списки, співхости);
-  //   (мережа серверів самого проксі — окрема вкладка ServerProxyTab).
-  //
-  // НАВАНТАЖЕННЯ (CPU/RAM/гравці/uptime) тут БІЛЬШЕ НЕ ПОКАЗУЄМО: воно
-  // переїхало в банер сервера (ServerBanner → ServerMetricsPanel). «Продуктивність
-  // сервера» — це не мережа, і ховати її у мережеву вкладку було безглуздо:
-  // щоб побачити, що сервер задихається, доводилось відкривати інший розділ.
-  //
-  // Вкладка доступна ДЛЯ ВСІХ ядер (не лише Velocity).
-  //
-  // remoteServer — сервер друга: лише його публічна P2P-адреса, яку друг
-  // вмикає з правом запуску й вимикає з правом зупинки (решта — у власника).
   import type { ServerView, P2PStatus, RemoteServer } from '../../types'
   import { remote, remoteKey, remoteP2P } from '../remoteServers.svelte'
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { App } from '../../wails'
   import ServerIpBar from '../components/ServerIpBar.svelte'
   import ServerP2PWidget from '../components/ServerP2PWidget.svelte'
@@ -42,29 +26,19 @@
     remoteServer?: RemoteServer | null
   } = $props()
 
-  // ── Сервер друга: P2P-адреса ──
   const rs = $derived(remoteServer)
   const p2pBusy = $derived(!!rs && !!remote.p2pPending[remoteKey(rs)])
-  // Увімкнути — з правом запуску на запущеному сервері, вимкнути — з правом зупинки.
   const canToggleP2P = $derived(!!rs && rs.ownerOnline && (rs.p2p ? rs.canStop : rs.canStart && rs.state === 'running'))
   async function copyAddr() {
     if (!rs?.p2pAddr) return
-    try { await App.CopyToClipboard(rs.p2pAddr); toast(t('servers.remote.addrCopied'), 'success') } catch { /* ignore */ }
+    try { await App.CopyToClipboard(rs.p2pAddr); toast(t('servers.remote.addrCopied'), 'success') } catch { }
   }
 
   const isVelocity = $derived(srv.core === 'velocity')
   const port = $derived(srv.port ?? 25565)
 
-  // ── Чи можна взагалі показувати P2P ──────────────────────────────────
-  // P2P працює лише коли на worker'і налаштований Headscale. Якщо ні —
-  // показувати кнопки «Застовбити адресу» було б обманом: кожне натискання
-  // повертало б помилку. Тому беремо стан у бекенда й показуємо пояснення.
-  // Помилка запиту статусу ≠ вимкнено: тоді лишаємо віджет (тимчасовий
-  // збій мережі не має ховати робочу фічу).
   let p2pStatus = $state<P2PStatus | null>(null)
   let p2pBlocked = $state(false)
-  // Лічильник «адресу створено»: ServerP2PAccess створює адресу при першій зміні доступу,
-  // і віджет адреси має перечитати книгу (перемонтовується через {#key}).
   let addrTick = $state(0)
   $effect(() => {
     const rk = refreshKey
@@ -117,9 +91,6 @@
 
   {#key refreshKey}
     {#if p2pBlocked}
-      <!-- Фіча вимкнена в налаштуваннях або не налаштована на сервері:
-           показуємо причину замість мертвих кнопок. УВІМКНУТИ можна у
-           Налаштування → Основне. -->
       <div class="snt-block">
         <div class="snt-title"><i class="ti ti-network-off"></i> {t('servers.net.p2pOff')}</div>
         <div class="snt-hint">
@@ -128,7 +99,6 @@
         </div>
       </div>
     {:else}
-      <!-- Одна колонка вниз: спочатку адреса й тунель, нижче — хто може заходити. -->
       <div class="snt-p2p">
         {#key addrTick}
           <ServerP2PWidget

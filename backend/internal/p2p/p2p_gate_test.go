@@ -52,8 +52,6 @@ func TestP2PPreambleFailsFast(t *testing.T) {
 	}
 }
 
-// ── хост-гейт ─────────────────────────────────────────────────────────────
-
 type fakeNode struct {
 	mu       sync.Mutex
 	verdicts map[string]AdmitResult
@@ -154,7 +152,6 @@ func TestP2PGateAdmitAndCache(t *testing.T) {
 		t.Fatal("збій вузла не кешується")
 	}
 
-	// Без преамбули в обмеженому режимі — відмова, вузол не питаємо.
 	a, b := net.Pipe()
 	go func() { _, _ = a.Write([]byte("\x10\x00\xff\x05localhost")) }()
 	if _, _, ok := g.Accept(b); ok {
@@ -172,7 +169,7 @@ func TestP2PGateRecheck(t *testing.T) {
 	exp1 := now.Add(5 * time.Minute).UnixMilli()
 	exp2 := now.Add(10 * time.Minute).UnixMilli()
 	n.set(tk('1'), AdmitResult{OK: true, AccountID: "A", ExpiresAt: exp1})
-	n.set(tk('2'), AdmitResult{OK: true, AccountID: "A", ExpiresAt: exp2}) // новіший квиток того ж акаунта
+	n.set(tk('2'), AdmitResult{OK: true, AccountID: "A", ExpiresAt: exp2})
 	n.set(tk('b'), AdmitResult{OK: true, AccountID: "B", ExpiresAt: exp2})
 
 	a1, _, _ := dialGate(t, g, tk('1'))
@@ -182,7 +179,6 @@ func TestP2PGateRecheck(t *testing.T) {
 		t.Fatal("гості мали пройти")
 	}
 
-	// Доступ чинний — ніхто не відпадає; акаунт перевіряється ОДНИМ, найсвіжішим квитком.
 	g.Recheck()
 	if isClosed(a1) || isClosed(a2) || isClosed(b1) {
 		t.Fatal("чинний доступ не рвемо")
@@ -191,14 +187,12 @@ func TestP2PGateRecheck(t *testing.T) {
 		t.Fatalf("акаунт A має перевірятись найсвіжішим квитком (1:%d 2:%d)", n.count(tk('1')), n.count(tk('2')))
 	}
 
-	// Збій вузла — не привід вигнати гравця.
 	n.fail(tk('b'))
 	g.Recheck()
 	if isClosed(b1) {
 		t.Fatal("збій вузла не має рвати з'єднання")
 	}
 
-	// Дружбу A розірвано → обидва його з'єднання рвуться, B лишається.
 	n.set(tk('2'), AdmitResult{OK: false})
 	n.set(tk('b'), AdmitResult{OK: true, AccountID: "B", ExpiresAt: exp2})
 	g.Recheck()
@@ -208,12 +202,10 @@ func TestP2PGateRecheck(t *testing.T) {
 	if isClosed(b1) {
 		t.Fatal("чужий акаунт не зачіпаємо")
 	}
-	// Повторний вхід тим самим квитком іде на вузол (кеш скинуто) і отримує відмову.
 	if _, _, ok := dialGate(t, g, tk('2')); ok {
 		t.Fatal("після відмови той самий квиток не пускає")
 	}
 
-	// Квиток B скоро спливе: admit із ним уже false і без розриву дружби, тож не перевіряємо (запас 45 с).
 	before := n.count(tk('b'))
 	n.set(tk('b'), AdmitResult{OK: false})
 	now = time.UnixMilli(exp2).Add(-30 * time.Second)
@@ -226,7 +218,7 @@ func TestP2PGateRecheck(t *testing.T) {
 	if !isClosed(b1) {
 		t.Fatal("поки квиток чинний, відмова рве з'єднання")
 	}
-	relB() // після обриву release не має падати
+	relB()
 }
 
 func TestP2PGateReleaseUntracks(t *testing.T) {
@@ -245,8 +237,6 @@ func TestP2PGateReleaseUntracks(t *testing.T) {
 		t.Fatalf("відключеного гостя не перевіряємо (викликів admit: %d)", n.count(tk('a')))
 	}
 }
-
-// ── гостьове сховище квитків ──────────────────────────────────────────────
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
@@ -270,7 +260,6 @@ func TestTicketStoreRememberGet(t *testing.T) {
 	if got := string(s.get("x-111111")); got != string(P2PPreamble(tk('a'))) {
 		t.Fatalf("преамбула: %q", got)
 	}
-	// Відповідь без квитка (режим all) прибирає старий: преамбула в гру без гейта зламала б хендшейк.
 	s.remember("x-111111", "", 0)
 	if s.get("x-111111") != nil {
 		t.Fatal("порожній квиток має прибирати збережений")
@@ -290,7 +279,6 @@ func TestTicketStoreRememberGet(t *testing.T) {
 func TestTicketStoreExpiry(t *testing.T) {
 	s := newTicketStore()
 	t.Cleanup(s.stopAll)
-	// Вузол каже, що квиток спливе за 60 мс (раніше за стандартні 10 хв) — прострочений не шлемо.
 	s.remember("x-111111", tk('a'), time.Now().Add(60*time.Millisecond).UnixMilli())
 	if s.get("x-111111") == nil {
 		t.Fatal("свіжий квиток має віддаватись")
@@ -314,7 +302,7 @@ func TestTicketStoreRefreshesBeforeExpiry(t *testing.T) {
 		mu.Lock()
 		calls++
 		mu.Unlock()
-		s.remember(addr, tk('b'), 0) // join видав новий квиток
+		s.remember(addr, tk('b'), 0)
 		return nil
 	}
 	s.remember("x-111111", tk('a'), 0)
@@ -380,8 +368,6 @@ func TestTicketStoreStop(t *testing.T) {
 	case <-time.After(400 * time.Millisecond):
 	}
 }
-
-// ── клієнт admit ──────────────────────────────────────────────────────────
 
 func TestAdmitTicketResult(t *testing.T) {
 	c, seen := recServer(t, 200, `{"ok":true,"accountId":"acc-1","expiresAt":1760000000000}`)

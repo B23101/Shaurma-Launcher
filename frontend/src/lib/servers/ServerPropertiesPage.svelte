@@ -1,28 +1,11 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // ── Сторінка «Властивості сервера» (server.properties) ─────────────────
-  //
-  // ОКРЕМИЙ РОЗДІЛ, а не картка в кінці «Налаштувань» (так просив
-  // користувач): відкривається кнопкою з банера сервера й зібраний з тих самих
-  // деталей, що налаштування лаунчера (settings.css: .st-top, .st-nav, SCard,
-  // .st-row, .st-switch, StSelect) — шапка з пошуком, зліва групи, справа параметри.
-  //
-  // Що тут є понад старий список:
-  //   • «Огляд» — зведення (скільки параметрів/змінено/помилок/не діють у
-  //     цій версії), ЖИВИЙ аналіз значень (insights) і швидкі налаштування.
-  //     Аналіз перераховується під час редагування, ще до збереження:
-  //     «online-mode=false без білого списку», «RCON без пароля»,
-  //     «view-distance 20» тощо — клік по зауваженню веде до параметра.
-  //   • «Типові для групи» — скидання всієї групи до значень за замовчуванням.
-  //   • Ctrl+S — зберегти; вихід із незбереженими змінами питає підтвердження.
-  //   • Порт тут не показується (PROP_HIDDEN) — він редагується в
-  //     «Налаштуваннях» сервера, там же і пишеться в server.properties.
   import { untrack, tick } from 'svelte'
   import { App } from '../wails'
-  import { toast, confirmDialog } from '../toast.svelte'
+  import { toast, confirmDialog } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
-  import StSelect from '../StSelect.svelte'
+  import StSelect from '../ui/StSelect.svelte'
   import SCard from '../settings/SCard.svelte'
   import type { PropertiesDoc, PropEntry } from '../types'
   import { PROP_GROUP_ORDER, PROP_GROUP_ICON, PROP_UNGROUPED, PROP_LEGACY, PROP_HIDDEN, LEGACY_ENUM_NUMBERS, isVoiceMod } from './constants'
@@ -41,16 +24,12 @@
     running?: boolean
     color?: string
     onBack?: () => void
-    // Перейти до «Налаштувань» сервера (де редагується порт). null — без кнопки.
     onOpenSettings?: (() => void) | null
-    // Параметр, обраний у пошуку сторінки сервера: після завантаження одразу переходимо до нього.
     focusKey?: string
   } = $props()
 
   const OVERVIEW = '__overview'
   const safetyKeys = new Set(['online-mode', 'enable-rcon', 'rcon.password', 'sync-chunk-writes', 'hardcore', 'enforce-secure-profile', 'log-ips', 'enable-query', 'management-server-enabled', 'management-server-host', 'management-server-secret', 'management-server-tls-enabled', 'management-server-allowed-origins', 'management-server-tls-keystore-password'])
-  // Ключі швидких налаштувань на «Огляді» (показуємо лише ті, що є у файлі
-  // і не прибрані у версії сервера).
   const QUICK_KEYS = ['motd', 'max-players', 'gamemode', 'difficulty', 'white-list', 'online-mode', 'view-distance', 'simulation-distance', 'pvp', 'allow-flight']
 
   let propsDoc = $state<PropertiesDoc | null>(null)
@@ -59,9 +38,9 @@
   let saving = $state(false)
   let search = $state('')
   let activeTab = $state(OVERVIEW)
-  let revealed = $state<Record<string, boolean>>({})   // key → показати секрет
-  let raw = $state<Record<string, string>>({})         // key → значення на момент завантаження
-  let flashKey = $state('')                            // рядок, до якого щойно перейшли
+  let revealed = $state<Record<string, boolean>>({})
+  let raw = $state<Record<string, string>>({})
+  let flashKey = $state('')
   let voiceMods = $state<string[]>([])
   let udpOn = $state(false)
   let voicePort = $state(24454)
@@ -82,10 +61,6 @@
     untrack(() => { syncVoiceState(); void detectVoiceMods() })
   }
 
-  // untrack ОБОВ'ЯЗКОВИЙ: load() синхронно читає loading (guard) і пише
-  // loading/loadErr/propsDoc. У скоупі ефекту ці читання ставали б його
-  // залежностями, і ефект перезапускався б після КОЖНОЇ відповіді бекенду
-  // (вічний спінер + скидання щойно введених значень).
   $effect(() => {
     const id = serverId
     if (!id) return
@@ -93,8 +68,6 @@
     untrack(() => load())
   })
 
-  // ── Групування ────────────────────────────────────────────────────────
-  // Дубль ключа. Бекенд уже зливає дублі, але тут лишаємо страховку.
   const entries = $derived.by(() => {
     const seen = new Map<string, PropEntry>()
     for (const e of propsDoc?.entries ?? []) {
@@ -127,12 +100,9 @@
       .sort((a, b) => rank(a.id) - rank(b.id))
   })
 
-  // Активна вкладка: якщо поточна зникла — «Огляд».
   const tab = $derived(activeTab === OVERVIEW || groups.some(g => g.id === activeTab) ? activeTab : OVERVIEW)
   const searching = $derived(search.trim().length > 0)
 
-  // Пошук іде по ВСІХ групах: і за ключем, і за перекладеною назвою/поясненням —
-  // «вайтлист» знаходить white-list, а не порожній екран.
   const visible = $derived.by(() => {
     const q = search.trim().toLowerCase()
     if (q) {
@@ -148,7 +118,6 @@
   })
   const foundCount = $derived(visible.reduce((n, g) => n + g.items.length, 0))
 
-  // ── Зміни ─────────────────────────────────────────────────────────────
   const isDirty = (e: PropEntry) => raw[e.key] !== e.value
   const dirtyEntries = $derived(entries.filter(isDirty))
   const dirty = $derived(dirtyEntries.length > 0)
@@ -157,14 +126,10 @@
     for (const e of dirtyEntries) m[groupOf(e)] = (m[groupOf(e)] ?? 0) + 1
     return m
   })
-  // Блокують збереження лише помилки у ЗМІНЕНИХ полях: старе некоректне
-  // значення з файлу (напр. view-distance=2) підсвічується, але не мусить
-  // забороняти зберегти щось інше.
   const blockingErrors = $derived(dirtyEntries.filter(e => fieldError(e) !== '').length)
   const invalidAll = $derived(entries.filter(e => fieldError(e) !== ''))
   const legacyCount = $derived(groups.find(g => g.id === PROP_LEGACY)?.items.length ?? 0)
 
-  // ── Тексти ────────────────────────────────────────────────────────────
   function propName(e: PropEntry): string {
     const k = `props.${e.key}.name`
     const v = t(k)
@@ -183,8 +148,7 @@
     return v === k ? value : v
   }
 
-  // Значення enum із файлу → канонічний варіант зі схеми:
-  //   "minecraft:flat" ≡ "minecraft\:flat", "1" ≡ "creative" (старі числа).
+  // Значення enum із файлу → канонічний варіант зі схеми: "minecraft:flat" ≡ "minecraft\:flat", "1" ≡ "creative" (старі числа).
   function canonEnum(e: PropEntry): string | null {
     const opts = e.enum ?? []
     if (opts.includes(e.value)) return e.value
@@ -197,14 +161,12 @@
 
   function enumOptions(e: PropEntry) {
     const opts = (e.enum ?? []).map(o => ({ value: o, label: enumLabel(e.key, o) }))
-    // Власне значення (плагін/старий файл) не повинно «зникати» з вибору.
     if (canonEnum(e) === null && e.value !== '') opts.push({ value: e.value, label: t('servers.props.custom', { v: e.value }) })
     return opts
   }
   // Сегмент — для коротких закритих списків; решта — випадаючий список.
   const useSegments = (e: PropEntry) => !e.open && (e.enum?.length ?? 0) <= 4 && canonEnum(e) !== null
 
-  // ── Межі й типове значення ───────────────────────────────────────────
   const fmtNum = (n: number) => Math.abs(n) >= 10000 ? n.toLocaleString('uk-UA').replace(/\u00a0/g, ' ') : String(n)
   function rangeText(e: PropEntry): string {
     if (e.type !== 'int') return ''
@@ -236,13 +198,11 @@
     return ''
   }
 
-  // ── Дії ───────────────────────────────────────────────────────────────
   function setValue(e: PropEntry, value: string) { e.value = value }
   function revertOne(e: PropEntry) { if (raw[e.key] !== undefined) e.value = raw[e.key] }
   function revertAll() { for (const e of entries) revertOne(e) }
 
-  // Скинути ВСЮ групу до типових значень (лише для відомих ключів, у яких
-  // є default і які діють у цій версії).
+  // Скинути всю групу до типових значень (лише для відомих ключів, у яких є default і які діють у цій версії).
   function resetGroupDefaults(id: string) {
     const g = groups.find(x => x.id === id)
     if (!g) return
@@ -264,8 +224,6 @@
   async function save() {
     if (!propsDoc || saving) return
     if (blockingErrors > 0) { toast(t('servers.props.errCount', { n: blockingErrors }), 'error'); return }
-    // String() ОБОВ'ЯЗКОВИЙ: бінд на input[type=number]/range віддає JS-ЧИСЛО,
-    // а бекенд чекає рядок.
     const updates = dirtyEntries.map(e => ({ key: e.key, value: String(e.value ?? '') }))
     if (updates.length === 0) { toast(t('servers.props.noChanges'), 'info'); return }
     saving = true
@@ -293,7 +251,6 @@
     onBack()
   }
 
-  // Ctrl/Cmd+S — зберегти. Слухач живе лише поки сторінка змонтована.
   $effect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
@@ -305,9 +262,7 @@
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  // ── Живий аналіз значень ──────────────────────────────────────────────
-  // Правила дивляться на ПОТОЧНІ (ще не збережені) значення — гравець бачить
-  // наслідки своєї зміни до натискання «Зберегти».
+  // Правила дивляться на поточні (ще не збережені) значення — гравець бачить наслідки своєї зміни до натискання «Зберегти».
   type Insight = { id: string; level: 'error' | 'warn' | 'info'; key: string; text: string }
   const vmap = $derived(new Map(entries.map(e => [e.key, String(e.value ?? '').trim()])))
   const insights = $derived.by<Insight[]>(() => {
@@ -360,11 +315,6 @@
 
   const quickEntries = $derived(QUICK_KEYS.map(k => entries.find(e => e.key === k)).filter((e): e is PropEntry => !!e && e.status !== 'removed'))
 
-  // ── Голосовий чат (UDP) ───────────────────────────────────────────────
-  // Голосові моди (Simple Voice Chat / Plasmo Voice) ходять UDP-портом
-  // (типово 24454) ПОВЗ Minecraft-протокол. У P2P це окремий тунель, який
-  // гравець вмикає у вкладці «Мережа». Якщо мод стоїть, а тунель вимкнено —
-  // голосу не буде зовсім, і жодна помилка в грі про це не скаже.
   const currentPort = $derived(Number(propsDoc?.entries.find(e => e.key === 'server-port')?.value) || Number(raw['server-port']) || 25565)
 
   async function syncVoiceState() {
@@ -377,7 +327,7 @@
           return
         }
       }
-    } catch { /* падаємо на localStorage */ }
+    } catch { }
     udpOn = localStorage.getItem(`shaurma.p2p.udp.${serverId || currentPort}`) === '1'
     const saved = Number(localStorage.getItem(`shaurma.p2p.voiceport.${serverId || currentPort}`))
     voicePort = saved > 0 && saved < 65536 ? saved : 24454
@@ -401,9 +351,6 @@
   })
 </script>
 
-<!-- ═══ Один рядок параметра (спільний для груп, пошуку й «Швидких») ═══
-     Та сама розмітка, що й рядки налаштувань лаунчера (.st-row з settings.css):
-     назва, коротка підказка, під нею лише ключ файлу і (якщо змінено) «типове». -->
 {#snippet propRow(entry: PropEntry, inactive: boolean)}
   {@const err = fieldError(entry)}
   {@const hint = propHint(entry)}
@@ -633,7 +580,6 @@
       </main>
     </div>
 
-    <!-- Панель збереження: з'являється лише коли є що зберегти. -->
     {#if dirty}
       <div class="spp-save">
         <span class="spp-dirty"><i class="ti ti-pencil"></i> {t('servers.props.dirty', { n: dirtyEntries.length })}</span>
@@ -656,15 +602,12 @@
   .spp-details summary:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
   .spp-details p { margin: 6px 0; }
 
-  /* Макет, картки, рядки й контроли — спільні з налаштуваннями лаунчера (settings.css, .st-*).
-     Тут лише те, чого там немає: маркери меню, зведення, аналіз, сегменти зі словами, панель збереження. */
   .spp { height: 100%; min-height: 0; }
   .spp .st-top { flex-wrap: nowrap; }
   .spp-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .spp-title b { font-size: 17px; font-weight: 800; }
   .spp-title span { font-size: 12px; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* Меню: крапка «є зміни» / «є зауваження» праворуч від назви. */
   .spp-dim .st-nav-item { opacity: .55; }
   .spp-mark { margin-left: auto; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--pcol, var(--orange)); }
   .spp-mark.warn { background: var(--yellow); }
@@ -679,7 +622,6 @@
   .spp-sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
   .spp-rows > * + * { border-top: 1px solid var(--border); }
 
-  /* ── Зведення ── */
   .spp-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0 0 16px; }
   .spp-stat { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: var(--r-lg); background: var(--bg-card); border: 1px solid var(--border); }
   
@@ -688,7 +630,6 @@
   
   @media (max-width: 760px) { .spp-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-  /* ── Аналіз ── */
   .spp-ok { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--green); }
   .spp-ok i { font-size: 18px; }
   .spp-ins {
@@ -704,7 +645,6 @@
   .spp-ins.info > i:first-child { color: var(--blue); }
   .spp-ins-go { font-size: 15px; color: var(--text-dim); flex: none; }
 
-  /* ── Рядок параметра: змінений — тонка смужка зліва, недійсний — червона. ── */
   .spp-row { position: relative; }
   .spp-row::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: transparent; }
   .spp-row.dirty::before { background: var(--pcol, var(--orange)); }
@@ -721,7 +661,6 @@
   .spp-count { flex: none; font: 600 11px var(--font-mono); color: var(--text-dim); }
   .spp-count.over { color: var(--yellow); }
 
-  /* Сегменти зі словами — як .st-seg, але кнопки за шириною тексту. */
   .spp-seg { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; background: var(--bg-input); border: 1px solid var(--border-hi); border-radius: 12px; }
   .spp-seg button {
     height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: 9px; background: transparent;
@@ -730,7 +669,6 @@
   .spp-seg button:hover { color: var(--text); }
   .spp-seg button.on { background: var(--bg-card); color: var(--orange); border-color: rgba(var(--orange-rgb), .5); }
 
-  /* ── Панель збереження ── */
   .spp-save {
     flex: none; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
     padding: 10px 14px 10px 18px; border-radius: var(--r-lg);

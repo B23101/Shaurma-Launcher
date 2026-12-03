@@ -23,7 +23,7 @@ func TestHostForgetFreesSlot(t *testing.T) {
 	if h.Forget("a") {
 		t.Fatal("не можна забути того, хто ще не завершив")
 	}
-	h.Revoke("a") // фінальний стан
+	h.Revoke("a")
 	if !h.Forget("a") {
 		t.Fatal("завершеного можна забути")
 	}

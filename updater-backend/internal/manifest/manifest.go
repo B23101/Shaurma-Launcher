@@ -1,12 +1,4 @@
-// Package manifest описує launcher-version.json — контракт між
-// shrm-updater і CDN (worker.js, шлях launcher/launcher-version.json).
-//
-// Формат навмисно мінімальний. Тепер увесь лаунчер — ОДИН файл
-// launcher.exe (Wails, embed frontend), тож компонент рівно один.
-// Масив лишили (не одиничне поле) свідомо: якщо в майбутньому
-// з'явиться другий незалежно оновлюваний файл (напр. окремий ресурс),
-// формат не доведеться міняти і pack-manager/worker лишаються сумісні
-// без правок.
+// Package manifest описує launcher-version.json.
 package manifest
 
 import (
@@ -22,32 +14,15 @@ import (
 )
 
 // Component — один компонент поставки лаунчера.
-//
-// kind:
-//
-//	""      — звичайний файл (за замовчуванням);
-//	"file"  — те саме, явно;
-//	"archive" — zip-архів, розпаковується в extractTo (напр. frontend.zip
-//	            -> installDir/frontend/). Сам архів після розпаковування
-//	            також зберігається на місці компонента (щоб наступний
-//	            Diff звірив його за sha256 і не перекачував заново).
 type Component struct {
-	Path      string `json:"path"`   // відносний шлях від installDir, напр. "backend.dll"
-	SHA256    string `json:"sha256"` // hex-encoded
+	Path      string `json:"path"`
+	SHA256    string `json:"sha256"`
 	Size      int64  `json:"size"`
-	URL       string `json:"url"`                 // відносний до CDN base, напр. "/launcher/backend.dll"
-	Kind      string `json:"kind,omitempty"`      // "" | "file" | "archive"
-	ExtractTo string `json:"extractTo,omitempty"` // для kind=archive: цільова тека в installDir
+	URL       string `json:"url"`
+	Kind      string `json:"kind,omitempty"`
+	ExtractTo string `json:"extractTo,omitempty"`
 }
 
-// Manifest — launcher-version.json, і локальний, і віддалений (CDN).
-// UpdateProof — доказ для відкладених (.new) файлів: підписані байти, за якими
-// shell при наступному старті ще раз звіряє файл, навіть офлайн.
-//
-//	Format 0/1 — старий маніфест CDN (launcher-version.json) і його підпис.
-//	Format 2   — маніфест v2 з GitHub + keyset (підписаний root), за яким
-//	             перевіряється release-ключ маніфесту. Файл shell шукається
-//	             за роллю (він ставиться під ім'ям свого exe).
 type UpdateProof struct {
 	Format    int    `json:"format,omitempty"`
 	Payload   []byte `json:"payload"`
@@ -56,6 +31,7 @@ type UpdateProof struct {
 	KeysetSig string `json:"keysetSig,omitempty"`
 }
 
+// Manifest — launcher-version.json, і локальний, і віддалений (CDN).
 type Manifest struct {
 	Proof        *UpdateProof `json:"-"`
 	Version      string       `json:"version"`
@@ -63,10 +39,7 @@ type Manifest struct {
 	Components   []Component  `json:"components"`
 }
 
-// Load читає локальний launcher-version.json. Відсутність файлу (перший
-// запуск: немає ні launcher.exe, ні цього маніфесту в installDir) — НЕ
-// помилка, повертаємо порожній Manifest{} і nil: виклик має трактувати
-// це як "качати все з нуля".
+// Load читає локальний launcher-version.json.
 func Load(path string) (*Manifest, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -75,24 +48,15 @@ func Load(path string) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	// build.ps1/installer пишуть launcher-version.json з UTF-8 BOM
-	// (U+FEFF), а Go json.Unmarshal на BOM падає. Якби не прибирали BOM,
-	// маніфест вважався б пошкодженим -> "нічого не встановлено" ->
-	// updater перекачував би launcher.exe при кожному запуску.
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		// Пошкоджений локальний маніфест не повинен блокувати
-		// оновлення назавжди — трактуємо як "нічого не встановлено".
 		return &Manifest{}, nil
 	}
 	return &m, nil
 }
 
-// Save атомарно перезаписує launcher-version.json (пишемо у .tmp і
-// переносимо — щоб крах процесу посеред запису не лишив биту чернетку,
-// через яку наступний запуск подумав би, що нічого не встановлено, і
-// перекачав все заново).
+// Save атомарно перезаписує launcher-version.json.
 func Save(path string, m *Manifest) error {
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
@@ -105,23 +69,7 @@ func Save(path string, m *Manifest) error {
 	return os.Rename(tmp, path)
 }
 
-// Diff повертає компоненти, які треба завантажити, щоб оновитись до
-// remote-версії. Версія — ЛИШЕ тригер («є нова версія чи ні»), а САМ
-// список качки визначається за вмістом (sha256/розмір):
-//
-// remote новіша за local → качаємо ЛИШЕ компоненти, які реально
-// змінились (sha256 або розмір відрізняється від локального маніфесту,
-// або компонент у local взагалі відсутній);
-// remote та сама або старіша → нічого (актуальна версія).
-//
-// Це означає: якщо в новій версії змінився лише backend.dll, frontend.zip
-// (багато мегабайт) НЕ перекачується заново.
-//
-// Безпечно повертати sha-диференс саме зараз: качалка НЕ звіряє sha256
-// після завантаження (download.Download), тож неузгоджений CDN не може
-// зламати качку на півшляху — на відміну від старого sha-Diff, де
-// download падав на SHA mismatch і оновлення зупинялось до
-// updater-frontend.zip.
+// Diff повертає компоненти, які треба завантажити, щоб оновитись до remote-версії.
 func Diff(local, remote *Manifest) []Component {
 	if CompareVersions(remote.Version, local.Version) <= 0 {
 		return nil
@@ -140,10 +88,7 @@ func Diff(local, remote *Manifest) []Component {
 	return out
 }
 
-// SafeRelPath перевіряє, що p — відносний шлях ВСЕРЕДИНІ installDir:
-// без абсолютного шляху, диска/«:», «..» та зворотних слешів-обходів.
-// Маніфест — недовірений вхід: навіть підписаний, він не повинен мати змоги
-// вивести запис за межі теки лаунчера (захист у глибину).
+// SafeRelPath перевіряє, що p — відносний шлях всередині installDir.
 func SafeRelPath(p string) bool {
 	if p == "" || strings.ContainsAny(p, ":\x00") || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
 		return false
@@ -156,10 +101,7 @@ func SafeRelPath(p string) bool {
 	return true
 }
 
-// SafeComponentURL перевіряє відносну адресу компонента: це має бути шлях
-// на тому самому CDN ("/launcher/..."), а не чужий хост. Конкатенація
-// baseURL+URL з URL на кшталт "@evil.com/x" перетворила б хост на evil.com
-// (userinfo-трюк) і віддала б йому токен каналу.
+// SafeComponentURL перевіряє відносну адресу компонента.
 func SafeComponentURL(u string) bool {
 	if !strings.HasPrefix(u, "/") || strings.HasPrefix(u, "//") {
 		return false
@@ -176,8 +118,6 @@ func SafeComponentURL(u string) bool {
 }
 
 // Validate відхиляє маніфест із небезпечними шляхами/адресами/хешами.
-// Викликається одразу після розбору віддаленого маніфесту — ДО Diff і
-// будь-якого завантаження.
 func (m *Manifest) Validate() error {
 	seen := make(map[string]bool)
 	for _, c := range m.Components {
@@ -211,9 +151,6 @@ func (m *Manifest) Validate() error {
 	return nil
 }
 
-// IsLockedComponent — чи файл належить процесу, що зараз виконується
-// (updater.dll/updater.so — ця сама бібліотека; shell.exe/shell — поточний
-// виконуваний файл). Такі файли замінюються через <name>.new, не на місці.
 func IsLockedComponent(path string) bool {
 	base := filepath.Base(path)
 	if base == UpdaterLibraryName() {
@@ -227,9 +164,7 @@ func IsLockedComponent(path string) bool {
 	return false
 }
 
-// UpdaterLibraryName — ім'я файлу апдейтера для поточної ОС: "updater.dll"
-// на Windows, "updater.so" на Linux (та сама c-shared збірка,
-// -buildmode=c-shared природно дає розширення .so поза Windows).
+// UpdaterLibraryName — ім'я файлу апдейтера для поточної ОС.
 func UpdaterLibraryName() string {
 	if runtime.GOOS == "windows" {
 		return "updater.dll"
@@ -237,14 +172,7 @@ func UpdaterLibraryName() string {
 	return "updater.so"
 }
 
-// PlatformSegment — сегмент шляху URL-запиту маніфесту для поточної ОС:
-// "" (порожньо, зворотна сумісність) на Windows, "linux/" на Linux.
-// Windows свідомо лишається на КОРЕНІ /launcher/ — там уже роками лежать
-// задеплоєні launcher-version.json (Частина 4.2 плану), переносити їх під
-// /launcher/windows/ означало б синхронно міняти й worker.js, і R2-бакет,
-// і всіх існуючих Windows-клієнтів одночасно. Замість цього тільки НОВА
-// платформа (Linux) отримує власний підпрефікс — Windows-контракт
-// лишається побайтово тим самим, яким був до підтримки Linux.
+// PlatformSegment — сегмент шляху URL-запиту маніфесту для поточної ОС.
 func PlatformSegment() string {
 	if runtime.GOOS == "windows" {
 		return ""
@@ -252,24 +180,12 @@ func PlatformSegment() string {
 	return runtime.GOOS + "/"
 }
 
-// ManifestURLPath будує відносний (від CDNBaseURL) шлях запиту одного
-// файлу маніфесту, з урахуванням платформи: "launcher/launcher-version.json"
-// на Windows (як і завжди), "launcher/linux/launcher-version.json" на
-// Linux. fileName — "launcher-version.json" або "launcher-version-beta.json".
+// ManifestURLPath будує відносний (від CDNBaseURL) шлях запиту одного файлу маніфесту, з урахуванням платформи.
 func ManifestURLPath(fileName string) string {
 	return "launcher/" + PlatformSegment() + fileName
 }
 
-// CompareVersions — семверне порівняння "a.b.c[.d...]" рядків (без префікса
-// v і pre-release суфіксів). Повертає >0 якщо v1 новіша за v2, <0 якщо
-// старіша, 0 якщо рівні. Некоректні сегменти трактуються як 0, тож
-// "2.0" == "2.0.0".
-//
-// ВАЖЛИВО: порівнюються ВСІ сегменти, не лише 3. Четвертий сегмент — це
-// бета-суфікс схеми версій лаунчера ("2.1.5.1" → beta вища за stable
-// "2.1.5"), а ТОЧКОВИЙ 0 рівнозначний відсутності ("2.1.5.0" == "2.1.5"):
-// pack-manager публікує стабільну збірку як X.Y.Z.0 і вона МАЄ вважатись
-// стабільною, а не «меншою» за X.Y.Z.
+// CompareVersions — семверне порівняння "a.b.c[.d...]" рядків (без префікса v і pre-release суфіксів).
 func CompareVersions(v1, v2 string) int {
 	p1, p2 := splitVersion(v1), splitVersion(v2)
 	n := len(p1)
@@ -296,7 +212,7 @@ func CompareVersions(v1, v2 string) int {
 
 func splitVersion(v string) []int {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	parts := strings.SplitN(v, "-", 2)[0] // відкидаємо pre-release суфікс типу "-beta.1"
+	parts := strings.SplitN(v, "-", 2)[0]
 	segs := strings.Split(parts, ".")
 	out := make([]int, 0, len(segs))
 	for _, s := range segs {

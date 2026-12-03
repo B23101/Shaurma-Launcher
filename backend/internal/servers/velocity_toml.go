@@ -1,9 +1,4 @@
 // velocity_toml.go — точкове редагування й читання velocity.toml.
-//
-// Лаунчер керує лише своїми ключами (bind, режими, [servers], forced-hosts,
-// частина [advanced]/[query]); усе інше в конфігу — власні ключі Velocity,
-// які лаунчер не знає (query.map, accepts-transfers, resource-pack-…),
-// коментарі, порядок — лишається як було.
 package servers
 
 import (
@@ -23,8 +18,7 @@ func parseTOMLDoc(s string) *tomlDoc {
 
 func (d *tomlDoc) String() string { return strings.Join(d.lines, "\n") + "\n" }
 
-// sectionRange — [start, end) рядків секції без заголовка; "" — верхній
-// рівень (до першого заголовка). ok=false — секції немає.
+// sectionRange — [start, end) рядків секції без заголовка; "" — верхній рівень (до першого заголовка).
 func (d *tomlDoc) sectionRange(section string) (start, end int, ok bool) {
 	if section == "" {
 		for i, l := range d.lines {
@@ -114,8 +108,7 @@ func (d *tomlDoc) GetString(section, key string) (string, bool) {
 	return strings.Trim(v, `"'`), true
 }
 
-// Set ставить ключ = сире значення: замінює рядок або додає в кінець
-// секції (секцію створює, якщо нема).
+// Set ставить ключ = сире значення: замінює рядок або додає в кінець секції (секцію створює, якщо нема).
 func (d *tomlDoc) Set(section, key, raw string) {
 	line := d.indentOf(section) + key + " = " + raw
 	if i := d.keyIndex(section, key); i >= 0 {
@@ -127,7 +120,6 @@ func (d *tomlDoc) Set(section, key, raw string) {
 		d.lines = append(d.lines, "", "["+section+"]", "\t"+key+" = "+raw)
 		return
 	}
-	// Після останнього непорожнього рядка секції.
 	at := s
 	for i := s; i < e; i++ {
 		if strings.TrimSpace(d.lines[i]) != "" {
@@ -183,7 +175,6 @@ func (d *tomlDoc) velocityServers() (entries [][2]string, try []string) {
 		}
 		v := strings.TrimSpace(d.lines[i][strings.Index(d.lines[i], "=")+1:])
 		if k == "try" {
-			// Масив може йти на кількох рядках (так писав старий генератор).
 			for strings.HasPrefix(v, "[") && !strings.Contains(v, "]") && i+1 < e {
 				i++
 				v += " " + strings.TrimSpace(d.lines[i])

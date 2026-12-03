@@ -37,10 +37,8 @@ func (d *diagnoser) add(kind, detail string, fixes []*Fix, evidence []string, ti
 		return
 	}
 	if existing, ok := d.issues[kind]; ok {
-		// Повторна улика тієї ж природи — доповнюємо, а не дублюємо.
 		existing.Evidence = head(unique(append(existing.Evidence, evidence...)), maxEvidence)
 		if kind == "account" && detail != "" && !strings.Contains(existing.Detail, detail) {
-			// У цієї проблеми причини незалежні — показуємо всі.
 			existing.Detail = existing.Detail + " " + detail
 			if manual != "" && !strings.Contains(existing.Manual, manual) {
 				existing.Manual = strings.TrimSpace(existing.Manual + " " + manual)
@@ -87,8 +85,6 @@ func (d *diagnoser) add(kind, detail string, fixes []*Fix, evidence []string, ti
 	used := map[string]bool{}
 	fixList := make([]Fix, 0, len(live))
 	for i, fix := range live {
-		// У однієї проблеми може бути кілька лагоджень одного типу (наприклад,
-		// «перемкнутись на акаунт A / B») — id має бути унікальним.
 		id := kind + ":" + fix.Action
 		for n := 2; used[id]; n++ {
 			id = fmt.Sprintf("%s:%s:%d", kind, fix.Action, n)
@@ -157,7 +153,6 @@ func Diagnose(in Input) Report {
 	}
 	d := &diagnoser{in: in, issues: map[string]*Issue{}}
 
-	// --- Залежності та сумісність модів --------------------------------------
 	missing := map[string]map[string]bool{}
 	addMissing := func(dep, requester string) {
 		if missing[dep] == nil {
@@ -175,7 +170,7 @@ func Diagnose(in Input) Report {
 	for _, m := range fabricRequires.FindAllStringSubmatch(combined, -1) {
 		requester, dep := strings.ToLower(m[2]), dependencyID(m)
 		if dep == "java" || allLoaderDependencyIDs[dep] {
-			continue // чужий завантажувач ловить перевірка wrong_loader_mods
+			continue
 		}
 		if dep == "minecraft" {
 			wrongGame = append(wrongGame, requester)
@@ -187,7 +182,7 @@ func Diagnose(in Input) Report {
 		requester, dep := strings.ToLower(m[2]), dependencyID(m)
 		switch {
 		case dep == "java":
-			javaRequired = maxInt(javaRequired, firstInt(m[3]))
+			javaRequired = max(javaRequired, firstInt(m[3]))
 		case dep == "minecraft":
 			wrongGame = append(wrongGame, requester)
 		case loaderIDs[dep]:
@@ -200,7 +195,7 @@ func Diagnose(in Input) Report {
 		dep, requester, actual := strings.ToLower(m[1]), strings.ToLower(m[2]), m[4]
 		switch {
 		case dep == "java":
-			javaRequired = maxInt(javaRequired, firstInt(m[3]))
+			javaRequired = max(javaRequired, firstInt(m[3]))
 		case dep == "minecraft":
 			wrongGame = append(wrongGame, requester)
 		case loaderIDs[dep]:
@@ -225,7 +220,6 @@ func Diagnose(in Input) Report {
 			wrongVersion = append(wrongVersion, wrongVer{requester, dep, strings.TrimSpace(m[0])})
 		}
 	}
-	// Статичний аналіз: обов'язкові залежності, яких немає в теці mods.
 	index := modgraph.BuildIndex(mods, true)
 	for _, mod := range enabled {
 		if mod.Corrupted {
@@ -239,7 +233,6 @@ func Diagnose(in Input) Report {
 			if _, ok := index.Lookup(id); ok {
 				continue
 			}
-			// підмодулі Fabric/Quilt API лежать jar-in-jar усередині самого API
 			if (strings.HasPrefix(id, "fabric-") || strings.HasPrefix(id, "fabric_")) && id != "fabric-api" {
 				continue
 			}
@@ -247,7 +240,6 @@ func Diagnose(in Input) Report {
 				strings.HasPrefix(id, "neoforge") || strings.HasPrefix(id, "java") {
 				continue
 			}
-			// статикою ловимо лише те, що лог теж назвав, або коли логу немає зовсім
 			if _, named := missing[id]; named || strings.TrimSpace(combined) == "" {
 				addMissing(id, mod.ModID)
 			}
@@ -352,7 +344,6 @@ func Diagnose(in Input) Report {
 			evidenceOf(combined, []string{"incompatible", "resolution"}), "", "")
 	}
 
-	// --- Моди для іншого завантажувача ----------------------------------------
 	var wrongLoader []string
 	for _, mod := range enabled {
 		if isWrongLoader(mod, loader, byID) {
@@ -364,7 +355,6 @@ func Diagnose(in Input) Report {
 			[]*Fix{disableFix(wrongLoader, "Вимкнути моди не для "+loaderTitle)}, head(wrongLoader, maxEvidence), "", "")
 	}
 
-	// --- Дублікати ---------------------------------------------------------------
 	seen := map[string][]modgraph.ModFile{}
 	var seenOrder []string
 	for _, mod := range enabled {
@@ -381,7 +371,6 @@ func Diagnose(in Input) Report {
 		if len(group) < 2 {
 			continue
 		}
-		// лишаємо найсвіжіший файл, решту вимикаємо
 		sort.SliceStable(group, func(i, j int) bool { return group[i].MTime > group[j].MTime })
 		files := make([]string, 0, len(group))
 		for i, g := range group {
@@ -400,7 +389,6 @@ func Diagnose(in Input) Report {
 			[]*Fix{disableFix(duplicates, "Лишити найновішу копію, решту вимкнути")}, duplicateLines, "", "")
 	}
 
-	// --- Mixin ------------------------------------------------------------------
 	var mixinMods []string
 	for _, pat := range []*regexp.Regexp{mixinForMod, mixinFromMod} {
 		for _, m := range pat.FindAllStringSubmatch(combined, -1) {
@@ -435,7 +423,6 @@ func Diagnose(in Input) Report {
 			evidenceOf(combined, []string{"mixin"}), "", "")
 	}
 
-	// --- Пошкоджені jar ------------------------------------------------------------
 	var corrupted []string
 	for _, mod := range enabled {
 		if mod.Corrupted {
@@ -448,20 +435,18 @@ func Diagnose(in Input) Report {
 			[]*Fix{disableFix(corrupted, "Вимкнути пошкоджені файли (потім завантажте їх заново)")}, ev, "", "")
 	}
 
-	// --- Конфіги ----------------------------------------------------------------------
 	if cfgFiles := brokenConfigs(combined, in.GameDir); len(cfgFiles) > 0 && configParseErr.MatchString(combined) {
 		d.add("broken_config", "Мод не зміг прочитати свій конфіг. Після перенесення файлу мод створить налаштування за замовчуванням.",
 			[]*Fix{configFix(cfgFiles)}, evidenceOf(combined, []string{"config"}), "", "")
 	}
 
-	// --- Пам'ять --------------------------------------------------------------------------
 	currentMB := in.EffectiveRAMMB
 	recommended := in.RecommendedRAMMB
 	if recommended <= 0 {
 		recommended = 4096
 	}
 	if memoryTooHigh.MatchString(combined) {
-		target := maxInt(1024, minInt(recommended, currentMB/2))
+		target := max(1024, minInt(recommended, currentMB/2))
 		target = (target / 512) * 512
 		if target == 0 {
 			target = 1024
@@ -476,7 +461,7 @@ func Diagnose(in Input) Report {
 		if in.TotalRAMMB > 0 {
 			ceiling = in.TotalRAMMB * 3 / 4
 		}
-		target := minInt(ceiling, maxInt(currentMB+2048, maxInt(currentMB*3/2, 4096)))
+		target := minInt(ceiling, max(currentMB+2048, max(currentMB*3/2, 4096)))
 		target = (target / 512) * 512
 		if target > currentMB {
 			d.add("out_of_memory", fmt.Sprintf("Грі не вистачило виділеної пам'яті (%s). Важким збіркам зазвичай потрібно 4–8 ГБ.", humanMemory(currentMB)),
@@ -485,16 +470,15 @@ func Diagnose(in Input) Report {
 		}
 	}
 
-	// --- Java ------------------------------------------------------------------------------------
 	if strings.Contains(combined, "UnsupportedClassVersionError") || strings.Contains(combined, "more recent version of the Java") {
 		for _, m := range classFileVersion.FindAllStringSubmatch(combined, -1) {
 			if v, err := strconv.Atoi(m[1]); err == nil {
-				javaRequired = maxInt(javaRequired, v-44)
+				javaRequired = max(javaRequired, v-44)
 			}
 		}
 	}
 	for _, m := range requiresJava.FindAllStringSubmatch(combined, -1) {
-		javaRequired = maxInt(javaRequired, firstInt(m[1]+m[2]+m[3]+m[4]))
+		javaRequired = max(javaRequired, firstInt(m[1]+m[2]+m[3]+m[4]))
 	}
 	switch {
 	case javaRequired >= 8 || strings.Contains(combined, "UnsupportedClassVersionError"):
@@ -510,7 +494,6 @@ func Diagnose(in Input) Report {
 			evidenceOf(combined, []string{"java"}), "Java не знайдено", "")
 	}
 
-	// --- JVM ------------------------------------------------------------------------------------------
 	if jvmArguments.MatchString(combined) && d.issues["memory_too_high"] == nil {
 		var fixes []*Fix
 		if in.CustomJVM {
@@ -521,9 +504,6 @@ func Diagnose(in Input) Report {
 		d.add("jvm_arguments", "Java відмовилась стартувати через параметри запуску (аргументи JVM).",
 			fixes, evidenceOf(combined, []string{"VM option", "Virtual Machine", "option"}), "", "")
 	}
-	// Крах JVM через відсутній GL-контекст (26.x: LWJGL абортить JVM, коли
-	// графічного бекенду немає) — це не «винна Java»: інакше користувач
-	// отримував би другу, хибну пораду поруч із graphics.
 	if jvmCrash.MatchString(combined) && !graphicsNoAdapter.MatchString(combined) {
 		driver := driverFrame.MatchString(combined)
 		var fixes []*Fix
@@ -534,8 +514,6 @@ func Diagnose(in Input) Report {
 			fixes = append(fixes, jvmResetFix(in))
 		}
 		if in.JavaPath != "" {
-			// Для краху JVM іншу версію навмання не підбираємо: старим версіям гри
-			// потрібна саме їхня Java. Автовибір візьме ту, що вимагає версія.
 			fixes = append(fixes, autoJavaFix(in.JavaPath))
 		}
 		detail := "Впала сама Java, а не Minecraft. Часті причини: власні аргументи JVM, збійна збірка Java або драйвер."
@@ -547,7 +525,6 @@ func Diagnose(in Input) Report {
 		d.add("jvm_crash", detail, fixes, evidenceOf(combined, []string{"fatal error", "SIGSEGV", "ACCESS_VIOLATION", "hs_err"}), "", manual)
 	}
 
-	// --- Модлоадер ----------------------------------------------------------------------------------------------
 	if loaderIDs != nil && loaderBroken.MatchString(combined) {
 		detail := fmt.Sprintf("%s не зміг стартувати: файли завантажувача відсутні, пошкоджені або встановлені не до кінця", loaderTitle)
 		if in.LoaderVersion != "" {
@@ -561,10 +538,8 @@ func Diagnose(in Input) Report {
 			evidenceOf(combined, []string{"main class", "ClassNotFound", "NoClassDefFound", "installer", "jar", "mainClass", "FindException", "system mod", "metadata"}), "", manual)
 	}
 
-	// --- Акаунт -----------------------------------------------------------------------------------------------------------
 	d.diagnoseAccount(combined)
 
-	// --- Файли гри та завантажувача -----------------------------------------------------------------------------------------
 	zipInLibs := corruptedZip.MatchString(combined) && libsPathRe.MatchString(combined)
 	if (gameFiles.MatchString(combined) || zipInLibs) && d.issues["loader_broken"] == nil {
 		d.add("game_files", "Не вистачає або пошкоджено файли версії, бібліотек чи модлоадера.",
@@ -572,7 +547,6 @@ func Diagnose(in Input) Report {
 			evidenceOf(combined, []string{"ClassNotFound", "main class", "lwjgl", "libraries", "download", "mismatch", "jar"}), "", "")
 	}
 
-	// --- Графіка ----------------------------------------------------------------------------------------------------------------
 	if graphics.MatchString(combined) {
 		detail := "Minecraft не зміг створити вікно з OpenGL. Зазвичай допомагає оновити драйвер відеокарти; лаунчер може спробувати обхідні шляхи."
 		manual := "Встановіть свіжий драйвер відеокарти з сайту NVIDIA/AMD/Intel; на ноутбуці переконайтеся, що гра запускається на дискретній відеокарті."
@@ -585,7 +559,6 @@ func Diagnose(in Input) Report {
 		d.add("graphics", detail, graphicsFixes(in, enabled), evidenceOf(combined, needles), "", manual)
 	}
 
-	// --- Запасні варіанти ----------------------------------------------------------------------------------------------------------------
 	if len(d.issues) == 0 && ((in.ExitCode != nil && *in.ExitCode != 0) || in.Error != "") {
 		if suspects := crashReportSuspects(report, enabled); len(suspects) > 0 {
 			d.add("incompatible_mods", "Звіт про крах вказує на конкретні моди.",
@@ -617,8 +590,6 @@ func Diagnose(in Input) Report {
 	}
 	return rep
 }
-
-// ── акаунти ───────────────────────────────────────────────────────────────
 
 func accountLabel(a Account) string {
 	name := a.Name

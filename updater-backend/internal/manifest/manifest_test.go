@@ -1,10 +1,5 @@
 package manifest
 
-// manifest_test.go — регресійні тести Diff (вибір компонентів для качки).
-//
-// Поведінка, яку захищаємо: при бампі версії качаються ЛИШЕ реально
-// змінені компоненти (sha256/розмір), а не всі підряд.
-
 import (
 	"runtime"
 	"testing"
@@ -25,8 +20,7 @@ func fullRemote() *Manifest {
 	}
 }
 
-// TestDiffOnlyChanged — версія новіша, змінився лише backend.dll:
-// качається тільки він.
+// TestDiffOnlyChanged — версія новіша, змінився лише backend.dll: качається тільки він.
 func TestDiffOnlyChanged(t *testing.T) {
 	local := &Manifest{
 		Version: "2.0.0",
@@ -42,8 +36,7 @@ func TestDiffOnlyChanged(t *testing.T) {
 	}
 }
 
-// TestDiffNoChanges — бамп версії без зміни вмісту (напр. тільки
-// releaseNotes): качати нічого.
+// TestDiffNoChanges — бамп версії без зміни вмісту: качати нічого.
 func TestDiffNoChanges(t *testing.T) {
 	local := &Manifest{
 		Version: "2.0.9",
@@ -84,8 +77,7 @@ func TestDiffNewComponentAdded(t *testing.T) {
 	}
 }
 
-// TestDiffEmptyLocal — локального маніфесту немає (перший запуск):
-// качається ВСЕ.
+// TestDiffEmptyLocal — локального маніфесту немає (перший запуск): качається все.
 func TestDiffEmptyLocal(t *testing.T) {
 	got := Diff(&Manifest{}, fullRemote())
 	if len(got) != len(fullRemote().Components) {
@@ -98,7 +90,7 @@ func TestDiffSizeChanged(t *testing.T) {
 	local := &Manifest{
 		Version: "2.0.0",
 		Components: []Component{
-			comp("backend.dll", "aaa", 999), // розмір не співпадає
+			comp("backend.dll", "aaa", 999),
 			comp("updater.dll", "bbb", 200),
 			comp("frontend.zip", "ccc", 300),
 		},
@@ -109,8 +101,7 @@ func TestDiffSizeChanged(t *testing.T) {
 	}
 }
 
-// TestDiffShaCaseInsensitive — sha256 порівнюється без урахування регістру
-// (build.ps1 пише нижнім регістром; захист від різних форматів).
+// TestDiffShaCaseInsensitive — sha256 порівнюється без урахування регістру.
 func TestDiffShaCaseInsensitive(t *testing.T) {
 	local := &Manifest{
 		Version: "2.0.0",
@@ -125,25 +116,22 @@ func TestDiffShaCaseInsensitive(t *testing.T) {
 	}
 }
 
-// TestCompareVersionsFourSegments — бета-суфікс (4-й сегмент) змушує версію
-// бути вищою за стабільну: 2.1.5.1 > 2.1.5, а 2.1.5.0 рівнозначне 2.1.5
-// (точковий 0 у кінці не робить версію бета). Саме на цьому рішенні
-// побудований вибір каналу у fetchBestRemoteManifest (core.go).
+// TestCompareVersionsFourSegments — бета-суфікс (4-й сегмент) змушує версію бути вищою за стабільну.
 func TestCompareVersionsFourSegments(t *testing.T) {
 	cases := []struct {
 		a, b string
 		want int
 	}{
-		{"2.1.5.1", "2.1.5", 1},  // бета вища за стабільну
-		{"2.1.5", "2.1.5.1", -1}, // і навпаки
-		{"2.1.5.0", "2.1.5", 0},  // точковий 0 = та сама версія
+		{"2.1.5.1", "2.1.5", 1},
+		{"2.1.5", "2.1.5.1", -1},
+		{"2.1.5.0", "2.1.5", 0},
 		{"2.1.5", "2.1.5.0", 0},
 		{"2.1.5.1", "2.1.5.0", 1},
-		{"2.1.5.10", "2.1.5.9", 1}, // 4-й сегмент порівнюється як число
+		{"2.1.5.10", "2.1.5.9", 1},
 		{"2.1.5.1", "2.1.5.1", 0},
-		{"2.1.5.1", "2.2.0", -1}, // мажор.мінор важливіші за бета-суфікс
+		{"2.1.5.1", "2.2.0", -1},
 		{"2.2.0", "2.1.5.99", 1},
-		{"2.1.5.1-beta.2", "2.1.5", 1}, // суфікс pre-release відкидається
+		{"2.1.5.1-beta.2", "2.1.5", 1},
 	}
 	for _, c := range cases {
 		if got := CompareVersions(c.a, c.b); got != c.want {
@@ -152,13 +140,6 @@ func TestCompareVersionsFourSegments(t *testing.T) {
 	}
 }
 
-// TestPlatformSegmentAndLibraryNames — захищає контракт з core.go
-// (fetchRemoteManifest, validateRemoteArchitecture): Windows лишається на
-// КОРЕНІ /launcher/ (зворотна сумісність з уже задеплоєним CDN), Linux
-// іде через /launcher/linux/; UpdaterLibraryName відповідає реальному
-// суфіксу -buildmode=c-shared на кожній ОС. runtime.GOOS фіксований на
-// час компіляції тесту, тому перевіряємо контракт для ТІЄЇ платформи, на
-// якій тест реально запущено — а не одне захардкожене значення.
 func TestPlatformSegmentAndLibraryNames(t *testing.T) {
 	switch runtime.GOOS {
 	case "windows":
@@ -177,20 +158,13 @@ func TestPlatformSegmentAndLibraryNames(t *testing.T) {
 		}
 	}
 
-	// ManifestURLPath має завжди включати PlatformSegment між "launcher/"
-	// і файлом, незалежно від платформи — саме це відрізняє Windows- і
-	// Linux-клієнтів, що звертаються до того самого CDNBaseURL.
 	want := "launcher/" + PlatformSegment() + "launcher-version.json"
 	if got := ManifestURLPath("launcher-version.json"); got != want {
 		t.Errorf("ManifestURLPath() = %q, очікувано %q", got, want)
 	}
 }
 
-// TestIsLockedComponentMatchesUpdaterLibraryName — IsLockedComponent мав
-// баг до підтримки Linux: жорстко звіряв base з константою "updater.dll",
-// тому на Linux (де файл called updater.so) НІКОЛИ не спрацьовував —
-// апдейтер спробував би замінити власний завантажений .so на місці,
-// замість безпечного шляху через .new. Тест захищає від регресу.
+// TestIsLockedComponentMatchesUpdaterLibraryName — IsLockedComponent мав баг до підтримки Linux.
 func TestIsLockedComponentMatchesUpdaterLibraryName(t *testing.T) {
 	path := "some/dir/" + UpdaterLibraryName()
 	if !IsLockedComponent(path) {
@@ -198,8 +172,6 @@ func TestIsLockedComponentMatchesUpdaterLibraryName(t *testing.T) {
 	}
 }
 
-// TestValidateRejectsUnsafe — маніфест із шляхом за межі installDir, чужою
-// адресою або без нормального sha256 має бути відхилений ще до завантаження.
 func TestValidateRejectsUnsafe(t *testing.T) {
 	good := Component{
 		Path: "backend.dll", URL: "/launcher/backend.dll", Size: 10,

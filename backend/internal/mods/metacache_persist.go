@@ -1,25 +1,10 @@
 package mods
 
-// metacache_persist.go — збереження jarMetaCache (розібрані метадані jar:
-// назва, версія, лоадери, залежності, зменшена іконка) на диск між
-// запусками лаунчера.
-//
-// Той самий принцип, що sha1cache_persist.go і кеш Modrinth App (там
-// список вмісту збірки береться з SQLite-кешу за шляхом+розміром+mtime, і
-// незмінені файли взагалі не відкриваються). До цього файлу на диску жили
-// лише SHA1, а метадані — тільки в пам'яті процесу: після кожного
-// перезапуску лаунчер знову відкривав КОЖЕН jar, розбирав toml/json і
-// декодував/зменшував іконку. Незмінений jar після рестарту не читається
-// зовсім — скан теки з сотнями модів займає частки секунди.
-//
-// Файл лежить у службовій CacheDir лаунчера (НЕ в теці модів):
-// <CacheDir>/mod-meta-cache/<hash-of-modsDir>.json. Порожній cacheDir —
-// персистентність вимкнена, усе працює як раніше (лише кеш у пам'яті).
-
 import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/atomicfile"
 	"strings"
 	"sync"
 	"time"
@@ -27,13 +12,12 @@ import (
 
 const metaCacheSubdir = "mod-meta-cache"
 
-// metaCacheVersion — підняти, якщо змінюється розбір jar (parseJar) або
-// формат jarMeta: старі файли кешу тоді ігноруються і прогріваються заново.
-const metaCacheVersion = 3 // 2: метадані плагінів серверів (plugin_meta.go); 3: вкладений мод з Embedded-Dependencies-Mod
+// metaCacheVersion — підняти, якщо змінюється розбір jar (parseJar) або формат jarMeta.
+const metaCacheVersion = 5
 
 type metaCacheEntry struct {
 	Size  int64    `json:"size"`
-	Mtime int64    `json:"mtime"` // те саме значення, що jarCacheKey.mtime
+	Mtime int64    `json:"mtime"`
 	Meta  *jarMeta `json:"meta"`
 }
 
@@ -44,12 +28,10 @@ type metaCacheFile struct {
 
 var (
 	metaDiskMu     sync.Mutex
-	metaDiskLoaded = map[string]bool{} // modsDir (Clean) → файл кешу вже підвантажено в jarMetaCache
-	metaDiskDirty  = map[string]bool{} // modsDir (Clean) → є нові розібрані jar, які варто зберегти
+	metaDiskLoaded = map[string]bool{}
+	metaDiskDirty  = map[string]bool{}
 )
 
-// resetDiskMetaCacheLoadedFlags — після чистки jarMetaCache наступний скан
-// має знову підтягнути записи з диска, а не розбирати jar з нуля.
 func resetDiskMetaCacheLoadedFlags() {
 	metaDiskMu.Lock()
 	metaDiskLoaded = map[string]bool{}
@@ -63,9 +45,7 @@ func metaCachePath(cacheDir, modsDir string) string {
 	return filepath.Join(cacheDir, metaCacheSubdir, filepath.Base(sha1CachePath(cacheDir, modsDir)))
 }
 
-// loadDiskMetaCache доповнює jarMetaCache записами з диска для modsDir
-// (один раз за сесію, або після чистки кешу). Наявні в пам'яті записи не
-// затираються.
+// loadDiskMetaCache доповнює jarMetaCache записами з диска для modsDir.
 func (m *Manager) loadDiskMetaCache(modsDir string) {
 	if m.cacheDir == "" {
 		return
@@ -85,7 +65,7 @@ func (m *Manager) loadDiskMetaCache(modsDir string) {
 	}
 	var parsed metaCacheFile
 	if json.Unmarshal(raw, &parsed) != nil || parsed.Version != metaCacheVersion || parsed.Entries == nil {
-		return // старий формат або пошкоджений файл — прогріється заново
+		return
 	}
 	now := time.Now()
 	jarMetaCacheMu.Lock()
@@ -99,10 +79,6 @@ func (m *Manager) loadDiskMetaCache(modsDir string) {
 			jarMetaCache[key] = e.Meta
 		}
 	}
-	// Бюджет пам'яті кешу діє і тут: раніше записи з диска вливались без
-	// обрізання, і після перегляду сотні збірок у пам'яті лежали метадані
-	// (з іконками) всіх їхніх модів. Першими йдуть записи давніше
-	// відкритих тек — їх at старший за щойно підвантажені.
 	pruneJarMetaCacheLocked(now.Add(-30*time.Minute), 512)
 	jarMetaCacheMu.Unlock()
 }
@@ -114,9 +90,7 @@ func markMetaCacheDirty(modsDir string) {
 	metaDiskMu.Unlock()
 }
 
-// FlushMetaCache зберігає на диск метадані всіх jar з modsDir, що є в
-// jarMetaCache, одним атомарним записом. Викликається після скану теки;
-// нічого не пише, якщо нових розборів не було.
+// FlushMetaCache зберігає на диск метадані всіх jar з modsDir, що є в jarMetaCache, одним атомарним записом.
 func (m *Manager) FlushMetaCache(modsDir string) {
 	if m.cacheDir == "" {
 		return
@@ -145,11 +119,5 @@ func (m *Manager) FlushMetaCache(modsDir string) {
 		return
 	}
 	path := metaCachePath(m.cacheDir, modsDir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
-	}
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, data, 0o644) == nil {
-		os.Rename(tmp, path)
-	}
+	_ = atomicfile.WriteFile(path, data, 0o644)
 }

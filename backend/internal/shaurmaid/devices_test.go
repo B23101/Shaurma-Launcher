@@ -12,8 +12,7 @@ import (
 	"testing"
 )
 
-// devVPS — фейк VPS з пристроями: той самий протокол, що в vps/internal/accounts (recover v2 додає
-// пристрій, login перевіряє підпис пристрою, токен прив'язаний до пристрою, ключі чату — first-wins).
+// devVPS — фейк VPS з пристроями.
 type devVPS struct {
 	mu       sync.Mutex
 	acc      string
@@ -23,7 +22,7 @@ type devVPS struct {
 	nonces   map[string]bool
 	seq      int
 	keys     []ChatKey
-	keyMode  string // "" | disabled | unavailable | old (404)
+	keyMode  string
 	audit    []AuditEvent
 	hdrs     []map[string]string
 	lastBody map[string]any
@@ -246,7 +245,7 @@ func newDevMgr(t *testing.T, hw string, f *devVPS) *Manager {
 	return NewManager(Config{HWID: fixedHWID(hw), Crypto: NewCrypto(), Storage: st, Transport: f})
 }
 
-// двоє «ПК» з різними ключами/HWID, один акаунт
+// двоє «ПК» з різними ключами/HWID, один акаунт.
 func devSetup(t *testing.T) (f *devVPS, m1, m2 *Manager) {
 	t.Helper()
 	f = newDevVPS()
@@ -277,7 +276,6 @@ func TestTwoDevicesBothWorkAfterRecover(t *testing.T) {
 	if _, err := recoverAdopt(t, m2, "pc2", ""); err != nil {
 		t.Fatal(err)
 	}
-	// Обидва залишаються діючими: ПК1 НЕ вибито входом на ПК2.
 	m1.Invalidate("pc1")
 	m2.Invalidate("pc2")
 	s1, err1 := m1.Session(ctx, "pc1")
@@ -302,7 +300,6 @@ func TestSessionErrorsAreSpecific(t *testing.T) {
 	r2, _ := recoverAdopt(t, m2, "pc2", "")
 	m1.Invalidate("pc1")
 
-	// ПК2 вилучає ПК1: ПК1 отримує ПОЯСНЕННЯ, а не «потрібен вхід», і нічого не стирає локально.
 	if _, err := m2.RevokeDevice(ctx, "pc2", m1.DeviceID("pc1"), false); err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +312,6 @@ func TestSessionErrorsAreSpecific(t *testing.T) {
 	if _, err := m1.Devices(ctx, "pc1"); !errors.Is(err, ErrDeviceRevoked) {
 		t.Fatalf("авторизовані виклики теж: %v", err)
 	}
-	// Повернення входом: новий пристрій, дані акаунта на місці, стара комірка заархівована.
 	old, _ := m1.c.Storage.Get(key("pc1"))
 	if _, err := recoverAdopt(t, m1, "pc1", ""); err != nil {
 		t.Fatalf("повторний вхід: %v", err)
@@ -329,10 +325,8 @@ func TestSessionErrorsAreSpecific(t *testing.T) {
 	}
 	_ = r2
 
-	// Інший ПК (HWID) з тим самим ключем.
 	m3 := newDevMgr(t, pcB, f)
 	_ = m3
-	// Мережевий збій — НЕ вихід: помилка транспорту повертається як є, комірка лишається.
 	down := NewManager(Config{HWID: fixedHWID(pcA), Crypto: NewCrypto(), Storage: m1.c.Storage,
 		Transport: transportFunc(func(context.Context, string, string, map[string]string, []byte) (int, []byte, error) {
 			return 0, nil, errors.New("network down")
@@ -361,7 +355,6 @@ func TestDeviceLimitFlowReplacesChosenDevice(t *testing.T) {
 	if !errors.As(err, &le) || le.Max != 2 || len(le.Devices) != 2 {
 		t.Fatalf("очікував DeviceLimitError зі списком: %v", err)
 	}
-	// Користувач обирає, кого вилучити; той самий id_token (другого входу в браузері нема).
 	victim := le.Devices[0].ID
 	r, err := ms[2].RecoverReplacing(ctx, p, "google", "tok:"+p.Nonce(), victim)
 	if err != nil {
@@ -375,7 +368,6 @@ func TestDeviceLimitFlowReplacesChosenDevice(t *testing.T) {
 			t.Fatal("обраний пристрій мав бути вилучений")
 		}
 	}
-	// Підпис охоплює revokeDeviceId: підміна в дорозі ламає підпис.
 	p2, _ := ms[2].Prepare()
 	f.mu.Lock()
 	f.max = 1
@@ -469,8 +461,6 @@ func TestClockSkewIsExplained(t *testing.T) {
 	}
 }
 
-// ── ключі чату ────────────────────────────────────────────────────────────
-
 func TestChatKeyApiMapping(t *testing.T) {
 	f, m1, m2 := devSetup(t)
 	ctx := context.Background()
@@ -483,12 +473,10 @@ func TestChatKeyApiMapping(t *testing.T) {
 	if err != nil || ks.Current != 1 {
 		t.Fatalf("%v", err)
 	}
-	// Другий пристрій отримує той самий ключ — історія розшифровується.
 	got, err := m2.GetChatKeys(ctx, "pc2")
 	if err != nil || got.Keys[0].SecretKey != "SEC1" {
 		t.Fatalf("%v %+v", err, got)
 	}
-	// first-wins: чужа пара тієї ж версії → конфлікт із ключами переможця.
 	_, err = m2.PutChatKey(ctx, "pc2", 1, "PUB2", "SEC2")
 	var c *ChatKeysConflict
 	if !errors.As(err, &c) || c.Keys.Keys[0].ChatPublicKey != "PUB1" {

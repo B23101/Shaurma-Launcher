@@ -8,9 +8,7 @@ import (
 	"testing"
 )
 
-// TestParseJarEmbeddedMod — мод-обгортка (Sinytra Connector) без власних
-// метаданих: мод читається з вкладеного jar, на який вказує
-// Embedded-Dependencies-Mod у MANIFEST.MF (з перенесенням рядка).
+// TestParseJarEmbeddedMod — мод-обгортка (Sinytra Connector) без власних метаданих.
 func TestParseJarEmbeddedMod(t *testing.T) {
 	var inner bytes.Buffer
 	zw := zip.NewWriter(&inner)

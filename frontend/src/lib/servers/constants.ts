@@ -1,6 +1,3 @@
-// ── Мета ядер серверів ────────────────────────────────────────────────
-// Спільна мапа CORE_META для всіх серверних компонентів (бібліотека,
-// сторінка сервера, іконки в картках).
 import vanillaIcon from '../../assets/images/vanilla_icon.png'
 import fabricIcon from '../../assets/images/fabric_icon.png'
 import forgeIcon from '../../assets/images/forge_icon.png'
@@ -23,13 +20,9 @@ export const CORE_META: Record<string, CoreMeta> = {
   velocity: { label: 'Velocity', icon: velocityIcon, ti: '', color: '#3b82f6' },
 }
 
-// Ті самі списки, що використовувалися в ServerInstancePage — які ядра
-// підтримують моди / плагіни / світи. Уніфіковано в одному місці.
 export const MOD_CORES = new Set(['fabric', 'forge', 'neoforge', 'quilt'])
 export const PLUGIN_CORES = new Set(['paper', 'purpur', 'velocity'])
 
-// Статуси, які вважаємо "живими" (сервер онлайн або переходить у/з
-// онлайну) — для фільтра "онлайн/офлайн" у бібліотеці й індикаторів.
 export const ONLINE_STATUSES = new Set(['running', 'starting', 'stopping'])
 
 export const PROP_GROUP_ORDER = ['players', 'world', 'gameplay', 'status', 'network', 'performance', 'remote', 'management', 'resources', 'logging', 'other', 'legacy']
@@ -50,24 +43,13 @@ export const PROP_GROUP_ICON: Record<string, string> = {
 export const PROP_UNGROUPED = 'other'
 export const PROP_LEGACY = 'legacy'
 
-// Ключі server.properties, які в цьому розділі не показуємо: вони вже мають
-// власний контрол в іншому місці UI.
-//
-// server-port — єдине джерело правди для порту, але редагується він у блоці
-// «Порт» на цій же сторінці (звідти бекенд пише і в store, і в
-// server.properties). Показувати його ще й тут означало б ДВА поля для
-// одного значення.
 export const PROP_HIDDEN = new Set<string>(['server-port'])
 
-// Старі числові значення, які сервер мовчки перетворює на назви.
 export const LEGACY_ENUM_NUMBERS: Record<string, string[]> = {
   gamemode: ['survival', 'creative', 'adventure', 'spectator'],
   difficulty: ['peaceful', 'easy', 'normal', 'hard'],
 }
 
-// Голосові моди/плагіни: якщо такий файл лежить у mods/ чи plugins/
-// сервера, а UDP-тунель у P2P вимкнено — голосового чату в грі не буде,
-// і гравець має про це знати (див. props.voice.* в i18n).
 const VOICE_MOD_MARKERS = ['voicechat', 'simplevoicechat', 'plasmovoice', 'voice-chat', 'simvoicechat']
 export function isVoiceMod(fileName: string): boolean {
   const n = fileName.toLowerCase()

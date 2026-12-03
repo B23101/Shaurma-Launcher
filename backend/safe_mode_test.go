@@ -1,12 +1,5 @@
 package main
 
-// safe_mode_test.go — контракт безпечного режиму (safe_mode.go).
-//
-// Перевіряємо саме те, від чого залежить «лаунчер не падає»: у безпечному
-// режимі автоперевірка буфера обміну не торкається купи Windows УЗАГАЛІ
-// (ClipboardText повертає "" до будь-якого Win32-виклику), а хибні значення
-// змінної не вмикають режим випадково.
-
 import "testing"
 
 func TestSafeModeActive(t *testing.T) {
@@ -28,7 +21,7 @@ func TestSafeModeActive(t *testing.T) {
 func TestClipboardProbeDisabledInSafeMode(t *testing.T) {
 	t.Setenv(safeModeEnv, "1")
 	var a App
-	if got := a.ClipboardText(); got != "" {
+	if got := a.clipboardText(); got != "" {
 		t.Fatalf("у безпечному режимі ClipboardText() = %q, очікувався порожній рядок без звернення до буфера", got)
 	}
 }

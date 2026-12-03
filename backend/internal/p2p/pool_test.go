@@ -74,7 +74,7 @@ func TestLocalIPPool_ReleaseFreesSlot(t *testing.T) {
 
 func TestLocalIPPool_ReleaseUnknownIsNoop(t *testing.T) {
 	p := newLocalIPPool()
-	p.release("nothing-acquired") // не має панікувати чи щось ламати
+	p.release("nothing-acquired")
 	if got := p.count(); got != 0 {
 		t.Fatalf("count() = %d, want 0", got)
 	}

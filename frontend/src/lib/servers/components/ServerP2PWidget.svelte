@@ -1,34 +1,12 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Віджет P2P-хостингу ("LAN через інтернет") ────────────────────────
-  // Власний Headscale/tsnet-тунель без потреби ставити зовнішній агент.
-  // Гравець один раз застовблює адресу (напр.
-  // "prlool" → "prlool-482917.play.shaurma-launcher.org") — вона
-  // лишається сталою між сесіями хостингу навіть попри те, що сама
-  // tsnet-нода щоразу отримує нову IP.
-  //
-  // Двоетапний потік:
-  //   1. Немає збереженої адреси → форма "застовбити базову назву"
-  //      (ClaimP2PAddress).
-  //   2. Адреса вже застовблена → кнопка "Почати хостинг"
-  //      (StartP2PHost) — піднімає tsnet-ноду під цю адресу.
-  //
-  // Застовблена адреса зберігається в localStorage віджета (не в
-  // бекенді — бекенд знає лише те, що застовблено на Worker, а яку саме
-  // адресу гравець хоче використовувати для ЦЬОГО сервера, вирішує
-  // фронтенд).
-  // Голосовий чат через P2P іде ОКРЕМИМ UDP-портом (Simple Voice Chat —
-  // 24454 за замовчуванням), бо сам Minecraft спілкується TCP. UDP-порт
-  // усередині P2P-мережі (Headscale) видно ВСІМ її нодам — не лише тому,
-  // хто знає адресу-«PIN», як у TCP. Тому галочка вимкнена за замовчуванням,
-  // а гравцю показується чесне попередження (див. backend/internal/p2p/udp.go).
   import { App } from '../../wails'
   import { t } from '../../i18n.svelte'
-  import RichT from '../../RichT.svelte'
-  import { toast } from '../../toast.svelte'
+  import RichT from '../../ui/RichT.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { p2pErr } from '../p2pErr'
-  import UiModal from '../../UiModal.svelte'
+  import UiModal from '../../ui/UiModal.svelte'
   import P2PHealthCard from './P2PHealthCard.svelte'
   import type { P2PHostStatus, P2PConnection, P2PClaimedAddress } from '../../types'
 
@@ -36,22 +14,11 @@
     port = 25565,
     isRunning = false,
     refreshKey = 0,
-    // serverId — СТАБІЛЬНА ідентичність сервера (id із бази лаунчера).
     serverId = '',
-    // accountOk/accountReason — P2P вимагає Shaurma/ліцензійний акаунт
-    // (адреси прив'язуються до акаунта).
     accountOk = true,
     accountReason = '',
-    // roomDomain — суфікс P2P-адрес ("play.shaurma-launcher.org"), з бекенда,
-    // щоб збирати повні адреси для списку збережених.
     roomDomain = 'play.shaurma-launcher.org',
-    // autoStart — перемикач «запускати P2P разом із сервером». Зберігається
-    // в САМОМУ сервері (server.json), тому переживає перезапуск лаунчера.
     autoStart = false,
-    // onAutoStartChange — повідомляє сторінку сервера, що перемикач
-    // зберігся: саме сторінка тепер керує автозапуском P2P (він більше
-    // не залежить від того, чи відкрито вкладку «Мережа»), тож їй
-    // потрібне свіже значення прапорця.
     onAutoStartChange = null,
   }: {
     port?: number
@@ -65,7 +32,6 @@
     onAutoStartChange?: ((v: boolean) => void) | null
   } = $props()
 
-  // ownerKey — ключ, під яким адреса закріплена за ЦИМ сервером.
   const ownerKey = $derived(serverId || `port-${port}`)
   let status = $state<P2PHostStatus | null>(null)
   let loading = $state(true)
@@ -73,14 +39,9 @@
   let baseNameDraft = $state('')
   let claimOpen = $state(false)
   let savedSubdomain = $state<string>('')
-  // connections — хто зараз під'єднаний до НАШОГО сервера і який у нього пінг.
   let connections = $state<P2PConnection[]>([])
-  // addresses — УСІ адреси цього акаунта: щоб гравець бачив свої адреси і міг
-  // взяти для цього сервера вже зайняту, а не займати нову щораза.
   let addresses = $state<P2PClaimedAddress[]>([])
   let pickerOpen = $state(false)
-  // Тимчасові адреси запрошень (tmpN) — не «збережені»: бекенд їх уже не віддає, це страховка на
-  // випадок старого файлу книги.
   const ownAddresses = $derived(addresses.filter((a) => a.label !== 'temp-invite' && !/^tmp[0-9]-/.test(a.subdomain)))
 
   function openPicker() {
@@ -88,14 +49,10 @@
     confirmDelSub = ''
   }
 
-  // confirmDelSub — адреса, для якої показано «Точно видалити?» (перший клік —
-  // підтвердження, другий — видалення). Без модалки поверх модалки.
   let confirmDelSub = $state('')
   let confirmDelTimer: ReturnType<typeof setTimeout> | undefined
 
-  // deleteSaved — видаляє збережену адресу (будь-яку, не лише поточну). Бекенд
-  // зупиняє хост, звільняє адресу в lobby і прибирає її з книги. Навіть якщо
-  // lobby не відповів, локальний запис зникає — тому список перечитуємо завжди.
+  // deleteSaved — видаляє збережену адресу (будь-яку, не лише поточну).
   async function deleteSaved(sub: string) {
     if (confirmDelSub !== sub) {
       confirmDelSub = sub
@@ -119,16 +76,14 @@
     }
   }
 
-  // loadAddress — бере адресу ЦЬОГО сервера з бекендової книги. Це головна
-  // частина виправлення «не зберігається занятий ip»: адреса переживає
-  // перезапуск лаунчера й не залежить від випадкового порту гри.
+  // loadAddress — бере адресу цього сервера з бекендової книги.
   async function loadAddress() {
     try {
       addresses = (await App.ListP2PAddresses()) ?? []
       const match = ownAddresses.find((a) => (a.label || '') === ownerKey)
         ?? ownAddresses.find((a) => a.subdomain === savedSubdomain)
       if (match) savedSubdomain = match.subdomain
-    } catch { /* немає адрес — це нормальний перший запуск */ }
+    } catch { }
   }
 
   // fullAddr — повна адреса для показу/копіювання.
@@ -136,9 +91,7 @@
     return `${sub}.${roomDomain}`
   }
 
-  // pickAddress — гравець у списку своїх адрес вибрав ту, яку хоче
-  // використовувати для ЦЬОГО сервера. Адреса закріплюється за сервером
-  // на бекенді (мітка = serverId), тож переживе перезапуск лаунчера.
+  // pickAddress — гравець у списку своїх адрес вибрав ту, яку хоче використовувати для цього сервера.
   async function pickAddress(sub: string) {
     busy = true
     try {
@@ -152,8 +105,6 @@
     finally { busy = false }
   }
 
-  // UDP-налаштування й автозапуск більше НЕ живуть у цьому віджеті: їх веде бекенд, а показує
-  // і змінює P2PHealthCard. Тут лише адреса й старт/стоп тунелю.
   $effect(() => {
     void ownerKey
     void refreshKey
@@ -161,9 +112,6 @@
   })
 
   // refresh — перечитати стан хостингу.
-  //
-  // silent=true — «тихе» оновлення (фонове опитування): НЕ вмикає індикатор
-  // завантаження, інакше пігулка «Перевірка…» блимала б кожні 5 секунд.
   async function refresh(silent = false) {
     if (!silent) loading = true
     try {
@@ -175,19 +123,10 @@
   $effect(() => {
     void refreshKey
     void savedSubdomain
-    // Хостинг міг підняти/покласти бекенд РАЗОМ із сервером (це робить
-    // ServerInstancePage) — перечитуємо статус і на зміну isRunning, щоб
-    // пігулка та список гравців не «застигли».
     void isRunning
     refresh()
   })
 
-  // ── Живе оновлення P2P-екрана ────────────────────────────────────────
-  // Поки вкладка «Мережа» змонтована, ніщо не змінювалось — щоб побачити
-  // актуальний стан (напр. що хостинг піднявся сам разом із сервером, або
-  // що гість уже в мережі), доводилось перемикати розділ і повертатись, бо
-  // це єдине, що перемонтовувало віджет. Статус опитується сам — плюс
-  // одразу при поверненні у вікно лаунчера.
   $effect(() => {
     if (!savedSubdomain) return
     const tick = () => { void refresh(true) }
@@ -204,12 +143,8 @@
   })
 
   const active = $derived(!!status?.active)
-  // Адресу показуємо і коли хостинг вимкнено — вона стала, це не «стан тунелю».
   const address = $derived(status?.address || (savedSubdomain ? fullAddr(savedSubdomain) : ''))
 
-  // Поки хостинг активний — раз на 3 с тягнемо список під'єднаних гравців,
-  // щоб власник бачив «хто в мережі» й пінг живо, без перемикання розділів.
-  // Разом із опитуванням статусу вище це дає повністю самоновлюваний екран.
   $effect(() => {
     if (!active || !savedSubdomain) { connections = []; return }
     const sub = savedSubdomain
@@ -232,8 +167,6 @@
       savedSubdomain = result.subdomain
       baseNameDraft = ''
       claimOpen = false
-      // reused=true — ми ПОВЕРНУЛИ вже зайняту цим акаунтом адресу, а не
-      // зайняли нову. Це те, що просив користувач.
       toast(
         result.reused
           ? t('servers.p2p.toast.reused', { addr: result.address })
@@ -248,7 +181,6 @@
     if (!savedSubdomain) return
     busy = true
     try {
-      // Бекенд сам підбирає UDP-порт: зі збережених налаштувань і конфігу голосового моду.
       const result = serverId
         ? await App.P2PStartForServer(serverId)
         : await App.StartP2PHost(String(port), savedSubdomain, 0)
@@ -257,7 +189,6 @@
       if (result.disabled) {
         toast(t('servers.p2p.toast.disabled'), 'error')
       }
-      // Чому голос не піднявся (порт зайнятий тощо) — картка діагностики покаже деталі.
       if (result.udpError) toast(t('servers.p2p.toast.udpDown'), 'error')
     } catch (e: any) { toast(p2pErr(e), 'error') }
     finally { busy = false }
@@ -284,7 +215,6 @@
       toast(t('servers.p2p.toast.released'), 'success')
     } catch (e: any) { toast(p2pErr(e), 'error') }
     finally {
-      // Перечитуємо книгу завжди: локальний запис видаляється навіть при збої мережі.
       savedSubdomain = ''
       connections = []
       await loadAddress()
@@ -310,16 +240,10 @@
     catch { toast(t('servers.p2p.copyFailed'), 'error') }
   }
 
-  // missing — адреси ще немає (треба застовбити); idle — адреса є, хостинг
-  // не запущено; online — хостинг активний.
   const viewState: 'missing' | 'idle' | 'online' = $derived(
     active ? 'online' : savedSubdomain ? 'idle' : 'missing'
   )
 
-  // ── Автозапуск P2P разом із сервером ──────────────────────────────────
-  // Локальний стан + збереження у backend (SaveServerConfig.autoStartP2P).
-  // Синхронізується з пропса ЛИШЕ при зміні сервера — інакше збережене
-  // значення «відкотилось» би від застарілого пропса після старту/стопу.
   // svelte-ignore state_referenced_locally
   let autoStartOn = $state(autoStart)
   let autoStartSaving = $state(false)
@@ -345,11 +269,6 @@
     } finally { autoStartSaving = false }
   }
 
-  // Автостарт/автостоп тунеля РАЗОМ ІЗ СЕРВЕРОМ тепер живе на сторінці
-  // сервера (ServerInstancePage), а не тут: у віджеті він спрацьовував
-  // ЛИШЕ коли гравець відкривав вкладку «Мережа». Віджет лишається
-  // ручним керуванням (Почати/Зупинити) і перечитує статус (див. ефект
-  // вище, він реагує і на isRunning).
 </script>
 
 <div class="spw" class:on={viewState === 'online'}>
@@ -456,7 +375,6 @@
   {/if}
 </div>
 
-<!-- ── Хто зараз у мережі (з'являється, коли хостинг активний) ── -->
 {#if active}
   <div class="spw-card spw-members">
     <div class="spw-card-h"><i class="ti ti-users"></i> {t('servers.p2p.members.title', { count: connections.length })}</div>
@@ -467,6 +385,9 @@
         <div class="spw-member">
           <i class="ti ti-user"></i>
           <span class="mono spw-member-ip">{c.guestIp || c.remoteAddr}</span>
+          <span class="spw-member-route" title={c.relay ? t('servers.p2p.members.route.derp', { region: c.relay }) : undefined}>
+            {t(`servers.p2p.members.route.${c.route ?? 'unknown'}`)}
+          </span>
           <span class="spw-member-ping">{pingLabel(c.pingMs)}</span>
           <span class="spw-member-bytes">{bytesLabel(c.bytesIn + c.bytesOut)}</span>
         </div>
@@ -475,9 +396,6 @@
   </div>
 {/if}
 
-<!-- Попередження про «тільки через Shaurma Launcher» — завжди, а не лише коли хостинг активний: його
-     треба прочитати ДО того, як роздаси адресу друзям. Коротке й по суті: раніше тут був абзац про те,
-     куди саме заходять друзі, — зайвий текст, який лише відлякував. -->
 {#if accountOk}
   <div class="spw-note warn">
     <i class="ti ti-shield-lock"></i>
@@ -485,12 +403,10 @@
   </div>
 {/if}
 
-<!-- ── Чесний стан P2P + голосовий чат (дані й логіка — на бекенді) ── -->
 {#if serverId}
   <P2PHealthCard {serverId} {refreshKey} onChanged={() => void refresh()} />
 {/if}
 
-<!-- ── Вибір зі збережених адрес ── -->
 <UiModal open={pickerOpen} onclose={() => (pickerOpen = false)} icon="ti-list" title={t('servers.p2p.pickTitle')}
          width="min(640px, 94vw)" maxHeight="82vh" bodyClass="no-pad">
         <div class="spw-modal-b">
@@ -529,7 +445,6 @@
 </UiModal>
 
 <style>
-  /* Герой-картка адреси */
   .spw {
     position: relative; overflow: hidden;
     display: flex; flex-direction: column; gap: 14px;
@@ -579,7 +494,6 @@
   .spw-auto.on .spw-auto-sw { background: color-mix(in srgb, var(--pcol, var(--orange)) 45%, transparent); }
   .spw-auto.on .spw-auto-sw > span { transform: translateX(11px); background: var(--pcol, var(--orange)); }
 
-  /* Велика адреса */
   .spw-addr { display: flex; align-items: flex-start; gap: 12px; }
   .spw-addr-t {
     flex: 1; min-width: 0; word-break: break-all;
@@ -625,13 +539,13 @@
     color: var(--red); background: rgba(239, 68, 68, .07); border-radius: 8px; padding: 7px 10px; word-break: break-word;
   }
 
-  /* Окремі картки під героєм */
   .spw-card { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-radius: var(--r-lg, 16px); background: var(--bg-card); border: 1px solid var(--border); }
   .spw-card-h { display: flex; align-items: center; gap: 7px; font: 700 12.5px/1.2 var(--font-ui); color: var(--text); }
   .spw-card-h i { color: #22c55e; font-size: 15px; }
   .spw-member { display: flex; align-items: center; gap: 8px; font: 500 11.5px/1.3 var(--font-mono); color: var(--text-mute); }
   .spw-member i { color: #22c55e; font-size: 12px; }
   .spw-member-ip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spw-member-route { color: var(--text-mute); white-space: nowrap; }
   .spw-member-ping { color: #22c55e; }
   .spw-member-bytes { color: var(--text-dim); }
 
@@ -643,7 +557,6 @@
   .spw-note.caution i { color: #fb923c; }
 
 
-  /* Вікно «Вибрати зі збережених» */
   .spw-modal-b { padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
   .spw-sec { padding: 10px 10px 4px; font: 700 var(--fs-min)/1 var(--font-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim); }
   .spw-del:hover { color: #ef4444; }

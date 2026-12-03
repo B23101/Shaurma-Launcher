@@ -1,18 +1,5 @@
 package custompack
 
-// Інтеграційні тести на РЕАЛЬНОМУ модпаку SkyFactory 4-4.2.4.zip
-// (CurseForge формат: manifest.json + 202 моди + overrides, 1417 файлів).
-//
-// Скарга користувача: «імпорт zip зависає на розхешуванні модів, швидкість
-// 0.0 МБ/с, не можу поставити на паузу чи скасувати». Ці тести перевіряють
-// РЕАЛЬНИЙ конвеєр на реальному файлі + імітують завислі CDN-з'єднання,
-// щоб підтвердити: мовчазний сервер обривається через ResponseHeaderTimeout,
-// stall посеред файлу докачується retry-циклом, а скасування користувачем
-// (ctx) розблоковує завантаження МИТТЄВО.
-//
-// Якщо zip відсутній у корені репозиторію — тести пропускаються (t.Skip),
-// щоб CI без файлу не падав.
-
 import (
 	"archive/zip"
 	"context"
@@ -26,8 +13,6 @@ import (
 	"time"
 )
 
-// skyfactoryZipPath — шлях до реального архіву модпаку відносно цього тесту
-// (backend/internal/custompack/ → корінь репозиторію).
 const skyfactoryZipPath = "../../../SkyFactory 4-4.2.4.zip"
 
 func requireSkyFactoryZip(t *testing.T) string {
@@ -39,7 +24,6 @@ func requireSkyFactoryZip(t *testing.T) string {
 }
 
 // TestDetectSkyFactory4Archive — розпізнавання реального CurseForge-модпаку.
-// Має визначити формат, MC-версію, лоадер і всі моди manifest БЕЗ завантаження.
 func TestDetectSkyFactory4Archive(t *testing.T) {
 	path := requireSkyFactoryZip(t)
 	det, err := DetectArchive(path)
@@ -58,7 +42,6 @@ func TestDetectSkyFactory4Archive(t *testing.T) {
 	if det.LoaderVersion != "14.23.5.2860" {
 		t.Fatalf("loaderVersion: got %q, want 14.23.5.2860", det.LoaderVersion)
 	}
-	// Лічимо files[] у manifest.json динамічно (не хардкодимо число).
 	zr, err := zip.OpenReader(path)
 	if err != nil {
 		t.Fatal(err)
@@ -86,8 +69,6 @@ func TestDetectSkyFactory4Archive(t *testing.T) {
 	}
 }
 
-// TestPlanSkyFactory4Import — planImport має повернути всі сирі cfFiles
-// маніфесту у порядку файлу та overrides-префікс "overrides/".
 func TestPlanSkyFactory4Import(t *testing.T) {
 	path := requireSkyFactoryZip(t)
 	det, err := DetectArchive(path)
@@ -107,7 +88,6 @@ func TestPlanSkyFactory4Import(t *testing.T) {
 	if len(tasks) != 0 {
 		t.Fatalf("CurseForge план не має прямих tasks (резолв окремо), got %d", len(tasks))
 	}
-	// Кількість cfFiles має збігтися з кількістю записів у manifest.json.
 	mf := findZipFile(&zr.Reader, "manifest.json")
 	if mf == nil {
 		t.Fatal("manifest.json не знайдено")
@@ -122,7 +102,6 @@ func TestPlanSkyFactory4Import(t *testing.T) {
 	if len(prefixes) != 1 || prefixes[0] != "overrides/" {
 		t.Fatalf("overridesPrefixes: got %v, want [overrides/]", prefixes)
 	}
-	// Перший і останній записи маніфесту — порядок і вміст.
 	first := cfFiles[0]
 	if first.ProjectID != 282963 || first.FileID != 2532663 {
 		t.Fatalf("first cfFile: got %d/%d, want 282963/2532663", first.ProjectID, first.FileID)
@@ -133,8 +112,7 @@ func TestPlanSkyFactory4Import(t *testing.T) {
 	}
 }
 
-// TestExtractSkyFactory4Overrides — розпаковка overrides реального архіву
-// (1417 файлів). Кожен файл має лягти у .minecraft/ з правильним шляхом.
+// TestExtractSkyFactory4Overrides — розпаковка overrides реального архіву (1417 файлів).
 func TestExtractSkyFactory4Overrides(t *testing.T) {
 	path := requireSkyFactoryZip(t)
 	zr, err := zip.OpenReader(path)
@@ -143,7 +121,6 @@ func TestExtractSkyFactory4Overrides(t *testing.T) {
 	}
 	defer zr.Close()
 
-	// Скільки не-директорійних записів під overrides/ очікується в архіві.
 	expected := 0
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
@@ -162,7 +139,6 @@ func TestExtractSkyFactory4Overrides(t *testing.T) {
 		t.Fatalf("extractOverrides: %v", err)
 	}
 
-	// Кількість розпакованих файлів має збігтися з очікуваною.
 	got := 0
 	filepath.Walk(gameDir, func(p string, info os.FileInfo, err error) error {
 		if err == nil && !info.IsDir() {
@@ -174,7 +150,6 @@ func TestExtractSkyFactory4Overrides(t *testing.T) {
 		t.Fatalf("розпаковано %d файлів, очікувалось %d", got, expected)
 	}
 
-	// Вибіркові шляхи з різних глибин архіву.
 	for _, rel := range []string{
 		"config/acronym/base/General.cfg",
 		"scripts/crafttweaker/utils.zs",
@@ -183,17 +158,12 @@ func TestExtractSkyFactory4Overrides(t *testing.T) {
 			t.Errorf("очікуваний файл відсутній: %s (%v)", rel, err)
 		}
 	}
-	// manifest.json НЕ має потрапити в overrides-розпаковку.
 	if _, err := os.Stat(filepath.Join(gameDir, "manifest.json")); err == nil {
 		t.Error("manifest.json не мав потрапити в .minecraft/")
 	}
 }
 
-// TestImportSkyFactory4WithoutAPIKeyFailsFast — повний ImportArchive БЕЗ
-// API-ключа CurseForge (dev-режим): overrides розпаковуються, а резолв
-// модів має завершитись ШВИДКО зі зрозумілою помилкою, а не «висіти».
-// Це регресійний захист від повернення вічного зависання на великих
-// CurseForge-модпаках.
+// TestImportSkyFactory4WithoutAPIKeyFailsFast — повний ImportArchive без API-ключа CurseForge (dev-режим).
 func TestImportSkyFactory4WithoutAPIKeyFailsFast(t *testing.T) {
 	path := requireSkyFactoryZip(t)
 	det, err := DetectArchive(path)
@@ -223,18 +193,12 @@ func TestImportSkyFactory4WithoutAPIKeyFailsFast(t *testing.T) {
 	if !strings.Contains(err.Error(), "API-ключ CurseForge") {
 		t.Fatalf("помилка має згадувати API-ключ CurseForge, got: %v", err)
 	}
-	// Тимчасовий placeholder-запис має бути прибраний з Store.
 	if packs := store.List(); len(packs) != 0 {
 		t.Fatalf("placeholder-запис лишився в Store: %d збірок", len(packs))
 	}
 }
 
-// TestDownloadImportTasksCancelUnblocksFast — пауза/скасування під час
-// завантаження кількох файлів (downloadImportTasks) має розблокувати
-// весь конвеєр ШВИДКО, навіть коли один файл висить на мовчазному
-// з'єднанні.
 func TestDownloadImportTasksCancelUnblocksFast(t *testing.T) {
-	// Сервер: приймає TCP і НЕ шле заголовки (типовий мовчазний CDN).
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -247,10 +211,9 @@ func TestDownloadImportTasksCancelUnblocksFast(t *testing.T) {
 				return
 			}
 			go func(c net.Conn) {
-				// Читаємо запит і... мовчимо. Жодних заголовків у відповідь.
 				buf := make([]byte, 4096)
 				c.Read(buf)
-				<-time.After(10 * time.Second) // тримаємо з'єднання відкритим
+				<-time.After(10 * time.Second)
 				c.Close()
 			}(conn)
 		}
@@ -260,7 +223,6 @@ func TestDownloadImportTasksCancelUnblocksFast(t *testing.T) {
 	downloadResponseHeaderTimeout = 5 * time.Second
 	t.Cleanup(func() { downloadResponseHeaderTimeout = oldHeader })
 
-	// Другий файл — нормальний сервер, щоб завантаження справді почалось.
 	okContent := []byte("good-mod.jar content")
 	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -275,13 +237,12 @@ func TestDownloadImportTasksCancelUnblocksFast(t *testing.T) {
 		{relPath: "mods/good.jar", url: okSrv.URL},
 	}
 
-	// downloadImportTasks вимагає не-nil report (публікує події на кожен файл).
 	done := make(chan error, 1)
 	go func() {
 		done <- downloadImportTasks(ctx, tasks, gameDir, 2, "test", func(ImportProgress) {})
 	}()
 
-	time.Sleep(300 * time.Millisecond) // даємо запитам стартувати
+	time.Sleep(300 * time.Millisecond)
 	start := time.Now()
 	cancel()
 	select {
@@ -297,11 +258,6 @@ func TestDownloadImportTasksCancelUnblocksFast(t *testing.T) {
 	}
 }
 
-// TestDownloadImportTasksSilentServerFailsFast — сервер, що прийняв TCP і не
-// відповідає (мовчазний CDN), обривається через ResponseHeaderTimeout
-// РЕАЛЬНОГО production-клієнта (той, що створюється всередині
-// downloadImportTasks з транспортом з ResponseHeaderTimeout var). Таймаут
-// стиснутий до мілісекунд через var.
 func TestDownloadImportTasksSilentServerFailsFast(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -316,8 +272,8 @@ func TestDownloadImportTasksSilentServerFailsFast(t *testing.T) {
 			}
 			go func(c net.Conn) {
 				buf := make([]byte, 4096)
-				c.Read(buf)                    // читаємо запит
-				<-time.After(30 * time.Second) // і мовчимо, тримаючи з'єднання
+				c.Read(buf)
+				<-time.After(30 * time.Second)
 				c.Close()
 			}(conn)
 		}
@@ -327,7 +283,7 @@ func TestDownloadImportTasksSilentServerFailsFast(t *testing.T) {
 	downloadResponseHeaderTimeout = 400 * time.Millisecond
 	t.Cleanup(func() { downloadResponseHeaderTimeout = oldHeader })
 	oldAttempts := downloadMaxAttempts
-	downloadMaxAttempts = 1 // без ретраїв — лише перевірка першого обриву
+	downloadMaxAttempts = 1
 	t.Cleanup(func() { downloadMaxAttempts = oldAttempts })
 
 	gameDir := t.TempDir()
@@ -342,10 +298,7 @@ func TestDownloadImportTasksSilentServerFailsFast(t *testing.T) {
 	}
 }
 
-// TestCurseForgeResolveSilentAPIHeaderTimeout — мовчазний CurseForge API
-// (фаза «розхешування модів»: resolveCFFiles → GetModFileCtx) має обірвати
-// з'єднання через ResponseHeaderTimeout клієнта CurseForge, а не тримати
-// резолв-горутину весь 20-с Timeout на кожен мод. Стиснутий через var.
+// TestCurseForgeResolveSilentAPIHeaderTimeout — мовчазний CurseForge API.
 func TestCurseForgeResolveSilentAPIHeaderTimeout(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -371,7 +324,7 @@ func TestCurseForgeResolveSilentAPIHeaderTimeout(t *testing.T) {
 	curseForgeAPIHeaderTimeout = 400 * time.Millisecond
 	t.Cleanup(func() { curseForgeAPIHeaderTimeout = old })
 	oldKey := curseForgeAPIKey
-	curseForgeAPIKey = "test-key" // без ключа GetModFileCtx падає миттєво, не перевіривши таймаут
+	curseForgeAPIKey = "test-key"
 	t.Cleanup(func() { curseForgeAPIKey = oldKey })
 	oldBase := curseForgeAPIBase
 	curseForgeAPIBase = "http://" + ln.Addr().String()

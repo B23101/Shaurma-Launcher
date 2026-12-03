@@ -53,7 +53,7 @@ type clientSession struct {
 	open       bool
 }
 
-// Client — сторона ДРУГА: шле команди й приймає відповіді та потік консолі.
+// Client — сторона друга: шле команди й приймає відповіді та потік консолі.
 type Client struct {
 	Crypto Crypto
 	Net    Net
@@ -63,10 +63,7 @@ type Client struct {
 	mu   sync.Mutex
 	pend map[string]*pendingCmd
 	sess map[string]*clientSession
-	// Прямі канали — по парі власник|сервер: власник прив'язує канал до сервера з мандата
-	// (ServeChannel рве його на команді для іншого сервера), тож спільний канал на власника ламав
-	// керування другим сервером того самого друга.
-	chs map[string]*remotechan.Conn
+	chs  map[string]*remotechan.Conn
 }
 
 func chKey(owner, srv string) string { return owner + "|" + srv }
@@ -87,7 +84,7 @@ func randID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
-// Command надсилає start/stop/p2p_on/p2p_off. Повертає reqId — за ним UI зіставляє подію remote:result.
+// Command надсилає start/stop/p2p_on/p2p_off.
 func (c *Client) Command(ownerID, serverID, op string) (string, error) {
 	switch op {
 	case social.RemoteOpStart, social.RemoteOpStop, social.RemoteOpP2POn, social.RemoteOpP2POff:
@@ -100,7 +97,6 @@ func (c *Client) Command(ownerID, serverID, op string) (string, error) {
 // OpenConsole відкриває сесію консолі; повертає sid і reqId.
 func (c *Client) OpenConsole(ownerID, serverID string) (sid, reqID string, err error) {
 	sid = randID("s")
-	// Сесію реєструємо ДО відправки: перший шматок потоку може прийти раніше за повернення з send.
 	c.mu.Lock()
 	c.sess[sid] = &clientSession{owner: ownerID, srv: serverID}
 	c.mu.Unlock()
@@ -163,11 +159,10 @@ func (c *Client) send(owner, srv, op, sid, cmd string) (string, error) {
 	c.pend[reqID] = &pendingCmd{owner: owner, srv: srv, op: op, sid: sid, at: now}
 	c.mu.Unlock()
 	if ch := c.channelFor(owner, srv); ch != nil {
-		// Пряма дорога: той самий конверт, але у зашифрований канал (шифрування канал дає сам).
 		if err := ch.Send([]byte(plain)); err == nil {
 			return reqID, nil
 		}
-		c.dropChannel(owner, srv, ch) // канал помер — нижче піде через VPS
+		c.dropChannel(owner, srv, ch)
 	}
 	if err := c.Net.SendCmd(reqID, owner, srv, op, sid, ct, nonce); err != nil {
 		c.mu.Lock()
@@ -184,7 +179,7 @@ func (c *Client) HandleResult(f social.RemoteResultFrame) {
 	p := c.pend[f.ReqID]
 	c.mu.Unlock()
 	if p == nil {
-		return // чужий/застарілий reqId
+		return
 	}
 	ev := ResultEvent{ReqID: f.ReqID, OwnerID: p.owner, ServerID: p.srv, Op: p.op, SID: p.sid, Final: true}
 	if f.Code != "" {
@@ -268,7 +263,7 @@ func (c *Client) applyOut(sid string, s *clientSession, env envelope) {
 	for _, l := range env.Lines {
 		if l.ID != 0 {
 			if l.ID <= s.lastID {
-				continue // повтор вже показаного рядка
+				continue
 			}
 			s.lastID = l.ID
 		}
@@ -315,8 +310,7 @@ func (c *Client) dropChannel(owner, srv string, ch *remotechan.Conn) {
 	_ = ch.Close()
 }
 
-// UseChannel переключає команди до цього сервера власника на пряме зашифроване з'єднання і читає
-// з нього відповіді та потік консолі. Блокує до закриття каналу; після цього команди знову йдуть через VPS.
+// UseChannel переключає команди до цього сервера власника на пряме зашифроване з'єднання і читає з нього відповіді та потік консолі.
 func (c *Client) UseChannel(owner, srv string, ch *remotechan.Conn) {
 	k := chKey(owner, srv)
 	c.mu.Lock()

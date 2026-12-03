@@ -1,6 +1,4 @@
 <script lang="ts">
-  // Аватар групи: готова іконка з GROUP_ICONS або перша літера назви. Відтінок — колір обведення групи
-  // (якщо задано), інакше помаранчевий. Іконка поза списком (старий/чужий клієнт) показується літерою.
   import { safeGroupColor, safeGroupIcon } from './groupTypes'
 
   let { title, icon = '', color = '', size = 34 }: { title: string; icon?: string; color?: string; size?: number } = $props()

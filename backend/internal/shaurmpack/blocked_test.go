@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// walkZipCheck відкриває ZIP і, якщо знаходить запис name, читає його
-// вміст і передає в cb.
+// walkZipCheck відкриває ZIP і, якщо знаходить запис name, читає його вміст і передає в cb.
 func walkZipCheck(zipPath, name string, cb func(data []byte)) error {
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
@@ -34,9 +33,6 @@ func walkZipCheck(zipPath, name string, cb func(data []byte)) error {
 	return nil
 }
 
-// TestModrinthPriorityOverCurseForge — при наявності джерела на ОБОХ
-// платформах у маніфесті зберігаються ОБИДВА (Modrinth — основне, і саме його
-// бере імпорт). Файл у ZIP не потрапляє.
 func TestModrinthPriorityOverCurseForge(t *testing.T) {
 	gameDir := t.TempDir()
 	modsDir := filepath.Join(gameDir, "mods")
@@ -91,10 +87,6 @@ func TestModrinthPriorityOverCurseForge(t *testing.T) {
 	}
 }
 
-// TestBlockedCurseForgeGoesBundled — файл, заблокований автором на
-// CurseForge (Blocked=true), має піти в bundled/ як bundled=true, БЕЗ
-// спроби хешування/завантаження по (порожньому) DownloadURL. Modrinth
-// джерела немає — це єдиний кандидат.
 func TestBlockedCurseForgeGoesBundled(t *testing.T) {
 	gameDir := t.TempDir()
 	modsDir := filepath.Join(gameDir, "mods")
@@ -111,11 +103,9 @@ func TestBlockedCurseForgeGoesBundled(t *testing.T) {
 		Loader:      "forge",
 		OutPath:     outPath,
 		ResolveModrinth: func(sha1hex, fileName string, size int64) *ModrinthSource {
-			return nil // немає на Modrinth
+			return nil
 		},
 		ResolveCurseForge: func(sha1hex, fileName string, size int64) *CurseForgeSource {
-			// Автор заблокував сторонні завантаження: DownloadURL порожній,
-			// Blocked=true — так само, як реальний CFFileInfo.Blocked.
 			return &CurseForgeSource{
 				ProjectID:   111,
 				FileID:      222,
@@ -144,7 +134,6 @@ func TestBlockedCurseForgeGoesBundled(t *testing.T) {
 		t.Error("заблокований CurseForge-запис НЕ має потрапляти в маніфест")
 	}
 
-	// Файл справді лежить у bundled/ всередині ZIP і його байти коректні.
 	found := false
 	err = walkZipCheck(outPath, "bundled/mods/blocked-mod.jar", func(data []byte) {
 		found = true
@@ -159,8 +148,6 @@ func TestBlockedCurseForgeGoesBundled(t *testing.T) {
 		t.Error("заблокований файл НЕ знайдено в bundled/ архіву")
 	}
 
-	// Import: заблокований файл має розпакуватись з bundled/, БЕЗ виклику
-	// ResolveDownload (він би провалився з порожнім DownloadURL).
 	resolveDownloadCalled := false
 	targetDir := t.TempDir()
 	importResult, err := Import(ImportOptions{
@@ -190,10 +177,7 @@ func TestBlockedCurseForgeGoesBundled(t *testing.T) {
 	}
 }
 
-// TestBlockedCurseForgeInconsistentManifest — страховий сценарій: якщо
-// хтось вручну зібрав/підправив .shaurmpack так, що Bundled=false, але
-// CurseForge.Blocked=true (неконсистентний стан), Import() ВСЕ ОДНО не
-// повинен намагатись іти по DownloadURL — має спрацювати bundled fallback.
+// TestBlockedCurseForgeInconsistentManifest — страховий сценарій.
 func TestBlockedCurseForgeInconsistentManifest(t *testing.T) {
 	gameDir := t.TempDir()
 	modsDir := filepath.Join(gameDir, "mods")

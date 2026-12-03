@@ -27,8 +27,7 @@ import (
 	"shaurma-trust"
 )
 
-// Наскрізний прогін нової системи: фейковий GitHub (TLS) → перевірка підпису →
-// завантаження → Authenticode → install.Apply → стан swapped.
+// Наскрізний прогін нової системи.
 func TestRunNewEndToEnd(t *testing.T) {
 	for _, authenticode := range []string{"waived", "required"} {
 		t.Run(authenticode, func(t *testing.T) { runE2E(t, authenticode) })
@@ -89,12 +88,14 @@ func runE2E(t *testing.T, authenticode string) {
 	newupdate.RootKeys = base64.StdEncoding.EncodeToString(rootPub)
 	newupdate.EmbeddedKeyset = base64.StdEncoding.EncodeToString(ks)
 	newupdate.EmbeddedKeysetSig = trust.Sign(rootPriv, trust.ContextKeyset, ks)
-	defer func() { newupdate.RootKeys, newupdate.EmbeddedKeyset, newupdate.EmbeddedKeysetSig = prevRoot, prevKS, prevSig }()
+	defer func() {
+		newupdate.RootKeys, newupdate.EmbeddedKeyset, newupdate.EmbeddedKeysetSig = prevRoot, prevKS, prevSig
+	}()
 	defer newupdate.SetClockForTest(now)()
 	insecure := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // лише тестовий сервер
 	defer newupdate.UseTestEndpoints(srv.URL, u.Hostname(), func(c *http.Client) { c.Transport = insecure })()
 	prevDT := http.DefaultTransport
-	http.DefaultTransport = insecure // download.DownloadWith бере стандартний транспорт
+	http.DefaultTransport = insecure
 	defer func() { http.DefaultTransport = prevDT }()
 
 	dir := t.TempDir()
@@ -111,7 +112,6 @@ func runE2E(t *testing.T, authenticode string) {
 	local, _ := manifest.Load(filepath.Join(dir, "launcher-version.json"))
 
 	if authenticode == "required" && runtime.GOOS == "windows" {
-		// Непідписаний backend.dll не проходить Authenticode — лишаємось на старій версії.
 		if string(got) != "OLD BACKEND" || local.Version != "2.7.27.1" {
 			t.Fatalf("unsigned update installed: %q %s", got, local.Version)
 		}

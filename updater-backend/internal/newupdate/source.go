@@ -17,14 +17,13 @@ import (
 // ErrNotFound — ассета/релізу немає (нормально: R2 ще не опубліковано).
 var ErrNotFound = errors.New("не знайдено")
 
-// source — усі мережеві звернення нової системи. Підміняється в тестах.
+// source — усі мережеві звернення нової системи.
 type source struct {
-	githubBase string // https://github.com
+	githubBase string
 	repo       string
 	signalURL  string
 	allowHost  func(string) bool
 	client     *http.Client
-	// serverDate — заголовок Date останньої відповіді (детекція збитого годинника).
 	serverDate time.Time
 }
 
@@ -62,8 +61,7 @@ func newSource(ks *trust.Keyset) *source {
 // testSourceHook — лише для тестів (фейковий GitHub/worker на httptest).
 var testSourceHook func(*source)
 
-// UseTestEndpoints — для наскрізних тестів інших пакетів (core): GitHub і
-// worker замінюються на тестовий сервер. Повертає функцію відновлення.
+// UseTestEndpoints — для наскрізних тестів інших пакетів (core): GitHub і worker замінюються на тестовий сервер.
 func UseTestEndpoints(githubBase, testHost string, client func(*http.Client)) func() {
 	prev := testSourceHook
 	testSourceHook = func(s *source) {
@@ -102,8 +100,7 @@ func (s *source) httpClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// AssetURL будує адресу ассета релізу САМ (§5.4): з репозиторію і тега.
-// Порожній тег — останній реліз (GitHub не рахує це в ліміт API).
+// AssetURL будує адресу ассета релізу сам (§5.4): з репозиторію і тега.
 func (s *source) AssetURL(tag, name string) string {
 	repo := s.repo
 	if tag == "" {
@@ -163,8 +160,7 @@ func (s *source) Asset(ctx context.Context, tag, name string) (payload []byte, s
 	return payload, strings.TrimSpace(string(sigBytes)), nil
 }
 
-// Signal питає новий worker про версію. Помилка — не біда: клієнт іде на
-// GitHub напряму.
+// Signal питає новий worker про версію.
 func (s *source) Signal(ctx context.Context, channel, current, platform string) (*trust.Signal, error) {
 	if s.signalURL == "" {
 		return nil, errors.New("signal_url не задано")

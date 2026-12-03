@@ -1,8 +1,5 @@
 package social
 
-// remote_mandate.go — перевірка «мандата» VPS (див. vps/internal/hub/remote_mandate.go).
-// Формат підпису ТОЧНО збігається з VPS; обидва боки мають спільний known-answer тест.
-
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -85,9 +82,7 @@ func VerifyMandateSig(pub ed25519.PublicKey, m RemoteMandate, now time.Time) err
 // HasCap — чи містить мандат літеру права (s=start x=stop c=console e=exec).
 func (m RemoteMandate) HasCap(c byte) bool { return strings.IndexByte(m.Caps, c) >= 0 }
 
-// VerifyIncoming перевіряє, що мандат підписано VPS і прив'язано САМЕ до цієї команди: власник —
-// це ми, відправник — той, від кого прийшов кадр, і хеш конверта збігається з тим, що ми
-// розшифровуємо. Операція/сервер у мандаті — вирішальні (відкриті поля кадру ігноруються).
+// VerifyIncoming перевіряє, що мандат підписано VPS і прив'язано саме до цієї команди.
 func VerifyIncoming(pub ed25519.PublicKey, m *RemoteMandate, selfID string, in RemoteIncoming, now time.Time) error {
 	if m == nil {
 		return ErrMandateMissing
@@ -102,8 +97,7 @@ func VerifyIncoming(pub ed25519.PublicKey, m *RemoteMandate, selfID string, in R
 	return nil
 }
 
-// KeyPin — закріплений (TOFU) публічний ключ VPS. Перший побачений ключ запам'ятовується через
-// Save; будь-яка зміна потім відхиляється, доки власник явно не скине довіру (Reset).
+// KeyPin — закріплений (TOFU) публічний ключ VPS.
 type KeyPin struct {
 	Load func() string
 	Save func(string)

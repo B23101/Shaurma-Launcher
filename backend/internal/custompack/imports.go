@@ -1,12 +1,4 @@
-// Імпорт готового модпаку у кастомну збірку — за зразком того, як це
-// робить Prism Launcher: розпакувати архів, прочитати маніфест, довантажити
-// файли модів за посиланнями/хешами з маніфесту, перенести overrides у
-// теку збірки. НЕ використовує серверну систему синхронізації Shaurma
-// (internal/sync) — та прив'язана до власного Worker-протоколу V2 і не
-// має сенсу для довільних чужих архівів. Натомість публікує прогрес у
-// той самий контракт builds.Progress/Stage, яким живиться UI картки та
-// сторінки збірки — тому візуально користувач бачить один і той самий
-// прогрес-бар незалежно від того, Shaurma це збірка чи імпортована.
+// Імпорт готового модпаку у кастомну збірку — за зразком того, як це робить Prism Launcher.
 package custompack
 
 import (
@@ -39,14 +31,12 @@ import (
 type ImportFormat string
 
 const (
-	FormatMrpack     ImportFormat = "mrpack"     // Modrinth: modrinth.index.json
-	FormatCurseForge ImportFormat = "curseforge" // manifest.json (manifestType: minecraftModpack)
-	FormatGeneric    ImportFormat = "generic"    // Prism/MultiMC-подібний zip без розпізнаного маніфесту: лише overrides
+	FormatMrpack     ImportFormat = "mrpack"
+	FormatCurseForge ImportFormat = "curseforge"
+	FormatGeneric    ImportFormat = "generic"
 )
 
-// ── Ті самі рядкові стадії, що й internal/sync.Stage — щоб UI (читає
-// builds.Progress.Stage як звичайний рядок) показував однакові підписи
-// для Shaurma- і кастомних збірок без жодних змін на фронтенді. ──
+// Ті самі рядкові стадії, що й internal/sync.Stage.
 const (
 	StageReadingManifest = "manifest_fetched"
 	StageDownloading     = "downloading"
@@ -55,10 +45,7 @@ const (
 	StageComplete        = "complete"
 )
 
-// ImportProgress — той самий набір полів, що syncengine.RunnerProgress /
-// builds.Progress (App.recordSyncProgress мапить один в один) — так
-// App.recordCustomImportProgress зможе публікувати у ту саму
-// dlTransient-мапу, яку читають картка й сторінка збірки.
+// ImportProgress — той самий набір полів.
 type ImportProgress struct {
 	PackID          string
 	FilesTotal      int
@@ -70,26 +57,12 @@ type ImportProgress struct {
 	Stage           string
 	Done            bool
 	Error           error
-	// SkippedPaths — заповнюється ОДИН РАЗ, у фінальному
-	// ImportProgress{Stage: StageFinalizing, Done: true} виклику
-	// UpdatePackFromSource: шляхи (config/foo.cfg, options.txt тощо),
-	// які extractOverrides НЕ перезаписала при оновленні, бо вони вже
-	// були на диску (protectedOverridePaths). nil для звичайних
-	// проміжних подій прогресу і для первинного імпорту (ImportArchive) —
-	// там перезапис усього безумовний і коректний.
-	SkippedPaths []string
+	SkippedPaths    []string
 }
 
 type ImportProgressFunc func(ImportProgress)
 
-// ── Заблоковані автором моди (CurseForge 3rd party download opt-out) ─────
-// Аналог BlockedModsDialog у Prism: після резолву manifest.json, якщо
-// знайдено файли, які автор заборонив качати зі сторонніх джерел, імпорт
-// СТАЄ НА ПАУЗУ і питає користувача — Modrinth fallback за sha1, пропустити
-// або скасувати. Без цього заблоковані моди мовчки валили імпорт.
-
-// BlockedCFMod — один мод, чий файл автор заблокував для сторонніх
-// завантажень (downloadUrl порожній навіть через /download-url).
+// BlockedCFMod — один мод.
 type BlockedCFMod struct {
 	ProjectID  int    `json:"projectId"`
 	FileID     int    `json:"fileId"`
@@ -103,26 +76,13 @@ type BlockedCFMod struct {
 type BlockedModsDecision string
 
 const (
-	// BlockedDecisionModrinth — спробувати знайти ТОЙ САМИЙ файл на Modrinth
-	// за sha1 (налаштування UseModrinthForBlocked / Prism FallbackMRBlockedMods).
 	BlockedDecisionModrinth BlockedModsDecision = "modrinth"
-	// BlockedDecisionSkip — пропустити заблоковані моди, продовжити з рештою.
-	BlockedDecisionSkip BlockedModsDecision = "skip"
-	// BlockedDecisionManual — користувач скачає моди ВРУЧНУ з прямого
-	// посилання (сторінки CurseForge), імпорт продовжується БЕЗ них — як
-	// Prism: BlockedModsDialog показує websiteUrl і дозволяє «Download anyway».
-	BlockedDecisionManual BlockedModsDecision = "manual"
-	// BlockedDecisionCancel — скасувати весь імпорт.
-	BlockedDecisionCancel BlockedModsDecision = "cancel"
+	BlockedDecisionSkip     BlockedModsDecision = "skip"
+	BlockedDecisionManual   BlockedModsDecision = "manual"
+	BlockedDecisionCancel   BlockedModsDecision = "cancel"
 )
 
-// BlockedHandlerFunc — колбек, який викликається ПІСЛЯ резолву, якщо знайдено
-// заблоковані моди. Реалізація (App-рівень) показує користувачу діалог і
-// повертає рішення. allowModrinth=false означає: Modrinth fallback уже
-// спробований (усі знайдені на Modrinth моди вже в черзі) — діалог має
-// пропонувати ЛИШЕ ручне встановлення / пропустити / скасувати. ctx
-// скасовується при скасуванні/паузі імпорту — хендлер має відповісти на
-// нього (перервати очікування).
+// BlockedHandlerFunc — колбек, який викликається після резолву, якщо знайдено заблоковані моди.
 type BlockedHandlerFunc func(ctx context.Context, blocked []BlockedCFMod, allowModrinth bool) (BlockedModsDecision, error)
 
 // mrpackFile — один запис files[] у modrinth.index.json.
@@ -142,12 +102,12 @@ type mrpackIndex struct {
 	Name          string            `json:"name"`
 	Summary       string            `json:"summary"`
 	Files         []mrpackFile      `json:"files"`
-	Dependencies  map[string]string `json:"dependencies"` // "minecraft", "fabric-loader", "forge", "quilt-loader", "neoforge"
+	Dependencies  map[string]string `json:"dependencies"`
 }
 
 // cfModLoader — один запис minecraft.modLoaders[] у CurseForge manifest.json.
 type cfModLoader struct {
-	ID      string `json:"id"` // напр. "forge-47.2.0" або "fabric-0.15.3"
+	ID      string `json:"id"`
 	Primary bool   `json:"primary"`
 }
 
@@ -172,34 +132,20 @@ type cfManifest struct {
 	Overrides    string           `json:"overrides"`
 }
 
-// DetectedPack — результат розпізнавання архіву ще ДО завантаження файлів
-// (те, що показується у прев'ю "Файл розпізнано" на вкладці Імпортувати:
-// назва, версія MC, лоадер, кількість модів). JSON-теги збігаються з
-// фронтенд-типом DetectedPack у lib/types.ts — без них Wails серіалізував
-// би поля як "Format"/"SuggestedName", і фронтенд читав би порожні значення
-// (імпорт "не розпізнавав" би жоден формат).
+// DetectedPack — результат розпізнавання архіву ще ДО завантаження файлів.
 type DetectedPack struct {
-	Format        ImportFormat `json:"format"`
-	SuggestedName string       `json:"suggestedName"`
-	MCVersion     string       `json:"mcVersion"`
-	Loader        Loader       `json:"loader"`
-	LoaderVersion string       `json:"loaderVersion"`
-	ModCount      int          `json:"modCount"`
-	HasOverrides  bool         `json:"hasOverrides"`
-	// UnresolvedCFCount — скільки файлів CurseForge не вдасться
-	// довантажити без API-ключа (HasAPIKey()==false). 0 для mrpack.
-	UnresolvedCFCount int `json:"unresolvedCFCount"`
-	// IconDataURL — вбудована іконка модпаку (icon.png/pack.png у корені
-	// архіву або overrides), передана як data URL. Фронтенд показує її у
-	// прев'ю імпорту одразу після розпізнавання файлу, ще до встановлення.
-	// Під час імпорту бекенд виймає її сам, тому це лише для прев'ю.
-	IconDataURL string `json:"iconDataUrl,omitempty"`
+	Format            ImportFormat `json:"format"`
+	SuggestedName     string       `json:"suggestedName"`
+	MCVersion         string       `json:"mcVersion"`
+	Loader            Loader       `json:"loader"`
+	LoaderVersion     string       `json:"loaderVersion"`
+	ModCount          int          `json:"modCount"`
+	HasOverrides      bool         `json:"hasOverrides"`
+	UnresolvedCFCount int          `json:"unresolvedCFCount"`
+	IconDataURL       string       `json:"iconDataUrl,omitempty"`
 }
 
-// DetectArchive відкриває .mrpack/.zip і розпізнає формат та базові
-// параметри БЕЗ завантаження файлів модів — швидка операція для прев'ю
-// одразу після вибору файлу (як processImportFile у старому лаунчері,
-// але з реальним парсингом замість setTimeout-імітації).
+// DetectArchive відкриває .mrpack/.zip і розпізнає формат та базові параметри без завантаження файлів модів.
 func DetectArchive(archivePath string) (*DetectedPack, error) {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
@@ -260,10 +206,6 @@ func DetectArchive(archivePath string) (*DetectedPack, error) {
 		}
 	}
 
-	// Generic zip (Prism/MultiMC export чи довільний архів з mods/): немає
-	// розпізнаного маніфесту — імпортуємо як є, версію/лоадер користувач
-	// підтверджує вручну (форма показує ці поля редагованими, на відміну
-	// від mrpack/CurseForge, де вони визначені й лише відображаються).
 	hasMods := findZipDir(&zr.Reader, "mods/") || findZipDir(&zr.Reader, "minecraft/mods/") || findZipDir(&zr.Reader, ".minecraft/mods/")
 	modCount := 0
 	for _, f := range zr.File {
@@ -281,8 +223,6 @@ func DetectArchive(archivePath string) (*DetectedPack, error) {
 
 func findZipFile(zr *zip.Reader, name string) *zip.File {
 	for _, f := range zr.File {
-		// Маніфест може лежати як у корені архіву, так і в одній
-		// вкладеній теці (деякі експортери загортають усе в "<name>/").
 		trimmed := f.Name
 		if idx := strings.Index(trimmed, "/"); idx >= 0 {
 			rest := trimmed[idx+1:]
@@ -306,13 +246,10 @@ func findZipDir(zr *zip.Reader, prefix string) bool {
 	return false
 }
 
-// embeddedIconCandidates — типові імена іконки модпаку (конвенція
-// Modrinth/Prism). Шукаються у корені архіву та у overrides-теках.
+// embeddedIconCandidates — типові імена іконки модпаку (конвенція Modrinth/Prism).
 var embeddedIconCandidates = []string{"icon.png", "pack.png", "modpack.png"}
 
-// findEmbeddedIconFile шукає вбудовану іконку модпаку в архіві: у корені
-// (mrpack-специфікація дозволяє icon.png) або в overrides/client-overrides
-// (типовий шлях Prism/Modrinth). Враховує одну провідну теку-обгортку.
+// findEmbeddedIconFile шукає вбудовану іконку модпаку в архіві.
 func findEmbeddedIconFile(zr *zip.Reader) *zip.File {
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
@@ -334,9 +271,7 @@ func findEmbeddedIconFile(zr *zip.Reader) *zip.File {
 	return nil
 }
 
-// embeddedIconDataURL читає вбудовану іконку архіву як data URL (для прев'ю
-// у формі імпорту — бекенд, а не WebView, читає файл). Порожній рядок, якщо
-// іконки немає або вона завелика.
+// embeddedIconDataURL читає вбудовану іконку архіву як data URL.
 func embeddedIconDataURL(zr *zip.Reader) string {
 	f := findEmbeddedIconFile(zr)
 	if f == nil || f.UncompressedSize64 > 2*1024*1024 {
@@ -354,9 +289,7 @@ func embeddedIconDataURL(zr *zip.Reader) string {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
 }
 
-// extractEmbeddedIcon виймає вбудовану іконку архіву у packDir як
-// <packDir>/icon.<ext> (та сама ціль, що copyAssetInto для PNG). Повертає
-// ВІДНОСНИЙ шлях (лише ім'я файлу) або "" якщо іконки немає.
+// extractEmbeddedIcon виймає вбудовану іконку архіву у packDir як <packDir>/icon.<ext>.
 func extractEmbeddedIcon(zr *zip.Reader, packDir string) string {
 	f := findEmbeddedIconFile(zr)
 	if f == nil {
@@ -381,7 +314,6 @@ func extractEmbeddedIcon(zr *zip.Reader, packDir string) string {
 		os.Remove(dst)
 		return ""
 	}
-	// Повертаємо ВІДНОСНИЙ шлях (лише ім'я файлу).
 	return "icon" + ext
 }
 
@@ -464,7 +396,6 @@ func detectCFLoader(loaders []cfModLoader) (Loader, string) {
 	if pick == "" {
 		return LoaderVanilla, ""
 	}
-	// Формат "<loader>-<version>", напр. "forge-47.2.0", "fabric-0.15.3".
 	parts := strings.SplitN(pick, "-", 2)
 	name := strings.ToLower(parts[0])
 	ver := ""
@@ -485,63 +416,28 @@ func detectCFLoader(loaders []cfModLoader) (Loader, string) {
 	}
 }
 
-// ── Виконання імпорту (завантаження файлів + overrides) ─────────────────
-
-// ImportParams — параметри, підтверджені користувачем на прев'ю-екрані
-// вкладки "Імпортувати" (назва можна змінити, версія/лоадер для mrpack і
-// CurseForge беруться з маніфесту й не редагуються — так само, як просив
-// ужиток "ті самі параметри, лише без вибору версії гри чи лоадера").
-//
-// Поля Source* заповнюються БРАУЗЕРОМ КОНТЕНТУ (встановлення модпаку як
-// «інтернет-збірки»): вони записуються в Pack і живлять кнопку «Оновити
-// з джерела» в контекстному меню. Для звичайного імпорту з файлу лишаються
-// порожніми (Source="import").
+// ImportParams — параметри.
 type ImportParams struct {
-	Name        string
-	Color       string
-	IconSrcPath string
-	Icon        string // пресет-іконка (Tabler, напр. "ti-puzzle"); PNG має пріоритет
-	// BackgroundSrcPath — фон (банер) збірки, вже лежить у teці збірки
-	// (заповнюється браузером контенту через CreateBrowserModpack, який
-	// завантажує featured-зображення з галереї Modrinth/CurseForge).
+	Name              string
+	Color             string
+	IconSrcPath       string
+	Icon              string
 	BackgroundSrcPath string
 
-	// Джерело «інтернет-збірки» (заповнює браузер контенту).
-	Source            string // modrinth | curseforge (порожнє = import)
+	Source            string
 	SourceProjectID   string
 	SourceVersionID   string
 	SourceProjectSlug string
-	// SourceArchiveURL — пряме посилання на архів модпаку.
-	SourceArchiveURL string
+	SourceArchiveURL  string
 
-	// ExistingID — якщо заданий, імпорт виконується В ІСНУЮЧУ збірку з цим
-	// ID (а не створює нову). Використовується «Завантажити» для модпаку,
-	// що вже створений як «не завантажена» інтернет-збірка: картка вже
-	// є у списку (з іконкою/кольором), клік по «Завантажити» наповнює її
-	// файлами, а не дублює.
 	ExistingID string
 
-	// ArchivePath — ПОВНИЙ шлях до локального архіву (імпорт з файлу).
-	// Зберігається у Pack, щоб «Продовжити» після паузи могло відновити
-	// імпорт з того самого файлу (див. Pack.ArchivePath). Для браузерних
-	// модпаків порожнє — архів качається повторно за SourceArchiveURL.
 	ArchivePath string
 
-	// PreassignedID — ID, зарезервований викликачем ДО імпорту, щоб
-	// фронтенд знав ID збірки ще до першої події прогресу (потрібен, зокрема,
-	// діалогу заблокованих модів — подія import:blocked має нести packId).
-	// Порожнє = генеруємо самі (UniqueID).
 	PreassignedID string
 
-	// BlockedHandler — обробник заблокованих автором модів (див. типи вище).
-	// nil = мовчазно пробувати Modrinth fallback (стара поведінка).
 	BlockedHandler BlockedHandlerFunc
 
-	// UseModrinthForBlocked — налаштування лаунчера «Брати з Modrinth
-	// заблоковані моди»: коли увімкнене, під час розпаковки заблоковані моди
-	// беруться з Modrinth ОДРАЗУ БЕЗ діалогу (користувач уже дав згоду
-	// галочкою), а діалог з'являється лише для тих, кого на Modrinth НЕ
-	// знайшлось — і вже БЕЗ опції Modrinth (лише ручне встановлення).
 	UseModrinthForBlocked bool
 }
 
@@ -555,12 +451,7 @@ type importTask struct {
 	fileSize int64
 }
 
-// planImport планує імпорт архіву: список файлів для довантаження (tasks),
-// overrides-префікси та (для CurseForge) сирі записи manifest.json.
-// Використовується і звичайним імпортом, і «Оновити з джерела» — щоб diff
-// нового маніфесту проти старого рахувався тим самим кодом, що й перше
-// встановлення. cfFiles повертаються НЕрезолвленими: резолв (GetModFile)
-// робить викликач (потребує API-ключ і обробки опційних файлів).
+// planImport планує імпорт архіву.
 func planImport(zr *zip.Reader, detected *DetectedPack) (tasks []importTask, overridesPrefixes []string, cfFiles []cfManifestFile, err error) {
 	switch detected.Format {
 	case FormatMrpack:
@@ -601,9 +492,6 @@ func planImport(zr *zip.Reader, detected *DetectedPack) (tasks []importTask, ove
 		return nil, overridesPrefixes, m.Files, nil
 
 	case FormatGeneric:
-		// Немає маніфесту — весь вміст архіву трактуємо як overrides
-		// (копіюємо структуру як є у .minecraft/), без окремого
-		// довантаження файлів мережею.
 		return nil, []string{""}, nil, nil
 
 	default:
@@ -611,11 +499,7 @@ func planImport(zr *zip.Reader, detected *DetectedPack) (tasks []importTask, ove
 	}
 }
 
-// ImportArchive виконує повний конвеєр: розпаковує overrides у теку
-// збірки, резолвить і довантажує моди (mrpack: прямі URL з маніфесту;
-// CurseForge: через CurseForgeClient.GetModFile), реєструє збірку в
-// Store. maxConcurrent — паралельність завантажень файлів модів (той
-// самий смисл, що syncengine "N/2 і N/2", тут простіше — одна черга).
+// ImportArchive виконує повний конвеєр.
 func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath string, detected *DetectedPack, p ImportParams, maxConcurrent int, onProgress ImportProgressFunc) (Pack, error) {
 	name := strings.TrimSpace(p.Name)
 	if name == "" {
@@ -640,26 +524,14 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 	if err := os.MkdirAll(gameDir, 0755); err != nil {
 		return Pack{}, fmt.Errorf("не вдалося створити теку збірки: %w", err)
 	}
-	// Windows: тека збірки не індексується Windows Search — інакше при
-	// встановленні (розпаковка сотень/тисяч модів і асетів) індексатор
-	// гальмує провідник.
 	config.MarkNotIndexed(packDir)
 	config.MarkNotIndexed(gameDir)
 
-	// Джерело збірки: явно задане (браузер контенту — modrinth/curseforge)
-	// або звичайний імпорт з файлу (import).
 	source := strings.TrimSpace(p.Source)
 	if source == "" {
 		source = "import"
 	}
 
-	// Реєструємо збірку в Store ОДРАЗУ (ще до довантаження модів), щоб вона
-	// з'явилась у GetBuilds/сайдбарі/на сторінці збірки з прогресом, поки
-	// йде імпорт. Інакше після ImportModpackArchive (що повертає ID миттєво)
-	// фронтенд не знаходив би збірку в списку і вікно установки (як у
-	// Shaurma-збірок) не показалось би — лише готова збірка після всього.
-	// Фінальний запис (з іконкою) зберігається наприкінці — Save оновлює
-	// той самий ID і зберігає CreatedAt.
 	placeholder := Pack{
 		ID:                id,
 		Name:              name,
@@ -676,10 +548,6 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 		SourceProjectSlug: p.SourceProjectSlug,
 		SourceArchiveURL:  p.SourceArchiveURL,
 	}
-	// Якщо імпорт довго тривав (завантаження модів) або обривався помилкою
-	// до фінального Save, placeholder без IconPath лишався видимим у UI —
-	// фон показувався, іконка ні, хоча сам файл іконки вже лежав у packDir
-	// (переданий з browser_api.go при CreateBrowserModpack).
 	if p.IconSrcPath != "" {
 		placeholder.IconPath = p.IconSrcPath
 	}
@@ -690,19 +558,8 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 		return Pack{}, fmt.Errorf("не вдалося зареєструвати збірку: %w", err)
 	}
 
-	// Якщо імпорт обірветься (помилка/скасування) — прибираємо тимчасовий
-	// запис, щоб у списку не лишалась "фантомна" збірка, яку не можна
-	// встановити. Часткові файли на диску лишаються (як при скасуванні).
-	// Для встановлення в ІСНУЮЧУ збірку (ExistingID) запис не видаляємо:
-	// картка вже була у списку як «не завантажена», клік «Завантажити»
-	// просто не вийшов — лишаємо картку, щоб можна було спробувати знову.
 	committed := false
 	defer func() {
-		// Фантомний запис прибираємо лише при РЕАЛЬНІЙ помилці (не при
-		// скасуванні користувачем). Після паузи (PauseDownload) запис має
-		// ЛИШИТИСЬ — картка показує «Пауза»/«Продовжити», а «Продовжити»
-		// відновлює імпорт у той самий pack ID. Повне скасування прибирає
-		// запис сам (CancelModpackImport), коли треба.
 		if !committed && p.ExistingID == "" && ctx.Err() == nil {
 			_ = store.Delete(id)
 		}
@@ -723,11 +580,6 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 	}
 	defer zr.Close()
 
-	// Вбудована іконка модпаку (icon.png у корені/overrides) — виймаємо
-	// ОДРАЗУ, щоб placeholder у Store вже мав IconPath і сайдбар/картка
-	// показували іконку модпаку під час встановлення, а не наприкінці.
-	// Пріоритет: явно обрана користувачем PNG > вбудована іконка архіву >
-	// іконка з розпакованих overrides > пресет (p.Icon).
 	iconSrc := p.IconSrcPath
 	if iconSrc == "" {
 		iconSrc = extractEmbeddedIcon(&zr.Reader, packDir)
@@ -749,7 +601,6 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 		return Pack{}, err
 	}
 
-	// ── Розпаковка overrides напряму в .minecraft/ теки збірки ──
 	if ctx.Err() != nil {
 		return Pack{}, ctx.Err()
 	}
@@ -758,14 +609,6 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 		return Pack{}, fmt.Errorf("не вдалося розпакувати вміст архіву: %w", err)
 	}
 
-	// ── CurseForge: резолвимо projectID/fileID у прямі URL перед чергою ──
-	// ВАЖЛИВО (скарга «0/0 файлів і розпакування безкінечно»): резолв іде
-	// ПОСЛІДОВНО по одному запиту на мод (20s таймаут + 3 ретраї кожен), і
-	// БЕЗ жодних подій прогресу — на великих модпаках (50+ модів) екран
-	// встановлення висів на "Розпаковка…" з "0/0 файлів" на кілька хвилин,
-	// виглядаючи як вічне зависання. Тепер кожен резолвнутий/пропущений
-	// мод публікує прогрес: FilesTotal = кількість модів маніфесту,
-	// FilesCompleted = скільки вже оброблено, CurrentFile = назва мода.
 	var blockedModsSkipped []BlockedModInfo
 	if detected.Format == FormatCurseForge && len(cfFiles) > 0 {
 		cf := NewCurseForgeClient()
@@ -776,17 +619,11 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 			Stage:       StageReadingManifest,
 			CurrentFile: fmt.Sprintf("Отримання даних про моди CurseForge (%d)…", len(cfFiles)),
 		})
-		// ПАРАЛЕЛЬНИЙ резолв: усі (projectID, fileID) → прямі URL одночасно
-		// (замість послідовного циклу, який на великих модпаках виглядав
-		// як вічне зависання — див. resolveCFFiles).
 		resolved, blocked, err := resolveCFFiles(ctx, cf, cfFiles, maxConcurrent, report)
 		if err != nil {
 			return Pack{}, err
 		}
 		tasks = append(tasks, resolved...)
-		// Заблоковані автором моди: питаємо користувача (діалог як у Prism) —
-		// Modrinth fallback / пропустити / скачати вручну / скасувати. Без
-		// хендлера (nil) — мовчазний Modrinth fallback.
 		tasks, blockedModsSkipped, err = resolveBlockedMods(ctx, p.BlockedHandler, p.UseModrinthForBlocked, blocked, tasks, report)
 		if err != nil {
 			if len(blockedModsSkipped) > 0 {
@@ -804,7 +641,6 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 		}
 	}
 
-	// ── Довантаження файлів модів (mrpack прямі URL / резолвнутий CurseForge) ──
 	if len(tasks) > 0 {
 		if err := downloadImportTasks(ctx, tasks, gameDir, maxConcurrent, id, report); err != nil {
 			return Pack{}, err
@@ -813,16 +649,10 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 
 	report(ImportProgress{Stage: StageFinalizing})
 
-	// Іконка модпаку: спершу явно обрана користувачем, потім вбудована в
-	// архів (уже вийнята вище), далі іконка з розпакованих overrides
-	// (icon.png у корені .minecraft/, як у Prism).
 	if iconSrc == "" {
 		iconSrc = findExtractedIcon(gameDir)
 	}
 
-	// Список файлів, що прийшли З МАНІФЕСТУ (шляхи відносно .minecraft/):
-	// завантажені моди + розпаковані overrides. Зберігається у Pack.SourceFiles
-	// і використовується «Оновити з джерела» (diff проти нового маніфесту).
 	manifestFiles := collectManifestPaths(tasks, overridesPrefixes, &zr.Reader, detected.Format)
 
 	pack := Pack{
@@ -844,20 +674,13 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 		BlockedMods:       blockedModsSkipped,
 	}
 	if iconSrc != "" {
-		// Якщо іконка вже лежить у теці збірки під фіксованим іменем
-		// (вбудована з архіву вийнята на початку) — не копіюємо саму в
-		// себе (copyAssetInto обнулив би файл: os.Create до читання).
 		if !filepath.IsAbs(iconSrc) {
-			// extractEmbeddedIcon повернув відносний шлях — файл вже в packDir.
 			pack.IconPath = iconSrc
 		} else if dst, err := copyAssetInto(packDir, "icon", iconSrc); err == nil {
 			pack.IconPath = dst
 		}
 	}
 	if p.BackgroundSrcPath != "" {
-		// Той самий принцип, що для іконки: фон, завантажений браузером
-		// контенту, уже лежить у packDir під фіксованим іменем — просто
-		// переносимо шлях, не копіюємо файл сам у себе.
 		if samePathWithin(p.BackgroundSrcPath, packDir) {
 			pack.BackgroundPath = filepath.Base(p.BackgroundSrcPath)
 		} else if dst, err := copyAssetInto(packDir, "background", p.BackgroundSrcPath); err == nil {
@@ -873,8 +696,7 @@ func ImportArchive(ctx context.Context, store *Store, instanceDir, archivePath s
 	return pack, nil
 }
 
-// mrpackClientFiles фільтрує файли маніфесту за env.client (пропускаємо
-// ті, де client="unsupported" — серверні-only файли непотрібні лаунчеру).
+// mrpackClientFiles фільтрує файли маніфесту за env.client.
 func mrpackClientFiles(files []mrpackFile) []mrpackFile {
 	out := make([]mrpackFile, 0, len(files))
 	for _, f := range files {
@@ -886,13 +708,7 @@ func mrpackClientFiles(files []mrpackFile) []mrpackFile {
 	return out
 }
 
-// resolveCFFiles резолвить список (projectID, fileID) у прямі URL модів
-// CurseForge ПАРАЛЕЛЬНО (maxConcurrent воркерів) із збереженням порядку
-// маніфесту.
-//
-// Повертає tasks (у порядку cfFiles) і кількість пропущених опційних модів.
-// Обов'язковий мод, що не резолвнувся, валить весь імпорт з помилкою (та
-// сама семантика.
+// resolveCFFiles резолвить список.
 func resolveCFFiles(ctx context.Context, cf *CurseForgeClient, cfFiles []cfManifestFile, maxConcurrent int, report func(ImportProgress)) ([]importTask, []BlockedCFMod, error) {
 	tasks := make([]importTask, len(cfFiles))
 	resolved := make([]bool, len(cfFiles))
@@ -902,22 +718,12 @@ func resolveCFFiles(ctx context.Context, cf *CurseForgeClient, cfFiles []cfManif
 	}
 	failCh := make(chan fail, 1)
 	var done int32
-	// Заблоковані автором моди збираємо під м'ютексом (воркери пишуть паралельно).
 	var blockedMu sync.Mutex
 	var blocked []BlockedCFMod
 
-	// ДОЧІРНІЙ контекст з cancel: щойно обов'язковий мод впав — скасовуємо
-	// решту запитів, що висять, і wg.Wait() завершується швидко. Без цього
-	// горутини, що вже в польоті, продовжували б публікувати sync:progress
-	// ПІСЛЯ повернення помилки — фронтенд «воскрешав» би збірку зі статусом
-	// downloading після download:error (див. рев'ю resolveCFFiles).
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// Пакетний резолв: один POST /v1/mods/files на 200 модів замість
-	// окремого GET на кожен (ліміт cfRatePerSec робив резолв великих
-	// модпаків хвилинним). Збій пакетного запиту не фатальний — тоді
-	// працює старий шлях по одному моду.
 	ids := make([]int, 0, len(cfFiles))
 	for _, mf := range cfFiles {
 		ids = append(ids, mf.FileID)
@@ -935,9 +741,8 @@ func resolveCFFiles(ctx context.Context, cf *CurseForgeClient, cfFiles []cfManif
 	var wg sync.WaitGroup
 	for i, mf := range cfFiles {
 		if rctx.Err() != nil {
-			break // помилка вже сталася (cancel викликано) — не запускаємо нові запити
+			break
 		}
-		// Пакет уже дав готове посилання — без жодного мережевого запиту.
 		if pi := prefetched[mf.FileID]; pi != nil && pi.DownloadURL != "" && pi.FileName != "" {
 			tasks[i] = importTask{
 				relPath:  "mods/" + pi.FileName,
@@ -952,7 +757,7 @@ func resolveCFFiles(ctx context.Context, cf *CurseForgeClient, cfFiles []cfManif
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(idx int, mf cfManifestFile) {
-			defer crashguard.Recover("imports.go:920")
+			defer crashguard.Recover("resolveCFFiles")
 			defer wg.Done()
 			defer func() { <-sem }()
 			var (
@@ -960,8 +765,6 @@ func resolveCFFiles(ctx context.Context, cf *CurseForgeClient, cfFiles []cfManif
 				err  error
 			)
 			if pi := prefetched[mf.FileID]; pi != nil && pi.FileName != "" {
-				// Метадані вже є з пакета, бракує лише посилання —
-				// добираємо його окремим ендпоінтом (як GetModFileCtx).
 				cp := *pi
 				info = &cp
 				if u, uerr := cf.resolveDownloadURLCtx(rctx, mf.ProjectID, mf.FileID); uerr == nil && u != "" {
@@ -974,7 +777,7 @@ func resolveCFFiles(ctx context.Context, cf *CurseForgeClient, cfFiles []cfManif
 			}
 			if err != nil {
 				if rctx.Err() != nil {
-					return // скасовано через інший впалий мод — без подій прогресу
+					return
 				}
 				if mf.Required {
 					select {
@@ -984,7 +787,6 @@ func resolveCFFiles(ctx context.Context, cf *CurseForgeClient, cfFiles []cfManif
 					}
 					return
 				}
-				// опційний мод, що не резолвнувся — пропускаємо
 				if report != nil {
 					report(ImportProgress{
 						Stage:       StageReadingManifest,
@@ -993,19 +795,7 @@ func resolveCFFiles(ctx context.Context, cf *CurseForgeClient, cfFiles []cfManif
 				}
 				return
 			}
-			// Заблокований автором файл (3rd party download opt-out): НЕ
-			// вирішуємо тут — збираємо у список і повертаємо викликачу. Діалог
-			// (як BlockedModsDialog у Prism) покаже користувачу список, і він
-			// обере: Modrinth fallback за sha1 / пропустити / скасувати.
 			if info.Blocked {
-				// Посилання для РУЧНОГО скачування — у Prism-стилі:
-				// {websiteUrl}/download/{fileId} (FlameInstanceCreationTask:
-				// blocked_mod.websiteUrl = "%1/download/%2".arg(pack.websiteUrl,
-				// fileId)). Старий формат /projects/{id}/files/{id} віддавав
-				// 404 — це було «пряме посилання, яке завжди дає 404».
-				// websiteUrl беремо з API (links.websiteUrl містить slug), при
-				// збої — фолбек на числовий mc-mods-шлях (CurseForge
-				// редиректить числові ID на slug-сторінку).
 				websiteURL := cf.GetProjectWebsiteURL(rctx, mf.ProjectID)
 				if websiteURL == "" {
 					websiteURL = fmt.Sprintf("https://www.curseforge.com/minecraft/mc-mods/%d", mf.ProjectID)
@@ -1055,7 +845,6 @@ func resolveCFFiles(ctx context.Context, cf *CurseForgeClient, cfFiles []cfManif
 		return nil, nil, ctx.Err()
 	}
 
-	// Стискаємо масив: лише розв'язані моди (порядок маніфесту збережено).
 	out := make([]importTask, 0, len(tasks))
 	for i, t := range tasks {
 		if resolved[i] {
@@ -1065,11 +854,7 @@ func resolveCFFiles(ctx context.Context, cf *CurseForgeClient, cfFiles []cfManif
 	return out, blocked, nil
 }
 
-// tryModrinthBlockedFallback шукає заблокований CurseForge-мод на Modrinth
-// за sha1 (той самий підхід, що FallbackMRBlockedMods у Prism Launcher:
-// FileResolvingTask::netJobFinished резолвить sha1 через /version_file).
-// Реалізацію реєструє app.go (SetModrinthBlockedResolver) — там уже є
-// ModrinthClient.GetVersionByHash; nil резолвер = fallback вимкнено.
+// tryModrinthBlockedFallback шукає заблокований CurseForge-мод на Modrinth за sha1.
 func tryModrinthBlockedFallback(ctx context.Context, sha1hex string) (*ModrinthMirror, error) {
 	if sha1hex == "" || modrinthResolver == nil {
 		return nil, nil
@@ -1077,28 +862,7 @@ func tryModrinthBlockedFallback(ctx context.Context, sha1hex string) (*ModrinthM
 	return modrinthResolver(ctx, sha1hex)
 }
 
-// resolveBlockedMods застосовує рішення по заблокованих модах (діалог як у
-// Prism). Двоетапний конвеєр, щоб «моди, яких немає на Modrinth, не губилися
-// мовчки і не валили весь імпорт»:
-//
-// ЕТАП 1 — рішення по всіх заблокованих:
-//   - useModrinthForBlocked=true  → Modrinth fallback БЕЗ діалогу (згода
-//     уже дана галочкою в налаштуваннях),
-//   - інакше → діалог (handler, allowModrinth=true): modrinth / manual /
-//     skip / cancel.
-//
-// ЕТАП 2 — якщо після спроби Modrinth ЗАЛИШИЛИСЬ моди, яких там немає:
-//   - діалог показується ВДРУГЕ, але з allowModrinth=false — «усе, що могло
-//     завантажитись з Modrinth, уже завантажене, далі лише ручне встановлення»
-//     (manual / skip / cancel): імпорт не падає і не губить мод
-//     мовчки, а знову питає користувача.
-//
-// Якщо handler == nil (виклик без UI, напр. тести) — мовчазний Modrinth
-// fallback за замовчуванням; незнайдений обов'язковий мод валить імпорт
-// з посиланням для ручного скачування, опційний — тихо пропускається.
-// Повертає також список BlockedModInfo — моди, що лишились незавантаженими
-// після всіх fallback (зберігаються в Pack.BlockedMods для попередження
-// на сторінці збірки).
+// resolveBlockedMods застосовує рішення по заблокованих модах (діалог як у Prism).
 func resolveBlockedMods(ctx context.Context, handler BlockedHandlerFunc, useModrinthForBlocked bool, blocked []BlockedCFMod, tasks []importTask, report func(ImportProgress)) ([]importTask, []BlockedModInfo, error) {
 	if len(blocked) == 0 {
 		return tasks, nil, nil
@@ -1133,8 +897,6 @@ func resolveBlockedMods(ctx context.Context, handler BlockedHandlerFunc, useModr
 		}
 		return nil, skipped, nil
 	case BlockedDecisionSkip, BlockedDecisionManual:
-		// manual = skip на рівні конвеєра: посилання для ручного скачування
-		// показав діалог, імпорт продовжується з рештою модів.
 		var skipped []BlockedModInfo
 		for _, b := range blocked {
 			skipped = append(skipped, BlockedModInfo{
@@ -1145,14 +907,12 @@ func resolveBlockedMods(ctx context.Context, handler BlockedHandlerFunc, useModr
 			})
 		}
 		return tasks, skipped, nil
-	default: // modrinth (обраний у діалозі АБО авто через useModrinthForBlocked)
+	default:
 		var stillBlocked []BlockedCFMod
 		for i, b := range blocked {
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
 			}
-			// Прогрес fallback: без нього «скачати з Modrinth» виглядало
-			// завислим (мовчазні мережеві запити без подій).
 			if report != nil {
 				report(ImportProgress{
 					Stage:          StageDownloading,
@@ -1172,9 +932,6 @@ func resolveBlockedMods(ctx context.Context, handler BlockedHandlerFunc, useModr
 			}
 			stillBlocked = append(stillBlocked, b)
 		}
-		// Етап 2: усе, що Modrinth зміг дати, вже в черзі. Якщо щось
-		// лишилось — діалог ВДРУГЕ, але БЕЗ опції Modrinth (усе, що можна,
-		// вже скачано, далі лише ручне встановлення / пропуск / скасування).
 		if len(stillBlocked) == 0 {
 			return tasks, nil, nil
 		}
@@ -1216,14 +973,9 @@ func resolveBlockedMods(ctx context.Context, handler BlockedHandlerFunc, useModr
 				}
 				return tasks, skipped, nil
 			default:
-				// modrinth у другому раунді неможливий (кнопки немає) —
-				// підстраховка: без них.
 				return tasks, nil, nil
 			}
 		}
-		// handler == nil: незнайдений обов'язковий мод валить імпорт зі
-		// зрозумілою помилкою (посилання для ручного скачування), опційний
-		// — тихо пропускається.
 		for _, b := range stillBlocked {
 			if b.Required {
 				return nil, nil, fmt.Errorf("обов'язковий мод «%s»: автор заборонив сторонні завантаження, а Modrinth-дублікат за sha1 не знайдено. Скачай його вручну зі сторінки %s і поклади у теку mods", b.FileName, b.WebsiteURL)
@@ -1251,30 +1003,6 @@ func firstNonEmptyStr(list []string) string {
 	return ""
 }
 
-// extractOverrides копіює вміст overrides-тек (mrpack/CurseForge) або
-// всього архіву (generic) у gameDir (.minecraft/ збірки), пропускаючи
-// сам файл маніфесту. Шляхи всередині архіву перевіряються на вихід за
-// межі призначення (захист від zip-slip / ../ у modrinth.index.json —
-// та сама небезпека, на яку прямо вказує офіційна специфікація mrpack).
-//
-// Resume/повторний запуск: файли, що вже розпаковані (існують на диску з
-// тим самим розміром), пропускаються.
-//
-// ctx: якщо не nil — перевіряється на кожному файлі (пауза/скасування
-// перериває розпаковку без зависання; уже розпаковані файли лишаються).
-//
-// Прогрес: розпаковка великих CurseForge-збірок (сотні файлів overrides —
-// ресурспаки, шейдери, конфіги) йшла МОВЧКИ: без жодних подій UI висів на
-// «Розпаковка…» з нульовими лічильниками, схоже на вічне зависання. Тепер на
-// кожен розпакований файл публікується подія (Stage=extracting з
-// FilesTotal/FilesCompleted/CurrentFile), і користувач бачить живий прогрес,
-// а не заморожений екран. protectedOverridePaths — теки/файли гравця, які
-// extractOverrides НЕ перезаписує під час ОНОВЛЕННЯ (isUpdate=true), якщо
-// вони вже існують на диску. Дзеркалить дефолти
-// on_missing/first_install_only з офіційних Shaurma-збірок
-// (model.DefaultSyncRules у pack-manager), але тут це вбудований локальний
-// дефолт — кастомні збірки (Modrinth/CurseForge) не мають серверних
-// SyncRules узагалі.
 var protectedOverridePaths = []string{
 	"config/",
 	"resourcepacks/",
@@ -1297,20 +1025,8 @@ func isProtectedOverridePath(rel string) bool {
 	return false
 }
 
-// extractOverrides розпаковує overrides/ (mrpack) чи еквівалент
-// (CurseForge overrides, generic archive) у gameDir.
-//
-// isUpdate=false (первинний імпорт, ImportArchive): нічого ще не
-// встановлено — розпаковуємо все безумовно.
-//
-// isUpdate=true (UpdatePackFromSource, кнопка «Оновити з джерела»):
-// файли/теки з protectedOverridePaths, які ВЖЕ існують на диску, НЕ
-// перезаписуються — гравець міг змінити options.txt чи config/ поверх
-// дефолтів збірки з моменту останнього оновлення, і ці зміни не мають
-// зникати щоразу після «Оновити з джерела».
+// extractOverrides розпаковує overrides/ (mrpack) чи еквівалент.
 func extractOverrides(ctx context.Context, zr *zip.Reader, prefixes []string, gameDir string, isUpdate bool, report func(ImportProgress)) ([]string, error) {
-	// Спершу збираємо список файлів для розпаковки — щоб прогресу було відомо
-	// точне FilesTotal і послідовність обробки до початку запису на диск.
 	type entry struct {
 		f   *zip.File
 		rel string
@@ -1325,7 +1041,6 @@ func extractOverrides(ctx context.Context, zr *zip.Reader, prefixes []string, ga
 		matched := false
 		for _, prefix := range prefixes {
 			if prefix == "" {
-				// generic: весь архів як overrides, крім явних маніфестів.
 				base := filepath.Base(name)
 				if base == "modrinth.index.json" || base == "manifest.json" || base == "modlist.html" {
 					continue
@@ -1358,11 +1073,6 @@ func extractOverrides(ctx context.Context, zr *zip.Reader, prefixes []string, ga
 			}
 		}
 		dest := filepath.Join(gameDir, filepath.FromSlash(e.rel))
-		// Оновлення (не перший імпорт): не чіпаємо «файл гравця» —
-		// config/, options.txt тощо — якщо він уже є на диску. Перевіряємо
-		// ЦЕ ПЕРШИМ, до resume-перевірки за розміром, бо розмір нового і
-		// старого options.txt може випадково збігтись, а сенс тут інший:
-		// не займати файл незалежно від того, resume це чи ні.
 		if isUpdate && isProtectedOverridePath(e.rel) {
 			if fi, err := os.Stat(dest); err == nil && !fi.IsDir() {
 				skipped = append(skipped, e.rel)
@@ -1370,9 +1080,6 @@ func extractOverrides(ctx context.Context, zr *zip.Reader, prefixes []string, ga
 				continue
 			}
 		}
-		// Resume: файл уже розпакований з тим самим розміром — пропускаємо.
-		// Порівняння розміру (а не лише наявності) захищає від «напіврозпакованого»
-		// файла, якщо крах станеться всередині io.Copy.
 		if fi, err := os.Stat(dest); err == nil && !fi.IsDir() && fi.Size() == int64(e.f.UncompressedSize64) {
 			continue
 		}
@@ -1394,20 +1101,7 @@ func extractOverrides(ctx context.Context, zr *zip.Reader, prefixes []string, ga
 	return skipped, nil
 }
 
-// UpdatePackFromSource оновлює «інтернет-збірку» новою версією модпаку з
-// джерела (кнопка «Оновити з джерела» в контекстному меню):
-//
-//  1. планує НОВИЙ маніфест (planImport — той самий код, що перше встановлення);
-//  2. diff старих SourceFiles проти нового маніфесту — файли, що зникли з
-//     нової версії (моди/конфіги), видаляються з теки збірки;
-//  3. розпаковує нові overrides і довантажує нові моди;
-//  4. оновлює Pack: MCVersion/Loader/LoaderVersion беруться З НОВОЇ ВЕРСІЇ
-//     (як просив ужиток — «підбираємо вже той лоадер і та версія»),
-//     SourceVersionID — нова версія, SourceFiles — новий список.
-//
-// Користувацькі доповнення (моди, поставлені вручну після встановлення)
-// не чіпаються: видаляються лише файли зі СТАРОГО маніфесту, яких немає
-// в новому. Спільні шляхи перезаписуються новими файлами.
+// UpdatePackFromSource оновлює «інтернет-збірку» новою версією модпаку з джерела.
 func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string, p Pack, archivePath string, detected *DetectedPack, newVersionID string, maxConcurrent int, blockedHandler BlockedHandlerFunc, useModrinthForBlocked bool, onProgress ImportProgressFunc) (Pack, error) {
 	id := p.ID
 	if id == "" {
@@ -1418,9 +1112,6 @@ func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string,
 	if err := os.MkdirAll(gameDir, 0755); err != nil {
 		return Pack{}, fmt.Errorf("не вдалося створити теку збірки: %w", err)
 	}
-	// Windows: тека збірки не індексується Windows Search — інакше при
-	// встановленні (розпаковка сотень/тисяч модів і асетів) індексатор
-	// гальмує провідник.
 	config.MarkNotIndexed(packDir)
 	config.MarkNotIndexed(gameDir)
 
@@ -1445,9 +1136,6 @@ func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string,
 		return Pack{}, err
 	}
 
-	// ── CurseForge: резолвимо projectID/fileID у прямі URL перед чергою ──
-	// Той самий прогрес під час послідовного резолву, що й в ImportArchive
-	// (скарга «0/0 файлів і розпакування безкінечно» при оновленні CF-збірок).
 	var blockedModsSkipped []BlockedModInfo
 	if detected.Format == FormatCurseForge && len(cfFiles) > 0 {
 		cf := NewCurseForgeClient()
@@ -1459,14 +1147,12 @@ func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string,
 			Stage:       StageReadingManifest,
 			CurrentFile: fmt.Sprintf("Отримання даних про моди CurseForge (%d)…", len(cfFiles)),
 		})
-		// Паралельний резолв (той самий фікс зависання, що й в ImportArchive).
 		resolved, blocked, err := resolveCFFiles(ctx, cf, cfFiles, maxConcurrent, report)
 		if err != nil {
 			report(ImportProgress{Stage: "", Done: true, Error: err})
 			return Pack{}, err
 		}
 		tasks = append(tasks, resolved...)
-		// Заблоковані автором моди: той самий діалог рішення, що й при імпорті.
 		tasks, blockedModsSkipped, err = resolveBlockedMods(ctx, blockedHandler, useModrinthForBlocked, blocked, tasks, report)
 		if err != nil {
 			if len(blockedModsSkipped) > 0 {
@@ -1480,15 +1166,13 @@ func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string,
 		}
 	}
 
-	// Новий список файлів маніфесту — diff проти старого.
 	newManifestFiles := collectManifestPaths(tasks, overridesPrefixes, &zr.Reader, detected.Format)
 
-	// ── Стадія extracting: видаляємо файли старої версії, що зникли ──
 	report(ImportProgress{Stage: StageExtracting, CurrentFile: "diff"})
 	removed := 0
 	for _, oldPath := range p.SourceFiles {
 		if containsPath(newManifestFiles, oldPath) {
-			continue // файл є в новій версії — перезапишеться нижче
+			continue
 		}
 		oldAbs := filepath.Join(gameDir, filepath.FromSlash(oldPath))
 		if fileExists(oldAbs) {
@@ -1498,7 +1182,6 @@ func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string,
 		}
 	}
 
-	// ── Розпаковка нових overrides напряму в .minecraft/ ──
 	if ctx.Err() != nil {
 		report(ImportProgress{Stage: "", Done: true, Error: ctx.Err()})
 		return Pack{}, ctx.Err()
@@ -1513,7 +1196,6 @@ func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string,
 			id, len(skippedPaths), strings.Join(skippedPaths, ", "))
 	}
 
-	// ── Довантаження нових модів ──
 	if len(tasks) > 0 {
 		if err := downloadImportTasks(ctx, tasks, gameDir, maxConcurrent, id, report); err != nil {
 			report(ImportProgress{Stage: "", Done: true, Error: err})
@@ -1523,11 +1205,6 @@ func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string,
 
 	report(ImportProgress{Stage: StageFinalizing})
 
-	// Оновлюємо запис: версія гри/лоадер — З НОВОЇ ВЕРСІЇ модпаку,
-	// SourceVersionID — нова версія, SourceFiles — новий список.
-	// Update замість «updated := p; Save(updated)»: p було прочитано на початку
-	// оновлення, яке триває хвилини, — запис цілої старої копії в кінці
-	// відкочував іконку/назву, змінені користувачем за цей час.
 	updated, found, err := store.Update(id, func(c *Pack) error {
 		c.MCVersion = detected.MCVersion
 		c.Loader = string(detected.Loader)
@@ -1564,10 +1241,7 @@ func fileExists(path string) bool {
 	return err == nil && !st.IsDir()
 }
 
-// fileMatchesSHA1 перевіряє, чи файл на диску відповідає очікуваному
-// SHA1-хешу. Використовується при HTTP 416 (Range не задоволено): якщо
-// .part уже містить ПОВНИЙ файл (попередня спроба впала на таймауті до
-// перейменування), перейменовуємо без повторного качання.
+// fileMatchesSHA1 перевіряє, чи файл на диску відповідає очікуваному SHA1-хешу.
 func fileMatchesSHA1(path, wantSHA1 string) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -1582,11 +1256,7 @@ func fileMatchesSHA1(path, wantSHA1 string) bool {
 	return strings.EqualFold(sum, wantSHA1)
 }
 
-// collectManifestPaths збирає повний список файлів, що прийшли з маніфесту
-// модпаку: завантажені моди (tasks[].relPath) + розпаковані overrides
-// (шляхи всередині архіву під overrides-префіксами, без префіксу).
-// Використовується для Pack.SourceFiles — «Оновити з джерела» видаляє
-// ті, що зникли з нового маніфесту.
+// collectManifestPaths збирає повний список файлів, що прийшли з маніфесту модпаку.
 func collectManifestPaths(tasks []importTask, overridesPrefixes []string, zr *zip.Reader, format ImportFormat) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -1602,8 +1272,6 @@ func collectManifestPaths(tasks []importTask, overridesPrefixes []string, zr *zi
 	for _, t := range tasks {
 		add(t.relPath)
 	}
-	// Overrides: копіюємо ті самі правила, що extractOverrides (без
-	// actual-копіювання — лише збір шляхів).
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -1637,9 +1305,7 @@ func collectManifestPaths(tasks []importTask, overridesPrefixes []string, zr *zi
 	return out
 }
 
-// stripArchiveWrapper прибирає єдину провідну теку-обгортку в шляху
-// generic-архіву (напр. "MyPack-1.0/mods/foo.jar" → "mods/foo.jar"),
-// якщо весь архів загорнутий в одну кореневу теку.
+// stripArchiveWrapper прибирає єдину провідну теку-обгортку в шляху generic-архіву.
 func stripArchiveWrapper(name string) string {
 	idx := strings.Index(name, "/")
 	if idx < 0 {
@@ -1651,10 +1317,10 @@ func stripArchiveWrapper(name string) string {
 func extractZipEntryTo(f *zip.File, destRoot, relPath string) error {
 	cleanRel := filepath.Clean(relPath)
 	if cleanRel == "." || strings.HasPrefix(cleanRel, "..") || filepath.IsAbs(cleanRel) {
-		return nil // zip-slip захист: тихо пропускаємо шкідливий/сміттєвий шлях
+		return nil
 	}
 	if shsync.ValidateRelPath(relPath) != nil {
-		return nil // диск/NUL/виконуваний файл (.exe/.bat…) — не розпаковуємо
+		return nil
 	}
 	destPath := filepath.Join(destRoot, cleanRel)
 	if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
@@ -1670,12 +1336,11 @@ func extractZipEntryTo(f *zip.File, destRoot, relPath string) error {
 		return err
 	}
 	defer out.Close()
-	_, err = io.Copy(out, io.LimitReader(rc, 2<<30)) // стеля 2 ГБ на файл (zip-бомба)
+	_, err = io.Copy(out, io.LimitReader(rc, 2<<30))
 	return err
 }
 
-// findExtractedIcon шукає типове ім'я іконки модпаку в розпакованому
-// gameDir (icon.png в корені overrides — конвенція Modrinth/Prism).
+// findExtractedIcon шукає типове ім'я іконки модпаку в розпакованому gameDir.
 func findExtractedIcon(gameDir string) string {
 	for _, name := range []string{"icon.png", "pack.png", "modpack.png"} {
 		p := filepath.Join(gameDir, name)
@@ -1686,9 +1351,7 @@ func findExtractedIcon(gameDir string) string {
 	return ""
 }
 
-// downloadImportTasks завантажує список файлів модів у modsDir паралельно
-// (maxConcurrent воркерів), верифікує SHA1 при наявності, і публікує
-// прогрес у той самий контракт, яким живиться картка/сторінка збірки.
+// downloadImportTasks завантажує список файлів модів у modsDir паралельно (maxConcurrent воркерів).
 func downloadImportTasks(ctx context.Context, tasks []importTask, gameDir string, maxConcurrent int, packID string, report func(ImportProgress)) error {
 	var bytesTotal int64
 	for _, t := range tasks {
@@ -1704,29 +1367,15 @@ func downloadImportTasks(ctx context.Context, tasks []importTask, gameDir string
 		speedBytes  int64
 	)
 
-	// ДОЧІРНІЙ контекст з cancel: щойно перший файл впав — скасовуємо решту
-	// вантажень, що ще в польоті, щоб wg.Wait() не чекав їх до 5-хв таймауту
-	// HTTP-клієнта (інакше помилка одного файла з'являлась би через хвилини,
-	// і імпорт виглядав «завислим без причини»).
 	dctx, dcancel := context.WithCancel(ctx)
 	defer dcancel()
 
 	sem := make(chan struct{}, maxConcurrent)
 	var wg sync.WaitGroup
-	// HTTP-клієнт з явним Transport: stallReader (нижче) обриває лише
-	// завмерле ТІЛО відповіді, а фаза очікування ЗАГОЛОВКІВ (client.Do
-	// перед першим байтом) без ResponseHeaderTimeout могла висіти весь
-	// 5-хв Timeout клієнта на мовчазному CDN-з'єднанні — «0.0 МБ/с і
-	// ніколи не відвисає». Тепер сервер, що прийняв TCP і не шле відповідь,
-	// обривається через downloadResponseHeaderTimeout.
 	client := &http.Client{
 		CheckRedirect: protectDownloadRedirect,
 		Timeout:       5 * time.Minute,
 		Transport: &http.Transport{
-			// Proxy — збереження поведінки дефолтного транспорту (див.
-			// NewCurseForgeClient: явний Transport не успадковує
-			// ProxyFromEnvironment, тож без нього запити до CDN йшли б в
-			// обхід системного/корпоративного проксі).
 			Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{
 				Timeout:   20 * time.Second,
@@ -1754,7 +1403,7 @@ func downloadImportTasks(ctx context.Context, tasks []importTask, gameDir string
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(task importTask) {
-			defer crashguard.Recover("imports.go:1704")
+			defer crashguard.Recover("downloadImportTasks")
 			defer wg.Done()
 			defer func() { <-sem }()
 
@@ -1777,10 +1426,6 @@ func downloadImportTasks(ctx context.Context, tasks []importTask, gameDir string
 				BytesDownloaded: atomic.LoadInt64(&bytesDone),
 			})
 
-			// ПЛАВНИЙ прогрес: downloadOneFile викликає onBytes на кожному
-			// прочитаному блоці, тут оновлюємо спільні лічильники і
-			// публікуємо подію не частіше ніж раз на ~150мс (замість
-			// стрибків 0%→100% по завершенні файлів).
 			lastReport := time.Now()
 			onBytes := func(delta int64) {
 				atomic.AddInt64(&bytesDone, delta)
@@ -1811,9 +1456,6 @@ func downloadImportTasks(ctx context.Context, tasks []importTask, gameDir string
 				})
 			}
 
-			// Скільки байт цього файла вже зараховано в загальний прогрес:
-			// повторна спроба з нуля (HTTP 200 після обриву) інакше
-			// рахувала б ті самі байти двічі, і смуга «перескакувала» 100 %.
 			var counted int64
 			countedBytes := func(delta int64) {
 				counted += delta
@@ -1825,18 +1467,16 @@ func downloadImportTasks(ctx context.Context, tasks []importTask, gameDir string
 			}
 			if err != nil {
 				if dctx.Err() != nil {
-					return // скасовано користувачем АБО першою помилкою — без другого повідомлення
+					return
 				}
 				mu.Lock()
 				if firstErr == nil {
 					firstErr = fmt.Errorf("%s: %w", task.relPath, err)
-					dcancel() // прибираємо решту вантажень — помилка вже відома, чекати їх безглуздо
+					dcancel()
 				}
 				mu.Unlock()
 				return
 			}
-			// bytesDone/speedBytes вже оновлені через onBytes (по блоках),
-			// тут лише лічильник файлів і підсумковий репорт по файлу.
 			newDone := atomic.AddInt32(&filesDone, 1)
 
 			mu.Lock()
@@ -1874,8 +1514,7 @@ func downloadImportTasks(ctx context.Context, tasks []importTask, gameDir string
 	return nil
 }
 
-// progressReader — обгортка io.Reader, що сповіщає про кожен прочитаний
-// блок (для плавного прогресу під час одного файлу).
+// progressReader — обгортка io.Reader.
 type progressReader struct {
 	r       io.Reader
 	onBytes func(int64)
@@ -1896,55 +1535,23 @@ func (p *progressReader) Close() error {
 	return nil
 }
 
-// downloadStallTimeout — скільки часу з'єднання може мовчати (жодного
-// байта) перед тим, як downloadOneFile вважає його завислим і перезапускає
-// завантаження. Скарга «качається, потім зависає на одному моді, швидкість
-// 0.0 МБ/с і ніколи не відвисає» — це саме stall-з'єднання: сервер/CDN
-// припиняє слати дані посеред файлу, TCP-з'єднання лишається відкритим, і
-// io.Copy блокується назавжди (HTTP-таймаут клієнта в 5 хв — лише загальний
-// ліміт запиту, тож екран «зависає» на хвилини). stallReader обриває таке
-// читання через цей час, а retry-цикл downloadOneFile перезапускає файл з
-// місця зупинки (Range + наявний .part) — замість вічного 0.0 МБ/с.
-//
-// var (не const): тест підміняє на мілісекунди, щоб перевірити stall-логіку
-// без 30-секундного очікування.
-// downloadResponseHeaderTimeout — скільки чекати перші ЗАГОЛОВКИ відповіді
-// (фаза client.Do до першого байта). Сервер, що прийняв TCP і мовчить
-// (типовий стіл CDN «швидкість 0.0 МБ/с»), обривається тут, а не висить
-// увесь 5-хв Timeout клієнта. var (не const): тест зменшує для швидкої
-// перевірки без 45-секундного очікування.
 var downloadResponseHeaderTimeout = 20 * time.Second
 
 var downloadStallTimeout = 15 * time.Second
 
-// downloadMaxAttempts — скільки разів downloadOneFile повторює файл при
-// тимчасових помилках (stall, обрив, 5xx/429). Кожна спроба докачує з
-// місця зупинки через Range, тож повтор не витрачає вже завантажене.
-// var (не const): тест зменшує, щоб швидко перевірити вичерпання спроб.
 var downloadMaxAttempts = 3
 
-// retryableDownloadError — тимчасова помилка завантаження (стіл з'єднання,
-// обрив, 5xx, 429): має сенс повторити спробу з Range-докачкою.
+// retryableDownloadError — тимчасова помилка завантаження (стіл з'єднання, обрив, 5xx, 429).
 type retryableDownloadError struct{ msg string }
 
 func (e *retryableDownloadError) Error() string { return e.msg }
 
-// fatalDownloadError — постійна помилка (404, 401/403, битий SHA1):
-// повторювати безглуздо.
+// fatalDownloadError — постійна помилка (404, 401/403, битий SHA1): повторювати безглуздо.
 type fatalDownloadError struct{ msg string }
 
 func (e *fatalDownloadError) Error() string { return e.msg }
 
-// stallReader обриває читання з'єднання, якщо за stallTimeout не прийшло
-// жодного байта. Таймер перезапускається на кожному прочитаному блоці;
-// якщо він спрацював — закриваємо з'єднання (розблокування заблокованого
-// Read) і наступні читання повертають retryableDownloadError.
-//
-// ctx-aware: при скасуванні користувачем (CancelModpackImport/PauseDownload
-// — кнопка «Скасувати»/«Пауза» на сторінці збірки) заблокований Read має
-// розблокуватись МИТТЄВО, а не чекати downloadStallTimeout. Без цього
-// скасування під час завислого з'єднання «зависало» на 30с (користувач
-// тисне «Скасувати» — нічого не відбувається).
+// stallReader обриває читання з'єднання, якщо за stallTimeout не прийшло жодного байта.
 type stallReader struct {
 	r         io.ReadCloser
 	timer     *time.Timer
@@ -1958,14 +1565,8 @@ type stallReader struct {
 func newStallReader(ctx context.Context, r io.ReadCloser, timeout time.Duration) *stallReader {
 	s := &stallReader{r: r, timeout: timeout, done: make(chan struct{})}
 	s.timer = time.AfterFunc(timeout, s.stall)
-	// Спостерігач за скасуванням: як тільки ctx скасовано — закриваємо
-	// з'єднання так само, як таймер стілу (stall()), тож заблокований
-	// s.r.Read нижче поверне помилку і retry-цикл побачить ctx.Err().
-	// select на s.done (закривається в Close) гарантує, що горутина ВИЙДЕ
-	// одразу після завершення читання, а не чекатиме ctx.Done до кінця
-	// життя процесу (ctx імпорту при успішному завершенні не скасовується).
 	go func() {
-		defer crashguard.Recover("imports.go:1903")
+		defer crashguard.Recover("newStallReader")
 		select {
 		case <-ctx.Done():
 		case <-s.done:
@@ -1985,8 +1586,6 @@ func (s *stallReader) stall() {
 	s.mu.Lock()
 	if !s.stalled {
 		s.stalled = true
-		// Закриваємо з'єднання — заблокований Read нижче поверне помилку,
-		// яку stallReader.Read замінить на retryableDownloadError.
 		s.r.Close()
 	}
 	s.mu.Unlock()
@@ -2001,7 +1600,6 @@ func (s *stallReader) Read(b []byte) (int, error) {
 	}
 	n, rerr := s.r.Read(b)
 	if n > 0 {
-		// Блок даних прийшов — перезапускаємо таймер завмирання.
 		s.timer.Stop()
 		s.timer = time.AfterFunc(s.timeout, s.stall)
 	}
@@ -2018,18 +1616,11 @@ func (s *stallReader) Read(b []byte) (int, error) {
 
 func (s *stallReader) Close() error {
 	s.timer.Stop()
-	// Закриваємо done — спостерігач за ctx.Done вийде, навіть якщо ctx
-	// імпорту ще живий (успішне завершення завантаження): жодного витоку
-	// горутин на кожну спробу/файл.
 	s.closeOnce.Do(func() { close(s.done) })
 	return s.r.Close()
 }
 
-// downloadOneFile качає один файл модпаку з retry-циклом: на тимчасових
-// помилках (стіл з'єднання, обрив, 5xx/429) перезапускає спробу, яка
-// докачує з місця зупинки через Range + наявний .part. Без цього один
-// завислий мод висів на 0.0 МБ/с назавжди і валив весь імпорт по закінченню
-// 5-хвилинного таймауту HTTP-клієнта.
+// downloadOneFile качає один файл модпаку з retry-циклом.
 func downloadOneFile(ctx context.Context, client *http.Client, task importTask, gameDir string, onBytes func(int64)) (int64, error) {
 	if task.mrpack {
 		if err := mrpackDownloadURL(task.url, false); err != nil {
@@ -2055,7 +1646,6 @@ func downloadOneFile(ctx context.Context, client *http.Client, task importTask, 
 	if cleanRel == "." || strings.HasPrefix(cleanRel, "..") || filepath.IsAbs(cleanRel) {
 		return 0, &fatalDownloadError{msg: fmt.Sprintf("недопустимий шлях файлу в маніфесті: %s", task.relPath)}
 	}
-	// Суворіша перевірка: диски/NUL/`\..`, виконувані файли (.exe/.bat/.ps1…).
 	if err := shsync.ValidateRelPath(task.relPath); err != nil {
 		return 0, &fatalDownloadError{msg: fmt.Sprintf("небезпечний файл у збірці: %v", err)}
 	}
@@ -2064,11 +1654,9 @@ func downloadOneFile(ctx context.Context, client *http.Client, task importTask, 
 		return 0, err
 	}
 
-	// Resume/повторний запуск: файл уже повністю скачаний і SHA1 збігається — НЕ
-	// качаємо з нуля.
 	if task.sha1 != "" && fileExists(dest) && fileMatchesImportTask(dest, task) {
 		if onBytes != nil {
-			onBytes(task.fileSize) // щоб прогрес-байт не «стрибав» назад при resume
+			onBytes(task.fileSize)
 		}
 		return task.fileSize, nil
 	}
@@ -2079,7 +1667,6 @@ func downloadOneFile(ctx context.Context, client *http.Client, task importTask, 
 			return 0, ctx.Err()
 		}
 		if attempt > 1 {
-			// Невелика пауза між спробами (429/5xx rate-limit friendly).
 			select {
 			case <-time.After(time.Duration(attempt-1) * 2 * time.Second):
 			case <-ctx.Done():
@@ -2093,7 +1680,6 @@ func downloadOneFile(ctx context.Context, client *http.Client, task importTask, 
 		lastErr = err
 		var retry *retryableDownloadError
 		if !errors.As(err, &retry) {
-			// Фатальна помилка (404, 401/403, битий SHA1) — повторювати ні до чого.
 			return 0, err
 		}
 	}
@@ -2103,13 +1689,9 @@ func downloadOneFile(ctx context.Context, client *http.Client, task importTask, 
 	return 0, fmt.Errorf("%d спроби завантаження не вдалися: %w", downloadMaxAttempts, lastErr)
 }
 
-// downloadOneAttempt — одна спроба завантаження файлу з Range-докачкою,
-// stall-детектором і перевіркою SHA1.
+// downloadOneAttempt — одна спроба завантаження файлу з Range-докачкою, stall-детектором і перевіркою SHA1.
 func downloadOneAttempt(ctx context.Context, client *http.Client, task importTask, dest string, onBytes func(int64)) (int64, error) {
 	tmp := dest + ".part"
-	// Range-продовження (пауза/крах/невдала спроба): якщо .part вже існує,
-	// докачуємо з місця зупинки, а не з нуля. sha1-хеш наявної частини також
-	// враховується (інакше перевірка після докачки дала б невірну суму).
 	var resumeFrom int64
 	if fi, err := os.Stat(tmp); err == nil {
 		resumeFrom = fi.Size()
@@ -2120,9 +1702,6 @@ func downloadOneAttempt(ctx context.Context, client *http.Client, task importTas
 		return 0, err
 	}
 	req.Header.Set("User-Agent", "shaurma-team/shaurma-launcher/2.0 (+custompack-import; +https://github.com/B23101/Shaurma-Launcher)")
-	// CurseForge CDN вимагає x-api-key на прямих завантаженнях файлів
-	// (edge.forgecdn.net) — без нього повертає 401. Modrinth-файли ключа
-	// не потребують, тож додаємо заголовок лише для forgecdn.net-посилань.
 	if IsCurseForgeCDNURL(task.url) && HasCurseForgeAPIKey() {
 		req.Header.Set("x-api-key", CurseForgeAPIKeyValue())
 	}
@@ -2141,25 +1720,14 @@ func downloadOneAttempt(ctx context.Context, client *http.Client, task importTas
 
 	switch resp.StatusCode {
 	case 200:
-		// Сервер не підтримує Range — віддає повний контент, починаємо з нуля
-		// (O_TRUNC важливий: без нього старий .part, довший за новий контент,
-		// лишив би хвіст, і зіпсований файл перейменувався б у фінальний).
 		resumeFrom = 0
 	case 206:
-		// Докачка з місця зупинки — як очікували.
 	case 416:
-		// Range неприйнятний. Реальний сценарій з retry-циклом: попередня
-		// спроба СКАЧАЛА ВЕСЬ файл у .part і впала на 5-хв таймауті HTTP-клієнта
-		// на останньому кроці (до перейменування). Тоді 416 — це «файл уже
-		// повний»: перевіряємо SHA1 наявного .part і, якщо збігся, одразу
-		// перейменовуємо в фінальний — замість повторного качання з нуля.
 		if task.sha1 != "" && fileExists(tmp) && fileMatchesImportTask(tmp, task) {
 			if err := os.Rename(tmp, dest); err == nil {
 				return 0, nil
 			}
 		}
-		// Інакше .part битий/неповний — стираємо і починаємо з нуля
-		// (наступна спроба retry-циклу качає файл повністю).
 		os.Remove(tmp)
 		return 0, &retryableDownloadError{msg: "Range-запит не задоволено (HTTP 416)"}
 	case 429:
@@ -2168,10 +1736,6 @@ func downloadOneAttempt(ctx context.Context, client *http.Client, task importTas
 		if resp.StatusCode >= 500 {
 			return 0, &retryableDownloadError{msg: fmt.Sprintf("HTTP %d (серверна помилка CDN)", resp.StatusCode)}
 		}
-		// Фатально (404/401/403/…): повтор безглуздий. Прибираємо .part від
-		// ПОПЕРЕДНІХ спроб/запусків — інакше застарілий частковий файл від
-		// цього ж шляху лишався б на диску і наступний запуск резюмив би
-		// поверх чужого контенту (якщо за URL тепер інший файл).
 		os.Remove(tmp)
 		return 0, &fatalDownloadError{msg: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
@@ -2195,7 +1759,6 @@ func downloadOneAttempt(ctx context.Context, client *http.Client, task importTas
 	var writer io.Writer = out
 	if task.sha1 != "" {
 		writer = io.MultiWriter(out, hasher)
-		// Хеш частини, що вже на диску (resume): читаємо її спочатку.
 		if resumeFrom > 0 {
 			if pf, err := os.Open(tmp); err == nil {
 				io.Copy(hasher, io.LimitReader(pf, resumeFrom))
@@ -2208,8 +1771,6 @@ func downloadOneAttempt(ctx context.Context, client *http.Client, task importTas
 	if onBytes != nil {
 		body = &progressReader{r: resp.Body, onBytes: onBytes}
 	}
-	// stall-детектор поверх прогрес-рідера: завмерле з'єднання обривається
-	// через downloadStallTimeout замість вічного 0.0 МБ/с (див. downloadStallTimeout).
 	body = newStallReader(ctx, body, downloadStallTimeout)
 	defer body.Close()
 
@@ -2228,7 +1789,6 @@ func downloadOneAttempt(ctx context.Context, client *http.Client, task importTas
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
-		// .part навмисно ЛИШАЄМО: наступна спроба докачає з місця зупинки.
 		return 0, &retryableDownloadError{msg: fmt.Sprintf("обрив під час завантаження: %v", copyErr)}
 	}
 	if closeErr != nil {
@@ -2237,9 +1797,6 @@ func downloadOneAttempt(ctx context.Context, client *http.Client, task importTas
 	if task.sha1 != "" {
 		sum := hex.EncodeToString(hasher.Sum(nil))
 		if !strings.EqualFold(sum, task.sha1) {
-			// Хеш не збігся — файл битий, лишати .part немає сенсу (наступна
-			// спроба качала б поверх чужого контенту). Фатально: повтор CDN
-			// не виправить постійно биту відповідь.
 			os.Remove(tmp)
 			return 0, &fatalDownloadError{msg: fmt.Sprintf("SHA1 не збігається (очікувано %s, отримано %s)", task.sha1, sum)}
 		}

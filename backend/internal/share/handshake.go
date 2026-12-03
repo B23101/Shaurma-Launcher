@@ -10,12 +10,6 @@ import (
 	"time"
 )
 
-// P2P-вхід гостя (127.0.0.2:25565) маршрутизує з'єднання за ДОМЕНОМ із першого
-// пакета — Minecraft Handshake. Тож одержувач відкриває тунель, написавши
-// справжній хендшейк із адресою кімнати (WriteHandshake), а відправник, куди
-// хост-проксі ПЕРЕГРАЄ той самий пакет перед нашими даними, мусить його
-// проковтнути (skipConn).
-
 const handshakeMaxFrame = 2048
 
 func putVarint(b []byte, v uint32) []byte {
@@ -30,16 +24,14 @@ func putVarint(b []byte, v uint32) []byte {
 	}
 }
 
-// WriteHandshake пише Minecraft Handshake (id 0x00): версія протоколу, адреса,
-// порт, наступний стан. state=1 (status) не займає слот кімнати гостьового
-// сервісу — для передачі це потрібно, щоб не блокувати вхід у гру.
+// WriteHandshake пише Minecraft Handshake (id 0x00): версія протоколу, адреса, порт, наступний стан.
 func WriteHandshake(w io.Writer, serverAddress string, state int) error {
 	var p []byte
 	p = putVarint(p, 0x00)
 	p = putVarint(p, 763)
 	p = putVarint(p, uint32(len(serverAddress)))
 	p = append(p, serverAddress...)
-	p = append(p, 0x63, 0xDD) // 25565
+	p = append(p, 0x63, 0xDD)
 	p = putVarint(p, uint32(state))
 	frame := putVarint(nil, uint32(len(p)))
 	frame = append(frame, p...)

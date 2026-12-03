@@ -11,7 +11,6 @@ import (
 )
 
 // hwidParts — стабільні апаратні/системні ознаки (реалізація залежить від ОС).
-// MAC-адреси свідомо НЕ використовуються.
 var hwidParts = collectHWIDParts
 
 type hwidGen struct {
@@ -20,7 +19,7 @@ type hwidGen struct {
 	err  error
 }
 
-// NewHWIDGenerator — HWID = sha256("shaurma-hwid-v1|" + відсортовані ознаки). Рахується раз.
+// NewHWIDGenerator — HWID = sha256("shaurma-hwid-v1|" + відсортовані ознаки).
 func NewHWIDGenerator() HWIDGenerator { return &hwidGen{} }
 
 func (g *hwidGen) HWID() (string, error) {
@@ -40,7 +39,6 @@ func computeHWID(parts map[string]string) (string, error) {
 		keys = append(keys, k)
 		n++
 	}
-	// Без хоча б одного «сильного» джерела (machine-id/MachineGuid) відбиток ненадійний.
 	if parts["machine"] == "" || n < 1 {
 		return "", errors.New("shaurmaid: не вдалося отримати апаратні ознаки ПК")
 	}

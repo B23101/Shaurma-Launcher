@@ -1,10 +1,5 @@
 package custompack
 
-// Юніт-тести вибору «останнього дозволеного файлу» (CFLatestFile) — без
-// мережі, на синтетичних списках. Списки вважаються відсортованими
-// новіші-перші (так повертає GetModFiles): releaseType 1=release,
-// 2=beta, 3=alpha, 0=невідомий (легасі).
-
 import "testing"
 
 func cfHit(id int, rt int) CFFileHit {
@@ -14,10 +9,10 @@ func cfHit(id int, rt int) CFFileHit {
 func TestCFLatestFileChannelRules(t *testing.T) {
 	tests := []struct {
 		name       string
-		files      []CFFileHit // новіші-перші
+		files      []CFFileHit
 		allowBeta  bool
 		allowAlpha bool
-		wantID     int // 0 = nil (жоден дозволений)
+		wantID     int
 	}{
 		{
 			name:   "beta над release, без дозволу прев'ю → останній release",
@@ -31,9 +26,9 @@ func TestCFLatestFileChannelRules(t *testing.T) {
 			wantID:    30,
 		},
 		{
-			name:      "лише beta, без дозволу → nil",
-			files:     []CFFileHit{cfHit(30, 2), cfHit(29, 2)},
-			wantID:    0,
+			name:   "лише beta, без дозволу → nil",
+			files:  []CFFileHit{cfHit(30, 2), cfHit(29, 2)},
+			wantID: 0,
 		},
 		{
 			name:      "лише beta, з дозволом → beta",

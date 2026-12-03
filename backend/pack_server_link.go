@@ -7,16 +7,7 @@ import (
 	"shaurma-launcher-backend/internal/servers"
 )
 
-// ── Сервер разом зі збіркою ─────────────────────────────────────────────
-//
-// Зв'язок збірка ↔ сервер (servers.PackServerLink, pack-links.json):
-// «Грати» запускає й сервер, а після входу в гру можна одразу підключитися
-// до нього; після закриття гри сервер за бажанням зупиняється.
-
-// startLinkedServers запускає сервери, прив'язані до збірки, і (якщо
-// попрошено) підставляє автоприєднання до першого з них. joinFixed=true —
-// адресу для цього запуску вже задано явно (ярлик, «Грати» на сервері),
-// її не перекриваємо.
+// startLinkedServers запускає сервери.
 func (a *App) startLinkedServers(packID string, icfg *model.InstanceConfig, joinFixed bool) {
 	if a.srvAPI == nil {
 		return
@@ -47,8 +38,7 @@ func (a *App) startLinkedServers(packID string, icfg *model.InstanceConfig, join
 	}
 }
 
-// stopLinkedServers зупиняє сервери з «зупиняти разом зі збіркою», коли
-// закрилась остання сесія цієї збірки.
+// stopLinkedServers зупиняє сервери з «зупиняти разом зі збіркою», коли закрилась остання сесія цієї збірки.
 func (a *App) stopLinkedServers(packID string) {
 	if a.srvAPI == nil || a.sessionsM.RunningOnBuild(packID) != nil {
 		return

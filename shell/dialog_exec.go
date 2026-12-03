@@ -1,11 +1,5 @@
 package main
 
-// dialog_exec.go — системні діалоги (вибір файлів/теки, збереження файлу).
-// Shell приймає options_json і будує нативний Wails-діалог; результат —
-// шлях(и) або "" при скасуванні. ВАЖЛИВО: діалоги викликаються ЛИШЕ з
-// не-UI потоків (диспетчер Bridge.Invoke або горутини DLL) — сам Wails
-// переносить показ на головний потік, як і в оригінальному лаунчері.
-
 import (
 	"encoding/json"
 	"strings"
@@ -13,8 +7,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// dialogOpts — формат options_json (bridge.h): {"title":..,"directories":..,
-// "defaultName":..,"filters":[{"name":..,"extensions":[..]}]}.
+// dialogOpts — формат options_json (bridge.h).
 type dialogOpts struct {
 	Title       string `json:"title"`
 	Directories bool   `json:"directories"`
@@ -66,7 +59,7 @@ func dialogOpenFile(optsJSON string) string {
 	return path
 }
 
-// dialogOpenFiles — КІЛЬКА файлів (масив шляхів у JSON).
+// dialogOpenFiles — кілька файлів (масив шляхів у JSON).
 func dialogOpenFiles(optsJSON string) string {
 	o := parseDialogOpts(optsJSON)
 	app := application.Get()
@@ -98,8 +91,6 @@ func dialogSaveFile(optsJSON string) string {
 		return ""
 	}
 	dlg := app.Dialog.SaveFile()
-	// SaveFileDialogStruct не має SetTitle (тільки OpenFileDialog) —
-	// назва діалогу задається через defaultName + кнопки системно.
 	if o.DefaultName != "" {
 		dlg.SetFilename(o.DefaultName)
 	}

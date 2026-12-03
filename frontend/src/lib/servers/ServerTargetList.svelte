@@ -1,19 +1,12 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // ── Список серверів як цілей встановлення ─────────────────────────────
-  // Використовується ВСІМА місцями браузера контенту, де є вибір цілі
-  // (сайдбар ContentBrowser, перемикач цілі на сторінці проєкту, діалог
-  // «Встановити»), щоб сервери скрізь виглядали й поводились однаково:
-  //   • реальна іконка сервера (власна або іконка його ядра) і колір;
-  //   • показуємо ЛИШЕ сервери, що підтримують поточний вид контенту
-  //     (моди → мод-ядра, плагіни → плагін-ядра).
   import { onMount } from 'svelte'
   import { App } from '../wails'
   import { t } from '../i18n.svelte'
   import type { BrowserServerCompatEntry, ServerFolder } from '../types'
-  import PackPicker from '../PackPicker.svelte'
-  import type { PackRow, PackFolderRow, PackPickerItem } from '../PackPicker.svelte'
+  import PackPicker from '../packs/PackPicker.svelte'
+  import type { PackRow, PackFolderRow, PackPickerItem } from '../packs/PackPicker.svelte'
   import {
     kindForTab, serversForTab, serverVisual, coreName,
     type BrowserServer,
@@ -21,32 +14,16 @@
 
   let {
     servers = [],
-    // Вкладка браузера ('mod' | 'plugin' | …) — визначає, які сервери
-    // підтримують поточний контент.
     tab = 'mod',
-    // id вибраного сервера.
     selectedId = '',
     onpick = (_s: BrowserServer) => {},
-    // Залишено для сумісності з викликами: вигляд однаковий скрізь
-    // (рядок як у збірок), радіо-кружечки прибрано.
     variant = 'radio' as 'radio' | 'row',
-    // Ім'я групи радіо (щоб не конфліктувати з іншими радіо на сторінці).
     name = 'cb-target',
-    // allKinds — сервер підходить, якщо тримає БУДЬ-ЩО (моди АБО плагіни):
-    // для колекцій, де змішано різні типи. Тоді `tab` ігнорується.
     allKinds = false,
-    // compat — результат перевірки сумісності (GetBrowserServerCompat):
-    // несумісні сервери показуються вимкненими з причиною. null — без перевірки.
     compat = null as BrowserServerCompatEntry[] | null,
-    // checking — перевірка ще йде (рядки з індикатором, клік недоступний).
     checking = false,
-    // installButton — діалог встановлення: у кожному рядку кнопка «Встановити»
-    // (як у списку збірок), клік по самому рядку нічого не робить.
     installButton = false,
-    // installedDisabled — (лише з installButton) уже встановлений сервер: кнопка
-    // «Встановлено» вимкнена. Інакше — зелена галочка + «Перевстановити».
     installedDisabled = false,
-    // class — додатковий CSS-клас списку (ті самі, що й у PackPicker збірок).
     class: cls = '',
   }: {
     servers?: BrowserServer[]
@@ -75,17 +52,14 @@
     return ''
   }
 
-  // Сервери, придатні для поточної вкладки (решту НЕ показуємо взагалі).
   const shown = $derived.by(() => {
     const list = allKinds
       ? servers.filter(s => serversForTab([s], 'mod').length > 0 || serversForTab([s], 'plugin').length > 0)
       : serversForTab(servers, tab)
-    // Сумісні — першими (стабільне сортування зберігає порядок усередині груп).
     return compat ? list.slice().sort((a, b) => Number(blocked(a.id)) - Number(blocked(b.id))) : list
   })
   const kind = $derived(kindForTab(tab))
 
-  // Папки серверів — ті самі, що на сторінці «Сервери» (App.GetServerFolders).
   let folders = $state<ServerFolder[]>([])
   onMount(() => {
     App.GetServerFolders().then(f => { folders = f ?? [] }).catch(() => {})
@@ -93,8 +67,6 @@
 
   const off = (id: string) => blocked(id) || checking
 
-  // Дані для PackPicker: рядок на сервер (іконка/колір з serverVisual — те
-  // саме джерело правди.
   const picker = $derived.by(() => {
     const rowById = new Map<string, PackRow>()
     for (const s of shown) {
@@ -136,7 +108,6 @@
     if (s && !off(id)) onpick(s)
   }
 
-  // Лишаємо cb-pp для компактного вигляду в сайдбарі (variant="radio").
   const listClass = $derived([cls, variant === 'radio' ? 'cb-pp' : ''].filter(Boolean).join(' '))
 </script>
 

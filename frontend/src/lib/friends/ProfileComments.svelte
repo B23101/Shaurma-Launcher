@@ -1,13 +1,8 @@
 <script lang="ts">
-  // ProfileComments — коментарі під профілем (за мотивами Steam, але короткі й з жорсткими
-  // лімітами): до 40 символів, до 3 коментарів від мене в одному профілі, під кожним — реакції.
-  // ВСІ ЛІМІТИ ТРИМАЄ СЕРВЕР; тут вони лише підказки в інтерфейсі (лічильник, блокування кнопки).
-  // Список вантажиться один раз при відкритті профілю й після власної відправки; реакції
-  // оновлюються локально без повторного запиту, щоб не навантажувати слабкий сервер.
   import { fly } from 'svelte/transition'
   import { t } from '../i18n.svelte'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { tip } from './tooltip'
   import { friendHead } from './friendHead'
   import FAvatar from './FAvatar.svelte'
@@ -16,15 +11,12 @@
   let { profileId, isOwner = false, onopen = null, onopenself = null }: {
     profileId: string
     isOwner?: boolean
-    /** Клік по моєму власному коментарю → відкрити «Мій акаунт» (свій профіль сервер як «чужий» не видає). */
     onopenself?: (() => void) | null
-    /** Клік по автору коментаря → відкрити його профіль. null — автори не клікабельні. */
     onopen?: ((accountId: string, nickname: string) => void) | null
   } = $props()
 
   const MAX_LEN = 40
   const PER_AUTHOR = 3
-  // Той самий набір, що й на сервері (символ-у-символ, включно з U+FE0F у серця).
   const EMOJI = ['👍', '❤️', '😂', '😮', '😢', '🔥']
 
   let data = $state<SocialProfileComments | null>(null)
@@ -112,7 +104,6 @@
     }
   }
 
-  // Голови авторів: беремо з загального кешу friendHead (один запит на нік).
   let heads = $state<Record<string, string>>({})
   $effect(() => {
     for (const c of data?.comments ?? []) {
@@ -124,8 +115,7 @@
   })
   const headOf = (nick: string) => heads[nick.toLowerCase()] ?? ''
 
-  // Автор клікабельний, якщо це не власник цього профілю і не я сам:
-  // у чужому профілі canDelete=true лише для мого коментаря, у своєму — «автор = власник».
+  // Автор клікабельний, якщо це не власник цього профілю і не я сам: у чужому профілі canDelete=true лише для мого коментаря, у.
   const isMine = (c: { canDelete: boolean }) => !isOwner && c.canDelete
   const canOpen = (c: { authorId: string; canDelete: boolean }) =>
     !!c.authorId && c.authorId !== profileId && (isMine(c) ? !!onopenself : !!onopen)
@@ -216,7 +206,6 @@
 
 <style>
   .pc { display: grid; gap: 10px; }
-  /* Той самий підпис, що й «Про себе» у профілі: без капсу. */
   .pc-lbl { display: inline-flex; align-items: center; gap: 6px; font: 700 12px/1 var(--font-ui); color: var(--text-dim); }
   .pc-n { padding: 2px 7px; border-radius: 999px; background: var(--hover); color: var(--text-dim); font: 650 11px/1 var(--font-ui); }
 

@@ -41,12 +41,10 @@ func TestPendingProofV2(t *testing.T) {
 	if err := verifyPendingComponent(dir, "updater.dll"); err != nil {
 		t.Fatalf("valid v2 proof rejected: %v", err)
 	}
-	// Підмінений .new між запусками — не застосовується.
 	os.WriteFile(filepath.Join(dir, "updater.dll.new"), []byte("evil bytes here!!"), 0o644)
 	if err := verifyPendingComponent(dir, "updater.dll"); err == nil {
 		t.Fatal("tampered pending file accepted")
 	}
-	// Keyset, підписаний чужим root, — теж ні.
 	_, evilRoot, _ := ed25519.GenerateKey(rand.Reader)
 	os.WriteFile(filepath.Join(dir, "updater.dll.new"), body, 0o644)
 	bad, _ := json.Marshal(map[string]any{"format": 2, "payload": m, "signature": trust.Sign(relPriv, trust.ContextManifest, m), "keyset": ks, "keysetSig": trust.Sign(evilRoot, trust.ContextKeyset, ks)})

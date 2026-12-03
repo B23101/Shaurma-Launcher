@@ -1,19 +1,15 @@
 package download
 
 import (
-	"sync"
 	"shaurma-launcher-backend/internal/crashguard"
+	"sync"
 )
 
 const (
-	// Дефолт ліміту одночасних завантажень (налаштовується у вкладці
-	// «Завдання»; стеля пулу оновлюється через SetLimits).
 	defaultMaxConcurrent = 10
 )
 
-// pool — СПІЛЬНИЙ на весь Engine пул воркерів. Усі черги sync.Runner
-// (hash-моди і worker-файли) ділять один і той самий пул, тож дві
-// паралельні синхронізації не подвоюють реальний мережевий паралелізм.
+// pool — спільний на весь Engine пул воркерів.
 type pool struct {
 	mu      sync.Mutex
 	max     int
@@ -25,8 +21,7 @@ func newPool(max int) *pool {
 	return &pool{max: max, ch: make(chan func(), 256)}
 }
 
-// setCeiling оновлює верхню межу пулу в рантаймі, коли користувач змінює
-// maxConcurrentDownloads у налаштуваннях.
+// setCeiling оновлює верхню межу пулу в рантаймі, коли користувач змінює maxConcurrentDownloads у налаштуваннях.
 func (p *pool) setCeiling(max int) {
 	p.mu.Lock()
 	p.max = max
@@ -55,10 +50,7 @@ func (p *pool) worker() {
 	}
 }
 
-// Engine — спільний пул воркерів завантажень лаунчера. Сам файли не качає:
-// реальне завантаження виконує sync.Runner (двочерговий рушій V2), який
-// бере в Engine спільний пул (Submit) і стелю паралелізму, а HTTP-клієнт —
-// з api.ShaurmaClient (HTTPClientForSync).
+// Engine — спільний пул воркерів завантажень лаунчера.
 type Engine struct {
 	mu   sync.Mutex
 	pool *pool
@@ -68,10 +60,7 @@ func NewEngine() *Engine {
 	return &Engine{pool: newPool(defaultMaxConcurrent)}
 }
 
-// SetLimits оновлює ліміт одночасних завантажень (вкладка «Завдання»):
-// стелю спільного пулу — одразу (впливає на всі черги, що вже виконуються).
-// Ретраї та HTTP-таймаут тут більше не налаштовуються: sync.Runner читає
-// MaxRetries напряму з налаштувань, а HTTP-клієнт живе в api.ShaurmaClient.
+// SetLimits оновлює ліміт одночасних завантажень (вкладка «Завдання»).
 func (e *Engine) SetLimits(maxConcurrent int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -80,7 +69,5 @@ func (e *Engine) SetLimits(maxConcurrent int) {
 	}
 }
 
-// Submit віддає функцію в СПІЛЬНИЙ пул Engine — саме той механізм, який
-// гарантує, що дві черги (hash-моди/worker-файли) чи дві одночасні
-// синхронізації не подвоюють ліміт паралелізму.
+// Submit віддає функцію в спільний пул Engine.
 func (e *Engine) Submit(fn func()) { e.pool.submit(fn) }

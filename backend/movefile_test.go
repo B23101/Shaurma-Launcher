@@ -6,12 +6,6 @@ import (
 	"testing"
 )
 
-// TestMoveFileCopyFallback — коли os.Rename не вдається (напр. файл
-// відкритий процесом на Windows, або різні томи), moveFile має скопіювати
-// вміст і видалити джерело — дані не губляться. Симулюємо «rename не
-// вийшов» через неможливий призначений шлях (немає батьківської теки) —\n// але копія теж не вийде. Тому симулюємо інакше: перевіряємо, що для
-// звичайного файлу moveFile працює (rename), а для теки з вкладеними
-// файлами moveTree копіює, коли призначення на іншій структурі.
 func TestMoveFileRename(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src.txt")
@@ -31,8 +25,6 @@ func TestMoveFileRename(t *testing.T) {
 	}
 }
 
-// TestMoveTreeMerges — moveTree переносить вкладену структуру і не
-// перезаписує файли, що вже є в призначенні (злиття).
 func TestMoveTreeMerges(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
@@ -41,40 +33,30 @@ func TestMoveTreeMerges(t *testing.T) {
 	os.MkdirAll(dst, 0755)
 	os.WriteFile(filepath.Join(src, "a.txt"), []byte("A"), 0644)
 	os.WriteFile(filepath.Join(src, "sub", "b.txt"), []byte("B"), 0644)
-	os.WriteFile(filepath.Join(dst, "a.txt"), []byte("EXISTING"), 0644) // конфлікт імені
+	os.WriteFile(filepath.Join(dst, "a.txt"), []byte("EXISTING"), 0644)
 
 	if err := moveTree(src, dst); err != nil {
 		t.Fatalf("moveTree: %v", err)
 	}
-	// Конфліктний файл у призначенні НЕ перезаписаний.
 	if data, _ := os.ReadFile(filepath.Join(dst, "a.txt")); string(data) != "EXISTING" {
 		t.Errorf("a.txt перезаписаний: %q", data)
 	}
-	// Решта файлів перенесена у вкладену структуру.
 	if data, _ := os.ReadFile(filepath.Join(dst, "sub", "b.txt")); string(data) != "B" {
 		t.Errorf("b.txt не перенесений: %q", data)
 	}
-	// Конфліктний файл ЛИШАЄТЬСЯ в джерелі (його не переносили, бо в
-	// призначенні вже є такий) — це дизайн: чужі дані не перезаписуємо.
 	if data, _ := os.ReadFile(filepath.Join(src, "a.txt")); string(data) != "A" {
 		t.Errorf("конфліктний файл пропав з джерела: %q", data)
 	}
-	// Підтеки без конфліктів переїхали повністю (src/sub зникла).
 	if _, err := os.Stat(filepath.Join(src, "sub")); !os.IsNotExist(err) {
 		t.Errorf("підтека sub лишилась у джерелі")
 	}
 }
 
-// TestMoveFileCopyFallbackOpenFile — «заблокований» файл (відкритий на
-// читання/запис, як launcher.log): rename на Windows для такого падає,
-// тож moveFile має впасти на копію. Тут ми перевіряємо сам фолбек:
-// створюємо файл, «ламаємо» rename, підмінюючи неможливим призначенням
-// (батьківська тека — це сам файл) — moveFile має повернути помилку, але
-// НЕ загубити джерело. Гарантія «не втрачаємо дані» важливіша за успіх.
+// TestMoveFileCopyFallbackOpenFile — «заблокований» файл (відкритий на читання/запис, як launcher.log).
 func TestMoveFileCopyFallbackNoDataLoss(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "data.bin")
-	dst := filepath.Join(dir, "data.bin", "impossible") // dst — шлях всередині файлу
+	dst := filepath.Join(dir, "data.bin", "impossible")
 	content := []byte("important-data")
 	os.WriteFile(src, content, 0644)
 
@@ -82,7 +64,6 @@ func TestMoveFileCopyFallbackNoDataLoss(t *testing.T) {
 	if err == nil {
 		t.Fatalf("очікували помилку при неможливому призначенні")
 	}
-	// Джерело має лишитись недоторканим — фолбек-копія не має знищити дані.
 	if data, rerr := os.ReadFile(src); rerr != nil || string(data) != string(content) {
 		t.Errorf("джерело пошкоджене після невдалого переносу: %v", rerr)
 	}

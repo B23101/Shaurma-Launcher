@@ -106,7 +106,6 @@ func TestInstanceConfigPerFile(t *testing.T) {
 		t.Fatalf("SaveInstanceConfig: %v", err)
 	}
 
-	// Перевіряємо що instance.json створився
 	instFile := filepath.Join(instancesDir, "p1", "instance.json")
 	if _, err := os.Stat(instFile); err != nil {
 		t.Fatalf("instance.json не створено: %v", err)
@@ -221,7 +220,7 @@ func TestScanAndRegisterInstances(t *testing.T) {
 	dir := t.TempDir()
 	instancesDir := filepath.Join(dir, "instances")
 	os.MkdirAll(filepath.Join(instancesDir, "myPack", ".minecraft"), 0755)
-	os.MkdirAll(filepath.Join(instancesDir, "justAFolder"), 0755) // без .minecraft
+	os.MkdirAll(filepath.Join(instancesDir, "justAFolder"), 0755)
 	os.MkdirAll(filepath.Join(instancesDir, ".hidden"), 0755)
 
 	s, err := Open(dir, instancesDir)
@@ -235,13 +234,11 @@ func TestScanAndRegisterInstances(t *testing.T) {
 		t.Fatalf("ScanAndRegisterInstances = %d, want 1 (лише myPack з .minecraft)", n)
 	}
 
-	// Перевіряємо що instance.json створився для myPack
 	instJSONPath := filepath.Join(instancesDir, "myPack", "instance.json")
 	if _, err := os.Stat(instJSONPath); err != nil {
 		t.Fatalf("instance.json не створено для myPack")
 	}
 
-	// Перевіряємо що instance.json має дефолти
 	raw, err := os.ReadFile(instJSONPath)
 	if err != nil {
 		t.Fatal(err)
@@ -257,13 +254,11 @@ func TestScanAndRegisterInstances(t *testing.T) {
 		t.Errorf("Name = %q, want myPack", icfg.Name)
 	}
 
-	// Перевіряємо registry
 	reg, _ := s.LoadBuildsRegistry()
 	if len(reg) != 1 || reg[0].ID != "myPack" {
 		t.Fatalf("registry = %+v", reg)
 	}
 
-	// Повторний скан — не дублює
 	n2 := s.ScanAndRegisterInstances()
 	if n2 != 0 {
 		t.Fatalf("другий скан = %d, want 0", n2)
@@ -276,7 +271,6 @@ func TestNoBackupForEmptyData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Не пишемо нічого — бекапу не має бути
 	s.BackupNow()
 
 	bakPath := dir + string(os.PathSeparator) + FileName + BackupSuffix
@@ -291,7 +285,6 @@ func TestBackupOnlyForRealData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Пишемо реальні дані
 	s.SaveSettingsRaw(`{"language":"uk"}`)
 	s.BackupNow()
 
@@ -301,10 +294,7 @@ func TestBackupOnlyForRealData(t *testing.T) {
 	}
 }
 
-// ── Інтеграційні тести: повний шлях міграції ───────────────────────
-
 func TestFullRoundtrip(t *testing.T) {
-	// 1. Відкриваємо, пишемо ВСІ типи даних
 	dir := t.TempDir()
 	instDir := filepath.Join(dir, "instances")
 	s, err := Open(dir, instDir)
@@ -312,19 +302,16 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Settings
 	settingsRaw := `{"language":"uk","accent":"orange","instanceDir":"` + instDir + `"}`
 	if err := s.SaveSettingsRaw(settingsRaw); err != nil {
 		t.Fatal(err)
 	}
 
-	// Accounts
 	accs := []model.Account{{ID: "acc1", Username: "Bogdan", Type: "microsoft", AccessToken: "tok", ExpiresAt: 1234567890, UUID: "uuid1"}}
 	if err := s.SaveAccounts(accs); err != nil {
 		t.Fatal(err)
 	}
 
-	// Playtime (per-instance)
 	if err := s.AddPlaytime("pack1", 3600); err != nil {
 		t.Fatal(err)
 	}
@@ -332,81 +319,60 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Playtime sessions
 	if err := s.AddPlaytimeSession("pack1", "acc1", "Bogdan", 600, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
-	// Instance config (per-instance)
 	icfg := model.InstanceConfig{ID: "pack1", Name: "MyPack", MCVersion: "1.20.1", Loader: "fabric", LoaderVersion: "0.15.11", Color: "#ff0000", Source: "modrinth", PlaytimeSeconds: 5400, MaxRAMOverride: 4096}
 	if err := s.SaveInstanceConfig(icfg); err != nil {
 		t.Fatal(err)
 	}
 
-	// Builds registry
 	reg := []RegistryEntry{{ID: "pack1", Kind: "custom", InstalledVersion: "v1", InstalledAt: time.Now().Unix()}}
 	if err := s.SaveBuildsRegistry(reg); err != nil {
 		t.Fatal(err)
 	}
 
-	// Custom packs → тепер в custom-packs.json, не в globalData
-	// (тест пропускаємо — custom packs не зберігаються в shaurma.json)
-
-	// Gallery meta
 	gallery := []GalleryMetaEntry{{PackID: "pack1", FileName: "screenshot.png", Data: `"base64data"`}}
 	if err := s.SaveGalleryMeta(gallery); err != nil {
 		t.Fatal(err)
 	}
 
-	// Shortcuts
 	shortcuts := map[string]string{"pack1": "MyPack.lnk"}
 	if err := s.SaveShortcuts(shortcuts); err != nil {
 		t.Fatal(err)
 	}
 
-	// Wardrobe presets (by username)
 	if err := s.SaveWardrobePresets("Bogdan", `{"skin":"url"}`); err != nil {
 		t.Fatal(err)
 	}
 
-	// Install state — тепер в install-state/, не в globalData
-	// (тест пропускаємо)
-
-	// Export settings
 	if err := s.SaveExportSettings("pack1", `{"format":"zip"}`); err != nil {
 		t.Fatal(err)
 	}
 
-	// Duplicate settings
 	if err := s.SaveDuplicateSettings("pack1", `{"keepSaves":true}`); err != nil {
 		t.Fatal(err)
 	}
 
-	// Meta
 	if err := s.SetMeta("flag1", "done"); err != nil {
 		t.Fatal(err)
 	}
 
-	// Backup + закриваємо
 	s.BackupNow()
 	s.Close()
 
-	// 2. Перевіряємо що .db немає (не створювався)
 	dbPath := filepath.Join(dir, "shaurma.db")
 	if _, err := os.Stat(dbPath); err == nil {
 		t.Error("shaurma.db не мав існувати — ми на JSON")
 	}
 
-	// 3. Відкриваємо заново
 	s2, err := Open(dir, instDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s2.Close()
 
-	// 4. Перевіряємо ВСІ дані
-
-	// Settings
 	raw, ok, err := s2.GetSettingsRaw()
 	if err != nil || !ok {
 		t.Fatal("settings не знайдено")
@@ -415,7 +381,6 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Errorf("settings занадто короткий: %q", raw)
 	}
 
-	// Accounts
 	accs2, err := s2.LoadAccounts()
 	if err != nil {
 		t.Fatal(err)
@@ -424,7 +389,6 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Errorf("accounts = %+v", accs2)
 	}
 
-	// Playtime
 	pt, err := s2.LoadPlaytime()
 	if err != nil {
 		t.Fatal(err)
@@ -433,7 +397,6 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Errorf("playtime[pack1] = %d, want 5400", pt["pack1"])
 	}
 
-	// Playtime sessions
 	sess, err := s2.LoadPlaytimeSessions("Bogdan")
 	if err != nil {
 		t.Fatal(err)
@@ -442,7 +405,6 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Errorf("sessions = %+v", sess)
 	}
 
-	// Instance config
 	icfg2, ok, err := s2.GetInstanceConfig("pack1")
 	if err != nil || !ok {
 		t.Fatal("instance config не знайдено")
@@ -451,7 +413,6 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Errorf("instance config = %+v", icfg2)
 	}
 
-	// Builds registry
 	reg2, err := s2.LoadBuildsRegistry()
 	if err != nil {
 		t.Fatal(err)
@@ -460,10 +421,6 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Errorf("registry = %+v", reg2)
 	}
 
-	// Custom packs — тепер в custom-packs.json, не в globalData
-	// (перевірка пропущена)
-
-	// Gallery
 	gal, err := s2.LoadGalleryMeta()
 	if err != nil {
 		t.Fatal(err)
@@ -472,7 +429,6 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Errorf("gallery = %+v", gal)
 	}
 
-	// Shortcuts
 	sc, err := s2.LoadShortcuts()
 	if err != nil {
 		t.Fatal(err)
@@ -481,7 +437,6 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Errorf("shortcuts = %+v", sc)
 	}
 
-	// Wardrobe presets (by username!)
 	wp, ok, err := s2.LoadWardrobePresets("Bogdan")
 	if err != nil || !ok {
 		t.Fatal("wardrobe presets не знайдено")
@@ -489,16 +444,11 @@ func TestFullRoundtrip(t *testing.T) {
 	if !json.Valid([]byte(wp)) {
 		t.Error("wardrobe presets не валідний JSON")
 	}
-	// Тестуємо що за старим accountID не знайде
 	wp2, ok2, _ := s2.LoadWardrobePresets("acc1")
 	if ok2 || wp2 != "" {
 		t.Error("wardrobe presets знайдено за accountID — має бути тільки за username")
 	}
 
-	// Install state — тепер в install-state/, не в globalData
-	// (перевірка пропущена)
-
-	// Export settings
 	es, ok, err := s2.LoadExportSettings("pack1")
 	if err != nil || !ok {
 		t.Fatal("export settings не знайдено")
@@ -507,7 +457,6 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Error("export settings не валідний JSON")
 	}
 
-	// Duplicate settings
 	ds, ok, err := s2.LoadDuplicateSettings("pack1")
 	if err != nil || !ok {
 		t.Fatal("duplicate settings не знайдено")
@@ -516,7 +465,6 @@ func TestFullRoundtrip(t *testing.T) {
 		t.Error("duplicate settings не валідний JSON")
 	}
 
-	// Meta
 	v, ok, err := s2.GetMeta("flag1")
 	if err != nil || !ok || v != "done" {
 		t.Errorf("meta flag1 = %q ok=%v err=%v", v, ok, err)
@@ -532,15 +480,12 @@ func TestMigrateCustomPacksToInstance(t *testing.T) {
 	}
 	defer s.Close()
 
-	// Пишемо custom packs в custom-packs.json
 	cpPath := filepath.Join(dir, "custom-packs.json")
 	cpData := []byte(`[{"id":"zombiecraft","name":"ZombieCraft","description":"Zombie pack","mcVersion":"1.20.1","loader":"fabric","loaderVersion":"0.15.11","color":"#ff0000","source":"curseforge"}]`)
 	_ = os.WriteFile(cpPath, cpData, 0644)
 
-	// Викликаємо міграцію
 	s.MigrateCustomPacksToInstance()
 
-	// Перевіряємо що instance.json створився з правильними даними
 	instPath := filepath.Join(instDir, "zombiecraft", "instance.json")
 	raw, err := os.ReadFile(instPath)
 	if err != nil {
@@ -569,14 +514,12 @@ func TestMigrateCustomPacksToInstance(t *testing.T) {
 		t.Errorf("Source = %q, want curseforge", icfg.Source)
 	}
 
-	// Перевіряємо що custom-packs.json лишився (metadata перенесена в instance.json)
 	if _, err := os.Stat(cpPath); err != nil {
 		t.Errorf("custom-packs.json має існувати: %v", err)
 	}
 }
 
 func TestScanRegistersVanillaForInstanceJSONOnly(t *testing.T) {
-	// Папка з instance.json але БЕЗ .minecraft — все одно реєструється
 	dir := t.TempDir()
 	instDir := filepath.Join(dir, "instances")
 	packDir := filepath.Join(instDir, "onlyJSON")
@@ -596,7 +539,6 @@ func TestScanRegistersVanillaForInstanceJSONOnly(t *testing.T) {
 		t.Fatalf("ScanAndRegisterInstances = %d, want 1", n)
 	}
 
-	// Existing instance files are normalized asynchronously after registration.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		raw, _ := os.ReadFile(filepath.Join(packDir, "instance.json"))
@@ -617,7 +559,6 @@ func TestScanDoesNotOverwriteExistingFields(t *testing.T) {
 	packDir := filepath.Join(instDir, "myPack")
 	os.MkdirAll(packDir, 0755)
 
-	// Існуючий instance.json з вже заданими полями
 	icfg := model.InstanceConfig{ID: "myPack", Name: "Збережена назва", MCVersion: "1.21", Loader: "forge", Color: "#00ff00"}
 	data, _ := json.MarshalIndent(icfg, "", "  ")
 	os.WriteFile(filepath.Join(packDir, "instance.json"), data, 0644)
@@ -633,7 +574,6 @@ func TestScanDoesNotOverwriteExistingFields(t *testing.T) {
 		t.Fatalf("ScanAndRegisterInstances = %d, want 1", n)
 	}
 
-	// Перевіряємо що нічого НЕ перезаписано
 	raw, _ := os.ReadFile(filepath.Join(packDir, "instance.json"))
 	var cfg model.InstanceConfig
 	json.Unmarshal(raw, &cfg)
@@ -657,16 +597,13 @@ func TestDeleteDBFiles(t *testing.T) {
 	}
 	defer s.Close()
 
-	// Створюємо фейкові DB файли
 	dbPath := filepath.Join(dir, "shaurma.db")
 	os.WriteFile(dbPath, []byte("fake"), 0644)
 	os.WriteFile(dbPath+"-wal", []byte("fake"), 0644)
 	os.WriteFile(dbPath+"-shm", []byte("fake"), 0644)
 
-	// Видаляємо
 	s.removeDBFiles(dbPath)
 
-	// Перевіряємо
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if _, err := os.Stat(dbPath + suffix); !os.IsNotExist(err) {
 			t.Errorf("файл %s не видалено", suffix)

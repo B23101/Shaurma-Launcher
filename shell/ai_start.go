@@ -1,16 +1,5 @@
 package main
 
-// ai_start.go — консольна команда лаунчера для ШІ: `ShaurmLauncher.exe --ai-start`.
-//
-// Для сценарію «лаунчер закритий, а ШІ (напр. Claude Code в IDE) має запустити гру»:
-//   - якщо MCP-сервер ШІ-агента вже працює — лише друкує його адресу;
-//   - інакше запускає лаунчер у фоні (як автозапуск, без вікна) і чекає, поки MCP підніметься.
-// Результат — один JSON-рядок у stdout (працює, коли stdout підключено каналом, тобто з терміналу ШІ):
-//   {"running":true,"started":true,"url":"http://127.0.0.1:47615/mcp","port":47615}
-// Токен НЕ друкується: він у Налаштування → ШІ-агент. Команда нічого не вмикає за користувача:
-// якщо ШІ-агента вимкнено в налаштуваннях, MCP не підніметься — команда про це скаже.
-// Режим виконується до завантаження DLL і UI, як і --p2p-firewall-status.
-
 import (
 	"encoding/json"
 	"io"
@@ -51,7 +40,7 @@ func readAIRuntime(dir string) (aiRuntimeInfo, bool) {
 	return rt, true
 }
 
-// probeAIAgent — чи відповідає MCP-сервер: запит без токена має дати 401 (сервер живий, але авторизація потрібна).
+// probeAIAgent — чи відповідає MCP-сервер.
 func probeAIAgent(url string) bool {
 	c := &http.Client{Timeout: 1500 * time.Millisecond}
 	resp, err := c.Post(url, "application/json", nil)
@@ -62,8 +51,7 @@ func probeAIAgent(url string) bool {
 	return resp.StatusCode == http.StatusUnauthorized
 }
 
-// runAIStart — ядро команди (з підміною spawn/probe для тестів). Повертає код виходу: 0 — працює, 1 — не вдалося
-// запустити лаунчер, 2 — MCP не піднявся за timeout (найімовірніше, ШІ-агента вимкнено в налаштуваннях).
+// runAIStart — ядро команди (з підміною spawn/probe для тестів).
 func runAIStart(out io.Writer, dir string, spawn func() error, timeout time.Duration, probe func(string) bool) int {
 	enc := json.NewEncoder(out)
 	if rt, ok := readAIRuntime(dir); ok && probe(rt.URL) {

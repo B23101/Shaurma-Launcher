@@ -21,7 +21,6 @@ func TestConsoleRights(t *testing.T) {
 	if d := s.Authorize(o, f, srv, OpStart, true, 0, now); d.Allowed {
 		t.Fatal("консоль не дає права запуску")
 	}
-	// Exec без Console скидається.
 	_ = s.SetGrantFull(o, srv, f, Rights{Exec: true, Start: true}, now.UnixMilli())
 	if d := s.Authorize(o, f, srv, OpConsoleExec, true, 0, now); d.Allowed {
 		t.Fatal("Exec без Console має скидатись")

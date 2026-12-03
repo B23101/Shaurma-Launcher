@@ -1,24 +1,24 @@
 package main
 
 import (
+	"shaurma-launcher-backend/internal/modmatch"
 	"testing"
 
 	"shaurma-launcher-backend/internal/api"
 	"shaurma-launcher-backend/internal/model"
 )
 
-// Fabric-мод у Forge-збірці з Sinytra Connector сумісний і позначений
-// ViaConnector; без Connector — несумісний.
+// Fabric-мод у Forge-збірці з Sinytra Connector сумісний і позначений ViaConnector; без Connector — несумісний.
 func TestAttachLoaderCompatConnector(t *testing.T) {
 	mods := []model.ModEntry{
 		{FileName: "connector.jar", ID: "connectormod", Enabled: true, Loader: "forge", Loaders: []string{"forge"}},
 		{FileName: "axiom.jar", ID: "axiom", Enabled: true, Loader: "fabric", Loaders: []string{"fabric"}},
 		{FileName: "create.jar", ID: "create", Enabled: true, Loader: "forge", Loaders: []string{"forge"}},
 	}
-	if !hasSinytraConnector(mods) {
+	if !modmatch.HasSinytraConnector(mods) {
 		t.Fatal("connectormod not recognised as Sinytra Connector")
 	}
-	attachLoaderCompat(mods, "forge", true)
+	modmatch.AttachLoaderCompat(mods, "forge", true)
 	if mods[1].Incompatible || !mods[1].ViaConnector {
 		t.Fatalf("axiom: incompatible=%v via=%v", mods[1].Incompatible, mods[1].ViaConnector)
 	}
@@ -27,14 +27,13 @@ func TestAttachLoaderCompatConnector(t *testing.T) {
 	}
 
 	mods[1].Incompatible, mods[1].ViaConnector = false, false
-	attachLoaderCompat(mods, "forge", false)
+	modmatch.AttachLoaderCompat(mods, "forge", false)
 	if !mods[1].Incompatible || mods[1].ViaConnector {
 		t.Fatal("without connector a fabric mod must be incompatible")
 	}
 }
 
-// Автори проєкту організації: організація першою, власник організації —
-// перший серед учасників, неприйняті учасники не показуються.
+// Автори проєкту організації.
 func TestModrinthCreatorsOrder(t *testing.T) {
 	yes, no := true, false
 	member := func(id, name, role string, owner bool, accepted *bool) api.ModrinthTeamMember {

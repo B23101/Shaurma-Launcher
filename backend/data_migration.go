@@ -14,11 +14,7 @@ import (
 	"shaurma-launcher-backend/internal/safedel"
 )
 
-// ── Міграція папки даних з прогресом та crash recovery ────────────────────
-
 // migrationPendingFile — файл-маркер незавершеної міграції.
-// Якщо лаунчер крашнувся під час перенесення, при наступному запуску
-// він знайде цей файл і запропонує/продовжить міграцію.
 const migrationPendingFile = ".migration-pending"
 
 // MigrationState — стан міграції для crash recovery.
@@ -39,8 +35,8 @@ type MigrationState struct {
 
 // MigrationProgress — подія прогресу для фронтенду.
 type MigrationProgress struct {
-	Stage      string  `json:"stage"`   // "preparing" | "copying" | "cleanup" | "done" | "error"
-	Current    string  `json:"current"` // поточна тека/файл
+	Stage      string  `json:"stage"`
+	Current    string  `json:"current"`
 	FilesDone  int     `json:"filesDone"`
 	FilesTotal int     `json:"filesTotal"`
 	BytesDone  int64   `json:"bytesDone"`
@@ -52,9 +48,8 @@ type MigrationProgress struct {
 // migrationMu захищає від одночасної міграції.
 var migrationMu sync.Mutex
 
-// CheckPendingMigration перевіряє чи є незавершена міграція (crash recovery).
-// Викликається при старті лаунчера.
-func (a *App) CheckPendingMigration() *MigrationState {
+// checkPendingMigration перевіряє чи є незавершена міграція (crash recovery).
+func (a *App) checkPendingMigration() *MigrationState {
 	pendingPath := filepath.Join(a.cfg.Dir(), migrationPendingFile)
 	raw, err := os.ReadFile(pendingPath)
 	if err != nil {
@@ -70,21 +65,19 @@ func (a *App) CheckPendingMigration() *MigrationState {
 	return &state
 }
 
-// SaveMigrationState зберігає стан міграції на диск.
-func (a *App) SaveMigrationState(state *MigrationState) {
+// saveMigrationState зберігає стан міграції на диск.
+func (a *App) saveMigrationState(state *MigrationState) {
 	pendingPath := filepath.Join(a.cfg.Dir(), migrationPendingFile)
 	data, _ := json.MarshalIndent(state, "", "  ")
 	_ = os.WriteFile(pendingPath, data, 0644)
 }
 
-// RemoveMigrationMarker видаляє файл-маркер після завершення міграції.
-func (a *App) RemoveMigrationMarker() {
+// removeMigrationMarker видаляє файл-маркер після завершення міграції.
+func (a *App) removeMigrationMarker() {
 	_ = os.Remove(filepath.Join(a.cfg.Dir(), migrationPendingFile))
 }
 
-// SetAppDir змінює папку даних лаунчера з ПОВНИМ перенесенням даних
-// та візуальним прогрес-баром. Не дозволяє закрити лаунчер поки
-// перенесення не завершиться. При краші — продовжує при наступному старті.
+// SetAppDir змінює папку даних лаунчера з повним перенесенням даних та візуальним прогрес-баром.
 func (a *App) SetAppDir(dir string) error {
 	if err := a.assertFoldersChangeable(); err != nil {
 		return err
@@ -97,7 +90,7 @@ func (a *App) SetAppDir(dir string) error {
 		return fmt.Errorf("порожня папка даних")
 	}
 	if samePath(oldDir, dir) {
-		return nil // нічого змінювати
+		return nil
 	}
 
 	if !migrationMu.TryLock() {
@@ -105,10 +98,8 @@ func (a *App) SetAppDir(dir string) error {
 	}
 	defer migrationMu.Unlock()
 
-	// Емітуємо "блокувати закриття"
 	a.emit("migration:block-close", true)
 
-	// Виконуємо міграцію з прогресом
 	if err := a.migrateDataDirWithProgress(oldDir, dir); err != nil {
 		a.emit("migration:progress", MigrationProgress{
 			Stage: "error",
@@ -118,14 +109,12 @@ func (a *App) SetAppDir(dir string) error {
 		return fmt.Errorf("перенесення папки даних: %w", err)
 	}
 
-	// Файли переїхали — ремапимо асети
 	if a.customPacks != nil {
 		if err := a.customPacks.RemapAssetPaths(oldDir, dir); err != nil {
 			log.Printf("SetAppDir: RemapAssetPaths %s → %s: %v", oldDir, dir, err)
 		}
 	}
 
-	// Записуємо новий шлях
 	if err := a.cfg.SetAppDir(dir); err != nil {
 		a.emit("migration:block-close", false)
 		return err
@@ -133,25 +122,23 @@ func (a *App) SetAppDir(dir string) error {
 	a.rewireComponents()
 	a.applyDownloadLimits()
 
-	// Завершення
-	a.RemoveMigrationMarker()
+	a.removeMigrationMarker()
 	a.emit("migration:progress", MigrationProgress{
 		Stage:   "done",
 		Current: dir,
 	})
 	a.emit("migration:block-close", false)
 
-	// Лаунчер має перезапуститись для повного оновлення кешів
 	a.emit("migration:restart-required", dir)
 
 	return nil
 }
 
-// ResumeMigration продовжує незавершену міграцію після крашу.
-func (a *App) ResumeMigration() error {
-	state := a.CheckPendingMigration()
+// resumeMigration продовжує незавершену міграцію після крашу.
+func (a *App) resumeMigration() error {
+	state := a.checkPendingMigration()
 	if state == nil {
-		return nil // нема чого відновлювати
+		return nil
 	}
 
 	if !migrationMu.TryLock() {
@@ -161,10 +148,8 @@ func (a *App) ResumeMigration() error {
 
 	a.emit("migration:block-close", true)
 
-	// Перевіряємо що теки ще існують
 	if _, err := os.Stat(state.OldDir); os.IsNotExist(err) {
-		// Стара тека вже видалена — міграція фактично завершена
-		a.RemoveMigrationMarker()
+		a.removeMigrationMarker()
 		a.emit("migration:block-close", false)
 		return nil
 	}
@@ -178,14 +163,12 @@ func (a *App) ResumeMigration() error {
 		return err
 	}
 
-	// Ремапимо асети
 	if a.customPacks != nil {
 		if err := a.customPacks.RemapAssetPaths(state.OldDir, state.NewDir); err != nil {
 			log.Printf("ResumeMigration: RemapAssetPaths: %v", err)
 		}
 	}
 
-	// Записуємо новий шлях
 	if err := a.cfg.SetAppDir(state.NewDir); err != nil {
 		a.emit("migration:block-close", false)
 		return err
@@ -193,25 +176,22 @@ func (a *App) ResumeMigration() error {
 	a.rewireComponents()
 	a.applyDownloadLimits()
 
-	a.RemoveMigrationMarker()
+	a.removeMigrationMarker()
 	a.emit("migration:progress", MigrationProgress{Stage: "done", Current: state.NewDir})
 	a.emit("migration:block-close", false)
 	a.emit("migration:restart-required", state.NewDir)
 	return nil
 }
 
-// migrateDataDirWithProgress переносить дані з прогресом та crash recovery.
-// moveSubs — теки з юзерськими даними, які ПЕРЕНОСЯТЬСЯ (єдині копія).
 var moveSubs = []string{"installations", "skins", "skin-snapshots"}
 
-// deleteSubs — теки з кешованими/перекачуваними даними, які ВИДАЛЯЮТЬСЯ
-// (automatic re-download: minecraft libs/assets, java runtime, temp cache).
+// deleteSubs — теки з кешованими/перекачуваними даними, які видаляються.
 var deleteSubs = []string{"minecraft", "java", "cache", "fonts"}
 
+// migrateDataDirWithProgress переносить дані з прогресом та crash recovery.
 func (a *App) migrateDataDirWithProgress(oldDir, newDir string) error {
 	allSubs := append(moveSubs, deleteSubs...)
 
-	// Підрахунок файлів для прогресу (лише move-суби)
 	a.emit("migration:progress", MigrationProgress{Stage: "preparing", Current: "Підрахунок файлів..."})
 	totalFiles, totalBytes := a.countMigrationFiles(oldDir, moveSubs)
 
@@ -223,7 +203,7 @@ func (a *App) migrateDataDirWithProgress(oldDir, newDir string) error {
 		StartedAt:  time.Now().Format(time.RFC3339),
 		SubsLeft:   allSubs,
 	}
-	a.SaveMigrationState(state)
+	a.saveMigrationState(state)
 	return a.executeMigration(state)
 }
 
@@ -248,7 +228,7 @@ func (a *App) executeMigration(state *MigrationState) error {
 		if _, err := os.Stat(src); os.IsNotExist(err) {
 			state.DoneFiles = doneFiles
 			state.DoneBytes = doneBytes
-			a.SaveMigrationState(state)
+			a.saveMigrationState(state)
 			continue
 		}
 
@@ -261,7 +241,6 @@ func (a *App) executeMigration(state *MigrationState) error {
 		}
 
 		if isDelete {
-			// Перекачується автоматично — просто видаляємо
 			a.emit("migration:progress", MigrationProgress{
 				Stage:   "delete",
 				Current: sub,
@@ -270,20 +249,18 @@ func (a *App) executeMigration(state *MigrationState) error {
 			safedel.RemoveAll(src)
 			log.Printf("migration: видалено кешову теку %s (перекачується автоматично)", src)
 		} else {
-			// Юзерські дані — переносимо
 			if err := a.moveTreeWithProgress(src, dst, state, &doneFiles, &doneBytes); err != nil {
 				state.Error = err.Error()
-				a.SaveMigrationState(state)
+				a.saveMigrationState(state)
 				return fmt.Errorf("перенесення %s: %w", sub, err)
 			}
 		}
 
 		state.DoneFiles = doneFiles
 		state.DoneBytes = doneBytes
-		a.SaveMigrationState(state)
+		a.saveMigrationState(state)
 	}
 
-	// Все перенеслося — прибираємо стару папку
 	state.CurrentSub = "Очищення..."
 	a.emit("migration:progress", MigrationProgress{
 		Stage:      "cleanup",
@@ -299,7 +276,7 @@ func (a *App) executeMigration(state *MigrationState) error {
 	}
 
 	state.CompletedAt = time.Now().Format(time.RFC3339)
-	a.SaveMigrationState(state)
+	a.saveMigrationState(state)
 	return nil
 }
 
@@ -333,7 +310,6 @@ func (a *App) moveTreeWithProgress(src, dst string, state *MigrationState, doneF
 			continue
 		}
 
-		// Копіюємо з прогресом
 		info, _ := os.Stat(from)
 		fileSize := int64(0)
 		if info != nil {
@@ -344,7 +320,6 @@ func (a *App) moveTreeWithProgress(src, dst string, state *MigrationState, doneF
 			firstErr = err
 		}
 
-		// Еміт прогресу кожні 50 мс
 		percent := float64(0)
 		if state.TotalFiles > 0 {
 			percent = float64(*doneFiles) / float64(state.TotalFiles) * 100
@@ -360,7 +335,6 @@ func (a *App) moveTreeWithProgress(src, dst string, state *MigrationState, doneF
 		})
 	}
 
-	// Прибираємо порожню теку-джерело
 	if firstErr == nil {
 		if rest, _ := os.ReadDir(src); len(rest) == 0 {
 			_ = safedel.RemoveIfEmpty(src)
@@ -370,7 +344,6 @@ func (a *App) moveTreeWithProgress(src, dst string, state *MigrationState, doneF
 }
 
 // copyFileWithProgress копіює файл з розрахунком прогресу.
-// Запис через .tmp + rename для атомарності.
 func copyFileWithProgress(src, dst string, fileSize int64, state *MigrationState, doneFiles *int, doneBytes *int64) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -393,7 +366,6 @@ func copyFileWithProgress(src, dst string, fileSize int64, state *MigrationState
 		return err
 	}
 
-	// Атомарний rename
 	if err := os.Rename(tmpPath, dst); err != nil {
 		os.Remove(tmpPath)
 		return err
@@ -430,17 +402,11 @@ func (a *App) assertFoldersChangeable() error {
 	return nil
 }
 
-// RestartLauncher перезапускає лаунчер (емітує подію фронтенду).
-
-func (a *App) RestartLauncher() {
-	a.emit("migration:restart", nil)
-}
-
-// IsMigrating повертає true якщо міграція виконується.
-func (a *App) IsMigrating() bool {
+// isMigrating повертає true якщо міграція виконується.
+func (a *App) isMigrating() bool {
 	if migrationMu.TryLock() {
 		migrationMu.Unlock()
-		return false // mutex був вільний → міграція НЕ виконується
+		return false
 	}
-	return true // mutex заблокований → міграція виконується
+	return true
 }

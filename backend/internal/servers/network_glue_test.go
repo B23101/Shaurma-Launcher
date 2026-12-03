@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// Paper після першого старту сам пише proxies.velocity з enabled: false і
-// secret: ”. Ключі мають ставати на своє місце.
+// Paper після першого старту сам пише proxies.velocity з enabled: false і secret: ”.
 func TestGlueFixesPaperGeneratedConfig(t *testing.T) {
 	api, proxy, backend := newTestNetworkEnv(t)
 	generated := `_version: 29
@@ -91,8 +90,7 @@ func TestAliasFromName(t *testing.T) {
 	}
 }
 
-// Старий network.json (до автозапуску й налаштувань проксі): усі сервери
-// стартували з мережею і приймали вхід — так і має лишитись.
+// Старий network.json (до автозапуску й налаштувань проксі).
 func TestLoadNetworkMigratesOldFormat(t *testing.T) {
 	dir := t.TempDir()
 	old := `{"id":"p","name":"P","servers":[{"serverId":"p","isProxy":true},{"serverId":"a","order":1}]}`
@@ -145,9 +143,7 @@ func TestPortChangeSyncsProxy(t *testing.T) {
 	}
 }
 
-// Сервер лаунчера, доданий вручну як «поза лаунчером» (127.0.0.1:його
-// порт), прив'язується до мережі зі своїм ім'ям — і зміна порту доходить
-// до проксі.
+// Сервер лаунчера.
 func TestManualEntryLinksLauncherServer(t *testing.T) {
 	api, proxy, backend := newTestNetworkEnv(t)
 	if err := api.NetworkSaveExternal(proxy.ID, []ExternalServer{{Alias: "lobby_01", Address: "127.0.0.1:25566", InTry: true}}); err != nil {

@@ -1,12 +1,4 @@
-// Пакет custompack реалізує створення та імпорт КАСТОМНИХ (не-Shaurma)
-// збірок гравця: вибір версії Minecraft/лоадера вручну (розділ "Нова
-// збірка → Вручну") та імпорт готового модпаку .mrpack/.zip (розділ
-// "Нова збірка → Імпортувати"), за зразком Prism Launcher.
-//
-// На відміну від Shaurma-збірок (packs.PackProvider), тут немає власного
-// сервера-джерела правди: версії Minecraft/лоадерів беруться напряму з
-// офіційних публічних API (Mojang, Fabric Meta, Forge/NeoForge Maven,
-// Quilt Meta), а сама збірка — локальний запис у builds.Registry.
+// Пакет custompack реалізує створення та імпорт кастомних (не-Shaurma) збірок гравця.
 package custompack
 
 import (
@@ -33,11 +25,10 @@ const (
 	LoaderQuilt    Loader = "quilt"
 )
 
-// MCVersionEntry — одна версія Minecraft у списку вибору (спрощення
-// minecraft.VersionManifest — тут нам потрібні лише id/type для UI).
+// MCVersionEntry — одна версія Minecraft у списку вибору.
 type MCVersionEntry struct {
 	ID          string `json:"id"`
-	Type        string `json:"type"` // release | snapshot | old_beta | old_alpha
+	Type        string `json:"type"`
 	ReleaseTime string `json:"releaseTime"`
 }
 
@@ -48,12 +39,7 @@ type LoaderVersionEntry struct {
 	Recommended bool   `json:"recommended"`
 }
 
-// VersionsProvider якає й кешує списки версій із зовнішніх API. Кеш —
-// щоб відкриття сторінки "Нова збірка" не било в мережу щоразу (версії
-// оновлюються рідко), TTL 30 хв достатньо для сесії лаунчера.
-//
-// ОНОВЛЕННЯ 2026-08-04: Додано валідацію існування версій через внутрішній
-// кеш (перевірка перед створенням збірки, аналог Prism Launcher).
+// VersionsProvider якає й кешує списки версій із зовнішніх API.
 type VersionsProvider struct {
 	client *http.Client
 	prism  *prismmeta.Client
@@ -64,7 +50,7 @@ type VersionsProvider struct {
 }
 
 type loaderCacheEntry struct {
-	versions map[string][]LoaderVersionEntry // key: mcVersion (порожньо = всі/незалежно від mcVersion)
+	versions map[string][]LoaderVersionEntry
 	at       time.Time
 }
 
@@ -106,8 +92,6 @@ func (p *VersionsProvider) get(url string) ([]byte, error) {
 	return buf, nil
 }
 
-// ── Minecraft (Mojang version_manifest_v2) ──────────────────────────────
-
 type mojangManifest struct {
 	Latest struct {
 		Release  string `json:"release"`
@@ -120,10 +104,7 @@ type mojangManifest struct {
 	} `json:"versions"`
 }
 
-// GetMCVersions повертає всі версії Minecraft (release+snapshot+старі),
-// найновіші перші — так само як їх видає Mojang. includeSnapshots і
-// includeOld фільтрують список для UI (перемикачі "Snapshot"/"Beta" на
-// сторінці створення збірки, як у старому лаунчері).
+// GetMCVersions повертає всі версії Minecraft (release+snapshot+старі), найновіші перші.
 func (p *VersionsProvider) GetMCVersions() ([]MCVersionEntry, error) {
 	if p.mcCache != nil && time.Since(p.mcCacheAt) < cacheTTL {
 		return p.mcCache, nil
@@ -131,7 +112,7 @@ func (p *VersionsProvider) GetMCVersions() ([]MCVersionEntry, error) {
 	data, err := p.get("https://launchermeta.mojang.com/mc/game/version_manifest_v2.json")
 	if err != nil {
 		if p.mcCache != nil {
-			return p.mcCache, nil // деградуємо на застарілий кеш, а не падаємо
+			return p.mcCache, nil
 		}
 		return nil, fmt.Errorf("не вдалося отримати список версій Minecraft: %w", err)
 	}
@@ -148,8 +129,7 @@ func (p *VersionsProvider) GetMCVersions() ([]MCVersionEntry, error) {
 	return out, nil
 }
 
-// LatestReleaseMCVersion — поточна стабільна версія (для дефолтного
-// вибору у формі створення збірки).
+// LatestReleaseMCVersion — поточна стабільна версія (для дефолтного вибору у формі створення збірки).
 func (p *VersionsProvider) LatestReleaseMCVersion() (string, error) {
 	data, err := p.get("https://launchermeta.mojang.com/mc/game/version_manifest_v2.json")
 	if err != nil {
@@ -162,8 +142,6 @@ func (p *VersionsProvider) LatestReleaseMCVersion() (string, error) {
 	return m.Latest.Release, nil
 }
 
-// ── Fabric (Fabric Meta API) ─────────────────────────────────────────────
-
 type fabricLoaderMeta struct {
 	Loader struct {
 		Version string `json:"version"`
@@ -171,11 +149,7 @@ type fabricLoaderMeta struct {
 	} `json:"loader"`
 }
 
-// GetFabricLoaderVersions повертає версії Fabric loader, сумісні з
-// вказаною версією Minecraft. Сортування — за FlexVer (як Prism
-// VersionFilterModel: найновіша перша), рекомендована = найновіша
-// стабільна (як Prism VersionList::getLatestForParent + getBetterVersion:
-// серед стабільних перемагає новіша; 'release' тип має пріоритет).
+// GetFabricLoaderVersions повертає версії Fabric loader, сумісні з вказаною версією Minecraft.
 func (p *VersionsProvider) GetFabricLoaderVersions(mcVersion string) ([]LoaderVersionEntry, error) {
 	if cached, ok := p.cachedLoader(LoaderFabric, mcVersion); ok {
 		return cached, nil
@@ -200,8 +174,6 @@ func (p *VersionsProvider) GetFabricLoaderVersions(mcVersion string) ([]LoaderVe
 	p.storeLoader(LoaderFabric, mcVersion, out)
 	return out, nil
 }
-
-// ── Quilt (Quilt Meta API, той самий протокол, що й Fabric) ─────────────
 
 type quiltLoaderMeta struct {
 	Loader struct {
@@ -231,8 +203,6 @@ func (p *VersionsProvider) GetQuiltLoaderVersions(mcVersion string) ([]LoaderVer
 	return out, nil
 }
 
-// ── Forge / NeoForge (Prism-meta, фолбек maven-metadata.xml) ────────────
-
 type mavenMetadata struct {
 	Versioning struct {
 		Versions struct {
@@ -241,15 +211,7 @@ type mavenMetadata struct {
 	} `xml:"versioning"`
 }
 
-// GetForgeLoaderVersions повертає версії Forge, сумісні з вказаною версією
-// Minecraft. Джерело даних — мета-сервер Prism Launcher (компонент
-// net.minecraftforge, requires.equals = MC-версія), те саме, з якого Prism
-// будує свою форму. Фолбек на maven-metadata.xml Forge, якщо Prism-meta
-// недоступний.
-//
-// Це ВИПРАВЛЯЄ префіксну хевристику "<mc>-<ver>": Prism-meta підтримує
-// точну фільтрацію за requires і не втрачає версії з нестандартними
-// суфіксами (напр. "1.21.1-1.21.1.121" — ветка, якої немає в maven-префіксі).
+// GetForgeLoaderVersions повертає версії Forge, сумісні з вказаною версією Minecraft.
 func (p *VersionsProvider) GetForgeLoaderVersions(mcVersion string) ([]LoaderVersionEntry, error) {
 	if cached, ok := p.cachedLoader(LoaderForge, mcVersion); ok {
 		return cached, nil
@@ -258,16 +220,12 @@ func (p *VersionsProvider) GetForgeLoaderVersions(mcVersion string) ([]LoaderVer
 
 	list, err := p.prism.Index(prismmeta.UIDForge)
 	if err == nil {
-		// Порожній список (не помилка!): Forge справді не підтримує цю MC.
-		// Це важливо для GetAvailableLoaders — воно ховає лоадер лише при
-		// гарантовано порожньому списку, а не при мережевій помилці.
 		out := prismEntriesToLoaderVersions(prismmeta.FilterByMinecraft(list, mcVersion))
 		p.storeLoader(LoaderForge, mcVersion, out)
 		return out, nil
 	}
 	prismErr := err
 
-	// Фолбек: maven-metadata.xml (старий шлях).
 	out, mavenErr := p.getForgeLoaderVersionsMaven(mcVersion)
 	if mavenErr != nil {
 		return nil, fmt.Errorf("Forge: Prism-meta: %v; Maven: %v", prismErr, mavenErr)
@@ -276,8 +234,7 @@ func (p *VersionsProvider) GetForgeLoaderVersions(mcVersion string) ([]LoaderVer
 	return out, nil
 }
 
-// getForgeLoaderVersionsMaven — колишній шлях через maven-metadata.xml
-// Forge: фільтрація версій формату "<mcVersion>-<forgeVersion>".
+// getForgeLoaderVersionsMaven — колишній шлях через maven-metadata.xml Forge.
 func (p *VersionsProvider) getForgeLoaderVersionsMaven(mcVersion string) ([]LoaderVersionEntry, error) {
 	data, err := p.get("https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml")
 	if err != nil {
@@ -294,27 +251,16 @@ func (p *VersionsProvider) getForgeLoaderVersionsMaven(mcVersion string) ([]Load
 			continue
 		}
 		forgeVer := strings.TrimPrefix(v, prefix)
-		// Відкидаємо суфікси на кшталт "-1.21.1" (старі branch-мітки).
 		if idx := strings.Index(forgeVer, "-"); idx >= 0 {
 			continue
 		}
 		out = append(out, LoaderVersionEntry{Version: forgeVer, Stable: true})
 	}
-	// Maven видає версії у порядку публікації (старі→нові) — сортуємо за
-	// FlexVer, щоб найновіша була першою й позначалась як рекомендована
-	// (Prism: усі Forge-версії 'release', рекомендується найновіша).
 	prismSortAndRecommend(out)
 	return out, nil
 }
 
-// GetNeoForgeLoaderVersions повертає версії NeoForge для вказаної версії
-// Minecraft з мета-сервера Prism (компонент net.neoforged). Це виправляє
-// критичний баг префіксної хевристики: NeoForge для 1.20.1 нумерується
-// 47.1.x, і старе правило "шукати 20.1.*" повертало ПОРОЖНІЙ список —
-// тому NeoForge просто не встановлювався на 1.20.1. Prism-meta вирішує
-// сумісність через requires.equals.
-//
-// Фолбек на maven-metadata.xml NeoForge, якщо Prism-meta недоступний.
+// GetNeoForgeLoaderVersions повертає версії NeoForge для вказаної версії Minecraft з мета-сервера Prism.
 func (p *VersionsProvider) GetNeoForgeLoaderVersions(mcVersion string) ([]LoaderVersionEntry, error) {
 	if cached, ok := p.cachedLoader(LoaderNeoForge, mcVersion); ok {
 		return cached, nil
@@ -323,8 +269,6 @@ func (p *VersionsProvider) GetNeoForgeLoaderVersions(mcVersion string) ([]Loader
 
 	list, err := p.prism.Index(prismmeta.UIDNeoForge)
 	if err == nil {
-		// Порожній список (не помилка!): NeoForge справді не підтримує цю
-		// MC — GetAvailableLoaders ховає лоадер саме за цією ознакою.
 		out := prismEntriesToLoaderVersions(prismmeta.FilterByMinecraft(list, mcVersion))
 		p.storeLoader(LoaderNeoForge, mcVersion, out)
 		return out, nil
@@ -339,31 +283,18 @@ func (p *VersionsProvider) GetNeoForgeLoaderVersions(mcVersion string) ([]Loader
 	return out, nil
 }
 
-// getNeoForgeLoaderVersionsMaven — колишній шлях через maven-metadata.xml
-// NeoForge. У NeoForge ДВІ лінійки публікації:
-//
-//	· 1.20.1 (47.x) — артефакт "forge" з mc-префіксованими версіями
-//	  (1.20.1-47.1.106): net/neoforged/forge/maven-metadata.xml;
-//	· 1.20.2+ (20.2.x/21.x) — артефакт "neoforge" без префікса
-//	  (21.1.95): net/neoforged/neoforge/maven-metadata.xml.
-//
-// Версія в обох випадках повертається БЕЗ mc-префікса (47.1.106) — так
-// само, як її віддає Prism-meta (основний шлях), щоб дані збірки не
-// залежали від джерела списку.
+// getNeoForgeLoaderVersionsMaven — колишній шлях через maven-metadata.xml NeoForge.
 func (p *VersionsProvider) getNeoForgeLoaderVersionsMaven(mcVersion string) ([]LoaderVersionEntry, error) {
 	mcVersion = strings.TrimSpace(mcVersion)
-	// NeoForge 1.20.1 (версії 47.x) — єдина версія MC, чиї NeoForge-версії
-	// живуть під артефактом "forge" з mc-префіксом (1.20.1-47.1.106).
 	legacy := mcVersion == "1.20.1"
 
 	metaURL := "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
 	prefix := mcVersion
 	parts := strings.SplitN(mcVersion, ".", 2)
 	if len(parts) == 2 {
-		prefix = parts[1] + "." // "1.21.1" → "21.1." (NeoForge відкидає "1.")
+		prefix = parts[1] + "."
 	}
 	if legacy {
-		// NeoForge 1.20.1 живе під артефактом "forge" з mc-префіксом версії.
 		metaURL = "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml"
 		prefix = mcVersion + "-"
 	}
@@ -381,8 +312,6 @@ func (p *VersionsProvider) getNeoForgeLoaderVersionsMaven(mcVersion string) ([]L
 		if !strings.HasPrefix(v, prefix) {
 			continue
 		}
-		// Прибираємо mc-префікс у forge-артефакті (1.20.1-47.1.106 → 47.1.106),
-		// щоб список був ідентичний Prism-meta формату.
 		ver := strings.TrimPrefix(v, prefix)
 		if ver == "" {
 			continue
@@ -393,11 +322,7 @@ func (p *VersionsProvider) getNeoForgeLoaderVersionsMaven(mcVersion string) ([]L
 	return out, nil
 }
 
-// prismEntriesToLoaderVersions конвертує відсортований список Prism-meta
-// у LoaderVersionEntry. recommended виставляється за RecommendedVersion
-// (порт VersionProxyModel::getRecommended: прапорець recommended, інакше
-// найновіша). Список ВЖЕ відсортований за часом випуску спаданням —
-// найновіша перша, як Prism VersionSelectWidget.
+// prismEntriesToLoaderVersions конвертує відсортований список Prism-meta у LoaderVersionEntry.
 func prismEntriesToLoaderVersions(entries []prismmeta.IndexEntry) []LoaderVersionEntry {
 	out := make([]LoaderVersionEntry, 0, len(entries))
 	for _, e := range entries {
@@ -413,14 +338,7 @@ func prismEntriesToLoaderVersions(entries []prismmeta.IndexEntry) []LoaderVersio
 	return out
 }
 
-// prismSortAndRecommend — порт логіки Prism для списку версій лоадера:
-//
-//  1. SortDesc — FlexVer-сортування за спаданням (найновіші перші), те
-//     саме, що VersionFilterModel у Prism (SortRole, DescendingOrder).
-//  2. Recommended — порт VersionList::getLatestForParent() + getBetterVersion():
-//     серед стабільних ('release' тип) перемагає НАЙНОВІША; якщо стабільних
-//     немає — найновіша загалом. Далі RecommendedRole=true на цій версії,
-//     щоб фронтенд показав "(рекомендовано)", як Prism показує зірку.
+// prismSortAndRecommend — порт логіки Prism для списку версій лоадера:.
 func prismSortAndRecommend(list []LoaderVersionEntry) {
 	sort.SliceStable(list, func(i, j int) bool {
 		return versions.Compare(list[i].Version, list[j].Version) > 0
@@ -431,9 +349,7 @@ func prismSortAndRecommend(list []LoaderVersionEntry) {
 	}
 }
 
-// pickRecommendedLoaderVersion — порт Prism getBetterVersion(): серед
-// сумісних версій перемагає найновіша стабільна; якщо стабільних немає —
-// найновіша загалом. Порівняння за FlexVer.
+// pickRecommendedLoaderVersion — порт Prism getBetterVersion().
 func pickRecommendedLoaderVersion(list []LoaderVersionEntry) string {
 	best := ""
 	bestStable := false
@@ -450,38 +366,22 @@ func pickRecommendedLoaderVersion(list []LoaderVersionEntry) string {
 				best = e.Version
 			}
 		} else if e.Stable {
-			// 'release' тип має пріоритет над 'snapshot'/'beta'
 			best, bestStable = e.Version, true
 		}
 	}
 	return best
 }
 
-// GetAvailableLoaders повертає лоадери, для яких існують версії під
-// вказану версію Minecraft — порт поведінки CustomPage::loaderFilterChanged()
-// з Prism:
-//
-//   - Fabric/Quilt: підтримуються лише з Minecraft 1.14 (хардкод-правило
-//     Prism: Version(minecraftVersion) >= Version("1.14"));
-//   - Forge/NeoForge: лише якщо у Maven є версії під цю MC-версію;
-//   - Vanilla доступна завжди.
-//
-// Мережева помилка отримання списку НЕ ховає лоадер (невідомо ≠ "версій
-// немає") — ховаємо лише при гарантовано порожньому списку.
+// GetAvailableLoaders повертає лоадери, для яких існують версії під вказану версію Minecraft.
 func (p *VersionsProvider) GetAvailableLoaders(mcVersion string) []Loader {
 	available := []Loader{LoaderVanilla}
 	candidates := []Loader{LoaderFabric, LoaderQuilt, LoaderForge, LoaderNeoForge}
 	for _, l := range candidates {
-		// Prism: Fabric/Quilt працюють лише з MC 1.14+ (CustomPage.cpp:
-		// "FIXME: dirty hack because the launcher is unaware of Fabric's
-		// dependencies").
 		if (l == LoaderFabric || l == LoaderQuilt) && versions.Compare(mcVersion, "1.14") < 0 {
 			continue
 		}
 		list, err := p.GetLoaderVersions(l, mcVersion)
 		if err != nil {
-			// Мережева помилка ≠ "версій немає" — лоадер лишаємо доступним
-			// (невідомо), ховаємо лише при гарантовано порожньому списку.
 			available = append(available, l)
 			continue
 		}
@@ -511,9 +411,7 @@ func (p *VersionsProvider) storeLoader(l Loader, mcVersion string, versions []Lo
 	p.loaderCache[l] = entry
 }
 
-// GetLoaderVersions — єдина точка входу для UI: обирає потрібний
-// провайдер за типом лоадера. Vanilla повертає порожній список (немає
-// версій лоадера — сама гра без модів).
+// GetLoaderVersions — єдина точка входу для UI: обирає потрібний провайдер за типом лоадера.
 func (p *VersionsProvider) GetLoaderVersions(loader Loader, mcVersion string) ([]LoaderVersionEntry, error) {
 	switch loader {
 	case LoaderFabric:
@@ -531,19 +429,12 @@ func (p *VersionsProvider) GetLoaderVersions(loader Loader, mcVersion string) ([
 	}
 }
 
-// ValidateLoaderVersion перевіряє, чи існує вказана версія лоадера для
-// вказаної версії Minecraft у закешованих даних. Це швидка локальна
-// перевірка перед створенням збірки (UI-рівень валідації).
-//
-// Використовується для перевірки введених користувачем даних (напр. при
-// імпорті модпаку з застарілою версією лоадера). Якщо версія не знайдена —
-// повертається список доступних версій для заміни.
+// ValidateLoaderVersion перевіряє.
 func (p *VersionsProvider) ValidateLoaderVersion(loader Loader, mcVersion, loaderVersion string) (bool, []string, error) {
 	if loader == LoaderVanilla || loaderVersion == "" || loaderVersion == "recommended" || loaderVersion == "latest" {
 		return true, nil, nil
 	}
 
-	// Завантажуємо список версій (з кешу або API)
 	versions, err := p.GetLoaderVersions(loader, mcVersion)
 	if err != nil {
 		return false, nil, fmt.Errorf("не вдалося отримати список версій: %w", err)
@@ -553,14 +444,12 @@ func (p *VersionsProvider) ValidateLoaderVersion(loader Loader, mcVersion, loade
 		return false, nil, fmt.Errorf("%s не підтримує Minecraft %s", loader, mcVersion)
 	}
 
-	// Перевіряємо існування версії
 	for _, v := range versions {
 		if v.Version == loaderVersion {
 			return true, nil, nil
 		}
 	}
 
-	// Версія не знайдена — повертаємо список доступних (перші 10)
 	available := make([]string, 0, 10)
 	for i, v := range versions {
 		if i >= 10 {

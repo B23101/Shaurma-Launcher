@@ -2,9 +2,7 @@ package main
 
 import "testing"
 
-// Сторона мода при портуванні на сервер: явне environment у jar важливіше
-// за Modrinth, «*»/порожнє уточнюється за server_side, решта — на вибір
-// користувача.
+// Сторона мода при портуванні на сервер.
 func TestModSide(t *testing.T) {
 	cases := []struct {
 		env, serverSide, want string

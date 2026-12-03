@@ -48,8 +48,7 @@ func writeFiles(t *testing.T, root string, files map[string]string) {
 	}
 }
 
-// Файл з джерелом → не в ZIP; без джерела → bundled/; config → overrides/;
-// заблокований CF → bundled/ без CF-запису; лише CF (робочий) → джерело.
+// Файл з джерелом → не в ZIP.
 func TestExportClassification(t *testing.T) {
 	gameDir := t.TempDir()
 	writeFiles(t, gameDir, map[string]string{
@@ -79,7 +78,7 @@ func TestExportClassification(t *testing.T) {
 			cfCalls.Add(1)
 			gotLookups = files
 			return map[string]*CurseForgeSource{
-				sha1hex("mr"):      {ProjectID: 1, FileID: 2, FileName: "mr.jar"}, // поряд з Modrinth: без URL
+				sha1hex("mr"):      {ProjectID: 1, FileID: 2, FileName: "mr.jar"},
 				sha1hex("cf"):      {ProjectID: 3, FileID: 4, FileName: "cf.jar", DownloadURL: "https://cf/cf.jar"},
 				sha1hex("blocked"): {ProjectID: 5, FileID: 6, FileName: "b.jar", Blocked: true},
 				sha1hex("rp"):      {ProjectID: 7, FileID: 8, FileName: "rp.zip", DownloadURL: "https://cf/rp.zip"},
@@ -92,7 +91,6 @@ func TestExportClassification(t *testing.T) {
 	if mrCalls.Load() != 1 || cfCalls.Load() != 1 {
 		t.Errorf("batch мав викликатись по 1 разу: mr=%d cf=%d", mrCalls.Load(), cfCalls.Load())
 	}
-	// 6 резолвабельних (5 jar + 1 zip), конфіги/датапаки не шукаємо.
 	if len(gotLookups) != 6 {
 		t.Errorf("CF lookups = %d, want 6", len(gotLookups))
 	}
@@ -213,7 +211,7 @@ func TestExportHashesInParallel(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 			cur.Add(-1)
-			return "", nil // порожньо → порахує сам
+			return "", nil
 		},
 	})
 	if err != nil {
@@ -248,7 +246,7 @@ func TestImportDownloadsSourcedFilesInParallel(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if z := zipNames(t, out); len(z) > 5 { // manifest + overrides/config/a.toml (+ каталоги)
+	if z := zipNames(t, out); len(z) > 5 {
 		for n := range z {
 			if filepath.Dir(n) == "overrides/mods" || filepath.Dir(n) == "bundled/mods" {
 				t.Errorf("мод в архіві: %s", n)
@@ -292,9 +290,7 @@ func TestImportDownloadsSourcedFilesInParallel(t *testing.T) {
 	}
 }
 
-// Старий формат: файл з джерелом дублюється в overrides/. З ResolveDownload
-// дубль НЕ розпаковується, але служить фолбеком при провалі завантаження;
-// без ResolveDownload — розпаковується (стара поведінка).
+// Старий формат: файл з джерелом дублюється в overrides/.
 func TestImportOldFormatCompat(t *testing.T) {
 	old := filepath.Join(t.TempDir(), "old.shaurmpack")
 	mf := Manifest{
@@ -319,7 +315,6 @@ func TestImportOldFormatCompat(t *testing.T) {
 	zw.Close()
 	f.Close()
 
-	// З резолвером: ok.jar качається (і не розпаковується з архіву), fail.jar → фолбек з overrides/.
 	target := t.TempDir()
 	if _, err := Import(ImportOptions{
 		ShaurmPackPath: old, TargetGameDir: target,
@@ -346,7 +341,6 @@ func TestImportOldFormatCompat(t *testing.T) {
 		t.Error("bundled config не розпаковано")
 	}
 
-	// Без резолвера: усе, що є в архіві, розпаковується.
 	target2 := t.TempDir()
 	if _, err := Import(ImportOptions{ShaurmPackPath: old, TargetGameDir: target2}); err != nil {
 		t.Fatal(err)
@@ -453,7 +447,7 @@ func TestImportProgress(t *testing.T) {
 		t.Fatalf("мало подій: %+v", evs)
 	}
 	total := evs[0].FilesTotal
-	if total != 6 { // 1 config + 5 модів
+	if total != 6 {
 		t.Errorf("total=%d, want 6", total)
 	}
 	if evs[0].FilesDone != 0 {
@@ -501,7 +495,7 @@ func TestImportSkipExisting(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := t.TempDir()
-	writeFiles(t, target, map[string]string{"mods/keep.jar": "keep-bytes"}) // уже завантажений
+	writeFiles(t, target, map[string]string{"mods/keep.jar": "keep-bytes"})
 	var calls atomic.Int32
 	res, err := Import(ImportOptions{ShaurmPackPath: out, TargetGameDir: target, SkipExisting: true,
 		ResolveDownload: func(dest string, pf PackFile) error {

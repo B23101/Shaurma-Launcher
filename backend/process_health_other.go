@@ -7,8 +7,7 @@ import (
 	"syscall"
 )
 
-// isProcessAlive — не-Windows fallback: сигнал 0 до процесу. Якщо процес
-// живий — сигнал «доставляється» без помилки; інакше повертається помилка.
+// isProcessAlive — не-Windows fallback: сигнал 0 до процесу.
 func isProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -20,8 +19,7 @@ func isProcessAlive(pid int) bool {
 	return proc.Signal(syscall.Signal(0)) == nil
 }
 
-// killProcess — не-Windows fallback: SIGKILL процесу за PID. Помилки тихо
-// ігноруються (процес міг уже завершитись).
+// killProcess — не-Windows fallback: SIGKILL процесу за PID.
 func killProcess(pid int) {
 	if pid <= 0 {
 		return

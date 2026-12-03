@@ -1,9 +1,4 @@
 // tinvite_gate.go — доступ до тимчасового запрошення лише за квитком від VPS.
-//
-// Гість (лаунчер) перед хендшейком Minecraft пише преамбулу «SHTI1 <id> <квиток>\n» у тунель.
-// Хост читає її ПЕРШОЮ і питає VPS (admit), чи цей квиток видано запрошеному другові для
-// цього запрошення. Без преамбули, з чужим/простроченим квитком або після закриття — обрив.
-// Знати адресу недостатньо: адресу можна переслати, квиток — ні (він прив'язаний до акаунта).
 package p2p
 
 import (
@@ -26,7 +21,7 @@ type HostGate struct {
 	Admit    func(id, ticket string) bool
 
 	mu    sync.Mutex
-	cache map[string]time.Time // квиток → до коли довіряємо без повторного admit
+	cache map[string]time.Time
 }
 
 func (g *HostGate) allow(ticket string) bool {
@@ -46,7 +41,7 @@ func (g *HostGate) allow(ticket string) bool {
 	if len(g.cache) > 256 {
 		g.cache = map[string]time.Time{}
 	}
-	g.cache[ticket] = time.Now().Add(2 * time.Minute) // пінги списку серверів не б'ють по VPS
+	g.cache[ticket] = time.Now().Add(2 * time.Minute)
 	g.mu.Unlock()
 	return true
 }
@@ -78,9 +73,7 @@ type bufConn struct {
 
 func (b *bufConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 
-// CloseWrite — передаємо напівзакриття нижньому з'єднанню. Без цього обгортка ховала
-// CloseWrite, і коли гра/сервер закривались першими, гість не отримував FIN: тунель
-// висів до таймауту, а кімната лишалась «зайнятою» (вхід знову — лише після рестарту).
+// CloseWrite — передаємо напівзакриття нижньому з'єднанню.
 func (b *bufConn) CloseWrite() error {
 	if cw, ok := b.Conn.(interface{ CloseWrite() error }); ok {
 		return cw.CloseWrite()
@@ -116,10 +109,7 @@ func (a *API) SetGuestTicket(address, id, ticket string) error {
 	return nil
 }
 
-// tinviteKey — ключ квитка тимчасового запрошення: сама адреса без домену гри. Квиток приходить
-// з VPS під повною адресою (tmp1-123456.play.shaurma-launcher.org), а маршрутизатор гостя шукає
-// його за адресою з хендшейка, з якої суфікс уже відрізано (tmp1-123456). Без цього квиток не
-// знаходився, преамбула не дописувалась і хост відхиляв кожне з'єднання передачі збірки/сервера.
+// tinviteKey — ключ квитка тимчасового запрошення: сама адреса без домену гри.
 func tinviteKey(address string) string {
 	key := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(address)), ".")
 	if i := strings.IndexByte(key, '.'); i > 0 {
@@ -130,9 +120,9 @@ func tinviteKey(address string) string {
 
 func (g *GuestService) preambleFor(address string) []byte {
 	if v, ok := g.tickets.Load(tinviteKey(address)); ok {
-		return v.([]byte) // тимчасове запрошення (SHTI1) має пріоритет
+		return v.([]byte)
 	}
-	return g.p2pTickets.get(address) // квиток режиму доступу кімнати (SHP2P1, p2p_gate.go)
+	return g.p2pTickets.get(address)
 }
 
 // withPreamble — нова послідовність «преамбула + хендшейк» (без зміни hs.Raw).

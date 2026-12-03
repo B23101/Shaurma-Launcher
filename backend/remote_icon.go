@@ -11,12 +11,10 @@ import (
 	"strings"
 )
 
-// remoteIconMaxB64 — стеля мініатюри для друзів (VPS приймає до 2400 символів: rs_set має
-// вміститись у кадр 8 КіБ разом із правами).
+// remoteIconMaxB64 — стеля мініатюри для друзів.
 const remoteIconMaxB64 = 2400
 
-// remoteIconThumb робить з data URL іконки сервера PNG-мініатюру 32×32 (base64), яку бачать
-// друзі з доступом. "" — картинки нема, формат не підтримано або мініатюра завелика.
+// remoteIconThumb робить з data URL іконки сервера PNG-мініатюру 32×32 (base64), яку бачать друзі з доступом.
 func remoteIconThumb(dataURL string) string {
 	i := strings.Index(dataURL, ",")
 	if !strings.HasPrefix(dataURL, "data:image/") || i < 0 {

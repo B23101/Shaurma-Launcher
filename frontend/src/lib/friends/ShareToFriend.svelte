@@ -1,11 +1,7 @@
 <script lang="ts">
-  // Кнопка «Поділитися» на сторінці збірки/мода в Браузері контенту.
-  // Відкриває СПІЛЬНЕ вікно вибору друзів (FriendPickerModal) у режимі
-  // «поділитися»: можна вибрати кількох друзів одразу, а не тицяти по
-  // рядку у власному випадаючому меню. Кожному йде звичайна картка мода
-  // в чат (modShare.ts), тож працює шифрування й клієнти старіших версій.
+  import { errorText } from '../ui/errors'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
   import { tip } from './tooltip'
   import { buildModMessage } from './modShare'
@@ -15,14 +11,11 @@
 
   let { detail, onGoFriends }: {
     detail: BrowserProjectDetail
-    // Перейти в розділ «Друзі» (якщо ще не вхід у соціальну систему).
     onGoFriends?: () => void
   } = $props()
 
   let pickerOpen = $state(false)
   let sending = $state(false)
-  // Список беремо з того самого GetFriendsState, яким перевіряємо вхід, і
-  // передаємо у пікер: він не робить другий запит при відкритті.
   let friends = $state<SocialFriend[]>([])
 
   // eslint-disable-next-line no-control-regex
@@ -46,8 +39,7 @@
     pickerOpen = true
   }
 
-  // Мод у групу — звичайне текстове повідомлення з посиланням (картку малює чат групи); сервер
-  // пропускає його лише там, де групі дозволено ділитися модами.
+  // Мод у групу — звичайне текстове повідомлення з посиланням (картку малює чат групи); сервер пропускає його лише там, де групі.
   async function shareToGroup(gr: Group) {
     if (sending) return
     sending = true
@@ -56,7 +48,7 @@
       pickerOpen = false
       toast(t('social.mod.sentTo', { name: gr.title }), 'success')
     } catch (err) {
-      const m = /social:([A-Za-z_ ]+)/.exec(String((err as any)?.message ?? err ?? ''))
+      const m = /social:([A-Za-z_ ]+)/.exec(errorText(err))
       const key = m ? `groups.err.${m[1].trim().replace(/ /g, '_')}` : ''
       const txt = key ? t(key) : ''
       toast(txt && txt !== key ? txt : t('groups.err.unknown'), 'error')
@@ -73,7 +65,7 @@
         await App.SendChatMessage(f.accountId, text)
         ok++
       } catch (err) {
-        const m = /social:([A-Za-z_ ]+)/.exec(String((err as any)?.message ?? err ?? ''))
+        const m = /social:([A-Za-z_ ]+)/.exec(errorText(err))
         const key = m ? `social.err.${m[1].trim().replace(/ /g, '_')}` : ''
         const txt = key ? t(key) : ''
         toast(txt && txt !== key ? txt : t('social.err.unknown'), 'error')

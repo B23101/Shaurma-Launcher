@@ -95,7 +95,6 @@ func TestReceiverCancelReportedAndResumable(t *testing.T) {
 	if r.host.AllSettled() != true {
 		t.Fatal("зупинка одержувачем — фінальний стан")
 	}
-	// Передумав — продовжує з того самого stage.
 	if err := NewDownloader(Options{Dial: r.dial(false), Key: k, StageDir: stage}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +323,6 @@ func TestResumeRehashesCorruptedFile(t *testing.T) {
 	if err := NewDownloader(Options{Dial: r.dial(false), Key: k, StageDir: stage}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// «Вимкнули живлення»: розмір правильний, вміст — нулі. Журнал каже «прийнято».
 	var victim FileEntry
 	for _, f := range m.Files {
 		if f.Size > 0 {
@@ -350,7 +348,6 @@ func TestIntegrityFailureReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Файл змінився тихо (той самий розмір) — відправник віддає не те, що в маніфесті.
 	writeRand(t, filepath.Join(root, "a.bin"), 4000)
 	r := startHost(t, root, m, false)
 	k, _ := r.host.AddRecipient("a")
@@ -423,7 +420,6 @@ func TestRecoverInstall(t *testing.T) {
 		dst = filepath.Join(t.TempDir(), "packs", "p", ".minecraft")
 		return
 	}
-	// 1. Перенесли, але не зареєстрували → файли повертаються в stage.
 	stage, dst := mk()
 	if err := BeginInstall(stage, InstallMarker{Dst: dst, ResultID: "p"}); err != nil {
 		t.Fatal(err)
@@ -445,7 +441,6 @@ func TestRecoverInstall(t *testing.T) {
 		t.Fatal("маркер мав зникнути")
 	}
 
-	// 2. Реєстрація встигла, маркер — ні → вважаємо встановленим.
 	stage, dst = mk()
 	_ = BeginInstall(stage, InstallMarker{Dst: dst, ResultID: "p"})
 	_ = MoveTree(FilesDir(stage), dst)
@@ -454,7 +449,6 @@ func TestRecoverInstall(t *testing.T) {
 		t.Fatalf("done=%v err=%v", done, err)
 	}
 
-	// 3. Обірване копіювання: оригінали в stage, у призначенні уламок → уламок видаляється.
 	stage, dst = mk()
 	_ = BeginInstall(stage, InstallMarker{Dst: dst})
 	writeRand(t, filepath.Join(dst, "mods", "half.jar"), 10)
@@ -465,7 +459,6 @@ func TestRecoverInstall(t *testing.T) {
 		t.Fatal("уламок мав зникнути")
 	}
 
-	// 4. Явно позначено встановленим.
 	stage, dst = mk()
 	_ = MarkInstalled(stage, InstallMarker{Dst: dst, ResultID: "q"})
 	if _, done, _ := RecoverInstall(stage, nil); !done {

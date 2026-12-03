@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// TestExportEmbedsIconFile — експорт із IconFile кладе іконку збірки в
-// КОРІНЬ .shaurmpack під фіксованим іменем icon.png (поза overrides/
-// bundled — це персоналізація збірки, а не ігровий файл .minecraft/).
-// Імпортер (ImportShaurmpackFile на рівні App) відновлює її як іконку
-// збірки — без цього оригінальна іконка губилась при імпорті.
 func TestExportEmbedsIconFile(t *testing.T) {
 	gameDir := t.TempDir()
 	modsDir := filepath.Join(gameDir, "mods")
@@ -41,7 +36,6 @@ func TestExportEmbedsIconFile(t *testing.T) {
 		return outPath
 	}
 
-	// 1) Іконка є в корені архіву з точними байтами.
 	outPath := export()
 	r, err := zip.OpenReader(outPath)
 	if err != nil {
@@ -65,8 +59,6 @@ func TestExportEmbedsIconFile(t *testing.T) {
 		t.Fatalf("icon.png в архіві = %d байт, хотіли оригінальні %d байт", len(got), len(iconBytes))
 	}
 
-	// 2) Import (bundled, без мережі) НЕ розпаковує icon.png у .minecraft —
-	// вона поза маніфестом, тож лишається лише в корені архіву.
 	target := t.TempDir()
 	if _, err := Import(ImportOptions{ShaurmPackPath: outPath, TargetGameDir: target}); err != nil {
 		t.Fatalf("Import: %v", err)
@@ -78,7 +70,6 @@ func TestExportEmbedsIconFile(t *testing.T) {
 		t.Fatalf("mods/sodium.jar не розпаковано: %v", err)
 	}
 
-	// 3) Без IconFile іконки в архіві немає (стара поведінка — без регресу).
 	outPath2 := exportWithoutIcon(t, gameDir)
 	r2, err := zip.OpenReader(outPath2)
 	if err != nil {

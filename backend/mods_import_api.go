@@ -8,19 +8,7 @@ import (
 	"strings"
 )
 
-// ── Імпорт модів у теку збірки ──────────────────────────────────────────
-// Дві точки входу з UI (кнопка "Додати мод" у тулбарі менеджера модів):
-//   - PickModFiles: системний діалог вибору файлів (.jar), повертає шляхи;
-//   - ImportModFiles: копіює вже вибрані шляхи (з діалогу АБО drag&drop) у
-//     mods/ збірки.
-// Розділені навмисно: drag&drop на фронтенді дає шляхи без діалогу, тож
-// ImportModFiles має приймати шляхи з будь-якого джерела, а не лише
-// власного PickModFiles.
-
-// PickModFiles відкриває системний діалог вибору файлів, дозволяє обрати
-// один або кілька .jar (generic bridge-діалог, виконує shell.exe).
-// Повертає порожній слайс (не помилку), якщо користувач закрив діалог без
-// вибору — це нормальний стан, не збій.
+// PickModFiles відкриває системний діалог вибору файлів.
 func (a *App) PickModFiles() ([]string, error) {
 	files := bridgeDialogOpenFiles("Оберіть jar-файли модів", map[string][]string{
 		"Mod files (*.jar)": {"jar"},
@@ -29,15 +17,7 @@ func (a *App) PickModFiles() ([]string, error) {
 }
 
 // ImportModFiles копіює перелік файлів (шляхи з ОС) у теку mods/ збірки.
-// Не-.jar файли пропускаються мовчки (лишається лічильник Skipped), щоб
-// один зайвий файл у виборі (напр. картинка, README) не зривав увесь
-// імпорт. Ім'я файлу зберігається як є; при колізії з уже наявним файлом
-// додається суфікс "-2", "-3"... щоб не затерти існуючий мод ненароком.
 func (a *App) ImportModFiles(packID string, paths []string) (ModImportResult, error) {
-	// НЕ nil-слайси: Go серіалізує nil у JSON як null, а фронтенд читає
-	// res.imported/skipped/failed як масиви (`.length`) — null валив би
-	// тостом "Cannot read properties of null (reading 'length')" одразу
-	// після "Додано модів: 1". Контракт: це ЗАВЖДИ масиви, хоч і порожні.
 	res := ModImportResult{Imported: []string{}, Skipped: []string{}, Failed: []string{}}
 	if packID == "" {
 		return res, fmt.Errorf("не вказано packID")
@@ -78,10 +58,7 @@ type ModImportResult struct {
 	Failed   []string `json:"failed"`
 }
 
-// uniqueModFileName повертає ім'я файлу, гарантовано вільне в modsDir —
-// якщо файл з такою назвою вже є (увімкнений чи вимкнений), додає
-// суфікс "-2", "-3"... перед ".jar", щоб імпорт ніколи не перезаписував
-// уже встановлений мод мовчки.
+// uniqueModFileName повертає ім'я файлу, гарантовано вільне в modsDir.
 func uniqueModFileName(modsDir, name string) string {
 	base := strings.TrimSuffix(name, ".jar")
 	candidate := name
@@ -95,8 +72,7 @@ func uniqueModFileName(modsDir, name string) string {
 	}
 }
 
-// copyModFile копіює файл побайтово (не rename — джерело може бути на
-// іншому диску/розділі, ніж тека модів).
+// copyModFile копіює файл побайтово (не rename — джерело може бути на іншому диску/розділі, ніж тека модів).
 func copyModFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {

@@ -6,9 +6,7 @@ import (
 	"shaurma-launcher-backend/internal/winbehavior"
 )
 
-// Схема налаштувань вікна має бути узгоджена: дефолти збігаються з
-// winbehavior.Defaults(), кожен "choice" має варіанти з описами, а
-// showIf посилається на існуючі ключі.
+// Схема налаштувань вікна має бути узгоджена.
 func TestWindowSchemaConsistency(t *testing.T) {
 	schema := SettingsSchema()
 	byKey := map[string]int{}

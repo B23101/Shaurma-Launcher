@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// Створюємо фейкові папки серверів для тестів.
-
 func TestDetectCore_Velocity(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "velocity.toml"), []byte(`bind = "0.0.0.0:25565"`), 0644)
@@ -185,7 +183,6 @@ func TestDetectCore_ForgeInstallerOnly(t *testing.T) {
 }
 
 func TestDetectCore_PaperPriorityOverPurpur(t *testing.T) {
-	// Purpur має вищий пріоритет за Paper (purpur.yml або paper.yml)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "paper.yml"), []byte("paper config"), 0644)
 	os.WriteFile(filepath.Join(dir, "purpur.yml"), []byte("purpur config"), 0644)

@@ -1,17 +1,12 @@
-// trace_ts.go — трасування, що потребує tsnet: прокидання логів tsnet у
-// launcher.log, дамп стану ноди (чи йде трафік НАПРЯМУ, чи через DERP-релей),
-// діагностика збою діалу до хоста і періодичний «пульс» ноди.
-//
-// Головне питання будь-якої P2P-проблеми: «нода зареєструвалась? хост видно в
-// netmap? між нами direct-шлях чи релей? пінг проходить?». Усе це тут.
+// trace_ts.go — трасування, що потребує tsnet.
 package p2p
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"context"
 	"fmt"
 	"net/netip"
 	"os"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sort"
 	"strings"
 	"sync"
@@ -25,9 +20,7 @@ import (
 	"tailscale.com/tsnet"
 )
 
-// tsnetFullLines — скільки перших рядків tsnet-логу пишемо без фільтра (старт
-// ноди — найцікавіше). Далі лише «важливі» рядки, щоб launcher.log не роздувало
-// magicsock-шумом за годину гри.
+// tsnetFullLines — скільки перших рядків tsnet-логу пишемо без фільтра (старт ноди — найцікавіше).
 const tsnetFullLines = 4000
 
 var tsnetImportant = []string{
@@ -36,8 +29,7 @@ var tsnetImportant = []string{
 	"direct", "handshake", "login", "auth",
 }
 
-// tsnetLogf — Logf для tsnet.Server: усе (з редагуванням секретів) іде в
-// launcher.log, компонент p2p-tsnet, рівень debug.
+// tsnetLogf — Logf для tsnet.Server.
 func tsnetLogf(role string) func(string, ...any) {
 	if os.Getenv("SHAURMA_P2P_TSNET_LOG") == "0" {
 		return func(string, ...any) {}
@@ -97,9 +89,7 @@ func peerIP(p *ipnstate.PeerStatus) string {
 	return "?"
 }
 
-// logNodeStatus пише стан ноди: BackendState, health, домашній DERP, і
-// пірів (лише активні/з трафіком/з focus — гість бачить усю мережу, всіх
-// не виводимо).
+// logNodeStatus пише стан ноди.
 func logNodeStatus(role, tag string, ts *tsnet.Server, focus []string) {
 	if ts == nil {
 		return
@@ -167,8 +157,7 @@ func logNodeStatus(role, tag string, ts *tsnet.Server, focus []string) {
 	}
 }
 
-// pingPeer міряє Disco-пінг і описує ШЛЯХ (direct endpoint чи DERP-регіон).
-// Повертає рядок для логу і RTT у мс (0 — не вдалось).
+// pingPeer міряє Disco-пінг і описує шлях (direct endpoint чи DERP-регіон).
 func pingPeer(ts *tsnet.Server, ip string, timeout time.Duration) (desc string, ms int) {
 	lc, err := ts.LocalClient()
 	if err != nil {
@@ -205,9 +194,7 @@ func pingPeer(ts *tsnet.Server, ip string, timeout time.Duration) (desc string, 
 	return fmt.Sprintf("пінг %s: %dms шлях=%s", ip, ms, path), ms
 }
 
-// diagDialFailure — після невдалого діалу до хоста з'ясовує ПРИЧИНУ: чи є
-// хост у netmap, онлайн він, який шлях, чи проходить Disco-пінг. Запускати
-// у горутині: не затримує відповідь гравцю.
+// diagDialFailure — після невдалого діалу до хоста з'ясовує причину.
 func diagDialFailure(role, tag string, ts *tsnet.Server, hostIP, hostPort string, dialErr error) {
 	launchlog.Warn(compNode, "[%s/%s] ДІАГНОСТИКА збою діалу %s:%s (%v)", role, tag, hostIP, hostPort, dialErr)
 	if ts == nil {
@@ -253,13 +240,12 @@ func diagDialFailure(role, tag string, ts *tsnet.Server, hostIP, hostPort string
 	}
 }
 
-// watchNode запускає «пульс» ноди: кожні interval пише стан (Info-підсумок +
-// Debug-пірів). Повертає функцію зупинки (ідемпотентну).
+// watchNode запускає «пульс» ноди: кожні interval пише стан (Info-підсумок + Debug-пірів).
 func watchNode(role, tag string, ts *tsnet.Server, interval time.Duration, focus func() []string) (stop func()) {
 	done := make(chan struct{})
 	var once sync.Once
 	go func() {
-		defer crashguard.Recover("trace_ts.go:261")
+		defer crashguard.Recover("watchNode")
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {

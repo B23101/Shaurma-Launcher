@@ -2,28 +2,6 @@
 
 package main
 
-// bridge_callbacks_linux.go — 16 колбеків DLL -> shell (BridgeCallbacks у
-// bridge.h), Linux-варіант. На Windows той самий контракт реалізовано
-// через syscall.NewCallback-трамполіни (callbacks.go); на Linux
-// еквівалента немає, тому кожен колбек — окрема "//export"-функція з
-// точною C-сигнатурою з bridge.h, а адреса цієї C-функції (не Go-функції
-// напряму — так cgo вимагає) підставляється в BridgeCallbacks у
-// initCallbacks() (bridge_host_linux.go).
-//
-// ПРАВИЛО БЕЗПЕКИ ВІД ДЕДЛОКІВ — те саме, що на Windows: колбек,
-// викликаний із UI-потоку (через backend_invoke усередині хука вікна),
-// НЕ повинен блокувати UI-потік (InvokeSync). Тому всі «запустив і
-// забув» команди виконуються через safeInvokeAsync; синхронними
-// можуть бути ЛИШЕ window_get_size/window_is_visible/діалоги — вони
-// викликаються тільки з потоків, що НЕ є UI-потоком.
-//
-// safeInvokeAsync/safeInvokeSync (main_thread_ready.go) — тонкі обгортки
-// над application.InvokeAsync/InvokeSync з бар'єром готовності головного
-// потоку: на Linux перший колбек із щойно ініціалізованого .so може
-// прийти РАНІШЕ, ніж app.Run() встигне підняти внутрішній диспетчер —
-// прямий виклик application.InvokeAsync у цьому вікні падає з SIGSEGV
-// (див. розлогий коментар у main.go).
-
 /*
 #include <stdlib.h>
 #include "bridge.h"
@@ -67,8 +45,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// ---- Події на фронтенд -----------------------------------------------
-
 //export cgoEmit
 func cgoEmit(eventC, dataC *C.char) {
 	defer recoverCb("cgoEmit")
@@ -82,8 +58,6 @@ func cgoEmit(eventC, dataC *C.char) {
 		})
 	}
 }
-
-// ---- Вікна --------------------------------------------------------------
 
 //export cgoWindowCreate
 func cgoWindowCreate(idC, optsC *C.char) {
@@ -115,9 +89,7 @@ func cgoWindowSetMinSize(idC *C.char, w, h C.int) {
 	safeInvokeAsync(func() { windowSetMinSize(id, int(w), int(h)) })
 }
 
-// cgoWindowGetSize — синхронний запит розміру вікна. Викликається лише з
-// не-UI потоків (диспетчер/горутини модуля) — InvokeSync тут безпечний.
-// Повертає malloc-рядок (backend.so звільняє його через free_string).
+// cgoWindowGetSize — синхронний запит розміру вікна.
 //
 //export cgoWindowGetSize
 func cgoWindowGetSize(idC *C.char) *C.char {
@@ -148,8 +120,6 @@ func cgoWindowIsVisible(idC *C.char) C.int {
 	return 0
 }
 
-// ---- Трей -----------------------------------------------------------
-
 //export cgoTraySet
 func cgoTraySet(iconC, tipC, menuC *C.char) {
 	defer recoverCb("cgoTraySet")
@@ -164,8 +134,6 @@ func cgoTrayDestroy() {
 	defer recoverCb("cgoTrayDestroy")
 	safeInvokeAsync(func() { trayDestroy() })
 }
-
-// ---- Діалоги (синхронні, повертають char*) ---------------------------
 
 //export cgoDialogOpenFile
 func cgoDialogOpenFile(optsC *C.char) *C.char {
@@ -185,22 +153,10 @@ func cgoDialogSaveFile(optsC *C.char) *C.char {
 	return C.CString(dialogSaveFile(C.GoString(optsC)))
 }
 
-// ---- Браузер / вихід / фази -------------------------------------------
-
-// openExternalURL живе в browser_open_linux.go — там ланцюжок
-// xdg-open/gio/$BROWSER, санітизація середовища (без AppImage-бібліотек
-// і без наших WebKit/Mesa compat-змінних) і коректне «пожинання»
-// дочірнього процесу.
-
 //export cgoBrowserOpenURL
 func cgoBrowserOpenURL(urlC *C.char) {
 	defer recoverCb("cgoBrowserOpenURL")
 	u := C.GoString(urlC)
-	// ВАЖЛИВО: НЕ safeInvokeAsync. Запуск браузера — це fork/exec плюс
-	// xdg-open, який сканує freedesktop MIME-бази; на холодному кеші це
-	// секунди. На UI-потоці GTK це рівно стільки ж часу замороженого
-	// вікна лаунчера. Операція нічого не робить з GTK-об'єктами, тож
-	// їй головний потік не потрібен — виконуємо у звичайній горутині.
 	go openExternalURL(u)
 }
 
@@ -216,8 +172,7 @@ func cgoAppQuit() {
 	})
 }
 
-// cgoFreeString — модуль звільняє рядок, виділений ШЕЛЛОМ (allocCString,
-// malloc). Дзеркало cbFreeString на Windows (там — VirtualFree).
+// cgoFreeString — модуль звільняє рядок, виділений шеллом (allocCString, malloc).
 //
 //export cgoFreeString
 func cgoFreeString(p *C.char) {

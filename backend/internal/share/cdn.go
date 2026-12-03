@@ -15,12 +15,6 @@ import (
 	"time"
 )
 
-// Завантаження файлів, які відправник знайшов на Modrinth, напряму з CDN — паралельно з
-// P2P. Канал друга віддає лише унікальне (конфіги, світи, власні моди), а мод із
-// Modrinth приходить з їхнього CDN. Довіра — лише до sha256 з маніфесту відправника:
-// CDN не може нічого підмінити, а будь-який збій (мережа, 404, інший вміст) означає,
-// що той самий файл просто піде через P2P.
-
 // errCDNFallback — файл не вдалося взяти з CDN, його треба качати через P2P.
 var errCDNFallback = errors.New("cdn: відкат на P2P")
 
@@ -38,7 +32,6 @@ func newCDNClient() *http.Client {
 	}
 	return &http.Client{
 		Transport: tr,
-		// Переадресацію дозволяємо лише в межах https-хостів Modrinth.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 || req.URL.Scheme != "https" || !isModrinthHost(req.URL.Hostname()) {
 				return errors.New("cdn: недозволена переадресація")
@@ -53,8 +46,7 @@ func isModrinthHost(h string) bool {
 	return h == "modrinth.com" || strings.HasSuffix(h, ".modrinth.com")
 }
 
-// fetchCDN — до двох спроб узяти файл i з CDN. nil — прийнято й звірено; errCDNFallback —
-// треба через P2P; інша помилка — фатальна (диск, скасування).
+// fetchCDN — до двох спроб узяти файл i з CDN.
 func (d *Downloader) fetchCDN(parent context.Context, m *Manifest, i int) error {
 	fe := m.Files[i]
 	if fe.Src == nil || !ValidCDNURL(fe.Src.URL) {
@@ -74,7 +66,7 @@ func (d *Downloader) fetchCDN(parent context.Context, m *Manifest, i int) error 
 		case parent.Err() != nil:
 			return parent.Err()
 		case errors.Is(err, errPausedLocal):
-			continue // пауза — не спроба
+			continue
 		}
 		var fatal fatalErr
 		if errors.As(err, &fatal) {
@@ -82,7 +74,7 @@ func (d *Downloader) fetchCDN(parent context.Context, m *Manifest, i int) error 
 		}
 		var hf hashFail
 		if errors.As(err, &hf) {
-			return errCDNFallback // інший вміст — повторювати з CDN марно
+			return errCDNFallback
 		}
 		attempt++
 		if serr := sleepCtx(parent, time.Duration(attempt)*700*time.Millisecond); serr != nil {
@@ -121,7 +113,6 @@ func (d *Downloader) cdnOnce(parent context.Context, fe FileEntry, i int) error 
 		return hashFail{fe.Path}
 	}
 
-	// Сторожовий таймер: CDN, що «завис» без жодного байта, не тримає файл вічно.
 	stall := time.AfterFunc(cdnStallTimeout, cancel)
 	defer stall.Stop()
 

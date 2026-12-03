@@ -1,14 +1,7 @@
 <script lang="ts">
-  // AboutSection.svelte — «Про лаунчер»: версія, оновлення, куди писати про помилки.
-  //
-  // Раніше це були три сірі списки «назва — значення» без жодного акценту: ні
-  // обличчя програми, ні зрозумілого стану оновлення. Тепер: герой-картка (іконка
-  // зі свічінням, назва, версія, стан оновлення з головною дією), плитки
-  // «система / архітектура / канал» і плитки-посилання для допомоги.
-  // data-setting-key збережені — пошук налаштувань і далі підсвічує потрібний блок.
   import { t } from '../i18n.svelte'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import appIcon from '../../assets/images/appicon.png'
   import type { Settings, SystemInfo, UpdateInfo } from '../types'
 
@@ -41,7 +34,6 @@
   const hasUpdate = $derived(!!updateResult?.available)
   const isBeta = $derived(settings.updateChannel === 'beta')
 
-  // Іконка ОС за назвою (aboutSys.os — «Windows 11», «Ubuntu 24.04», «macOS 15»…).
   const osIcon = $derived.by(() => {
     const o = (aboutSys.os || '').toLowerCase()
     if (o.includes('win')) return 'ti-brand-windows'
@@ -65,7 +57,6 @@
 </script>
 
 <div class="abt">
-  <!-- ══ Герой ══ -->
   <section class="abt-hero" class:upd={hasUpdate} data-setting-key="x:version">
     <span class="abt-glow" aria-hidden="true"></span>
     <span class="abt-grid" aria-hidden="true"></span>
@@ -84,14 +75,13 @@
       </div>
     </div>
 
-    <!-- Стан оновлення: головна дія героя -->
     <div class="abt-update" data-setting-key="x:updatesCheck">
       <div class="abt-upd-ic" class:ok={!hasUpdate}>
         <i class="ti {hasUpdate ? 'ti-arrow-big-up-lines' : 'ti-circle-check'}"></i>
       </div>
       <div class="abt-upd-tx">
         <b>{hasUpdate ? t('st.about.available', { version: updateResult!.version }) : t('st.about.upToDate')}</b>
-        <small>{t('st.about.lastChecked')}: {lastChecked((settings as any).lastUpdateCheck)}</small>
+        <small>{t('st.about.lastChecked')}: {lastChecked(settings.lastUpdateCheck)}</small>
       </div>
       <div class="abt-upd-act">
         {#if hasUpdate && updateResult?.changelogUrl}
@@ -112,7 +102,6 @@
     </div>
   </section>
 
-  <!-- ══ Середовище ══ -->
   <div class="abt-facts">
     <div class="abt-fact">
       <span class="abt-fact-ic"><i class="ti {osIcon}"></i></span>
@@ -132,7 +121,6 @@
     </button>
   </div>
 
-  <!-- ══ Допомога ══ -->
   <div class="abt-sec">{t('st.c.help')}</div>
   <div class="abt-links">
     {#each links as l (l.key)}
@@ -150,11 +138,10 @@
 
 <style>
   .abt { display: flex; flex-direction: column; gap: 14px; }
-  .abt > * { flex-shrink: 0; } /* hero має overflow:hidden → інакше flex стискає його й обрізає низ */
+  .abt > * { flex-shrink: 0; }
   .abt i.spin { animation: abt-spin 1s linear infinite; }
   @keyframes abt-spin { to { transform: rotate(360deg); } }
 
-  /* ── Герой ── */
   .abt-hero {
     position: relative; overflow: hidden; border-radius: 20px; padding: 26px 26px 22px;
     border: 1px solid color-mix(in srgb, var(--orange) 26%, var(--border));
@@ -167,7 +154,6 @@
     animation: abt-breathe 6s ease-in-out infinite;
   }
   @keyframes abt-breathe { 0%, 100% { opacity: .75; transform: scale(1); } 50% { opacity: 1; transform: scale(1.08); } }
-  /* Тонка «зошитна» сітка — додає фактури, не відволікаючи; згасає до низу. */
   .abt-grid {
     position: absolute; inset: 0; z-index: -1; opacity: .5; pointer-events: none;
     background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px);
@@ -193,7 +179,6 @@
   .abt-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; font: 700 11.5px/1 var(--font-ui); }
   .abt-chip.beta { color: var(--yellow); background: rgba(245, 158, 11, .14); border: 1px solid rgba(245, 158, 11, .3); }
 
-  /* ── Стан оновлення ── */
   .abt-update {
     display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 14px;
     background: color-mix(in srgb, var(--bg-input) 70%, transparent); border: 1px solid var(--border);
@@ -210,7 +195,6 @@
   .abt-upd-tx small { font: 500 12px/1.3 var(--font-ui); color: var(--text-mute); }
   .abt-upd-act { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
-  /* ── Плитки середовища ── */
   .abt-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   .abt-fact {
     display: flex; align-items: center; gap: 12px; padding: 13px 14px; border-radius: 16px; text-align: left;
@@ -229,7 +213,6 @@
   .abt-fact-btn:hover { border-color: rgba(var(--orange-rgb), .45); background: color-mix(in srgb, var(--orange) 5%, var(--bg-card)); transform: translateY(-1px); }
   .abt-fact-btn:hover .abt-fact-ic { color: var(--orange); background: rgba(var(--orange-rgb), .14); }
 
-  /* ── Допомога ── */
   .abt-sec { margin: 8px 2px -2px; font: 700 11px/1 var(--font-ui); letter-spacing: .6px; text-transform: uppercase; color: var(--text-dim); }
   .abt-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
   .abt-link {

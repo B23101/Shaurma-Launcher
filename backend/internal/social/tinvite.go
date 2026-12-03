@@ -7,9 +7,6 @@ import (
 	"strings"
 )
 
-// Тимчасові P2P-запрошення (VPS: /friends/tinvite/*). Усі виклики — тим самим
-// автентифікованим клієнтом друзів (JWT + HWID), з тим самим бюджетом запитів.
-
 type TempInviteMeta struct {
 	Address string `json:"address"`
 	Port    int    `json:"port"`
@@ -21,19 +18,18 @@ type TempInviteMeta struct {
 }
 
 type TempInviteState struct {
-	Address string   `json:"address"`
-	ID      string   `json:"id"`
-	Active  bool     `json:"active"`
-	Host    bool     `json:"host"`
-	Kind    string   `json:"kind"`
-	Motd    string   `json:"motd"`
-	Version string   `json:"version"`
-	Players int      `json:"players"`
-	Max     int      `json:"max"`
-	Guests  []string `json:"guests,omitempty"`
-	// Permanent/Status — постійна P2P-кімната сервера: online | offline | deleted (без терміну дії).
-	Permanent bool   `json:"permanent,omitempty"`
-	Status    string `json:"status,omitempty"`
+	Address   string   `json:"address"`
+	ID        string   `json:"id"`
+	Active    bool     `json:"active"`
+	Host      bool     `json:"host"`
+	Kind      string   `json:"kind"`
+	Motd      string   `json:"motd"`
+	Version   string   `json:"version"`
+	Players   int      `json:"players"`
+	Max       int      `json:"max"`
+	Guests    []string `json:"guests,omitempty"`
+	Permanent bool     `json:"permanent,omitempty"`
+	Status    string   `json:"status,omitempty"`
 }
 
 type TempTicket struct {

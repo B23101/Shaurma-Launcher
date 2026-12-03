@@ -1,18 +1,5 @@
 package main
 
-// bridge_strings_test.go — регресійний тест межі C ABI (cstrPtr), перенесений
-// без змін з видаленого bridge_host_test.go: cstrPtr/goStr тепер живуть у
-// bridge_strings.go (платформонезалежний файл, спільний для Windows і
-// Linux), тому й тест лишається без build tag.
-//
-// БАГ: strPtr повертав unsafe.StringData(original) — вказівник на дані
-// Go-рядка БЕЗ гарантованого завершального NUL. DLL читає рядки через
-// C.GoString (до першого '\0'), тож метод "IsFirstRun" міг дочитатись як
-// "IsFirstRun" + сусідній вміст купи (фрагменти JS-бандла) — звідси
-// «метод не знайдено: X» майже на кожному виклику (shaurm-invoke.log
-// показував method з кілобайтами сміття). cstrPtr робить NUL-завершену
-// КОПІЮ, а викликач тримає її живою через runtime.KeepAlive.
-
 import (
 	"runtime"
 	"testing"
@@ -34,10 +21,6 @@ func goCString(ptr unsafe.Pointer) string {
 	}
 }
 
-// TestCstrPtrNulTerminated — для будь-якого рядка (включно з не-ASCII і
-// такими, що закінчуються цифрами — до NUL може залізти байт цифри з
-// сусідньої алокації) C.GoString-читач має отримати РІВНО вихідний рядок,
-// а байт за даними — нуль. Це і є контракт межі shell -> backend.dll/so.
 func TestCstrPtrNulTerminated(t *testing.T) {
 	cases := []string{
 		"IsFirstRun",
@@ -63,8 +46,6 @@ func TestCstrPtrNulTerminated(t *testing.T) {
 		if got != s {
 			t.Fatalf("cstrPtr(%q): C.GoString-читач отримав %q (зсув/зайві байти!)", s, got)
 		}
-		// Байт РІВНО за даними мусить бути NUL — інакше межовий читач
-		// вийшов би за рядок (корінь бага «метод не знайдено»).
 		b := unsafe.Slice((*byte)(ptr), len(s)+1)
 		if b[len(s)] != 0 {
 			t.Fatalf("cstrPtr(%q): байт[%d] не NUL (0x%02x) — рядок не NUL-завершений", s, len(s), b[len(s)])
@@ -73,8 +54,7 @@ func TestCstrPtrNulTerminated(t *testing.T) {
 	}
 }
 
-// TestCstrPtrIsolatedCopies — дві послідовні алокації не мають «протікати»
-// одна в одну: кожна копія незалежна від купи.
+// TestCstrPtrIsolatedCopies — дві послідовні алокації не мають «протікати» одна в одну.
 func TestCstrPtrIsolatedCopies(t *testing.T) {
 	a, aKeep := cstrPtr("IsFirstRun")
 	b, bKeep := cstrPtr("GetBrowserProjectVersions")

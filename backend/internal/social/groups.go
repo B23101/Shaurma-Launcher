@@ -1,12 +1,5 @@
 package social
 
-// groups.go — клієнт групових чатів. Лаунчер тут «тонкий»: шле кадри group_op, чекає group_result і
-// віддає живі події group_* у UI як є. Логіка прав (хто адмін, хто що може) — на сервері; клієнт їй
-// не довіряє для безпеки, лише для відображення.
-//
-// Виняток — передача збірки в групу: заявку «Отримати» від учасника отримує ЛАУНЧЕР ВІДПРАВНИКА
-// (OnGroupShareClaim) і сам вирішує, чи віддавати картку (ключ видається кожному окремо).
-
 import (
 	"encoding/json"
 	"errors"
@@ -15,7 +8,7 @@ import (
 	"time"
 )
 
-// Дозволені операції group_op (дзеркало сервера). Усе інше відкидаємо ще на клієнті.
+// Дозволені операції group_op (дзеркало сервера).
 var groupOps = map[string]bool{
 	"link_create": true, "link_join": true, "link_peek": true, "p2p_authorize": true,
 	"create": true, "add": true, "invite": true, "invite_respond": true, "invite_revoke": true,
@@ -24,7 +17,7 @@ var groupOps = map[string]bool{
 	"history": true, "read": true, "list": true, "share_claim": true,
 }
 
-// Поля, які можна передати в group_op. Службові (type, reqId, op) задаємо самі.
+// Поля, які можна передати в group_op.
 var groupOpFields = map[string]bool{
 	"token": true, "revoke": true,
 	"groupId": true, "title": true, "members": true, "account": true, "inviteId": true, "accept": true,
@@ -45,7 +38,6 @@ var (
 	claimIDRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 	groupSIDRe = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
-	// ErrGroupOp — недопустима операція чи поле.
 	ErrGroupOp = errors.New("social: bad group op")
 )
 
@@ -78,8 +70,7 @@ type groupResult struct {
 
 const groupOpTimeout = 15 * time.Second
 
-// GroupOp виконує операцію над групами й повертає JSON відповіді (group_result без службових полів
-// розбирає UI). Помилка сервера повертається як «social:<code>».
+// GroupOp виконує операцію над групами й повертає JSON відповіді (group_result без службових полів розбирає UI).
 func (p *PresenceClient) GroupOp(op string, fields map[string]any) (json.RawMessage, error) {
 	if !groupOps[op] {
 		return nil, ErrGroupOp
@@ -177,7 +168,7 @@ func ValidGroupID(s string) bool {
 	return true
 }
 
-// handleGroupFrame — розбір кадрів group_* у readLoop. Повертає true, якщо кадр був груповий.
+// handleGroupFrame — розбір кадрів group_* у readLoop.
 func (p *PresenceClient) handleGroupFrame(typ string, data []byte) bool {
 	switch {
 	case typ == "group_result":

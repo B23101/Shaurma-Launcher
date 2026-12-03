@@ -4,8 +4,6 @@ import (
 	"time"
 )
 
-// ── builds_registry ────────────────────────────────────────────────
-
 func (s *Store) LoadBuildsRegistry() ([]RegistryEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -35,11 +33,6 @@ func (s *Store) RemoveBuildRegistryEntry(id string) error {
 	return err
 }
 
-// customPacks тепер зберігаються ТІЛЬКИ в custom-packs.json
-// (custompack.Store) та instance.json. Ніякого центрального хабу.
-
-// ── gallery_meta ───────────────────────────────────────────────────
-
 func (s *Store) LoadGalleryMeta() ([]GalleryMetaEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -55,8 +48,6 @@ func (s *Store) SaveGalleryMeta(entries []GalleryMetaEntry) error {
 	s.mu.Unlock()
 	return err
 }
-
-// ── shortcuts ──────────────────────────────────────────────────────
 
 func (s *Store) LoadShortcuts() (map[string]string, error) {
 	s.mu.Lock()
@@ -75,8 +66,6 @@ func (s *Store) SaveShortcuts(reg map[string]string) error {
 	s.mu.Unlock()
 	return err
 }
-
-// ── browser_ai_cache ───────────────────────────────────────────────
 
 func (s *Store) GetAICache(cacheKey string) (AICacheEntry, bool, error) {
 	s.mu.Lock()
@@ -142,43 +131,16 @@ func (s *Store) DeleteAICacheKindOlderThan(kind string, ttl time.Duration) (int6
 	return removed, err
 }
 
-// ── install_state ──────────────────────────────────────────────────
-
-// InstallState тепер зберігається ТІЛЬКИ в install-state/<packID>.json
-// (sync.StateStore). Ніякого центрального хабу.
-
-// ── wardrobe_presets ───────────────────────────────────────────────
-
 func (s *Store) LoadWardrobePresets(username string) (string, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.data.WardrobePresets == nil {
-		return "", false, nil
-	}
-	v, ok := s.data.WardrobePresets[username]
-	if !ok {
-		return "", false, nil
-	}
-	return v, true, nil
+	return s.getEntry(&s.data.WardrobePresets, username)
 }
 
 func (s *Store) SaveWardrobePresets(username, data string) error {
-	s.mu.Lock()
-	if s.data.WardrobePresets == nil {
-		s.data.WardrobePresets = map[string]string{}
-	}
-	s.data.WardrobePresets[username] = data
-	err := s.saveGlobal()
-	s.mu.Unlock()
-	return err
+	return s.setEntry(&s.data.WardrobePresets, username, data)
 }
 
 func (s *Store) DeleteWardrobePresets(username string) error {
-	s.mu.Lock()
-	delete(s.data.WardrobePresets, username)
-	err := s.saveGlobal()
-	s.mu.Unlock()
-	return err
+	return s.deleteEntry(&s.data.WardrobePresets, username)
 }
 
 func (s *Store) LoadAllWardrobePresets() (map[string]string, error) {
@@ -191,38 +153,16 @@ func (s *Store) LoadAllWardrobePresets() (map[string]string, error) {
 	return out, nil
 }
 
-// ── export_settings ────────────────────────────────────────────────
-
 func (s *Store) LoadExportSettings(packID string) (string, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.data.ExportSettings == nil {
-		return "", false, nil
-	}
-	v, ok := s.data.ExportSettings[packID]
-	if !ok {
-		return "", false, nil
-	}
-	return v, true, nil
+	return s.getEntry(&s.data.ExportSettings, packID)
 }
 
 func (s *Store) SaveExportSettings(packID, data string) error {
-	s.mu.Lock()
-	if s.data.ExportSettings == nil {
-		s.data.ExportSettings = map[string]string{}
-	}
-	s.data.ExportSettings[packID] = data
-	err := s.saveGlobal()
-	s.mu.Unlock()
-	return err
+	return s.setEntry(&s.data.ExportSettings, packID, data)
 }
 
 func (s *Store) DeleteExportSettings(packID string) error {
-	s.mu.Lock()
-	delete(s.data.ExportSettings, packID)
-	err := s.saveGlobal()
-	s.mu.Unlock()
-	return err
+	return s.deleteEntry(&s.data.ExportSettings, packID)
 }
 
 func (s *Store) LoadAllExportSettingsKeys() ([]string, error) {
@@ -235,38 +175,16 @@ func (s *Store) LoadAllExportSettingsKeys() ([]string, error) {
 	return out, nil
 }
 
-// ── duplicate_settings ─────────────────────────────────────────────
-
 func (s *Store) LoadDuplicateSettings(packID string) (string, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.data.DuplicateSettings == nil {
-		return "", false, nil
-	}
-	v, ok := s.data.DuplicateSettings[packID]
-	if !ok {
-		return "", false, nil
-	}
-	return v, true, nil
+	return s.getEntry(&s.data.DuplicateSettings, packID)
 }
 
 func (s *Store) SaveDuplicateSettings(packID, data string) error {
-	s.mu.Lock()
-	if s.data.DuplicateSettings == nil {
-		s.data.DuplicateSettings = map[string]string{}
-	}
-	s.data.DuplicateSettings[packID] = data
-	err := s.saveGlobal()
-	s.mu.Unlock()
-	return err
+	return s.setEntry(&s.data.DuplicateSettings, packID, data)
 }
 
 func (s *Store) DeleteDuplicateSettings(packID string) error {
-	s.mu.Lock()
-	delete(s.data.DuplicateSettings, packID)
-	err := s.saveGlobal()
-	s.mu.Unlock()
-	return err
+	return s.deleteEntry(&s.data.DuplicateSettings, packID)
 }
 
 func (s *Store) LoadAllDuplicateSettingsKeys() ([]string, error) {
@@ -277,4 +195,31 @@ func (s *Store) LoadAllDuplicateSettingsKeys() ([]string, error) {
 		out = append(out, k)
 	}
 	return out, nil
+}
+
+// getEntry читає значення з карти сховища під блокуванням.
+func (s *Store) getEntry(m *map[string]string, key string) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := (*m)[key]
+	return v, ok, nil
+}
+
+// setEntry записує значення в карту сховища і зберігає файл.
+func (s *Store) setEntry(m *map[string]string, key, val string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if *m == nil {
+		*m = map[string]string{}
+	}
+	(*m)[key] = val
+	return s.saveGlobal()
+}
+
+// deleteEntry видаляє ключ із карти сховища і зберігає файл.
+func (s *Store) deleteEntry(m *map[string]string, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(*m, key)
+	return s.saveGlobal()
 }

@@ -36,8 +36,7 @@ type fixture struct {
 	pool   *Pool
 }
 
-// Вузли — це httptest-сервери; щоб обійти вимогу https:// у Refresh, список
-// ставимо напряму (Refresh перевіряється окремим тестом).
+// Вузли — це httptest-сервери.
 func newFixture(t *testing.T, n int) *fixture {
 	f := &fixture{hits: map[string]*atomic.Int64{}, down: map[string]*atomic.Bool{}}
 	var list []Node
@@ -97,7 +96,6 @@ func TestFailoverToNextThenError(t *testing.T) {
 	if out, _ := get(f.pool, "Steve"); out != "node" || f.hits[order[1].ID].Load() != 1 {
 		t.Fatalf("мав відповісти другий вузол: %q", out)
 	}
-	// Перший у карантині — наступний запит одразу йде на живий.
 	before := f.hits[order[0].ID].Load()
 	get(f.pool, "Steve")
 	if f.hits[order[0].ID].Load() != before {

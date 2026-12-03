@@ -29,8 +29,6 @@ func consoleTail(api *API, id string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// ── Мінімальний MC-protocol status-ping (тільки stdlib) ─────────────────
-
 func mcWriteVarInt(buf *bytes.Buffer, v int) {
 	for {
 		b := byte(v & 0x7F)
@@ -63,9 +61,7 @@ func mcReadVarInt(r io.Reader) (int, error) {
 	}
 }
 
-// mcStatusPing робить REAL статус-пінг Minecraft-сервера (той самий, що
-// показує клієнт у списку серверів): handshake (state=status) → status
-// request → читає JSON. Працює і для проксі, і для backend.
+// mcStatusPing робить REAL статус-пінг Minecraft-сервера (той самий, що показує клієнт у списку серверів).
 func mcStatusPing(port int, timeout time.Duration) (string, error) {
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), timeout)
 	if err != nil {
@@ -75,24 +71,24 @@ func mcStatusPing(port int, timeout time.Duration) (string, error) {
 	conn.SetDeadline(time.Now().Add(timeout))
 
 	var body bytes.Buffer
-	body.WriteByte(0x00) // packet id: handshake
+	body.WriteByte(0x00)
 	mcWriteVarInt(&body, 0x2DD)
 	mcWriteVarInt(&body, len("127.0.0.1"))
 	body.WriteString("127.0.0.1")
 	body.WriteByte(byte(port >> 8))
 	body.WriteByte(byte(port & 0xFF))
-	body.WriteByte(0x01) // next state: status
+	body.WriteByte(0x01)
 
 	var frame bytes.Buffer
 	mcWriteVarInt(&frame, body.Len())
 	frame.Write(body.Bytes())
-	mcWriteVarInt(&frame, 1) // status request: довжина 1
+	mcWriteVarInt(&frame, 1)
 	frame.WriteByte(0x00)
 
 	if _, err := conn.Write(frame.Bytes()); err != nil {
 		return "", err
 	}
-	if _, err := mcReadVarInt(conn); err != nil { // довжина пакета
+	if _, err := mcReadVarInt(conn); err != nil {
 		return "", err
 	}
 	pid, err := mcReadVarInt(conn)
@@ -116,27 +112,12 @@ func mcStatusPing(port int, timeout time.Duration) (string, error) {
 	return string(data), nil
 }
 
-// TestNetworkE2E — повний цикл мережі Velocity ЧЕРЕЗ ТОЙ САМИЙ API, що й GUI:
-//
-//  1. DataDir + Store: Velocity-проксі (Java 25) і Paper backend (Java 21).
-//  2. NetworkSave: проксі в мережу + backend (order 1) → network.json +
-//     згенерований velocity.toml (bind + [servers] + try).
-//  3. NetworkStart: ліниво ставить ОБИДВА ядра (fill.papermc.io v3),
-//     запускає проксі, чекає ready, запускає backend.
-//  4. Обидва сервери running.
-//  5. Реальний status-ping (MC protocol) до ПРОКСІ — доводить, що проксі
-//     живий на своєму порту й відповідає як сервер.
-//  6. NetworkStop: backend зупиняється першим, проксі — останнім.
-//
-// Запуск:
-//
-//	go test -tags integration ./internal/servers/ -run TestNetworkE2E -v -count=1 -timeout 900s
+// TestNetworkE2E — повний цикл мережі Velocity через той самий API, що й GUI:.
 func TestNetworkE2E(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short mode")
 	}
 
-	// 0. Java 25 для проксі (Velocity 4.x) і Java 21 для Paper 1.21.x.
 	proxyJava, err := FindJavaPath(25)
 	if err != nil {
 		proxyJava, err = FindJavaPath(0)
@@ -147,13 +128,11 @@ func TestNetworkE2E(t *testing.T) {
 	}
 	backendJava, err := FindJavaPath(21)
 	if err != nil {
-		backendJava = proxyJava // хоч якась — головне, щоб сервер піднявся
+		backendJava = proxyJava
 	}
 	t.Logf("proxy java: %s", proxyJava)
 	t.Logf("backend java: %s", backendJava)
 
-	// 1. API з реальним java.Installer (той самий шлях, що й у GUI —
-	//    prepareAndStart вміє доставляти Java, але тут вона вже є системно).
 	dataDir := t.TempDir()
 	javaInst := java.NewInstaller(filepath.Join(dataDir, "java"))
 	api := NewAPI(dataDir, javaInst, nil)
@@ -164,12 +143,12 @@ func TestNetworkE2E(t *testing.T) {
 		Dir:         filepath.Join(dataDir, "servers", "netproxy"),
 		Core:        CoreVelocity,
 		MCVersion:   "",
-		LoaderVer:   "", // не задана → рекомендована стабільна
+		LoaderVer:   "",
 		JavaMajor:   25,
 		RAMMB:       1024,
 		JvmArgs:     DefaultJVMArgs(25, 1024),
 		ProgramArgs: "",
-		Port:        25777, // унікальний, щоб не конфліктувати з іншими тестами
+		Port:        25777,
 	}
 	backend := &Server{
 		ID:          "net-backend",
@@ -188,7 +167,6 @@ func TestNetworkE2E(t *testing.T) {
 		if err := os.MkdirAll(s.Dir, 0755); err != nil {
 			t.Fatal(err)
 		}
-		// eula (Paper вимагає), server.properties з потрібним портом.
 		os.WriteFile(filepath.Join(s.Dir, "eula.txt"), []byte("eula=true\n"), 0644)
 		os.WriteFile(filepath.Join(s.Dir, "server.properties"),
 			[]byte(fmt.Sprintf("server-port=%d\nonline-mode=false\n", s.Port)), 0644)
@@ -197,7 +175,6 @@ func TestNetworkE2E(t *testing.T) {
 		}
 	}
 
-	// 2. NetworkSave — склад мережі (той самий виклик, що кнопка «Зберегти»).
 	t.Log("── NetworkSave ──")
 	if err := api.NetworkSave(proxy.ID, []NetworkMemberView{{
 		ServerID: backend.ID, Name: backend.Name, Core: backend.Core,
@@ -220,8 +197,6 @@ func TestNetworkE2E(t *testing.T) {
 	if !strings.Contains(tomlTxt, "netbackend = \"127.0.0.1:25766\"") {
 		t.Fatalf("velocity.toml без backend-сервера:\n%s", tomlTxt)
 	}
-	// try має бути ВСЕРЕДИНІ [servers] і списком рядків (інакше Velocity
-	// падає з ClassCastException — це ловив реальний запуск).
 	if !strings.Contains(tomlTxt, "try = [") || !strings.Contains(tomlTxt, "\"netbackend\",") {
 		t.Fatalf("velocity.toml без коректного try:\n%s", tomlTxt)
 	}
@@ -230,7 +205,6 @@ func TestNetworkE2E(t *testing.T) {
 	}
 	t.Log("OK: network.json + velocity.toml (bind, [servers], try всередині)")
 
-	// 3. NetworkStart — весь шлях GUI: InstallCore (ліниво) → Start.
 	t.Log("── NetworkStart (install + start) ──")
 	started := make(chan error, 1)
 	go func() { started <- api.NetworkStart(proxy.ID) }()
@@ -244,7 +218,6 @@ func TestNetworkE2E(t *testing.T) {
 	}
 	t.Log("OK: NetworkStart повернувся")
 
-	// 4. Обидва сервери мають бути running.
 	t.Log("── очікування running (обидва) ──")
 	deadline := time.Now().Add(180 * time.Second)
 	for time.Now().Before(deadline) {
@@ -272,8 +245,6 @@ func TestNetworkE2E(t *testing.T) {
 	}
 bothUp:
 
-	// 5. Реальний status-ping до ПРОКСІ (як клієнт MC у списку серверів):
-	//    доводить, що проксі слухає на своєму порту і відповідає.
 	t.Log("── status-ping до проксі (як клієнт MC) ──")
 	pingOK := false
 	deadline = time.Now().Add(60 * time.Second)
@@ -294,7 +265,6 @@ bothUp:
 			consoleTail(api, proxy.ID, 30))
 	}
 
-	// 6. NetworkStop — спочатку backend, потім проксі.
 	t.Log("── NetworkStop ──")
 	stopDone := make(chan error, 1)
 	go func() { stopDone <- api.NetworkStop(proxy.ID) }()

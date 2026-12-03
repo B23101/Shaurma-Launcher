@@ -7,19 +7,7 @@ import (
 	"shaurma-launcher-backend/internal/sync"
 )
 
-// emitSyncReport друкує в консоль встановлення (подія "installer:log")
-// компактний підсумок того, що конкретна сесія sync.Runner реально
-// змінила на диску: скільки файлів оновлено, скільки override-тек
-// перезаписано, скільки, навпаки, СВІДОМО ПРОПУЩЕНО (правило
-// on_missing/first_install_only — саме те, що стосується config/ і
-// options.txt), і скільки осиротілих файлів видалено.
-//
-// Повний, докладний слід (кожен шлях окремим рядком) і так пишеться в
-// logs/launcher.log (internal/launchlog, компонент "Sync") самим
-// Runner-ом по ходу синку — сюди виводимо лише зведення, щоб консоль
-// встановлення не захаращувалась сотнями рядків при великій збірці.
-// Список пропущених on_missing-тек друкуємо повністю (їх завжди мало,
-// і саме це найчастіше треба перевірити "на око").
+// emitSyncReport друкує в консоль встановлення (подія "installer:log") компактний підсумок того.
 func (a *App) emitSyncReport(report sync.SyncReport) {
 	updated := len(report.UpdatedFiles) + len(report.UpdatedFolders)
 	removed := len(report.RemovedFiles)
@@ -49,12 +37,6 @@ func (a *App) emitSyncReport(report sync.SyncReport) {
 	}
 }
 
-// emitSkippedProtectedFiles — той самий принцип, що emitSyncReport, але
-// для кастомних (Modrinth/CurseForge) збірок при «Оновити з джерела»:
-// та підсистема (internal/custompack, extractOverrides) не використовує
-// sync.Runner/sync.SyncReport узагалі (окремий, спрощений механізм без
-// серверних SyncRules), тому список захищених шляхів тут — простий
-// []string, отриманий напряму від custompack.UpdatePackFromSource.
 func (a *App) emitSkippedProtectedFiles(skipped []string) {
 	if len(skipped) == 0 {
 		return

@@ -10,8 +10,7 @@ import (
 
 var procMemCountersEx = windows.NewLazySystemDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
 
-// processMemoryCountersEx — PROCESS_MEMORY_COUNTERS_EX: PrivateUsage = те, що
-// Диспетчер завдань показує як «пам'ять» процесу (commit charge).
+// processMemoryCountersEx — PROCESS_MEMORY_COUNTERS_EX.
 type processMemoryCountersEx struct {
 	cb                         uint32
 	PageFaultCount             uint32
@@ -26,7 +25,7 @@ type processMemoryCountersEx struct {
 	PrivateUsage               uintptr
 }
 
-// processPrivateBytes — приватна пам'ять ВСЬОГО процесу лаунчера (Go + нативні DLL). 0 — невідомо.
+// processPrivateBytes — приватна пам'ять всього процесу лаунчера (Go + нативні DLL).
 func processPrivateBytes() uint64 {
 	var c processMemoryCountersEx
 	c.cb = uint32(unsafe.Sizeof(c))

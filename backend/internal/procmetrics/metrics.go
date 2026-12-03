@@ -1,6 +1,4 @@
-// Package procmetrics збирає метрику ресурсів гри: CPU і RAM усього дерева
-// процесів (Java + дочірні), піки, середні, розмір теки збірки та останній
-// знімок сесії. Лише стандартна бібліотека.
+// Package procmetrics збирає метрику ресурсів гри.
 package procmetrics
 
 import (
@@ -14,19 +12,18 @@ import (
 	"time"
 )
 
-// MaxSamples — ліміт історії; при переповненні історія проріджується удвічі,
-// тож графік завжди охоплює всю сесію.
+// MaxSamples — ліміт історії.
 const MaxSamples = 240
 
 type procInfo struct {
 	pid, ppid int
-	cpuNs     uint64 // накопичений CPU-час
-	rss       uint64 // байти
+	cpuNs     uint64
+	rss       uint64
 }
 
 // Sample — одна точка: CPU у % від усієї потужності машини, RAM у МБ.
 type Sample struct {
-	T     int64   `json:"t"` // unix ms
+	T     int64   `json:"t"`
 	CPU   float64 `json:"cpu"`
 	RAMMB float64 `json:"ramMb"`
 	Procs int     `json:"procs"`
@@ -103,8 +100,7 @@ func New(packID string, rootPID int) *Tracker {
 	return t
 }
 
-// Sample знімає одну точку. Перший виклик лише «заряджає» лічильник CPU.
-// Повертає false, коли дерево процесів зникло.
+// Sample знімає одну точку.
 func (t *Tracker) Sample() bool {
 	list := t.list()
 	cpuNs, rss, n := treeTotals(list, t.root)
@@ -205,8 +201,6 @@ func (t *Tracker) SetDiskMB(mb int64) {
 	t.mu.Unlock()
 }
 
-// ── диск ───────────────────────────────────────────────────────────────────
-
 // DirSizeMB рахує розмір теки (симлінки не розкриваються; не більше maxFiles файлів).
 func DirSizeMB(root string, maxFiles int) int64 {
 	var total int64
@@ -230,8 +224,6 @@ func DirSizeMB(root string, maxFiles int) int64 {
 	})
 	return total / (1024 * 1024)
 }
-
-// ── збереження останньої сесії ─────────────────────────────────────────────
 
 var safeID = regexp.MustCompile(`^[\w.\-]{1,120}$`)
 

@@ -1,12 +1,11 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // Membership actions and server-filtered presence live in their own dialog.
   import FriendAvatar from '../friends/FriendAvatar.svelte'
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import GroupAddMembersModal from './GroupAddMembersModal.svelte'
   import { t } from '../i18n.svelte'
-  import { confirmDialog } from '../toast.svelte'
+  import { confirmDialog } from '../ui/toast.svelte'
   import { useFriendsStore, clean } from '../friends/FriendsStore.svelte'
   import { useGroupsStore } from './GroupsStore.svelte'
   import { GROUP_MAX_MEMBERS, type Group } from './groupTypes'
@@ -81,8 +80,6 @@
   .gs-open { all: unset; box-sizing: border-box; display: flex; align-items: center; cursor: pointer; border-radius: 10px; }
   .gs-open:disabled { cursor: default; }
   .gs-open:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
-  /* border-radius: 0 — кнопка успадковує 10px від .gs-open, а разом з overflow:hidden заокруглення
-     зрізало лівий край першої літери (В, D, d, M, н…). Радіус лишаємо лише на фокус-кільці. */
   .gs-name { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; color: inherit; border-radius: 0; }
   .gs-name:focus-visible { outline-offset: 0; }
   .gs-name:not(:disabled):hover > span { text-decoration: underline; }

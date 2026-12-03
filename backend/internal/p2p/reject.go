@@ -1,33 +1,4 @@
-// reject.go — пояснення гравцеві, ЧОМУ його не пустили (замість «Connection reset»).
-//
-// ── ІДЕЯ ──────────────────────────────────────────────────────────────────
-// Усе, що йде до P2P-сервера, спершу завершується в лаунчері самого гостя
-// (127.0.0.2:25565), тож гра говорить саме з ним. Коли вхід неможливий,
-// лаунчер гостя сам відповідає Minecraft-пакетом:
-//   - вхід у гру (nextState 2) → Login Disconnect із причиною (екран відмови);
-//   - список серверів (nextState 1) → Status Response з причиною в MOTD +
-//     правильна відповідь на ping (замість сірого «Can't connect»).
-//
-// Текст формує лаунчер ГОСТЯ його мовою: хост може бути офлайн, а його мова
-// гравцеві нічого не каже. VPS у цьому не бере участі — причину гість уже знає
-// з відповіді /p2p/join, що й так робиться (нових запитів немає); якщо лежить
-// сам VPS — гість теж це бачить і каже про це сам.
-//
-// ── ВІДМОВИ ХОСТА ─────────────────────────────────────────────────────────
-// Коли відмовляє ХОСТ (квиток не прийнято, режим «лише друзі», світ не
-// запущено), текст у тунель не пишеться: хост шле 7 байтів — маркер + код
-// причини. Маркер — це VarInt-«довжина» -1, яку справжній Minecraft-сервер
-// ніколи не надішле першою (клієнт відкидає від'ємну довжину), тож його не
-// сплутати з грою. Гість упізнає маркер за першими байтами відповіді і
-// сам формує текст СВОЄЮ мовою. Хост без підтримки просто закриває сокет —
-// гість у такому разі скаже «Хост не відповідає».
-//
-// ── НАВАНТАЖЕННЯ ──────────────────────────────────────────────────────────
-// Відповідь — кілька сотень байтів, збирається локально, пишеться з
-// дедлайном і одразу закривається; одночасних відповідей не більше
-// rejectMaxInflight (решта просто закриваються).
-//
-// Файл залежить лише від stdlib — логіку можна перевіряти без tsnet/wails.
+// reject.go — пояснення гравцеві, чому його не пустили (замість «Connection reset»).
 package p2p
 
 import (
@@ -43,34 +14,32 @@ import (
 	"unicode"
 )
 
-// RejectReason — машинна причина відмови. Значення йдуть у тунель одним
-// байтом (маркер хоста), тож порядок констант НЕ МІНЯТИ — лише дописувати
-// в кінець перед rejMax.
+// RejectReason — машинна причина відмови.
 type RejectReason uint8
 
 const (
-	RejNone             RejectReason = iota
-	RejHostOffline                   // хост не в мережі
-	RejHostOfflineAnon               // те саме, але гість без акаунта (кімната може бути «лише для акаунтів»)
-	RejNotAllowed                    // власник не пускає (загальна відмова, зокрема чорний список)
-	RejOnlyFriends                   // режим «лише друзі»
-	RejOnlyList                      // режим «лише список»
-	RejOnlyAccounts                  // режим «лише акаунти Шаурми»
-	RejAccountRequired               // потрібен акаунт Шаурми
-	RejTunnelDisabled                // тунель вимкнено адміном
-	RejRateLimited                   // забагато спроб
-	RejLobbyUnreachable              // сервер Шаурми (VPS) недоступний
-	RejNetworkDown                   // не вдалося підняти власну P2P-мережу
-	RejNoSlot                        // вичерпано слоти одночасних кімнат
-	RejHostNoResponse                // хост не відповів / закрив з'єднання мовчки
-	RejGameNotRunning                // у хоста не запущено світ/сервер
-	RejTicketRejected                // хост не прийняв квиток доступу
-	RejCheckUnavailable              // хост не зміг перевірити доступ (вузол недоступний)
-	RejBadAddress                    // адреса введена не у форматі <код>.play.<суфікс>
-	RejInternal                      // внутрішня помилка лаунчера
-	RejP2PDisabled                   // гравець сам вимкнув P2P у своєму лаунчері
-	RejGateDenied                    // шлюз Шаурми/Cloudflare відсік запит лаунчера (403 без пояснення) — не рішення власника
-	rejMax                           // службова межа — завжди остання
+	RejNone RejectReason = iota
+	RejHostOffline
+	RejHostOfflineAnon
+	RejNotAllowed
+	RejOnlyFriends
+	RejOnlyList
+	RejOnlyAccounts
+	RejAccountRequired
+	RejTunnelDisabled
+	RejRateLimited
+	RejLobbyUnreachable
+	RejNetworkDown
+	RejNoSlot
+	RejHostNoResponse
+	RejGameNotRunning
+	RejTicketRejected
+	RejCheckUnavailable
+	RejBadAddress
+	RejInternal
+	RejP2PDisabled
+	RejGateDenied
+	rejMax
 )
 
 // rejectKeys — ключі текстів (і ключі перекладу у фронтенді: p2p.rej.<ключ>).
@@ -115,9 +84,7 @@ func RejectKeys() []string {
 	return out
 }
 
-// builtinRejectTexts — вбудовані тексти. Запасний варіант на випадок, коли
-// фронтенд ще не передав переклад (лаунчер стартує згорнутим) або мова не
-// має ключів. Мови, яких тут немає, отримують англійську.
+// builtinRejectTexts — вбудовані тексти.
 var builtinRejectTexts = map[string]map[string]string{
 	"uk": {
 		"hostOffline":      "Хост зараз не в мережі. Спробуйте пізніше.",
@@ -174,10 +141,7 @@ var (
 	rejOverride map[string]string
 )
 
-// SetRejectLanguage вибирає вбудований словник за кодом мови лаунчера
-// ("uk", "uk_ua", "en", "auto", імпортована мова…): українська → uk, решта → en.
-// Викликається при старті й зміні налаштувань; переклади фронтенду (SetRejectTexts)
-// мають пріоритет над вбудованими.
+// SetRejectLanguage вибирає вбудований словник за кодом мови лаунчера.
 func SetRejectLanguage(lang string) {
 	l := "en"
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "uk") {
@@ -188,9 +152,7 @@ func SetRejectLanguage(lang string) {
 	rejMu.Unlock()
 }
 
-// SetRejectTexts приймає переклад від фронтенду: ключ → текст на поточній мові
-// лаунчера (разом з імпортованими мовами). Невідомі ключі й порожні тексти
-// відкидаються; nil скидає переклад до вбудованого.
+// SetRejectTexts приймає переклад від фронтенду.
 func SetRejectTexts(texts map[string]string) {
 	var clean map[string]string
 	if len(texts) > 0 && len(texts) <= maxRejectTexts {
@@ -230,14 +192,13 @@ func RejectText(r RejectReason) string {
 	return builtinRejectTexts["en"][key]
 }
 
-// sanitizeRejectText прибирає керівні символи й обмежує довжину (екран відмови
-// не повинен розпухати від чужого/зіпсованого перекладу).
+// sanitizeRejectText прибирає керівні символи й обмежує довжину.
 func sanitizeRejectText(s string) string {
 	s = strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t':
 			return ' '
-		case r == '§': // легасі-коди форматування Minecraft: текст має бути «просто текстом»
+		case r == '§':
 			return -1
 		case unicode.IsControl(r):
 			return -1
@@ -250,8 +211,6 @@ func sanitizeRejectText(s string) string {
 	}
 	return s
 }
-
-// ── Minecraft-пакети ──────────────────────────────────────────────────────
 
 const rejectTitle = "Shaurma P2P"
 
@@ -288,7 +247,6 @@ type chatComp struct {
 }
 
 // buildLoginDisconnect — пакет Login Disconnect (стан Login, id 0x00, JSON-чат).
-// Однаковий для всіх версій від 1.7.
 func buildLoginDisconnect(text string) []byte {
 	js, _ := json.Marshal(chatComp{Extra: []chatPart{
 		{Text: rejectTitle + "\n", Color: "gold", Bold: true},
@@ -297,8 +255,7 @@ func buildLoginDisconnect(text string) []byte {
 	return mcFrame(appendMCString([]byte{0x00}, string(js)))
 }
 
-// buildStatusResponse — Status Response (id 0x00) з причиною в MOTD. protocol —
-// версія клієнта з хендшейку: тоді гра не додає червоне «Застарілий клієнт».
+// buildStatusResponse — Status Response (id 0x00) з причиною в MOTD.
 func buildStatusResponse(protocol int64, text string) []byte {
 	if rs := []rune(text); len(rs) > 120 {
 		text = string(rs[:120]) + "…"
@@ -336,8 +293,7 @@ func readVarintFrom(r io.Reader) (int, error) {
 
 var errBadFrame = errors.New("p2p: некоректний фрейм")
 
-// readFrame читає один Minecraft-фрейм. raw — з префіксом довжини (для
-// пересилання «як є»), body — без нього.
+// readFrame читає один Minecraft-фрейм.
 func readFrame(r io.Reader, maxLen int) (raw, body []byte, err error) {
 	n, err := readVarintFrom(r)
 	if err != nil {
@@ -354,16 +310,13 @@ func readFrame(r io.Reader, maxLen int) (raw, body []byte, err error) {
 	return raw, body, nil
 }
 
-// ── Відповідь клієнту ─────────────────────────────────────────────────────
-
 const (
 	rejectIOTimeout   = 4 * time.Second
-	rejectMaxInflight = 128 // відповіді гравцеві (лише локальні з'єднання з 127.0.0.2)
-	hostRejectMax     = 32  // відповіді хоста гостям із мережі — окремий, менший ліміт
+	rejectMaxInflight = 128
+	hostRejectMax     = 32
 )
 
-// Два незалежні ліміти: сторонній пір не може вичерпати ліміт локальних відповідей
-// власному гравцеві (і навпаки). Коли ліміт вичерпано — з'єднання просто закривається.
+// Два незалежні ліміти.
 var (
 	rejectSem     = make(chan struct{}, rejectMaxInflight)
 	hostRejectSem = make(chan struct{}, hostRejectMax)
@@ -391,9 +344,7 @@ func hostRejectAcquire() bool {
 
 func hostRejectRelease() { <-hostRejectSem }
 
-// hostMarkerAllowed — які причини взагалі може повідомляти ХОСТ. Хост — стороння сторона: код від нього
-// лише ВИБИРАЄ один зі СВОЇХ текстів гостя (ніколи не текст), і то лише з цього набору. Усе інше
-// («внутрішня помилка лаунчера», «увійдіть в акаунт», …) хост нав'язувати гравцеві не може.
+// hostMarkerAllowed — які причини взагалі може повідомляти хост.
 func hostMarkerAllowed(r RejectReason) bool {
 	switch r {
 	case RejNotAllowed, RejOnlyFriends, RejOnlyList, RejOnlyAccounts,
@@ -409,9 +360,7 @@ func halfClose(c net.Conn) {
 	}
 }
 
-// lingerClose: закриваємо запис і ненадовго дочитуємо вхідне, інакше ядро
-// відповість RST (на вхідних даних, яких ми не прочитали) і клієнт може
-// втратити наш пакет ще до його показу.
+// lingerClose: закриваємо запис і ненадовго дочитуємо вхідне.
 func lingerClose(c net.Conn) {
 	halfClose(c)
 	_ = c.SetReadDeadline(time.Now().Add(time.Second))
@@ -419,7 +368,6 @@ func lingerClose(c net.Conn) {
 }
 
 // serveStatus відповідає на пінг списку серверів: Status Response + Pong.
-// requestSeen — Status Request клієнта вже прочитано (і переслано) кимось іншим.
 func serveStatus(c net.Conn, protocol int64, text string, requestSeen bool) {
 	_ = c.SetDeadline(time.Now().Add(rejectIOTimeout))
 	wrote := false
@@ -435,14 +383,14 @@ func serveStatus(c net.Conn, protocol int64, text string, requestSeen bool) {
 			return
 		}
 		switch body[0] {
-		case 0x00: // Status Request
+		case 0x00:
 			if !wrote {
 				if _, err := c.Write(buildStatusResponse(protocol, text)); err != nil {
 					return
 				}
 				wrote = true
 			}
-		case 0x01: // Ping → Pong з тим самим числом
+		case 0x01:
 			if !wrote {
 				if _, err := c.Write(buildStatusResponse(protocol, text)); err != nil {
 					return
@@ -458,8 +406,7 @@ func serveStatus(c net.Conn, protocol int64, text string, requestSeen bool) {
 	}
 }
 
-// writeReject пише відповідь і НЕ чекає/не закриває (для місць, де з'єднання
-// далі веде інша горутина). Повертає false, якщо відповісти не вдалося.
+// writeReject пише відповідь і НЕ чекає/не закриває (для місць, де з'єднання далі веде інша горутина).
 func writeReject(c net.Conn, protocol, nextState int64, reason RejectReason, requestSeen bool) bool {
 	if reason == RejNone || !rejectAcquire() {
 		return false
@@ -475,8 +422,7 @@ func writeReject(c net.Conn, protocol, nextState int64, reason RejectReason, req
 	return err == nil
 }
 
-// RejectClient відповідає клієнту причиною відмови й м'яко завершує
-// з'єднання (lingerClose). Закриття сокета лишається за викликачем.
+// RejectClient відповідає клієнту причиною відмови й м'яко завершує з'єднання (lingerClose).
 func RejectClient(c net.Conn, protocol, nextState int64, reason RejectReason, requestSeen bool) bool {
 	if reason == RejNone || !rejectAcquire() {
 		return false
@@ -494,10 +440,7 @@ func RejectClient(c net.Conn, protocol, nextState int64, reason RejectReason, re
 	return err == nil
 }
 
-// ── Відмова хоста: маркер у тунелі ────────────────────────────────────────
-
-// hostRejectMagic — 5 байтів 0xFF + 0x0F = VarInt −1 (від'ємна довжина фрейму):
-// справжній Minecraft-сервер такого першим не шле, клієнт би його відкинув.
+// hostRejectMagic — 5 байтів 0xFF + 0x0F = VarInt −1 (від'ємна довжина фрейму).
 var hostRejectMagic = [6]byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F}
 
 const hostRejectLen = len(hostRejectMagic) + 1
@@ -507,7 +450,6 @@ func hostRejectMarker(r RejectReason) []byte {
 }
 
 // SendHostReject — хост повідомляє гостя про причину відмови й закриває запис.
-// Закриття сокета лишається за викликачем (defer guest.Close()).
 func SendHostReject(c net.Conn, r RejectReason) bool {
 	if !hostMarkerAllowed(r) || !hostRejectAcquire() {
 		return false
@@ -519,9 +461,7 @@ func SendHostReject(c net.Conn, r RejectReason) bool {
 	return err == nil
 }
 
-// sniffHostReject дивиться на ПЕРШІ байти відповіді хоста, нічого не з'їдаючи,
-// якщо це не маркер. marker=true — маркер знято з потоку. err != nil — хост
-// закрив/обірвав з'єднання, не надіславши жодного байта.
+// sniffHostReject дивиться на перші байти відповіді хоста, нічого не з'їдаючи, якщо це не маркер.
 func sniffHostReject(br *bufio.Reader) (reason RejectReason, marker bool, err error) {
 	first, err := br.Peek(1)
 	if err != nil {
@@ -532,26 +472,22 @@ func sniffHostReject(br *bufio.Reader) (reason RejectReason, marker bool, err er
 	}
 	head, err := br.Peek(hostRejectLen)
 	if err != nil || string(head[:len(hostRejectMagic)]) != string(hostRejectMagic[:]) {
-		return RejNone, false, nil // схоже на великий легітимний фрейм — віддаємо як є
+		return RejNone, false, nil
 	}
 	reason = RejectReason(head[len(hostRejectMagic)])
 	if !hostMarkerAllowed(reason) {
-		// Невідомий або недозволений для хоста код: показуємо нейтральне «хост не відповідає».
 		reason = RejHostNoResponse
 	}
 	_, _ = br.Discard(hostRejectLen)
 	return reason, true, nil
 }
 
-// rejectSniffConn — обгортка над з'єднанням до хоста/кімнати: перше читання
-// перевіряє маркер відмови. Якщо це маркер (або хост мовчки закрив) —
-// викликає onReject (той пише клієнту Minecraft-пакет) і віддає EOF, далі
-// звичайний pipe штатно завершується. Інакше байти йдуть як є.
+// rejectSniffConn — обгортка над з'єднанням до хоста/кімнати: перше читання перевіряє маркер відмови.
 type rejectSniffConn struct {
 	net.Conn
 	br       *bufio.Reader
 	onReject func(RejectReason)
-	checked  bool // лише з горутини читання
+	checked  bool
 	rejected atomic.Bool
 }
 

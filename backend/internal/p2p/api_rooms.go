@@ -1,5 +1,4 @@
-// api_rooms.go — прокидання нових можливостей вузла (оренда, співхости, спільні кімнати, списки доступу,
-// kick) у API для Wails-методів App (p2p_api.go). Власник доводить себе локальним ownerSecret.
+// api_rooms.go — прокидання нових можливостей вузла.
 package p2p
 
 import (
@@ -14,7 +13,7 @@ func (a *API) roomCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 12*time.Second)
 }
 
-// StartCohostSession — співхост хостить ЧУЖУ кімнату: оренда береться лише за JWT (без ownerSecret).
+// StartCohostSession — співхост хостить чужу кімнату: оренда береться лише за JWT (без ownerSecret).
 func (a *API) StartCohostSession(minecraftPort, address string, udpPort int, ownerName string) (HostStatus, error) {
 	if err := validateHostPorts(minecraftPort, udpPort); err != nil {
 		return HostStatus{Error: err.Error()}, err
@@ -58,16 +57,9 @@ func (a *API) StartCohostSession(minecraftPort, address string, udpPort int, own
 }
 
 // errRoomAccessUnsupported — вузол ще не має /p2p/room/access (старіша збірка VPS).
-// Потрібно лише щоб пояснити причину в UI, а не щоб ламати решту логіки.
 var errRoomAccessUnsupported = errors.New("вузол P2P не підтримує зміну режиму без хостингу — оновіть серверну частину")
 
 // SetAccessMode міняє режим доступу кімнати (лише власник).
-//
-// Два шляхи:
-//  1. Кімната зараз хоститься — через host-update активної сесії (той запит
-//     є і heartbeat-ом оренди).
-//  2. Кімната не хоститься (сервер зупинено) — режим пишеться прямо в запис
-//     кімнати (RoomAccessSet), тож хостинг підніметься з ним.
 func (a *API) SetAccessMode(subdomain, access string) error {
 	subdomain = strings.ToLower(strings.TrimSpace(subdomain))
 	a.mu.Lock()
@@ -81,8 +73,6 @@ func (a *API) SetAccessMode(subdomain, access string) error {
 		if err := a.updateHostSessionAccess(h, secret, access); err == nil {
 			return nil
 		}
-		// Сесія могла вже померти (оренду забрано) або вузол старий — тоді
-		// не втрачаємо намір гравця, а пишемо режим у саму кімнату.
 	}
 	ctx, cancel := a.roomCtx()
 	defer cancel()
@@ -104,9 +94,7 @@ func (a *API) updateHostSessionAccess(h *HostSession, secret, access string) err
 	return nil
 }
 
-// RoomAccess читає режим доступу кімнати — і коли вона хоститься, і коли ні
-// (для UI: перемикач має показувати справжній режим, а не «невідомо»).
-// Помилку не вважаємо критичною — фронтенд просто лишить режим порожнім.
+// RoomAccess читає режим доступу кімнати — і коли вона хоститься, і коли ні.
 func (a *API) RoomAccess(subdomain string) (string, error) {
 	subdomain = strings.ToLower(strings.TrimSpace(subdomain))
 	a.mu.Lock()
@@ -124,7 +112,7 @@ func (a *API) RoomAccess(subdomain string) (string, error) {
 	return a.lobbyClient().RoomAccessGet(ctx, subdomain, secret)
 }
 
-// KickHost — власник забирає хост у співхоста. true — хтось справді був вигнаний.
+// KickHost — власник забирає хост у співхоста.
 func (a *API) KickHost(address string) (bool, error) {
 	secret, err := a.ownerSecretValue()
 	if err != nil {

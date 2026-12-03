@@ -29,7 +29,6 @@ func xmlDecode(r io.Reader, v interface{}) error {
 }
 
 // TestInstallAndLaunchVanilla — тест: встановлення Vanilla + запуск + команда + зупинка.
-// Запуск: go test -tags integration -run TestInstallAndLaunchVanilla -v -count=1 -timeout 600s
 func TestInstallAndLaunchVanilla(t *testing.T) {
 	testInstallAndLaunch(t, "vanilla", "")
 }
@@ -53,7 +52,6 @@ func TestInstallAndLaunchForge(t *testing.T) {
 func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 	t.Helper()
 
-	// Знаходимо Java.
 	javaPath, err := FindJavaPath(0)
 	if err != nil {
 		p, e := exec.LookPath("java")
@@ -64,11 +62,9 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 	}
 	t.Logf("Java: %s", javaPath)
 
-	// Визначаємо Java major — з ОБОХ форматів: "openjdk" та "java" (Oracle).
 	javaMajor := detectJavaMajor(t, javaPath)
 	t.Logf("Java major: %d", javaMajor)
 
-	// MC-версія.
 	mcVersion := forcedMCVersion
 	if mcVersion == "" {
 		mcVersion = pickMCVersion(javaMajor)
@@ -78,10 +74,8 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 	dir := t.TempDir()
 	ramMB := 2048
 
-	// EULA — пишемо завжди.
 	os.WriteFile(filepath.Join(dir, "eula.txt"), []byte("eula=true\n"), 0644)
 
-	// ── КРОК 1: Встановлення ──
 	t.Log("=== КРОК 1: Встановлення ===")
 	switch core {
 	case "vanilla":
@@ -99,7 +93,6 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 		t.Fatalf("встановлення: %v", err)
 	}
 
-	// ── КРОК 2: Детекція ──
 	t.Log("=== КРОК 2: Детекція ===")
 	det, err := DetectCore(dir)
 	if err != nil {
@@ -107,14 +100,11 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 	}
 	t.Logf("Detected: core=%s mc=%s loaderVer=%s", det.Core, det.MCVersion, det.LoaderVer)
 
-	// Визначаємо шлях до jar для запуску.
 	jarPath := findLaunchJar(dir, core)
 
-	// ── КРОК 3: Запуск ──
 	t.Log("=== КРОК 3: Запуск ===")
 	port := ScanFreePort(25565, nil, "", nil)
 
-	// Формуємо Server вручну — з правильними даними.
 	srv := &Server{
 		ID:        "test-" + core,
 		Name:      "Test " + core,
@@ -127,14 +117,11 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 		Port:      port,
 	}
 
-	// Перевіряємо що jar існує.
 	if _, err := os.Stat(jarPath); os.IsNotExist(err) {
-		// Для fabric використовуємо fabric-server-launch.jar
 		if core == "fabric" {
 			jarPath = filepath.Join(dir, "fabric-server-launch.jar")
 		}
 		if _, err := os.Stat(jarPath); os.IsNotExist(err) {
-			// Знайдемо jar самі
 			jarPath = findAnyJar(dir, core)
 		}
 		if _, err := os.Stat(jarPath); os.IsNotExist(err) {
@@ -143,13 +130,12 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 	}
 	t.Logf("JAR: %s", jarPath)
 
-	// Запускаємо процес напряму (не через Manager — для діагностики).
 	args := buildCommand(srv)
 	t.Logf("Command: java %s", strings.Join(args, " "))
 
 	cmd := exec.Command(javaPath, args...)
 	cmd.Dir = dir
-	cmd.Stderr = cmd.Stdout // об'єднуємо
+	cmd.Stderr = cmd.Stdout
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -165,8 +151,7 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 	}
 	t.Logf("PID: %d", cmd.Process.Pid)
 
-	// Читаємо stdout і шукаємо "Done".
-	done := make(chan string, 1) // "Done" line
+	done := make(chan string, 1)
 	var allLines []string
 	go func() {
 		scanner := bufio.NewScanner(stdoutPipe)
@@ -186,7 +171,6 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 		}
 	}()
 
-	// Чекаємо "Done" або crash.
 	t.Log("Чекаємо сервер...")
 	select {
 	case d := <-done:
@@ -203,7 +187,6 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 		t.Fatal("сервер не стартував за 120 секунд")
 	}
 
-	// ── КРОК 4: Команда в консолі ──
 	t.Log("=== КРОК 4: Команда в консолі ===")
 	time.Sleep(2 * time.Second)
 	sayCmd := fmt.Sprintf("say IntegrationTest%sOK", strings.Title(core))
@@ -226,14 +209,12 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 		t.Log("⚠️ Команда 'say' не знайдена в логах")
 	}
 
-	// ── КРОК 5: Graceful stop ──
 	t.Log("=== КРОК 5: Graceful Stop ===")
 	_, err = stdin.Write([]byte("stop\n"))
 	if err != nil {
 		t.Logf("stdin stop error: %v (можливо вже закрито)", err)
 	}
 
-	// Чекаємо завершення.
 	waitCh := make(chan error, 1)
 	go func() {
 		waitCh <- cmd.Wait()
@@ -248,7 +229,6 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 		<-waitCh
 	}
 
-	// ── КРОК 6: Перевірка порту ──
 	time.Sleep(2 * time.Second)
 	portCheck := CheckPortFree(port, nil, "", nil)
 	if portCheck.Free {
@@ -260,12 +240,10 @@ func testInstallAndLaunch(t *testing.T, core, forcedMCVersion string) {
 	t.Log("=== ВСІ ТЕСТИ ЗАВЕРШЕНО ===")
 }
 
-// ── Підбір версії/ядра за Java ────────────────────────────────────────
-
 func pickMCVersion(javaMajor int) string {
 	switch {
 	case javaMajor >= 25:
-		return "1.21.4" // Java 25 рекомендовано для MC 1.21+
+		return "1.21.4"
 	case javaMajor >= 21:
 		return "1.21.4"
 	case javaMajor >= 17:
@@ -287,9 +265,6 @@ func detectJavaMajor(t *testing.T, javaPath string) int {
 	versionStr := strings.TrimSpace(string(out))
 	t.Logf("java -version output: %s", versionStr)
 
-	// Пробуємо обидва формати:
-	// "openjdk version "25.0.2" ..." — OpenJDK
-	// "java version "25.0.2" ..." — Oracle Java
 	re := regexp.MustCompile(`(?:openjdk|java) version "(\d+)(?:\.(\d+))?`)
 	matches := re.FindStringSubmatch(versionStr)
 	if matches == nil {
@@ -304,7 +279,7 @@ func detectJavaMajor(t *testing.T, javaPath string) int {
 	}
 
 	if major == 1 {
-		return minor // Java 8 = "1.8.x"
+		return minor
 	}
 	return major
 }
@@ -317,14 +292,11 @@ func findLaunchJar(dir, core string) string {
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
-		// Стара назва
 		p = filepath.Join(dir, "fabric-server-launcher.jar")
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
 	case "forge":
-		// Для Forge ≥1.17 jar не потрібен — використовуємо @libraries/win_args.txt
-		// Але перевіряємо чи є jar.
 		p := filepath.Join(dir, "server.jar")
 		if _, err := os.Stat(p); err == nil {
 			return p
@@ -335,7 +307,6 @@ func findLaunchJar(dir, core string) string {
 			return p
 		}
 	}
-	// Default: server.jar
 	return filepath.Join(dir, "server.jar")
 }
 
@@ -344,7 +315,6 @@ func findAnyJar(dir, core string) string {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".jar") {
-			// Пріоритет за ядром
 			switch core {
 			case "paper":
 				if strings.HasPrefix(e.Name(), "paper-") {
@@ -361,7 +331,6 @@ func findAnyJar(dir, core string) string {
 			}
 		}
 	}
-	// Будь-який jar
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".jar") {
 			return filepath.Join(dir, e.Name())
@@ -369,8 +338,6 @@ func findAnyJar(dir, core string) string {
 	}
 	return filepath.Join(dir, "server.jar")
 }
-
-// ── Встановлення ──────────────────────────────────────────────────────
 
 func installVanilla(t *testing.T, dir, mcVersion string) error {
 	t.Helper()
@@ -425,11 +392,9 @@ func installPaper(t *testing.T, dir, mcVersion string) error {
 	t.Helper()
 	t.Logf("Завантажуємо Paper %s (v3 API)...", mcVersion)
 
-	// PaperMC v3 API: fill.papermc.io
-	// Build format: [{id, channel:"STABLE", downloads:{"server:default":{name, url, ...}}}
 	type paperBuild struct {
-		ID       int    `json:"id"`
-		Channel  string `json:"channel"`
+		ID        int    `json:"id"`
+		Channel   string `json:"channel"`
 		Downloads map[string]struct {
 			Name string `json:"name"`
 			URL  string `json:"url"`
@@ -442,7 +407,6 @@ func installPaper(t *testing.T, dir, mcVersion string) error {
 		return fmt.Errorf("paper v3 api: %w", err)
 	}
 
-	// Шукаємо останній STABLE build.
 	var downloadURL, buildName string
 	var buildID int
 	for _, b := range builds {
@@ -564,8 +528,6 @@ func installForge(t *testing.T, dir, mcVersion string) error {
 	t.Logf("✅ Forge встановлено (output: %d bytes)", len(out))
 	return nil
 }
-
-// ── Хелпери ────────────────────────────────────────────────────────────
 
 func downloadFile(url, path string) error {
 	resp, err := http.Get(url)

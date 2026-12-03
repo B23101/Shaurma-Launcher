@@ -11,12 +11,6 @@ import (
 	"time"
 )
 
-// Ці тести фіксують ГОЛОВНИЙ біль користувача: «не зберігається занятий ip і
-// кожен раз при запуску лаунчера треба створювати новий». Причина була в
-// тому, що адреса жила лише в localStorage фронтенду і була прив'язана до
-// випадкового LAN-порту. Тепер вона лежить у .shaurma/p2p/addresses.json і
-// прив'язана до (акаунт, базова назва).
-
 func TestAddressBook_SaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	book := &addressBook{Version: 1}
@@ -97,7 +91,6 @@ func TestAddressBook_FindPicksSamePairOnly(t *testing.T) {
 	if !ok {
 		t.Fatal("мали знайти адресу")
 	}
-	// Найновіша серед пари (acc1, a) — щоб повторний claim віддавав стабільну.
 	if got.Subdomain != "a-222222" {
 		t.Fatalf("find має віддавати найновішу адресу пари: %q", got.Subdomain)
 	}
@@ -107,7 +100,6 @@ func TestAddressBook_FindPicksSamePairOnly(t *testing.T) {
 }
 
 // Мітка (label) — це прив'язка адреси до конкретного сервера в лаунчері.
-// Одна адреса = один сервер: bind має знімати мітку з інших адрес.
 func TestAddressBook_BindMovesLabel(t *testing.T) {
 	book := &addressBook{Version: 1}
 	book.upsert(ClaimedAddress{Subdomain: "a-111111", BaseName: "a", AccountID: "acc1"})
@@ -117,7 +109,6 @@ func TestAddressBook_BindMovesLabel(t *testing.T) {
 	if book.Addresses[0].Label != "server-1" {
 		t.Fatalf("bind мав проставити мітку: %+v", book.Addresses[0])
 	}
-	// Переприв'язуємо той самий сервер на іншу адресу — стара мітка має зникнути.
 	book.bind("b-222222", "server-1")
 	if book.Addresses[0].Label != "" {
 		t.Fatalf("стара мітка не знята: %q", book.Addresses[0].Label)
@@ -144,7 +135,6 @@ func TestAssignClaimedAddress(t *testing.T) {
 		t.Fatalf("claim beta: %v", err)
 	}
 
-	// server-3 хоче ВЖЕ ЗАЙНЯТУ адресу першого сервера.
 	if err := api.AssignClaimedAddress(first.Subdomain, "server-3", "acc1"); err != nil {
 		t.Fatalf("assign: %v", err)
 	}
@@ -160,7 +150,6 @@ func TestAssignClaimedAddress(t *testing.T) {
 		t.Fatalf("мітка другого сервера зіпсована: %q", labels[second.Subdomain])
 	}
 
-	// Ownership is installation-scoped (owner secret), not account-scoped.
 	if err := api.AssignClaimedAddress(first.Subdomain, "server-9", "other"); err != nil {
 		t.Fatalf("інший акаунт цієї інсталяції: %v", err)
 	}
@@ -168,7 +157,6 @@ func TestAssignClaimedAddress(t *testing.T) {
 	if err := otherInstall.AssignClaimedAddress(first.Subdomain, "server-9", "acc1"); err == nil {
 		t.Fatal("інша інсталяція не мала призначити чужу адресу")
 	}
-	// Неіснуюча адреса.
 	if err := api.AssignClaimedAddress("nope-000000", "s", "acc1"); err == nil {
 		t.Fatal("неіснуюча адреса мала дати помилку")
 	}
@@ -190,10 +178,7 @@ func TestAddressBook_RemoveAndTouch(t *testing.T) {
 	}
 }
 
-// ── API-рівень: claim ПОВТОРНО використовує вже зайняту адресу ────────────
-
-// claimServer піднімає фейковий lobby, який видає послідовні адреси й рахує
-// кількість викликів /p2p/claim.
+// claimServer піднімає фейковий lobby, який видає послідовні адреси й рахує кількість викликів /p2p/claim.
 func claimServer(t *testing.T) (*httptest.Server, *int64) {
 	t.Helper()
 	var calls int64
@@ -228,7 +213,6 @@ func TestClaimP2PAddress_ReusesExistingAddress(t *testing.T) {
 		t.Fatalf("address = %q", first.Address)
 	}
 
-	// Друге застовблення тієї ж бази тим самим акаунтом — БЕЗ нового запису.
 	again, err := api.ClaimP2PAddress("prlool", "acc1", "pack-1")
 	if err != nil {
 		t.Fatalf("повторний claim: %v", err)
@@ -243,7 +227,6 @@ func TestClaimP2PAddress_ReusesExistingAddress(t *testing.T) {
 		t.Fatalf("мав бути лише 1 мережевий claim, а було %d", got)
 	}
 
-	// Інший акаунт з тією ж базою — нова адреса (ізоляція акаунтів).
 	other, err := api.ClaimP2PAddress("prlool", "acc2", "pack-1")
 	if err != nil {
 		t.Fatalf("claim іншого акаунта: %v", err)
@@ -256,8 +239,7 @@ func TestClaimP2PAddress_ReusesExistingAddress(t *testing.T) {
 	}
 }
 
-// Адреси переживають перезапуск лаунчера: новий API на тій самій теці
-// (тобто новий процес) бачить ту саму книгу й не йде в мережу заново.
+// Адреси переживають перезапуск лаунчера.
 func TestClaimP2PAddress_SurvivesRestart(t *testing.T) {
 	srv, calls := claimServer(t)
 	dir := t.TempDir()
@@ -269,7 +251,6 @@ func TestClaimP2PAddress_SurvivesRestart(t *testing.T) {
 		t.Fatalf("claim: %v", err)
 	}
 
-	// «Перезапуск»: новий API-об'єкт, той самий каталог.
 	api2 := NewAPI(dir, func() string { return "token-1234567890abcdef" }, baseURL)
 	after, err := api2.ClaimP2PAddress("prlool", "acc1", "pack-1")
 	if err != nil {
@@ -296,7 +277,6 @@ func TestReleaseP2PAddress_ForgetsLocally(t *testing.T) {
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
-	// Фейковий lobby віддає 200 на release (Req.URL.Path = /p2p/release).
 	if err := api.ReleaseP2PAddress(claimed.Subdomain); err != nil {
 		t.Fatalf("release: %v", err)
 	}
@@ -339,7 +319,7 @@ func TestListClaimedAddresses_SharedAcrossAccounts(t *testing.T) {
 	}
 }
 
-// Тимчасові й постійні адреси лежать у РІЗНИХ файлах.
+// Тимчасові й постійні адреси лежать у різних файлах.
 func TestAddressBook_TempStoredSeparately(t *testing.T) {
 	dir := t.TempDir()
 	book := &addressBook{Version: 1}
@@ -359,5 +339,45 @@ func TestAddressBook_TempStoredSeparately(t *testing.T) {
 	loaded, err := loadAddressBook(dir)
 	if err != nil || len(loaded.Addresses) != 2 {
 		t.Fatalf("load: %v %+v", err, loaded)
+	}
+}
+
+// Адреса, яку зараз віддає тунель одного сервера, не переходить до іншого.
+func TestAddressHostedForOtherServerIsNotStolen(t *testing.T) {
+	srv, _ := claimServer(t)
+	api := NewAPI(t.TempDir(), func() string { return "token-1234567890abcdef" }, func() string { return srv.URL })
+
+	first, err := api.ClaimP2PAddress("prlool", "acc1", "server-A")
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+
+	if err := api.AssignClaimedAddress(first.Subdomain, "server-B", "acc1"); err != nil {
+		t.Fatalf("assign вільної адреси: %v", err)
+	}
+	if err := api.AssignClaimedAddress(first.Subdomain, "server-A", "acc1"); err != nil {
+		t.Fatalf("assign назад: %v", err)
+	}
+
+	api.mu.Lock()
+	api.hosts[first.Subdomain] = &HostSession{Subdomain: first.Subdomain, LocalPort: "25565"}
+	api.mu.Unlock()
+
+	if err := api.AssignClaimedAddress(first.Subdomain, "server-B", "acc1"); err == nil {
+		t.Fatal("адресу, що працює для server-A, не можна віддавати server-B")
+	}
+	if _, err := api.ClaimP2PAddress("prlool", "acc1", "server-B"); err == nil {
+		t.Fatal("повторний claim тієї ж бази для server-B не мав забрати живу адресу server-A")
+	}
+	if _, err := api.ClaimP2PAddress("prlool", "acc1", "server-A"); err != nil {
+		t.Fatalf("власник мав повторно отримати свою адресу: %v", err)
+	}
+	if got := api.HostLocalPort(first.Subdomain); got != "25565" {
+		t.Fatalf("HostLocalPort = %q, очікували 25565", got)
+	}
+	for _, a := range api.ListClaimedAddresses("acc1") {
+		if a.Subdomain == first.Subdomain && a.Label != "server-A" {
+			t.Fatalf("мітка адреси змінилась: %q", a.Label)
+		}
 	}
 }

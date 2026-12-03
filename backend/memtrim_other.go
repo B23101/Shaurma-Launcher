@@ -3,23 +3,11 @@
 package main
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"runtime/debug"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sync"
 	"time"
 )
-
-// memtrim_other.go — повернення пам'яті ОС на Windows/macOS.
-//
-// РАНІШЕ тут були порожні no-op з припущенням «на Windows це не потрібно».
-// Це хибно: сторінка модів і браузер контенту дають короткі піки (скан
-// jar-ів, JSON-відповіді, розпарсені відповіді Modrinth/CurseForge), після
-// яких Go-купа лишається роздутою — рантайм віддає сторінки ОС ліниво, за
-// власним scavenger-таймером. У Диспетчері завдань це виглядало як
-// «лаунчер 30 МБ → 120 МБ і не зменшується».
-//
-// debug.FreeOSMemory() = повний GC + негайне повернення вільних сторінок.
-// Дорого робити часто, тому тротлимо (раз на memReleaseInterval).
 
 const memReleaseInterval = 15 * time.Second
 
@@ -28,8 +16,7 @@ var (
 	memReleaseLast time.Time
 )
 
-// maybeReleaseMemory повертає пам'ять ОС, але не частіше ніж раз на
-// memReleaseInterval. Безпечно викликати після будь-якої важкої операції.
+// maybeReleaseMemory повертає пам'ять ОС, але не частіше ніж раз на memReleaseInterval.
 func maybeReleaseMemory() {
 	memReleaseMu.Lock()
 	if time.Since(memReleaseLast) < memReleaseInterval {

@@ -12,29 +12,25 @@ func mkConsoleLine(level, text string) model.ConsoleLine {
 	return model.ConsoleLine{Level: level, Text: text}
 }
 
-// lastNWarnError: лише WARN/ERROR, дублікати (навіть з різними часовими
-// мітками) пишуться ОДИН раз (лишається найновіший), кап — n унікальних.
+// lastNWarnError: лише WARN/ERROR.
 func TestLastNWarnError(t *testing.T) {
 	lines := []model.ConsoleLine{
 		mkConsoleLine(console.LevelInfo, "[10:00:00] [main/INFO] Starting game"),
 		mkConsoleLine(console.LevelError, "[10:00:01] [main/ERROR] Boom!"),
-		mkConsoleLine(console.LevelError, "[10:00:02] [main/ERROR] Boom!"), // дублікат (інша мітка)
-		mkConsoleLine(console.LevelError, "[10:00:03] [main/ERROR] Boom!"), // ще дублікат
+		mkConsoleLine(console.LevelError, "[10:00:02] [main/ERROR] Boom!"),
+		mkConsoleLine(console.LevelError, "[10:00:03] [main/ERROR] Boom!"),
 		mkConsoleLine(console.LevelWarn, "[10:00:04] [main/WARN] Careful"),
 		mkConsoleLine(console.LevelSystem, "Процес гри завершено з кодом виходу 1"),
-		mkConsoleLine(console.LevelError, "[10:00:05] [main/ERROR] Boom!"), // дублікат після warn
+		mkConsoleLine(console.LevelError, "[10:00:05] [main/ERROR] Boom!"),
 	}
 	got := lastNWarnError(lines, 50)
-	// Дублікати Boom! схлопнулись: лишився найновіший (10:00:05), warn на місці,
-	// info/system відкинуті. Порядок хронологічний.
 	want := "[10:00:04] [main/WARN] Careful\n[10:00:05] [main/ERROR] Boom!"
 	if got != want {
 		t.Fatalf("lastNWarnError:\n got: %q\nwant: %q", got, want)
 	}
 }
 
-// Одна й та сама помилка 200 разів поспіль → в промт потрапляє ОДИН рядок
-// (з текстом найновішого входження).
+// Одна й та сама помилка 200 разів поспіль → в промт потрапляє один рядок (з текстом найновішого входження).
 func TestLastNWarnErrorSpamCollapses(t *testing.T) {
 	var spam []model.ConsoleLine
 	for i := 0; i < 200; i++ {
@@ -45,7 +41,7 @@ func TestLastNWarnErrorSpamCollapses(t *testing.T) {
 	}
 }
 
-// Кап на n: унікальних рядків більше n → лишаються ОСТАННІ n.
+// Кап на n: унікальних рядків більше n → лишаються останні n.
 func TestLastNWarnErrorCap(t *testing.T) {
 	var lines []model.ConsoleLine
 	for i := 0; i < 100; i++ {
@@ -53,7 +49,6 @@ func TestLastNWarnErrorCap(t *testing.T) {
 		lines = append(lines, mkConsoleLine(console.LevelInfo, fmt.Sprintf("[10:00:%02d] [main/INFO] INFO", i%60)))
 	}
 	got := lastNWarnError(lines, 50)
-	// 100 унікальних ERR з перервами INFO → залишається 50 останніх.
 	if n := len(splitLines(got)); n != 50 {
 		t.Fatalf("очікували 50 рядків, отримали %d: %q", n, got)
 	}
@@ -81,8 +76,6 @@ func TestConsoleLineDedupKey(t *testing.T) {
 		t.Fatalf("без мітки мало лишитись як є: %q", got)
 	}
 	if got := consoleLineDedupKey("[1:02:03] err"); got != "[1:02:03] err" {
-		// Мітка має бути рівно [HH:MM:SS] — одноцифрова година не зрізається,
-		// але й не ламає рядок.
 		t.Fatalf("некоректна мітка мала лишитись як є: %q", got)
 	}
 }
@@ -123,7 +116,6 @@ func TestSanitizeAIKind(t *testing.T) {
 		"UNKNOWN":              model.AIKindUnknown,
 		"":                     model.AIKindUnknown,
 		"totally_made_up_kind": model.AIKindUnknown,
-		// Сміття навколо відомого типу (крапка, зайві пробіли) → UNKNOWN.
 		"missing_dependency. ": model.AIKindUnknown,
 	}
 	for in, want := range cases {

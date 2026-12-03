@@ -1,18 +1,5 @@
 package main
 
-// mods_slim.go — «схудання» списку модів на межі Go→JS.
-//
-// У рядку списку модів UI читає назву, версію, автора, прапорці, iconUrl і
-// (як tooltip) опис. А ModEntry несе ще й DependsOn/Provides/MissingDeps/
-// Loaders/Sha1 та повний опис (кілька КБ у деяких модів). Список модів
-// відповідає ТРИЧІ за відкриття сторінки (скан → оновлення → сумісність),
-// тож ці поля тричі їхали через міст і лишались у JS-купі, хоч жодне з них
-// не відображається.
-//
-// Важливо: слайс копіюється, оригінал НЕ чіпаємо — той самий ModEntry
-// лежить у modUpdateCache (Sha1 потрібен для smart-merge) і в
-// attachLoaderCompat (Loaders). Худне лише те, що йде у JSON для фронтенду.
-
 import "shaurma-launcher-backend/internal/model"
 
 // uiModDescMax — довжина опису в tooltip (у рунах).
@@ -45,8 +32,7 @@ func slimModEntriesForUI(in []model.ModEntry) []model.ModEntry {
 	return out
 }
 
-// slimBridgeResult застосовує slimModEntriesForUI до результатів відомих
-// методів; усе інше повертає як є.
+// slimBridgeResult застосовує slimModEntriesForUI до результатів відомих методів; усе інше повертає як є.
 func slimBridgeResult(method string, result any) any {
 	if !uiSlimMethods[method] {
 		return result

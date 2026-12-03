@@ -1,8 +1,4 @@
 // updater.dll — апдейтер як C ABI-модуль (той самий контракт, що backend.dll).
-//
-// Self-update updater.dll: нова версія качається як updater.dll.new
-// (install.Apply ставить завантажені DLL/exe під .new — Windows тримає лок
-// на завантажену DLL), застосовується при НАСТУПНОМУ старті shell'а.
 package main
 
 /*
@@ -30,25 +26,13 @@ import (
 	"shrm-updater-backend/internal/prefs"
 )
 
-// App — тонкий шар над internal/core: прокидує прогрес у splash через
-// bridgeEmit і на завершенні кличе bridgePhaseComplete (замість того, щоб
-// запускати launcher.exe і виходити, як старий окремий exe).
+// App — тонкий шар над internal/core.
 type App struct {
-	installDir string
-	channel    core.Channel
-	// finalize — true, коли updater запущений shell'ом за запитом backend
-	// (кнопка «Оновити» / автооновлення): backend уже прийняв рішення
-	// оновлюватись, тож апдейтер ПЕРЕВІРЯЄ І СТАВИТЬ оновлення безумовно.
-	// false (звичайний старт застосунку) — апдейтер сам читає
-	// settings.AutoUpdate з БД лаунчера.
-	finalize bool
-	lang     string
-	// quick — запуск з ярлика збірки (shell: "shortcut":true). Splash не
-	// показується, поки справді немає що показувати (див. showSplash), а
-	// «порожні» сценарії не тримають екран мінімальний час.
-	quick bool
-	// splashShown — splash уже показано (quick-режим: shell створює його
-	// схованим, а ми показуємо лише при реальному оновленні/помилці).
+	installDir  string
+	channel     core.Channel
+	finalize    bool
+	lang        string
+	quick       bool
 	splashShown atomic.Bool
 
 	ctx    context.Context
@@ -60,8 +44,6 @@ var (
 	appInstance *App
 	appValue    reflect.Value
 )
-
-// ---- C ABI (bridge.h: ті самі 4 символи, що й у backend.dll) -------------
 
 //export backend_init
 func backend_init(configJSON *C.char, callbacks unsafe.Pointer) C.int {
@@ -93,9 +75,7 @@ func backend_init(configJSON *C.char, callbacks unsafe.Pointer) C.int {
 		channel:    channel,
 		finalize:   cfg.Finalize,
 		lang:       lang,
-		// Ручне оновлення (finalize) — користувач сам чекає екран
-		// оновлення, тож швидкий режим лише для звичайного старту.
-		quick: cfg.Shortcut && !cfg.Finalize,
+		quick:      cfg.Shortcut && !cfg.Finalize,
 	}
 	appInstance = app
 	appValue = reflect.ValueOf(app)
@@ -128,25 +108,19 @@ func backend_free(s *C.char) {
 	C.free(unsafe.Pointer(s))
 }
 
-// invokeResult — формат відповіді backend_invoke (той самий контракт, що
-// у backend.dll). Result БЕЗ omitempty: порожнє значення ("", nil, [])
-// має приходити у фронт як "result":null, а не зникати з JSON (інакше
-// фронт отримає undefined і впаде на .map/.trim).
+// invokeResult — формат відповіді backend_invoke (той самий контракт, що у backend.dll).
 type invokeResult struct {
 	OK     bool   `json:"ok"`
 	Result any    `json:"result"`
 	Error  string `json:"error,omitempty"`
 }
 
-// dispatch — простий reflect-диспетчер по методах App (Retry, CloseUpdater,
-// GetPrefs, GetLanguage) + внутрішній __dispatch (канал подій shell->dll).
+// dispatch — простий reflect-диспетчер по методах App.
 func dispatch(method, argsJSON string) invokeResult {
 	if appInstance == nil || appValue.Kind() == reflect.Invalid {
 		return invokeResult{OK: false, Error: "updater не ініціалізований"}
 	}
 
-	// Канал подій shell->updater: splash-вікно закривається без питань
-	// (апдейтер продовжує роботу у фоні, результат — phase_complete).
 	if method == "__dispatch" {
 		var args []string
 		if err := json.Unmarshal([]byte(argsJSON), &args); err == nil && len(args) >= 1 {
@@ -184,10 +158,6 @@ func dispatch(method, argsJSON string) invokeResult {
 	}
 	out := m.Call(callArgs)
 
-	// Розпакування винесено в bridgeinvoke.ExtractResults: error-значення
-	// розпізнаються за reflect-типом, а не через type assertion — для
-	// nil-error v.Interface().(error) провалюється, і старий код затирав
-	// справжній результат (рядок/слайс/булеан) значенням nil.
 	result, errVal := bridgeinvoke.ExtractResults(out)
 	if errVal != nil {
 		return invokeResult{OK: false, Error: errVal.Error()}
@@ -195,16 +165,7 @@ func dispatch(method, argsJSON string) invokeResult {
 	return invokeResult{OK: true, Result: result}
 }
 
-// ---- App-методи (викликаються фронтендом через Bridge.Invoke) -----------
-
-// GetPrefs — налаштування персоналізації лаунчера для splash (мова,
-// акцент, тема) з settings.json, щоб апдейтер виглядав в унісон.
-//
-// ВАЖЛИВО ПРО КАСТОМНИЙ АКЦЕНТ: у лаунчері користувач може обрати
-// accent="custom" і задати ВЛАСНИЙ hex-колір (accentCustom, пікер у
-// «Вигляд»). Апдейтер має показати саме той колір, а не дефолтний
-// помаранч — тому сюди повертається і accentCustom: фронтенд splash
-// використовує його, коли accent == "custom".
+// GetPrefs — налаштування персоналізації лаунчера для splash.
 func (a *App) GetPrefs() map[string]string {
 	return map[string]string{
 		"lang":         a.GetLanguage(),
@@ -227,25 +188,17 @@ func (a *App) Retry() {
 	go a.runUpdate()
 }
 
-// CloseUpdater — кнопка «Закрити» у splash-вікні при помилці: переходимо
-// до backend.dll як є (shell покаже основний UI; якщо лаунчер не
-// встановлений — splash-помилка покаже шлях).
+// CloseUpdater — кнопка «Закрити» у splash-вікні при помилці.
 func (a *App) CloseUpdater() {
 	bridgePhaseComplete()
 }
 
-// updaterSplashWindowID — ID вікна splash, яке створює shell
-// (shell/updater_phase.go: splashWindowID).
+// updaterSplashWindowID — ID вікна splash, яке створює shell (shell/updater_phase.go: splashWindowID).
 const updaterSplashWindowID = "updater-splash"
 
-// slowCheckShowDelay — у швидкому режимі (ярлик) splash з'являється, лише
-// якщо перевірка триває довше за цей час (повільна мережа): інакше
-// користувач дивився б у порожнечу й не розумів, чому гра не стартує.
 const slowCheckShowDelay = 2500 * time.Millisecond
 
-// showSplash показує splash у швидкому режимі (shell створив його
-// схованим). Ідемпотентно; поза швидким режимом нічого не робить — там
-// shell сам показує splash одразу.
+// showSplash показує splash у швидкому режимі (shell створив його схованим).
 func (a *App) showSplash() {
 	if !a.quick {
 		return
@@ -264,10 +217,7 @@ func (a *App) emit(name string, data any) {
 	bridgeEmit(name, string(b))
 }
 
-// runUpdate — головний потік апдейтера. На УСПІШНОМУ завершенні (з
-// оновленням чи без) кличе bridgePhaseComplete() — shell вивантажує цю DLL
-// і переходить до backend.dll. При ПОМИЛЦІ — лишаємо splash з карткою
-// помилки (кнопки Retry/Close), процес продовжує жити.
+// runUpdate — головний потік апдейтера.
 func (a *App) runUpdate() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.ctx = ctx
@@ -282,8 +232,6 @@ func (a *App) runUpdate() {
 		Lang:  a.lang,
 		Quick: a.quick,
 		OnStatus: func(s core.Status, msg string) {
-			// Швидкий режим (ярлик): екран оновлення показуємо лише коли
-			// справді є що показувати — качка, встановлення чи помилка.
 			switch s {
 			case core.StatusDownloading, core.StatusInstalling, core.StatusError:
 				a.showSplash()
@@ -295,13 +243,11 @@ func (a *App) runUpdate() {
 		},
 		OnProgress: func(p download.Progress) {
 			a.emit("updater:progress", map[string]any{
-				"fileIndex":  p.FileIndex,
-				"fileTotal":  p.FileTotal,
-				"fileName":   p.FileName,
-				"bytesDone":  p.BytesDone,
-				"bytesTotal": p.BytesTotal,
-				// Спільний прогрес по ВСІХ файлах (для одного прогресс-бара):
-				// назви компонентів фронтенд не показує — лише загальний %.
+				"fileIndex":       p.FileIndex,
+				"fileTotal":       p.FileTotal,
+				"fileName":        p.FileName,
+				"bytesDone":       p.BytesDone,
+				"bytesTotal":      p.BytesTotal,
 				"totalBytesDone":  p.TotalBytesDone,
 				"totalBytesTotal": p.TotalBytesTotal,
 			})
@@ -315,22 +261,15 @@ func (a *App) runUpdate() {
 		},
 	}
 
-	// Швидкий режим: якщо перевірка затягнулась — показуємо splash, щоб
-	// користувач бачив, що лаунчер працює (а не «нічого не відбувається»).
 	if a.quick {
 		slow := time.AfterFunc(slowCheckShowDelay, a.showSplash)
 		defer slow.Stop()
 	}
 
-	// Поточна версія для напису "vX.Y.Z" (ядро теж читає маніфест —
-	// невелике дублювання свідоме, щоб не ускладнювати сигнатуру core.Run).
 	if local, err := manifest.Load(filepath.Join(a.installDir, "launcher-version.json")); err == nil {
 		a.emit("updater:version", map[string]any{"current": local.Version})
 	}
 
-	// Portable/локальна збірка: поруч лежить local-only.flag — апдейтер довіряє ЛИШЕ тому, що вже на
-	// диску. Жодних запитів до CDN, жодних завантажень і замін компонентів: одразу передаємо керування
-	// backend.dll. Діє й на ручне оновлення (finalize).
 	if _, err := os.Stat(filepath.Join(a.installDir, "local-only.flag")); err == nil {
 		a.emit("updater:status", map[string]any{
 			"status":  "up_to_date",
@@ -351,14 +290,9 @@ func (a *App) runUpdate() {
 			"status":  "error",
 			"message": err.Error(),
 		})
-		// Не виходимо автоматично — користувач бачить картку помилки з
-		// кнопками «Повторити»/«Закрити» і сам вирішує.
 		return
 	}
 
-	// Успіх: переходимо до backend.dll (phase_complete). Невелика затримка,
-	// щоб останній статус встиг відрендеритись на splash. Якщо splash не
-	// показувався (швидкий запуск з ярлика) — рендерити нічого, йдемо одразу.
 	if !a.quick || a.splashShown.Load() {
 		time.Sleep(250 * time.Millisecond)
 	}
@@ -383,8 +317,6 @@ func statusToString(s core.Status) string {
 		return "error"
 	}
 }
-
-// ---- prefs-читання (аналог старого updater/main.go) ----------------------
 
 func readPref(installDir, key, def string) string {
 	raw, ok := prefs.Raw(installDir)

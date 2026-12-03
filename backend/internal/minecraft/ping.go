@@ -12,11 +12,6 @@ import (
 	"time"
 )
 
-// ── Перевірка доступності Minecraft-сервера (status ping) ───────────────
-// Сучасний протокол (1.7+): TCP-з'єднання → handshake (next state = 1) →
-// status request → JSON-відповідь з version/players/description. Без
-// зовнішніх залежностей; за таймаут/помилку сервер вважається офлайн.
-
 // ServerPing — результат перевірки сервера.
 type ServerPing struct {
 	Online     bool   `json:"online"`
@@ -25,16 +20,18 @@ type ServerPing struct {
 	Players    int    `json:"players,omitempty"`
 	MaxPlayers int    `json:"maxPlayers,omitempty"`
 	Motd       string `json:"motd,omitempty"`
-	// Favicon — data URL іконки сервера ("data:image/png;base64,...."),
-	// як її віддає сам сервер у status-відповіді. Порожньо, якщо сервер
-	// іконку не задав — фронтенд тоді показує іконку зі servers.dat (якщо
-	// збережена раніше) або дефолтну заглушку.
-	Favicon string `json:"favicon,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Favicon    string `json:"favicon,omitempty"`
+	Error      string `json:"error,omitempty"`
+	// P2P — адреса P2P-кімнати Шаурми (через лаунчер, IP хоста ніде не видно).
+	P2P bool `json:"p2p,omitempty"`
+	// State — зрозумілий стан для списку серверів: "online", "offline" (сервер не відповів) або причина
+	// відмови P2P ("hostOffline", "networkDown", "notAllowed", …; тексти — p2p.rej.<ключ>).
+	State string `json:"state,omitempty"`
+	// LatencyMS — час відповіді на пінг (мс), якщо сервер відповів.
+	LatencyMS int `json:"latencyMs,omitempty"`
 }
 
-// PingMinecraftServer перевіряє сервер за адресою (host або host:port,
-// порт за замовчуванням 25565) протягом заданого таймауту.
+// PingMinecraftServer перевіряє сервер за адресою.
 func PingMinecraftServer(address string, timeout time.Duration) ServerPing {
 	host, port := splitAddress(address)
 	if _, err := strconv.Atoi(port); err != nil {
@@ -51,8 +48,6 @@ func PingMinecraftServer(address string, timeout time.Duration) ServerPing {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
-	// Handshake пакет: id=0, protocol=-1 (сучасні сервери приймають будь-який),
-	// host, port, next state=1 (status).
 	p := int64(0)
 	payload := appendVarint(nil, -1)
 	payload = appendVarint(payload, int64(len(host)))
@@ -68,16 +63,15 @@ func PingMinecraftServer(address string, timeout time.Duration) ServerPing {
 	if _, err := conn.Write(frame); err != nil {
 		return ServerPing{Online: false, Error: "помилка запиту"}
 	}
-	// Status request: порожній пакет id=0.
 	if _, err := conn.Write([]byte{0x01, 0x00}); err != nil {
 		return ServerPing{Online: false, Error: "помилка запиту"}
 	}
 
 	reader := bufio.NewReader(conn)
-	if _, err := readVarint(reader); err != nil { // довжина пакета
+	if _, err := readVarint(reader); err != nil {
 		return ServerPing{Online: false, Error: "некоректна відповідь"}
 	}
-	if _, err := readVarint(reader); err != nil { // id пакета
+	if _, err := readVarint(reader); err != nil {
 		return ServerPing{Online: false, Error: "некоректна відповідь"}
 	}
 	jsonLen, err := readVarint(reader)
@@ -148,19 +142,13 @@ func readVarint(r *bufio.Reader) (int64, error) {
 		}
 		val |= uint32(b&0x7F) << (7 * i)
 		if b&0x80 == 0 {
-			// Minecraft varint — знаковий int32 (two's complement), тому
-			// -1 (protocol version) розкодовується назад у -1.
 			return int64(int32(val)), nil
 		}
 	}
 	return 0, fmt.Errorf("varint завеликий")
 }
 
-// motdColorCodes — офіційні § -коди Minecraft для іменованих кольорів у
-// JSON chat-компонентах ("color": "gold" тощо). Це стандартний набір
-// з 16 кольорів гри; будь-який колір, якого тут нема (напр. hex
-// "#RRGGBB" з 1.16+), лишаємо як є — фронтенд вміє малювати і сирий §-код,
-// і hex через параметр --style, див. motdSegments нижче.
+// motdColorCodes — офіційні § -коди Minecraft для іменованих кольорів у JSON chat-компонентах.
 var motdColorCodes = map[string]string{
 	"black": "§0", "dark_blue": "§1", "dark_green": "§2", "dark_aqua": "§3",
 	"dark_red": "§4", "dark_purple": "§5", "gold": "§6", "gray": "§7",
@@ -168,8 +156,6 @@ var motdColorCodes = map[string]string{
 	"red": "§c", "light_purple": "§d", "yellow": "§e", "white": "§f",
 }
 
-// motdChatComponent — один JSON chat-компонент MOTD (сервер може прислати
-// або рядок, або такий об'єкт, або масив таких об'єктів у "extra").
 type motdChatComponent struct {
 	Text          string            `json:"text"`
 	Color         string            `json:"color"`
@@ -181,19 +167,7 @@ type motdChatComponent struct {
 	Extra         []json.RawMessage `json:"extra"`
 }
 
-// parseMotd розбирає JSON description сервера (рядок, об'єкт {text,color,
-// bold,...} або {text, extra:[...]}) у рядок з §-кодами кольору/стилю —
-// той самий формат, який гра сама використовує в meню Multiplayer.
-//
-// РАНІШЕ тут усі §-коди вирізались (cleanMotd відрізав "§" повністю), а
-// колір/жирність/курсив з JSON-полів color/bold/italic узагалі не
-// читались — бралось лише поле text. Тобто інформація про кольори
-// губилась ще на бекенді, ДО того, як MOTD доходив до UI — навіть
-// ідеальний рендерер §-кодів на фронтенді нічого не міг намалювати,
-// бо самих кодів у рядку вже не було. Тепер колір/стиль з JSON
-// конвертується в §-коди (§-параграф-символ + код), а фронтенд
-// (motdSegments у Svelte-компонентах) розбирає їх назад у span-и з
-// кольором/жирністю/курсивом/підкресленням для відображення.
+// parseMotd розбирає JSON description сервера.
 func parseMotd(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -211,18 +185,12 @@ func parseMotd(raw json.RawMessage) string {
 	return strings.TrimRight(b.String(), " \t\r\n")
 }
 
-// writeMotdComponent серіалізує один chat-компонент (і рекурсивно його
-// extra) у §-кодований текст: стильові §-коди йдуть ПЕРЕД текстом
-// компонента, як і в оригінальному форматі гри, щоб парсер на фронтенді
-// міг читати рядок зліва направо без зазирання наперед.
+// writeMotdComponent серіалізує один chat-компонент (і рекурсивно його extra) у §-кодований текст.
 func writeMotdComponent(b *strings.Builder, c motdChatComponent) {
 	if c.Color != "" {
 		if code, ok := motdColorCodes[c.Color]; ok {
 			b.WriteString(code)
 		} else if strings.HasPrefix(c.Color, "#") {
-			// Hex-колір (1.16+, напр. кастомний градієнт) — передаємо як
-			// є у спеціальному §#RRGGBB маркері, фронтенд його розпізнає
-			// окремо від класичних однознакових §-кодів.
 			b.WriteString("§" + c.Color)
 		}
 	}

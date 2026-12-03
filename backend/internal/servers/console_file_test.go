@@ -1,14 +1,5 @@
 package servers
 
-// console_file_test.go — вивід сервера у файл (console_file.go) і відновлення
-// консолі з нього після перезапуску лаунчера (recover_console.go).
-//
-// Після його смерті вивід губився, і відновлена консоль показувала лише те,
-// що встигло потрапити в logs/latest.log. Тепер сервер пише у
-// logs/shaurma-console.log через успадкований дескриптор, тому після
-// перезапуску доступний ВЕСЬ вивід — разом із рядками, написаними, поки
-// лаунчера не було.
-
 import (
 	"os"
 	"strings"
@@ -16,9 +7,6 @@ import (
 	"time"
 )
 
-// TestOpenServerConsoleLogTruncates — кожен запуск сервера починає файл з
-// нуля (консоль нового запуску не змішується з попереднім), але дописує в
-// кінець (O_APPEND), щоб stdout/stderr не билися за спільний зсув.
 func TestOpenServerConsoleLogTruncates(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepathDir(serverConsoleLogPath(dir)), 0755); err != nil {
@@ -49,15 +37,11 @@ func TestOpenServerConsoleLogTruncates(t *testing.T) {
 	}
 }
 
-// TestAdoptedConsoleUsesConsoleLogFile — після перезапуску лаунчера консоль
-// бере історію з shaurma-console.log (а не з latest.log), і далі стежить саме
-// за ним.
 func TestAdoptedConsoleUsesConsoleLogFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepathDir(serverConsoleLogPath(dir)), 0755); err != nil {
 		t.Fatal(err)
 	}
-	// latest.log існує (його пише сам сервер), але консоль має читати свій файл.
 	if err := os.WriteFile(latestLogPath(dir), []byte("[10:00:00] [Server thread/INFO]: from-latest\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -113,8 +97,7 @@ func TestAdoptedConsoleUsesConsoleLogFile(t *testing.T) {
 	}
 }
 
-// filepathDir — filepath.Dir без імпорту filepath у тесті (щоб не плодити
-// однойменні хелпери в пакеті).
+// filepathDir — filepath.Dir без імпорту filepath у тесті (щоб не плодити однойменні хелпери в пакеті).
 func filepathDir(p string) string {
 	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
 		return p[:i]

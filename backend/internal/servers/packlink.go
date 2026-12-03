@@ -10,22 +10,19 @@ import (
 
 // PackServerLink — зв'язок збірки з сервером.
 type PackServerLink struct {
-	PackID        string `json:"packId"`
-	PackName      string `json:"packName"`
-	ServerID      string `json:"serverId"`
-	ServerName    string `json:"serverName"`
-	ServerAddr    string `json:"serverAddr"`    // 127.0.0.1:port
-	LaunchWithPack bool  `json:"launchWithPack"` // запускати сервер при старті збірки
-	StopWithPack   bool  `json:"stopWithPack"`   // зупиняти сервер при зупинці збірки
-	// JoinOnLaunch — після входу в гру одразу підключитися до цього сервера
-	// (автоприєднання на один запуск, збережене автоприєднання збірки не
-	// змінюється).
-	JoinOnLaunch bool `json:"joinOnLaunch"`
+	PackID         string `json:"packId"`
+	PackName       string `json:"packName"`
+	ServerID       string `json:"serverId"`
+	ServerName     string `json:"serverName"`
+	ServerAddr     string `json:"serverAddr"`
+	LaunchWithPack bool   `json:"launchWithPack"`
+	StopWithPack   bool   `json:"stopWithPack"`
+	JoinOnLaunch   bool   `json:"joinOnLaunch"`
 }
 
 // PackLinkStore — зберігання зв'язків.
 type PackLinkStore struct {
-	dir  string
+	dir   string
 	links []PackServerLink
 }
 
@@ -60,7 +57,6 @@ func (s *PackLinkStore) GetLinksForPack(packID string) []PackServerLink {
 
 // AddLink додає зв'язок.
 func (s *PackLinkStore) AddLink(link PackServerLink) error {
-	// Перевірка дублікату.
 	for i, l := range s.links {
 		if l.PackID == link.PackID && l.ServerID == link.ServerID {
 			s.links[i] = link

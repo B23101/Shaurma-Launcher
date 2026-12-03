@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-type fakeNets map[string][]string // проксі → сервери мережі
+type fakeNets map[string][]string
 
 func (f fakeNets) Members(proxy string) []string { return f[proxy] }
 func (f fakeNets) Parents(id string) []string {
@@ -20,9 +20,7 @@ func (f fakeNets) Parents(id string) []string {
 	return out
 }
 
-// Право «Сервери мережі» на проксі: друг запускає й зупиняє кожен сервер
-// мережі (з правами проксі), але консоль серверів мережі не успадковується,
-// а без цього права сервери мережі закриті.
+// Право «Сервери мережі» на проксі.
 func TestNetworkGrantInheritsStartStop(t *testing.T) {
 	s := Open(t.TempDir())
 	s.SetNetworks(fakeNets{"proxy": {"hub", "game"}})

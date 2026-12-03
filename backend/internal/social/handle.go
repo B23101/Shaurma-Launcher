@@ -5,9 +5,7 @@ import (
 	"strings"
 )
 
-// Handle — публічний ідентифікатор для пошуку друзів (@bob_4821). Дзеркало VPS
-// accounts.NormalizeHandle і worker/friends.js normalizeHandle: ті самі тестові вектори
-// (handle_test.go ↔ vps/internal/accounts/handle_test.go ↔ worker/tests/test.mjs).
+// Handle — публічний ідентифікатор для пошуку друзів (@bob_4821).
 const (
 	MinHandleLen = 3
 	MaxHandleLen = 32
@@ -15,8 +13,7 @@ const (
 
 var handleRe = regexp.MustCompile(`^[a-z0-9_.]{3,32}$`)
 
-// NormalizeHandle — обрізає пробіли, прибирає початкову «@», нижній регістр, перевіряє формат:
-// [a-z0-9_.], 3–32, без «..» і «__», без «.»/«_» на краях.
+// NormalizeHandle — обрізає пробіли, прибирає початкову «@», нижній регістр, перевіряє формат.
 func NormalizeHandle(raw string) (string, bool) {
 	h := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), "@")
 	if !handleRe.MatchString(h) || strings.Contains(h, "..") || strings.Contains(h, "__") {
@@ -29,7 +26,6 @@ func NormalizeHandle(raw string) (string, bool) {
 }
 
 // SanitizeHandle — handle від сервера для відображення: валідний або "".
-// Сміття (в т.ч. приховані символи) не показуємо.
 func SanitizeHandle(raw string) string {
 	h, ok := NormalizeHandle(raw)
 	if !ok || h != raw {

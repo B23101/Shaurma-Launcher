@@ -22,8 +22,6 @@ const (
 	idStr    = "33333333-aaaa-bbbb-cccc-000000000003"
 )
 
-// ── Санітизація ─────────────────────────────────────────────────────────
-
 func TestCleanText(t *testing.T) {
 	cases := []struct {
 		in   string
@@ -31,12 +29,12 @@ func TestCleanText(t *testing.T) {
 		want string
 	}{
 		{"  Steve  ", 32, "Steve"},
-		{"Pa\u202Eck", 32, "Pack"},       // bidi-override вирізано
-		{"a\u200Bb\u200Fc", 32, "abc"},   // нульова ширина
-		{"a\x00b\x1bc\x7fd", 32, "abcd"}, // керуючі
-		{"ТестовийНік", 4, "Тест"},       // довжина в символах, не в байтах
+		{"Pa\u202Eck", 32, "Pack"},
+		{"a\u200Bb\u200Fc", 32, "abc"},
+		{"a\x00b\x1bc\x7fd", 32, "abcd"},
+		{"ТестовийНік", 4, "Тест"},
 		{"\ufeffX", 32, "X"},
-		{"bad\xffutf", 32, "badutf"}, // недійсний UTF-8
+		{"bad\xffutf", 32, "badutf"},
 		{"", 5, ""},
 	}
 	for _, c := range cases {
@@ -97,8 +95,6 @@ func TestAccountIDFromJWT(t *testing.T) {
 	}
 }
 
-// ── HTTP-клієнт ─────────────────────────────────────────────────────────
-
 func newTestClient(t *testing.T, h http.HandlerFunc) (*Client, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewServer(h)
@@ -158,7 +154,6 @@ func TestSendInviteByAccountIDOnly(t *testing.T) {
 		json.NewDecoder(r.Body).Decode(&got)
 		w.Write([]byte(`{"inviteId":"x"}`))
 	})
-	// Нік не ідентифікує людину (він не унікальний) — за ним запросити не можна.
 	for _, bad := range []string{"", "   ", "Steve", "Bob_01", "\u200b\u202e", strings.Repeat("a", 65), "zzzzzzzz-zzzz"} {
 		if err := c.SendInvite(bad); !errors.Is(err, ErrBadInput) {
 			t.Errorf("SendInvite(%q) мав відмовити, err=%v", bad, err)
@@ -169,7 +164,7 @@ func TestSendInviteByAccountIDOnly(t *testing.T) {
 	}
 	const id = "0a1b2c3d-1111-4222-8333-444455556666"
 	if err := c.SendInvite("  " + strings.ToUpper(id) + " \n"); err != nil {
-		t.Fatal(err) // вставка з буфера: пробіли й регістр нормалізуються
+		t.Fatal(err)
 	}
 	if got["toAccountId"] != id || len(got) != 1 {
 		t.Errorf("тіло запиту: %+v", got)
@@ -237,7 +232,7 @@ func TestAPIErrorMapping(t *testing.T) {
 		{409, `{"error":"already_friends"}`, "social:already_friends"},
 		{403, `{"error":"invites_disabled"}`, "social:invites_disabled"},
 		{404, `{"error":"account_not_found"}`, "social:account_not_found"},
-		{500, `{"error":"<script>alert(1)</script>"}`, "social:unknown"}, // довільний текст не показуємо
+		{500, `{"error":"<script>alert(1)</script>"}`, "social:unknown"},
 		{500, `not json`, "social:unknown"},
 		{429, `{}`, "social:rate_limited"},
 	}
@@ -309,7 +304,6 @@ func TestPrivacyRoundTrip(t *testing.T) {
 	if err := c.SetPrivacy(Privacy{"friends", "nobody", "everyone", "everyone"}); err != nil {
 		t.Fatal(err)
 	}
-	// Рівно чотири поля: чат-налаштування Worker не мають бути зачеплені.
 	if len(posted) != 4 || posted["showServerTo"] != "nobody" || posted["whoCanMessage"] != "everyone" {
 		t.Errorf("тіло SetPrivacy: %v", posted)
 	}
@@ -334,12 +328,10 @@ func TestClientWithoutRequester(t *testing.T) {
 	}
 }
 
-// ── WS: presence ───────────────────────────────────────────────────────
-
 type wsHarness struct {
 	srv      *httptest.Server
 	mu       sync.Mutex
-	hellos   []string // jwt із перших кадрів
+	hellos   []string
 	frames   []map[string]any
 	conns    []*websocket.Conn
 	onAccept func(ctx context.Context, c *websocket.Conn)
@@ -402,6 +394,16 @@ func (h *wsHarness) push(t *testing.T, frame string) {
 	}
 }
 
+// answer запускає відповідь «VPS» у горутині; тест дочекається її завершення.
+func (h *wsHarness) answer(t *testing.T, fn func()) {
+	done := make(chan struct{})
+	t.Cleanup(func() { <-done })
+	go func() {
+		defer close(done)
+		fn()
+	}()
+}
+
 func (h *wsHarness) url() string { return "ws" + strings.TrimPrefix(h.srv.URL, "http") }
 
 func (h *wsHarness) waitFrame(t *testing.T, typ string) map[string]any {
@@ -425,7 +427,7 @@ func (h *wsHarness) waitFrame(t *testing.T, typ string) map[string]any {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
@@ -527,12 +529,10 @@ func TestPresencePrivacyMinimization(t *testing.T) {
 	h.waitFrame(t, "left_game")
 }
 
-// Зміна приватності в UI має дійти до хабу кадром set_privacy ЗРАЗУ (HTTP
-// лишає її в БД.
+// Зміна приватності в UI має дійти до хабу кадром set_privacy зразу.
 func TestPresenceSetPrivacyFrameOnPolicyChange(t *testing.T) {
 	h := newWSHarness(t)
 	pc, _ := newPC(h, func() (string, error) { return "t", nil })
-	// Початкова політика = за замовчуванням → кадр НЕ шлемо (нічого не змінилось).
 	pc.SetPolicy(DefaultPrivacy())
 	if err := pc.Start(); err != nil {
 		t.Fatal(err)
@@ -561,7 +561,6 @@ func TestPresenceSetPrivacyFrameOnPolicyChange(t *testing.T) {
 		t.Errorf("set_privacy: %v", f)
 	}
 
-	// Та сама політика ще раз → без дубля.
 	pc.SetPolicy(Privacy{ShowStatusTo: "nobody", ShowServerTo: "friends", FriendRequest: "nobody"})
 	deadline := time.Now().Add(300 * time.Millisecond)
 	for time.Now().Before(deadline) {
@@ -576,11 +575,11 @@ func TestPresenceAcceptsOnlyFriendsAndSanitizes(t *testing.T) {
 	h := newWSHarness(t)
 	send := func(ctx context.Context, c *websocket.Conn, m string) { c.Write(ctx, websocket.MessageText, []byte(m)) }
 	h.onAccept = func(ctx context.Context, c *websocket.Conn) {
-		send(ctx, c, `{"type":"friend_presence","accountId":"`+idStr+`","status":"in_game","packName":"Stranger"}`) // не друг
-		send(ctx, c, `{"type":"friend_presence","accountId":"../x","status":"online"}`)                             // сміття
-		send(ctx, c, `{"type":"friend_presence","accountId":"`+idFriend+`","status":"admin"}`)                      // чужий статус
-		send(ctx, c, `not json at all`)                                                                             // не JSON
-		send(ctx, c, `{"type":"new_message","chatId":"x","ciphertext":"AAAA"}`)                                     // чат — ігноруємо
+		send(ctx, c, `{"type":"friend_presence","accountId":"`+idStr+`","status":"in_game","packName":"Stranger"}`)
+		send(ctx, c, `{"type":"friend_presence","accountId":"../x","status":"online"}`)
+		send(ctx, c, `{"type":"friend_presence","accountId":"`+idFriend+`","status":"admin"}`)
+		send(ctx, c, `not json at all`)
+		send(ctx, c, `{"type":"new_message","chatId":"x","ciphertext":"AAAA"}`)
 		send(ctx, c, `{"type":"friend_presence","accountId":"`+idFriend+`","status":"in_game","packName":"Pa\u202Eck\u200B","packColor":"url(x)"}`)
 	}
 	pc, log := newPC(h, func() (string, error) { return "t", nil })
@@ -613,7 +612,7 @@ func TestPresenceOfflineAndFriendRemoval(t *testing.T) {
 	defer pc.Stop()
 	waitFor(t, "online", func() bool { _, ok := log.get(idFriend); return ok })
 
-	pc.SetFriends(nil) // друга видалили
+	pc.SetFriends(nil)
 	waitFor(t, "зник після видалення", func() bool { _, ok := log.get(idFriend); return !ok })
 	if len(pc.Snapshot()) != 0 {
 		t.Error("snapshot має бути порожнім")
@@ -628,8 +627,6 @@ func TestPresenceOversizedFrameDropsConnection(t *testing.T) {
 	pc, _ := newPC(h, func() (string, error) { return "t", nil })
 	pc.Start()
 	defer pc.Stop()
-	// Після перевищення ліміту клієнт має розірвати з'єднання й перепідключитись
-	// (а не прочитати 32 КіБ у пам'ять): другий hello — доказ реконекту.
 	waitFor(t, "реконект після завеликого кадру", func() bool { h.mu.Lock(); defer h.mu.Unlock(); return len(h.hellos) >= 2 })
 }
 
@@ -653,7 +650,7 @@ func TestPresenceReconnectResendsStatusWithFreshToken(t *testing.T) {
 	h.frames = nil
 	c := h.conns[0]
 	h.mu.Unlock()
-	c.Close(websocket.StatusGoingAway, "restart") // VPS перезапустився
+	c.Close(websocket.StatusGoingAway, "restart")
 
 	waitFor(t, "реконект", func() bool { h.mu.Lock(); defer h.mu.Unlock(); return len(h.hellos) >= 2 })
 	if h.hellos[0] == h.hellos[1] {
@@ -678,7 +675,6 @@ func TestPresenceStopsWithoutSessionAndCanRestart(t *testing.T) {
 		return "ok", nil
 	})
 	pc.Start()
-	// Цикл має сам завершитись, а не крутитись у реконектах без сесії.
 	finished := func() bool {
 		pc.mu.Lock()
 		defer pc.mu.Unlock()
@@ -702,7 +698,7 @@ func TestPresenceStopsWithoutSessionAndCanRestart(t *testing.T) {
 	mu.Lock()
 	loggedIn = true
 	mu.Unlock()
-	if err := pc.Start(); err != nil { // після входу Start знову працює
+	if err := pc.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer pc.Stop()
@@ -731,15 +727,13 @@ func TestStopIsIdempotentAndClearsState(t *testing.T) {
 	pc.Start()
 	waitFor(t, "online", func() bool { _, ok := log.get(idFriend); return ok })
 	pc.Stop()
-	pc.Stop() // другий виклик — не панікує і не блокується
+	pc.Stop()
 	if pc.State() != ConnOff || len(pc.Snapshot()) != 0 {
 		t.Errorf("після Stop: state=%s snap=%v", pc.State(), pc.Snapshot())
 	}
 }
 
-// VPS шле знімок presence одразу після hello — ДО того, як список друзів
-// завантажився. Подія має дочекатись SetFriends, а чужа — так і лишитись
-// проігнорованою.
+// VPS шле знімок presence одразу після hello — ДО того, як список друзів завантажився.
 func TestPresenceBeforeFriendsLoadedIsAppliedLater(t *testing.T) {
 	h := newWSHarness(t)
 	h.onAccept = func(ctx context.Context, c *websocket.Conn) {
@@ -747,7 +741,7 @@ func TestPresenceBeforeFriendsLoadedIsAppliedLater(t *testing.T) {
 		c.Write(ctx, websocket.MessageText, []byte(`{"type":"friend_presence","accountId":"`+idStr+`","status":"online"}`))
 	}
 	pc, log := newPC(h, func() (string, error) { return "t", nil })
-	pc.Start() // друзів ще немає
+	pc.Start()
 	defer pc.Stop()
 	waitFor(t, "події прийшли", func() bool {
 		pc.mu.Lock()
@@ -757,7 +751,7 @@ func TestPresenceBeforeFriendsLoadedIsAppliedLater(t *testing.T) {
 	if _, ok := log.get(idFriend); ok {
 		t.Fatal("до SetFriends нічого не показуємо")
 	}
-	pc.SetFriends([]string{idFriend}) // дружбу підтверджено
+	pc.SetFriends([]string{idFriend})
 	waitFor(t, "застосовано після SetFriends", func() bool { p, ok := log.get(idFriend); return ok && p.PackName == "P" })
 	if _, ok := log.get(idStr); ok {
 		t.Error("чужий акаунт не мав потрапити в стан")

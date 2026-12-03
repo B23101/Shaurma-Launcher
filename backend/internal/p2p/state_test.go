@@ -8,10 +8,7 @@ import (
 	"time"
 )
 
-// Регресійний тест причини «невідомий вузол»: кожна сесія мусить отримати
-// НОВУ теку стану. Якщо хтось поверне фіксований шлях (як було раніше —
-// <base>/host і <base>/guest), тест упаде: tsnet пред'являв би Headscale
-// node key давно видаленої ephemeral-ноди, і нода не піднімалась.
+// Регресійний тест причини «невідомий вузол»: кожна сесія мусить отримати нову теку стану.
 func TestFreshNodeStateDirIsUniquePerSession(t *testing.T) {
 	base := t.TempDir()
 
@@ -32,7 +29,6 @@ func TestFreshNodeStateDirIsUniquePerSession(t *testing.T) {
 		}
 	}
 
-	// Теки host і guest не мають перетинатись.
 	guest, err := freshNodeStateDir(base, "guest")
 	if err != nil {
 		t.Fatalf("guest: %v", err)
@@ -42,8 +38,7 @@ func TestFreshNodeStateDirIsUniquePerSession(t *testing.T) {
 	}
 }
 
-// Старі теки сесій не мають накопичуватись на диску: лишаємо не більше
-// nodeStateKeep найновіших.
+// Старі теки сесій не мають накопичуватись на диску: лишаємо не більше nodeStateKeep найновіших.
 func TestFreshNodeStateDirPrunesOldSessions(t *testing.T) {
 	base := t.TempDir()
 
@@ -51,8 +46,6 @@ func TestFreshNodeStateDirPrunesOldSessions(t *testing.T) {
 		if _, err := freshNodeStateDir(base, "host"); err != nil {
 			t.Fatalf("iteration %d: %v", i, err)
 		}
-		// Розводимо теки за часом модифікації, інакше prune не має за що
-		// впорядковувати (усі створені в межах однієї мілісекунди).
 		time.Sleep(10 * time.Millisecond)
 	}
 
@@ -81,11 +74,10 @@ func TestDropNodeStateDir(t *testing.T) {
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("тека стану не прибрана: %v", err)
 	}
-	dropNodeStateDir("") // порожній шлях не має панікувати
+	dropNodeStateDir("")
 }
 
-// Помилка Headscale має перетворюватись на підказку для гравця, а не
-// показуватись як голий «node not found».
+// Помилка Headscale має перетворюватись на підказку для гравця, а не показуватись як голий «node not found».
 func TestRegistrationHint(t *testing.T) {
 	cases := []struct {
 		err  error

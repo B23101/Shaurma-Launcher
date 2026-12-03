@@ -9,10 +9,7 @@ import (
 	"time"
 )
 
-// writeOfflineVanilla кладе на диск мінімальний ванилла-профіль, щоб
-// ensureVersionStart проходив повністю офлайн і швидко: downloads.client.url
-// НЕПУСТИЙ (інакше спрацює захисний рефетч з Mojang-маніфесту — мережа), а
-// sha1 порожній (jar перевіряється лише на існування, хеш не рахується).
+// writeOfflineVanilla кладе на диск мінімальний ванилла-профіль.
 func writeOfflineVanilla(t *testing.T, baseDir, ver string) {
 	t.Helper()
 	vdir := filepath.Join(baseDir, "versions", ver)
@@ -36,20 +33,11 @@ type metaLoaderResult struct {
 	err error
 }
 
-// TestInstallMetaLoaderNoSelfDeadlock — регресійний тест на ВІЧНИЙ ДЕДЛОК
-// встановлення Fabric/Quilt. EnsureLoader тримає runMu (sync.Mutex), а
-// installMetaLoader викликав публічний EnsureVersion, який брав runMu
-// ПОВТОРНО тією ж горутиною. sync.Mutex НЕ реентрантний — горутина чекала,
-// поки сама собі віддасть лок, і лаунчер «зависав намертво» рівно на
-// «Встановлення лоадера...» після отримання fabric-профілю. Внутрішні шляхи
-// тепер завантажують профіль/батька через ensureVersionStart (без займання
-// runMu). Тест імітує умову: runMu тримає горутина «EnsureLoader», а
-// installMetaLoader мусить завершитись — помилкою, але НЕ вічним блоком.
+// TestInstallMetaLoaderNoSelfDeadlock — регресійний тест на вічний дедлок встановлення Fabric/Quilt.
 func TestInstallMetaLoaderNoSelfDeadlock(t *testing.T) {
 	inst := NewInstaller(t.TempDir())
 	writeOfflineVanilla(t, inst.baseDir, "1.20.1")
 
-	// Локальний мета-сервер: той самий профіль, що й meta.fabricmc.net.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v2/versions/loader/1.20.1/0.16.9/profile/json" {
 			w.Header().Set("Content-Type", "application/json")
@@ -64,7 +52,6 @@ func TestInstallMetaLoaderNoSelfDeadlock(t *testing.T) {
 	fabricMetaURLs = []string{srv.URL + "/v2/versions/loader/"}
 	defer func() { fabricMetaURLs = old }()
 
-	// Умова дедлока: runMu уже тримає ця горутина (так робить EnsureLoader).
 	inst.runMu.Lock()
 	defer inst.runMu.Unlock()
 
@@ -87,9 +74,7 @@ func TestInstallMetaLoaderNoSelfDeadlock(t *testing.T) {
 	}
 }
 
-// TestEnsureVersionTakesRunMu — серіалізація публічного EnsureVersion
-// має ЗБЕРЕГТИСЯ: поки runMu тримає інша горутина (фонове передзавантаження,
-// інший EnsureLoader), EnsureVersion мусить блокуватись, а не проскочити паралельно.
+// TestEnsureVersionTakesRunMu — серіалізація публічного EnsureVersion має зберегтися.
 func TestEnsureVersionTakesRunMu(t *testing.T) {
 	inst := NewInstaller(t.TempDir())
 	writeOfflineVanilla(t, inst.baseDir, "1.20.1")
@@ -104,7 +89,6 @@ func TestEnsureVersionTakesRunMu(t *testing.T) {
 	}()
 
 	<-started
-	// EnsureVersion має чекати на runMu, а не виконатись одразу.
 	select {
 	case <-released:
 		t.Fatal("EnsureVersion обійшов runMu — серіалізація втрачена")

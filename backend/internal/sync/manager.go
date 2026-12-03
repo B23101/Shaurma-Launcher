@@ -5,23 +5,16 @@ import (
 	"fmt"
 	"shaurma-launcher-backend/internal/crashguard"
 	"sync"
+	"time"
 )
 
-// Manager тримає всі АКТИВНІ Runner-сесії одночасно — по одній на packID.
-// Кожна збірка синхронізується у власній горутині зі своїм контекстом, усі
-// вони діляться спільним Submitter (download.Engine.pool), тому кілька
-// одночасних збірок НЕ подвоюють реальний мережевий паралелізм і не
-// заважають одна одній лімітами.
-//
-// Це саме той рівень, що відповідає на "можна одночасно качати пару
-// збірок без проблем": Manager гарантує унікальність запуску на packID
-// (повторний Start для вже активної збірки — помилка, а не друга гонка),
-// і дає єдину точку правди "чи щось зараз качається взагалі" для
-// попередження при закритті лаунчера.
+// Manager тримає всі активні Runner-сесії одночасно — по одній на packID.
 type Manager struct {
 	mu      sync.Mutex
 	active  map[string]*activeSync
 	onEvent func(p RunnerProgress)
+	// changed закривається й замінюється новим при кожному старті синхронізації або Wake.
+	changed chan struct{}
 }
 
 type activeSync struct {
@@ -34,14 +27,11 @@ func NewManager(onEvent func(p RunnerProgress)) *Manager {
 	return &Manager{
 		active:  map[string]*activeSync{},
 		onEvent: onEvent,
+		changed: make(chan struct{}),
 	}
 }
 
-// Start запускає синхронізацію збірки у фоні. Повертає помилку одразу,
-// якщо ця збірка вже синхронізується (щоб не отримати дві паралельні
-// гонки за одні й ті ж файли на диску). Повертає канал, що закривається,
-// коли Run завершиться (для тих, хто хоче дочекатись синхронно, напр.
-// команда "встановити і запустити відразу").
+// Start запускає синхронізацію збірки у фоні.
 func (m *Manager) Start(runner *Runner, manifest *PackManifest, maxConcurrentDownloads int) (<-chan struct{}, error) {
 	m.mu.Lock()
 	if _, exists := m.active[runner.PackID]; exists {
@@ -52,6 +42,7 @@ func (m *Manager) Start(runner *Runner, manifest *PackManifest, maxConcurrentDow
 	done := make(chan struct{})
 	as := &activeSync{runner: runner, cancel: cancel, done: done}
 	m.active[runner.PackID] = as
+	m.wakeLocked()
 	m.mu.Unlock()
 
 	baseOnProgress := runner.OnProgress
@@ -65,7 +56,7 @@ func (m *Manager) Start(runner *Runner, manifest *PackManifest, maxConcurrentDow
 	}
 
 	go func() {
-		defer crashguard.Recover("manager.go:66")
+		defer crashguard.Recover("Start")
 		defer close(done)
 		defer func() {
 			m.mu.Lock()
@@ -78,8 +69,7 @@ func (m *Manager) Start(runner *Runner, manifest *PackManifest, maxConcurrentDow
 	return done, nil
 }
 
-// Pause запитує м'яку зупинку для конкретної збірки (прогрес зберігається,
-// кнопка в UI стане "Продовжити"). No-op, якщо збірка зараз не активна.
+// Pause запитує м'яку зупинку для конкретної збірки (прогрес зберігається, кнопка в UI стане "Продовжити").
 func (m *Manager) Pause(packID string) {
 	m.mu.Lock()
 	as, ok := m.active[packID]
@@ -89,9 +79,7 @@ func (m *Manager) Pause(packID string) {
 	}
 }
 
-// Cancel запитує повне скасування конкретної збірки (часткові файли
-// видаляються, кнопка в UI повернеться на "Встановити"). No-op, якщо
-// збірка зараз не активна.
+// Cancel запитує повне скасування конкретної збірки.
 func (m *Manager) Cancel(packID string) {
 	m.mu.Lock()
 	as, ok := m.active[packID]
@@ -101,12 +89,7 @@ func (m *Manager) Cancel(packID string) {
 	}
 }
 
-// PauseAll — викликається при закритті лаунчера/panic-recovery: усі
-// активні синхронізації переводяться в Pause (НІКОЛИ в Cancel), щоб
-// раптове закриття не сприймалось як "видали все, що встигли скачати".
-// Той самий шлях спрацьовує і при непередбаченому завершенні процесу —
-// на диску не лишається "гонки", бо .part-файли і так пишуться атомарно
-// по чанках, а Stage у InstallState не StageComplete/StageNone.
+// PauseAll — викликається при закритті лаунчера/panic-recovery.
 func (m *Manager) PauseAll() {
 	m.mu.Lock()
 	runners := make([]*Runner, 0, len(m.active))
@@ -119,11 +102,43 @@ func (m *Manager) PauseAll() {
 	}
 }
 
-// WaitFor блокується, доки активна сесія packID не завершиться (якщо вона
-// є). Потрібно при Resume після Pause: paused-runner ще «дрейнить» (докачує
-// поточний чанк), і Start для тієї самої збірки одразу відхилив би повторний
-// запуск помилкою «вже синхронізується» — а користувач побачив би зайвий
-// тост помилки замість плавного продовження.
+func (m *Manager) wakeLocked() {
+	close(m.changed)
+	m.changed = make(chan struct{})
+}
+
+// Wake будить усіх, хто чекає в WaitStarted, щоб вони перевірили свою умову виходу.
+func (m *Manager) Wake() {
+	m.mu.Lock()
+	m.wakeLocked()
+	m.mu.Unlock()
+}
+
+// WaitStarted чекає, доки синхронізація packID стане активною. Повертає false, якщо минув timeout
+// або failed() повернула true (її перевіряють після кожного Wake).
+func (m *Manager) WaitStarted(packID string, timeout time.Duration, failed func() bool) bool {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		m.mu.Lock()
+		_, ok := m.active[packID]
+		changed := m.changed
+		m.mu.Unlock()
+		if ok {
+			return true
+		}
+		if failed != nil && failed() {
+			return false
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return false
+		}
+	}
+}
+
+// WaitFor блокується, доки активна синхронізація packID не завершиться.
 func (m *Manager) WaitFor(packID string) {
 	m.mu.Lock()
 	as, ok := m.active[packID]
@@ -133,9 +148,7 @@ func (m *Manager) WaitFor(packID string) {
 	}
 }
 
-// WaitAll блокується, доки всі активні синхронізації не завершаться
-// (використовується при graceful shutdown, щоб дочекатись, поки поточний
-// мережевий чанк дозапишеться на диск, перш ніж дозволити процесу вийти).
+// WaitAll блокується.
 func (m *Manager) WaitAll() {
 	m.mu.Lock()
 	dones := make([]chan struct{}, 0, len(m.active))
@@ -148,17 +161,14 @@ func (m *Manager) WaitAll() {
 	}
 }
 
-// HasActive — true, якщо хоч одна збірка зараз синхронізується. Це і є
-// умова показу попередження "закриття лаунчера може пошкодити файли" при
-// спробі закрити вікно.
+// HasActive — true, якщо хоч одна збірка зараз синхронізується.
 func (m *Manager) HasActive() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.active) > 0
 }
 
-// ActivePackIDs повертає список packID, що зараз синхронізуються (для
-// тексту попередження — "качається: Шаурма RPG, Шаурма PvP").
+// ActivePackIDs повертає список packID, що зараз синхронізуються.
 func (m *Manager) ActivePackIDs() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()

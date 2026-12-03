@@ -1,11 +1,5 @@
 package social
 
-// profile.go — профіль ДРУГА (вікно «Профіль») і приватність власного профілю.
-//
-// Рішення «що показувати» приймає СЕРВЕР (vps/internal/friends/profile.go): якщо друг закрив
-// профіль, сервер не віддає ні біо, ні колір, ні статистику — тут вони просто відсутні, а не
-// відфільтровані. Клієнт лише очищає текст від керуючих символів і нічого не вгадує.
-
 import (
 	"errors"
 	"net/http"
@@ -13,8 +7,6 @@ import (
 )
 
 // FriendProfile — відповідь GET /friends/profile/{id}.
-// Hidden=true: друг закрив профіль — решта полів порожні/відсутні.
-// Вказівники: nil = сервер цього не знає (напр. друг вимкнув хмарний ігровий час) → UI показує «—».
 type FriendProfile struct {
 	AccountID    string `json:"accountId"`
 	Nickname     string `json:"nickname"`
@@ -28,25 +20,21 @@ type FriendProfile struct {
 	BuildsCount  *int   `json:"buildsCount,omitempty"`
 	FriendsCount *int   `json:"friendsCount,omitempty"`
 
-	// IsFriend=false — профіль не-друга (лише нік, @handle і спільні зв'язки).
-	IsFriend bool `json:"isFriend"`
-	// Спільні друзі/групи: кількість — завжди, імена й назви — якщо власник профілю дозволив.
+	IsFriend          bool           `json:"isFriend"`
 	MutualCount       int            `json:"mutualCount"`
 	MutualFriends     []MutualFriend `json:"mutualFriends,omitempty"`
 	MutualGroupsCount int            `json:"mutualGroupsCount"`
 	MutualGroups      []MutualGroup  `json:"mutualGroups,omitempty"`
 
-	// Дії над профілем — рішення сервера за налаштуваннями власника профілю.
-	CanMessage     bool `json:"canMessage"`
-	CanRequest     bool `json:"canRequest"`
-	RequestPending bool `json:"requestPending,omitempty"`
-	// Presence — статус не-друга; є лише якщо власник показує його всім.
-	Presence *StrangerPresence `json:"presence,omitempty"`
+	CanMessage     bool              `json:"canMessage"`
+	CanRequest     bool              `json:"canRequest"`
+	RequestPending bool              `json:"requestPending,omitempty"`
+	Presence       *StrangerPresence `json:"presence,omitempty"`
 }
 
 // StrangerPresence — статус «у мережі» людини, що відкрила його для всіх.
 type StrangerPresence struct {
-	Status     string `json:"status"` // online | away | in_game | offline
+	Status     string `json:"status"`
 	PackName   string `json:"packName,omitempty"`
 	PackColor  string `json:"packColor,omitempty"`
 	DropInOpen bool   `json:"dropInOpen,omitempty"`
@@ -110,9 +98,11 @@ const (
 	ProfileVisNobody  = "nobody"
 )
 
-func validProfileVis(v string) bool { return v == "everyone" || v == ProfileVisFriends || v == ProfileVisNobody }
+func validProfileVis(v string) bool {
+	return v == "everyone" || v == ProfileVisFriends || v == ProfileVisNobody
+}
 
-// GetFriendProfile читає профіль друга. Помилки сервера: 403 not_friends, 404 user_not_found.
+// GetFriendProfile читає профіль друга.
 func (c *Client) GetFriendProfile(accountID string) (FriendProfile, error) {
 	if !ValidAccountID(accountID) {
 		return FriendProfile{}, ErrBadInput
@@ -127,13 +117,10 @@ func (c *Client) GetFriendProfile(accountID string) (FriendProfile, error) {
 	sanitizeMutual(&p)
 	p.Presence = sanitizePresence(p.Presence)
 	if p.Hidden {
-		// Навіть якщо старий/зламаний сервер щось додав — прихований профіль лишається порожнім,
-		// у тому числі без спільних друзів і груп.
 		return FriendProfile{AccountID: p.AccountID, Nickname: p.Nickname, Handle: p.Handle, Since: p.Since, Hidden: true,
 			IsFriend: p.IsFriend, CanMessage: p.CanMessage, CanRequest: p.CanRequest, RequestPending: p.RequestPending}, nil
 	}
 	if !p.IsFriend {
-		// Профіль не-друга: лише те, що не потребує дружби.
 		return FriendProfile{AccountID: p.AccountID, Nickname: p.Nickname, Handle: p.Handle,
 			MutualCount: p.MutualCount, MutualFriends: p.MutualFriends,
 			MutualGroupsCount: p.MutualGroupsCount, MutualGroups: p.MutualGroups,
@@ -145,7 +132,7 @@ func (c *Client) GetFriendProfile(accountID string) (FriendProfile, error) {
 	return p, nil
 }
 
-// GetProfileVisibility читає, кому я показую свій профіль. Старий сервер (без поля) = friends.
+// GetProfileVisibility читає, кому я показую свій профіль.
 func (c *Client) GetProfileVisibility() (string, error) {
 	var r struct {
 		ShowProfileTo string `json:"showProfileTo"`

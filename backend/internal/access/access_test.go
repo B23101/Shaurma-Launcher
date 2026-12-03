@@ -19,8 +19,8 @@ import (
 
 // fakeServer — мінімальна реалізація нового worker на Go (контракт той самий).
 type fakeServer struct {
-	signer   ed25519.PrivateKey // чим підписувати відповіді (може бути чужим ключем)
-	status   int                // примусовий код відповіді активації (0 — звичайно)
+	signer   ed25519.PrivateKey
+	status   int
 	revoked  bool
 	devices  map[string]bool
 	approval bool
@@ -139,12 +139,10 @@ func TestActivationHappyPath(t *testing.T) {
 	if m.Entitlement() == "" {
 		t.Fatal("no entitlement after activation")
 	}
-	// Новий процес читає стан з диска.
 	m2 := New(e.dir, "2.8.0")
 	if !m2.HasAccess() || m2.Entitlement() == "" {
 		t.Fatal("state not persisted")
 	}
-	// Відкликання на сервері → доступ зникає.
 	e.server.revoked = true
 	m3 := New(e.dir, "2.8.0")
 	m3.refreshEntitlement(context.Background())

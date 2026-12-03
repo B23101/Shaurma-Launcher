@@ -1,7 +1,6 @@
 package minecraft
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"archive/zip"
 	"crypto/sha1"
 	"encoding/hex"
@@ -12,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"shaurma-launcher-backend/internal/crashguard"
+	"shaurma-launcher-backend/internal/fsutil"
 	"sort"
 	"strings"
 	"sync"
@@ -41,12 +42,7 @@ type Artifact struct {
 }
 
 type LibraryJSON struct {
-	Name string `json:"name"`
-	// URL — репозиторій на рівні бібліотеки (Fabric/Quilt meta віддають
-	// libraries БЕЗ downloads, лише name + url maven-репо). Звідси
-	// резолвимо артефакт через gradlePath(name) — інакше loader jar
-	// (fabric-loader.jar) НІКОЛИ не качається і гра падає з
-	// "ClassNotFoundException: net.fabricmc.loader.impl.launch.knot.KnotClient".
+	Name      string `json:"name"`
 	URL       string `json:"url"`
 	Downloads struct {
 		Artifact    Artifact            `json:"artifact"`
@@ -60,10 +56,7 @@ type LibraryJSON struct {
 	} `json:"rules"`
 }
 
-// resolveLibraryArtifact заповнює Downloads.Artifact бібліотеки, у якої
-// downloads.artifact відсутній, але є maven name + url репозиторію (типовий
-// формат meta.fabricmc.net / meta.quiltmc.org). Повертає true, якщо
-// артефакт тепер резолвиться (і Path, і URL заповнені).
+// resolveLibraryArtifact заповнює Downloads.Artifact бібліотеки.
 func resolveLibraryArtifact(lib *LibraryJSON) bool {
 	if lib == nil || lib.Name == "" {
 		return false
@@ -71,9 +64,6 @@ func resolveLibraryArtifact(lib *LibraryJSON) bool {
 	if lib.Downloads.Artifact.URL != "" && lib.Downloads.Artifact.Path != "" {
 		return true
 	}
-	// gradlePath повертає ПОВНИЙ шлях, включно з розширенням файлу
-	// (типово .jar, або те, що вказано через "@ext" у maven-координаті,
-	// напр. "...@zip" -> .zip) -- group/artifact/ver/artifact-ver(-classifier).ext
 	rel := gradlePath(lib.Name)
 	if rel == lib.Name || rel == "" {
 		return false
@@ -81,7 +71,6 @@ func resolveLibraryArtifact(lib *LibraryJSON) bool {
 	path := rel
 	base := lib.URL
 	if base == "" {
-		// Резерв: спільний репозиторій для maven-координат Mojang/Forge.
 		base = "https://repo1.maven.org/maven2"
 	}
 	lib.Downloads.Artifact.Path = path
@@ -104,7 +93,7 @@ type VersionJSON struct {
 		URL       string `json:"url"`
 	} `json:"assetIndex"`
 	Downloads struct {
-		Client Artifact `json:"client"`
+		Client         Artifact `json:"client"`
 		ClientMappings struct {
 			URL string `json:"url"`
 		} `json:"client_mappings"`
@@ -119,28 +108,15 @@ type VersionJSON struct {
 		JVM  []interface{} `json:"jvm"`
 	} `json:"arguments,omitempty"`
 	MinecraftArguments string `json:"minecraftArguments,omitempty"`
-	// JavaVersion — офіційне поле version.json з мінімальною/рекомендованою
-	// major-версією Java для ЦІЄЇ КОНКРЕТНОЇ збірки (Mojang, а для
-	// snapshot-ів з новими вимогами — і Fabric/Quilt у своєму profile
-	// json теж часто дублюють це поле). Це набагато надійніше джерело,
-	// ніж вгадування Java за номером версії MC: буває, що snapshot вже
-	// вимагає новішу Java (напр. прапорець JVM-аргументів
-	// --sun-misc-unsafe-memory-access=allow existує лише з Java 22+), а
-	// наша власна евристика цього не знає. Якщо поле відсутнє в json
-	// (MajorVersion == 0) — резолвер лишається на старій евристиці за
-	// номером версії (RecommendedMajor).
-	JavaVersion struct {
+	JavaVersion        struct {
 		Component    string `json:"component,omitempty"`
 		MajorVersion int    `json:"majorVersion,omitempty"`
 	} `json:"javaVersion,omitempty"`
 }
 
-// InstallProgress — структурований прогрес встановлення Minecraft
-// (клієнтський jar, бібліотеки, асети, нативки). Замість текстових
-// installer:log-рядків фронтенд отримує реальний % (подія
-// "installer:progress") — ним живиться launch:progress (стадія loader).
+// InstallProgress — структурований прогрес встановлення Minecraft (клієнтський jar, бібліотеки, асети, нативки).
 type InstallProgress struct {
-	Stage   string `json:"stage"` // client | libraries | assets | natives | loader
+	Stage   string `json:"stage"`
 	Percent int    `json:"percent"`
 	Message string `json:"message"`
 }
@@ -149,75 +125,35 @@ type InstallProgress struct {
 type InstallProgressFunc func(p InstallProgress)
 
 type Installer struct {
-	client   *http.Client
-	baseDir  string
-	progress func(msg string)
-	// forgeCacheDir — тека кешу витягнутих binpatch-файлів Forge/NeoForge
-	// (data/client.lzma тощо). ЗАВЖДИ всередині папки даних лаунчера
-	// (default: <baseDir>/.forge-cache), НЕ у системному %TEMP%: системний
-	// temp може бути на іншому диску (D: лаунчер, C: temp), а кеш — це
-	// дані користувача, які мають жити з рештою. Задається лаунчером через
-	// SetForgeCacheDir (cfg.CacheDir()), у тестах — похідна baseDir.
-	forgeCacheDir string
-	// installProgress — реальний прогрес з відсотками (див. InstallProgress).
+	client          *http.Client
+	baseDir         string
+	progress        func(msg string)
+	forgeCacheDir   string
 	installProgress InstallProgressFunc
-	// procJava — Java для запуску Forge processors (виконуваний файл).
-	// Задається лаунчером перед EnsureLoader через SetProcessorJava.
-	procJava string
+	procJava        string
 
-	// lastPct/lastPctMu — монотонний %: прогрес ніколи не йде ВНИЗ (рекурсія
-	// InheritsFrom: батько 0→100, потім нащадок починає з 5 — без затиску
-	// бар стрибав би назад і виглядав «завислим/ламаним»).
 	lastPct   int
 	lastPctMu sync.Mutex
-	// holdPct — йде цикл «лоадер + версія» (BeginInstallCycle): EnsureVersion
-	// не скидає % посеред циклу, тож бар не стрибає назад після лоадера.
-	holdPct bool
+	holdPct   bool
 
-	// runMu — серіалізація важких операцій встановлення (EnsureLoader/
-	// EnsureVersion) на СПІЛЬНОМУ інстансі. З'явився для фонових
-	// передзавантажень «після створення збірки» (див. AutoDownloadAfterCreate):
-	// без нього паралельні качки писали б в ОДНІ й ті ж .part-файли і
-	// гонилися за спільним installProgress/прапорцем скасування. Лок всередині
-	// кожної функції (а не навколо пари) дозволяє двом послідовностям
-	// EnsureLoader→EnsureVersion чергуватись лише на межі — це безпечно:
-	// всі записи ідемпотентні і перевіряються sha1.
 	runMu sync.Mutex
 
-	// validator — перевірка існування версій лоадерів перед встановленням
-	// (як у Prism Launcher: Meta::VersionList::hasVersion).
 	validator *LoaderValidator
 
-	// cancelRequested — атомарний прапорець скасування поточного
-	// встановлення (кнопка «Зупинити» під час качки компонентів гри).
-	// downloadFile/ensureLibraries перевіряють його в циклі і повертають
-	// ErrInstallCancelled. Це дає гравцеві можливість зупинити процес, що
-	// затягнувся, БЕЗ пошкодження даних: часткові файли йдуть у .part і
-	// лишаються для резюме, а цілісні вже записані файли не чіпаються.
 	cancelRequested atomic.Bool
 
-	// verifyExisting — перевіряти sha1 наявних бібліотек (не лише
-	// «файл відсутній»), а ще й «файл пошкоджений» — для кнопки
-	// «Полагодити» (RepairPack). Звичайний запуск пропускає хешування
-	// всього libraries/ заради швидкості.
 	verifyExisting atomic.Bool
 }
 
-// SetVerifyExisting вмикає/вимикає перевірку цілісності (sha1) наявних
-// файлів бібліотек під час EnsureVersion. «Полагодити» вмикає, звичайний
-// запуск — вимикає.
+// SetVerifyExisting вмикає/вимикає перевірку цілісності (sha1) наявних файлів бібліотек під час EnsureVersion.
 func (inst *Installer) SetVerifyExisting(v bool) {
 	inst.verifyExisting.Store(v)
 }
 
-// ErrInstallCancelled — встановлення компонентів гри скасовано користувачем
-// (кнопка «Зупинити»).
+// ErrInstallCancelled — встановлення компонентів гри скасовано користувачем (кнопка «Зупинити»).
 var ErrInstallCancelled = fmt.Errorf("встановлення скасовано")
 
-// RequestCancelInstall просить зупинити поточне встановлення (м'яко):
-// активний мережевий запис завершиться з ErrInstallCancelled, часткові
-// файли лишаються на диску у вигляді .part — повторний запуск докачає їх
-// (Range), а не почне з нуля.
+// RequestCancelInstall просить зупинити поточне встановлення (м'яко).
 func (inst *Installer) RequestCancelInstall() {
 	inst.cancelRequested.Store(true)
 }
@@ -232,8 +168,7 @@ func (inst *Installer) IsCancelRequested() bool {
 	return inst.cancelRequested.Load()
 }
 
-// BaseDir повертає спільну базу Minecraft (versions/, libraries/, assets/)
-// — потрібна «Полагодити» для видалення версій перед перевстановленням.
+// BaseDir повертає спільну базу Minecraft (versions/, libraries/, assets/).
 func (inst *Installer) BaseDir() string {
 	return inst.baseDir
 }
@@ -247,10 +182,7 @@ func NewInstaller(baseDir string) *Installer {
 	}
 }
 
-// SetForgeCacheDir перевизначає теку кешу binpatch-файлів Forge/NeoForge
-// (за замовчуванням — <baseDir>/.forge-cache, всередині папки даних).
-// Лаунчер ставить сюди cfg.CacheDir(), щоб кеш чистився разом з рештою
-// кешу лаунчера (ClearCache).
+// SetForgeCacheDir перевизначає теку кешу binpatch-файлів Forge/NeoForge.
 func (inst *Installer) SetForgeCacheDir(dir string) {
 	if dir != "" {
 		inst.forgeCacheDir = dir
@@ -265,19 +197,13 @@ func (inst *Installer) log(msg string) {
 	}
 }
 
-// SetInstallProgressHandler реєструє колбек реального прогресу з відсотками
-// (подія "installer:progress"). app.go під час запуску збірки тимчасово
-// підвішує свій, що форвардить у launch:progress (стадія loader).
+// SetInstallProgressHandler реєструє колбек реального прогресу з відсотками (подія "installer:progress").
 func (inst *Installer) SetInstallProgressHandler(f InstallProgressFunc) { inst.installProgress = f }
 
-// InstallProgressHandler повертає поточний колбек прогресу (для тимчасового
-// перевизначення з відновленням у app.go).
+// InstallProgressHandler повертає поточний колбек прогресу.
 func (inst *Installer) InstallProgressHandler() InstallProgressFunc { return inst.installProgress }
 
-// BeginInstallCycle починає новий цикл встановлення (EnsureLoader, потім
-// EnsureVersion): % стартує з нуля і до EndInstallCycle лише зростає. Без
-// скидання тут лоадер успадковував 100% з попереднього запуску (спільний
-// Installer), і бар показував «100%», поки Forge ще встановлювався.
+// BeginInstallCycle починає новий цикл встановлення (EnsureLoader, потім EnsureVersion).
 func (inst *Installer) BeginInstallCycle() {
 	inst.lastPctMu.Lock()
 	inst.lastPct = 0
@@ -293,7 +219,6 @@ func (inst *Installer) EndInstallCycle() {
 }
 
 func (inst *Installer) reportInstallProgress(stage string, pct int, msg string) {
-	// Монотонність: новий % не може бути меншим за попередній (див. lastPct).
 	inst.lastPctMu.Lock()
 	if pct < inst.lastPct {
 		pct = inst.lastPct
@@ -307,36 +232,18 @@ func (inst *Installer) reportInstallProgress(stage string, pct int, msg string) 
 }
 
 func (inst *Installer) EnsureVersion(versionID string) (*VersionJSON, error) {
-	// Серіалізація з EnsureLoader/фоновими передзавантаженнями (див. runMu).
 	inst.runMu.Lock()
 	defer inst.runMu.Unlock()
 	return inst.ensureVersionStart(versionID)
 }
 
-// ensureVersionStart — початок нового циклу встановлення БЕЗ займання
-// runMu. Використовується внутрішніми шляхами, що вже виконуються під
-// захистом runMu (EnsureLoader → installMetaLoader/extractForgeMetadata/
-// runForgeProcessors підвантажують профіль і ванилла-батька викликом
-// EnsureVersion), а також публічним EnsureVersion одразу після
-// runMu.Lock(). Не можна кликати звідти публічний EnsureVersion: server
-// sync.Mutex НЕ реентрантний, повторний runMu.Lock() на тій самій
-// горутині лишив би EnsureLoader «завислим намертво» на встановленні
-// лоадера.
+// ensureVersionStart — початок нового циклу встановлення без займання runMu.
 func (inst *Installer) ensureVersionStart(versionID string) (*VersionJSON, error) {
-	// Новий цикл встановлення (EnsureVersion може викликатись багаторазово
-	// на спільному Installer) — скидаємо монотонний % на старті, інакше
-	// попередній 100% затиснув би прогрес цього запуску. Рекурсивний виклик
-	// для InheritsFrom йде через ensureVersionInner, щоб СЕРЕДИНІ циклу
-	// прогрес не скидався (бар лишається монотонним через увесь ланцюг).
 	inst.lastPctMu.Lock()
 	if !inst.holdPct {
 		inst.lastPct = 0
 	}
 	inst.lastPctMu.Unlock()
-	// Скидаємо прапорець скасування від попереднього запуску («Стоп» на
-	// старій качці не повинен вбити нову): інакше EnsureVersion, викликаний
-	// поза LaunchInstance (напр. після синку Шаурма-збірки), тихо скасувався
-	// би stale-прапорцем.
 	inst.cancelRequested.Store(false)
 	return inst.ensureVersionInner(versionID)
 }
@@ -351,16 +258,6 @@ func (inst *Installer) ensureVersionInner(versionID string) (*VersionJSON, error
 		return nil, err
 	}
 
-	// Захист від "діри" в перевірці sha1 нижче: якщо це справжня vanilla-
-	// версія (немає InheritsFrom — отже вона МАЄ мати власний
-	// downloads.client за форматом Mojang version.json), а кешований на
-	// диску versions/<id>/<id>.json чомусь не містить URL/sha1 клієнта
-	// (лишився запис зі старішої версії лаунчера, чи файл був частково
-	// записаний) — перезапитуємо офіційний маніфест з мережі. Без цього
-	// needClientDownload нижче ніколи не спрацьовує (Sha1 == "" ⇒
-	// перевірка мовчки пропускається), битий client.jar лишається
-	// назавжди, і forge/neoforge processors постійно падають з checksum
-	// mismatch на першому ж патчі.
 	if vjson.InheritsFrom == "" && vjson.Downloads.Client.URL == "" {
 		if fresh, ferr := inst.fetchVersionFromManifest(versionID); ferr == nil {
 			vjson = fresh
@@ -389,30 +286,23 @@ func (inst *Installer) ensureVersionInner(versionID string) (*VersionJSON, error
 	}
 
 	clientPath := filepath.Join(vDir, versionID+".jar")
-	// needClientDownload: якщо файл відсутній — качаємо однозначно.
 	needClientDownload := false
 	if _, err := os.Stat(clientPath); os.IsNotExist(err) {
 		needClientDownload = true
 	} else if vjson.Downloads.Client.Sha1 != "" {
-		if actual, err := sha1OfFile(clientPath); err != nil || !strings.EqualFold(actual, vjson.Downloads.Client.Sha1) {
+		if actual, err := fsutil.SHA1File(clientPath); err != nil || !strings.EqualFold(actual, vjson.Downloads.Client.Sha1) {
 			inst.log(fmt.Sprintf("client.jar для %s пошкоджений або неповний — перекачую...", versionID))
 			needClientDownload = true
 		}
 	}
 
 	if needClientDownload {
-		// Кнопка «Зупинити» — перевірка перед початком великого качання.
 		if inst.cancelRequested.Load() {
 			return nil, ErrInstallCancelled
 		}
-		// Версія-нащадок може не мати власного клієнтського jar (лоадер) —
-		// тоді jar ванилла-батька вже завантажено у теці батька, і для
-		// запуску використовується ResolveClientJar. Качаємо лише якщо є
-		// реальне посилання на клієнта.
 		if vjson.Downloads.Client.URL != "" {
 			inst.log(fmt.Sprintf("Завантаження Minecraft %s...", versionID))
 			inst.reportInstallProgress("client", 5, fmt.Sprintf("Завантаження Minecraft %s...", versionID))
-			// Клієнтський jar — 5→40% загального прогресу (по байтах).
 			if err := inst.downloadFile(vjson.Downloads.Client.URL, clientPath, func(done, total int64) {
 				pct := 5
 				if total > 0 {
@@ -433,7 +323,6 @@ func (inst *Installer) ensureVersionInner(versionID string) (*VersionJSON, error
 		inst.log(fmt.Sprintf("Попередження: assets: %v", err))
 	}
 
-	// Нативки: розпаковуємо natives-classifier jar у natives/<versionID>.
 	inst.reportInstallProgress("natives", 92, "Розпаковка нативок...")
 	if err := inst.ensureNatives(vjson, versionID); err != nil {
 		inst.log(fmt.Sprintf("Попередження: natives: %v", err))
@@ -447,9 +336,7 @@ func (inst *Installer) ensureVersionInner(versionID string) (*VersionJSON, error
 	return vjson, nil
 }
 
-// ResolveClientJar повертає шлях до клієнтського jar версії, включно з
-// ланцюгом InheritsFrom: для лоадер-версії (що не має власного jar) —
-// jar ванилла-батька. Це потрібно для запуску через loader-профілі.
+// ResolveClientJar повертає шлях до клієнтського jar версії, включно з ланцюгом InheritsFrom.
 func (inst *Installer) ResolveClientJar(vjson *VersionJSON) string {
 	cur := vjson
 	for cur != nil {
@@ -470,41 +357,24 @@ func (inst *Installer) ResolveClientJar(vjson *VersionJSON) string {
 	return ""
 }
 
-// ensureLoaderClientJar гарантує існування jar версії-лоадера —
-// versions/<loader-id>/<loader-id>.jar. Стандартна розкладка Mojang/Prism
-// кладе в цей файл КЛІЄНТ ВАНИЛЛА (Forge 1.20.1 — саме такий лоадер: його
-// version.json не має власного downloads.client, тому install jar не качає).
-//
-// Це критично для Forge 1.17+ (cpw.mods.bootstraplauncher): його
-// -DignoreList закінчується ${version_name}.jar, і сам лоадер-джар на
-// класшляху ігнорується (не стає окремим модулем). Якщо ж ігровий jar на
-// класшляху — ванилла versions/<mc>/<mc>.jar (не збігається з ignoreList),
-// bootstraplauncher модулює його як _1._20._1, і старт падає з
-// "Modules minecraft and _1._20._1 export package net.minecraft.data to
-// module ..." — split-package між автоматичним модулем ванилла-jar і
-// модулем гри minecraft, який FML будує з forge-*-client.jar.
+// ensureLoaderClientJar гарантує існування jar версії-лоадера — versions/<loader-id>/<loader-id>.jar.
 func ensureLoaderClientJar(baseDir string, vjson *VersionJSON) error {
 	if vjson == nil || vjson.ID == "" || vjson.InheritsFrom == "" {
-		return nil // ванилла-версія або не лоадер
+		return nil
 	}
 	loaderJar := filepath.Join(baseDir, "versions", vjson.ID, vjson.ID+".jar")
-	// Вже є і це валідний zip — не чіпаємо. Битий/обірваний (обнульований
-	// або пошкоджений під час копіювання) jar інакше лишився б назавжди і
-	// гра падала б з NeoForge/Forge "The patched Minecraft jar is missing".
 	if fi, err := os.Stat(loaderJar); err == nil && fi.Size() > 0 {
 		if zr, err := zip.OpenReader(loaderJar); err == nil {
 			zr.Close()
 			return nil
 		}
-		os.Remove(loaderJar) // битий — перестворюємо заново
+		os.Remove(loaderJar)
 	}
-	// Джерело — jar найглибшої (ванилла) версії ланцюга: ідемо лоадер →
-	// батько → ... і лишаємо ОСТАННІЙ існуючий jar.
 	src := ""
 	chainSeen := map[string]bool{}
 	for cur := vjson; cur != nil; cur = cur.inheritsFrom(baseDir) {
 		if cur.ID == "" || chainSeen[cur.ID] {
-			break // захист від циклічного InheritsFrom
+			break
 		}
 		chainSeen[cur.ID] = true
 		c := filepath.Join(baseDir, "versions", cur.ID, cur.ID+".jar")
@@ -513,9 +383,6 @@ func ensureLoaderClientJar(baseDir string, vjson *VersionJSON) error {
 		}
 	}
 	if src == "" || src == loaderJar {
-		// Джерела немає — запускати не можна: без patched jar Forge/NeoForge
-		// падає на старті з криптичною помилкою. Повертаємо зрозумілу
-		// помилку, щоб UI показав її одразу (кнопка «Переставити заново»).
 		return fmt.Errorf("не вдалося створити jar профілю лоадера %s: не знайдено клієнтський jar Minecraft. Спробуй «Переставити заново» збірку", vjson.ID)
 	}
 	if err := os.MkdirAll(filepath.Dir(loaderJar), 0755); err != nil {
@@ -535,8 +402,6 @@ func ensureLoaderClientJar(baseDir string, vjson *VersionJSON) error {
 		os.Remove(loaderJar)
 		return err
 	}
-	// Санітарна перевірка результату копіювання (обрив процесу на середині
-	// копіювання дає файл ненульового розміру, але невалідний як zip).
 	if zr, err := zip.OpenReader(loaderJar); err != nil {
 		os.Remove(loaderJar)
 		return fmt.Errorf("не вдалося створити jar профілю лоадера %s: %v", vjson.ID, err)
@@ -546,8 +411,7 @@ func ensureLoaderClientJar(baseDir string, vjson *VersionJSON) error {
 	return nil
 }
 
-// loadVersionFromDisk читає збережений version.json версії зі спільної бази
-// (без мережі). Використовується для обходу ланцюга InheritsFrom.
+// loadVersionFromDisk читає збережений version.json версії зі спільної бази (без мережі).
 func (inst *Installer) loadVersionFromDisk(versionID string) (*VersionJSON, error) {
 	metaPath := filepath.Join(inst.baseDir, "versions", versionID, versionID+".json")
 	data, err := os.ReadFile(metaPath)
@@ -583,12 +447,7 @@ func (inst *Installer) loadOrFetchVersion(versionID string) (*VersionJSON, error
 	return vjson, nil
 }
 
-// fetchVersionFromManifest якщо version.json з офіційного Mojang
-// version_manifest_v2 — завжди мережевий запит, без звернення до
-// кешу на диску. Використовується як (а) fallback у loadOrFetchVersion,
-// коли кешу ще немає, і (б) примусовий рефреш у ensureVersionInner,
-// коли кешований на диску .json виявився неповним (без downloads.client)
-// і локальній копії довіряти не можна.
+// fetchVersionFromManifest якщо version.json з офіційного Mojang version_manifest_v2.
 func (inst *Installer) fetchVersionFromManifest(versionID string) (*VersionJSON, error) {
 	resp, err := inst.client.Get(manifestURL)
 	if err != nil {
@@ -627,8 +486,6 @@ func (inst *Installer) fetchVersionFromManifest(versionID string) (*VersionJSON,
 }
 
 func (inst *Installer) ensureLibraries(vjson *VersionJSON) error {
-	// Спершу порахуємо, скільки бібліотек реально треба качати — щоб %
-	// був точним (бібліотеки займають 40→90% загального прогресу).
 	type libTask struct {
 		idx     int
 		libPath string
@@ -639,38 +496,19 @@ func (inst *Installer) ensureLibraries(vjson *VersionJSON) error {
 		if !inst.shouldInclude(*lib) {
 			continue
 		}
-		// natives-only бібліотека (напр. net.java.jinput:jinput-platform:2.0.5):
-		// downloads.artifact у профілі порожній (path/url "") — окремого
-		// jar-артефакта не існує, є лише natives-класифікатори на
-		// libraries.minecraft.net. Резолвити таку з maven-координат НЕ можна:
-		// jar'а на maven-repo нема, download впаде 404 (саме це падало до
-		// фікса). Такі бібліотеки обробляються лише в natives-проході нижче.
 		if lib.Downloads.Artifact.Path == "" && lib.Downloads.Classifiers != nil {
 			continue
 		}
-		// Forge/NeoForge: client/slim/extra/srg jar створюють processors
-		// інсталера (крок ПІСЛЯ цього ensure), на жодному maven їх немає —
-		// спроба качати з maven дає "HTTP 404" і ламає встановлення
-		// (напр. net.minecraftforge:forge:26.3-66.1.9:client). Пропускаємо:
-		// файл з'явиться після runForgeProcessors, а його наявність
-		// перевіряє checkForgeInstalled.
 		if isProcessorOutputLibrary(lib.Name) {
 			continue
 		}
-		// Fabric/Quilt meta: downloads.artifact порожній — резолвимо з
-		// maven name + url репозиторію (див. resolveLibraryArtifact).
-		// Записуємо резолв ПРЯМО в масив vjson, щоб BuildClassPath (який
-		// читає meta-файл з диска) теж бачив Path/URL loader jar.
 		if !resolveLibraryArtifact(lib) || lib.Downloads.Artifact.Path == "" {
 			continue
 		}
 		libPath := filepath.Join(inst.baseDir, "libraries", lib.Downloads.Artifact.Path)
 		if _, err := os.Stat(libPath); err == nil {
-			// Файл є. У режимі «Полагодити» (verifyExisting) звіряємо sha1 —
-			// пошкоджений (обірваний/підмінений) jar має перекачатись.
-			// Звичайний запуск пропускає хешування заради швидкості.
 			if inst.verifyExisting.Load() && lib.Downloads.Artifact.Sha1 != "" {
-				actual, err := sha1OfFile(libPath)
+				actual, err := fsutil.SHA1File(libPath)
 				if err != nil || !strings.EqualFold(actual, lib.Downloads.Artifact.Sha1) {
 					inst.log(fmt.Sprintf("Бібліотека %s пошкоджена — перекачую...", lib.Name))
 					tasks = append(tasks, libTask{idx: i, libPath: libPath})
@@ -698,18 +536,12 @@ func (inst *Installer) ensureLibraries(vjson *VersionJSON) error {
 		}
 		lib := &vjson.Libraries[t.idx]
 		os.MkdirAll(filepath.Dir(t.libPath), 0755)
-		// sha1 передається в downloadFile (він уже перевіряє після качки) —
-		// і відсутні, і пошкоджені файли отримують гарантію цілісності.
 		if err := inst.downloadFile(lib.Downloads.Artifact.URL, t.libPath, lib.Downloads.Artifact.Sha1); err != nil {
 			return fmt.Errorf("library %s: %w", lib.Name, err)
 		}
 		report(lib.Name)
 	}
 
-	// natives-прохід окремо (а не в тому ж циклі, як було): по-перше, він
-	// має охопити й natives-only бібліотеки (jinput-platform), яких нема в
-	// tasks, а по-друге — не втрачати natives для бібліотек, чий артефакт
-	// уже був на диску. Скачуємо лише відсутні.
 	for i := range vjson.Libraries {
 		lib := &vjson.Libraries[i]
 		if !inst.shouldInclude(*lib) || lib.Downloads.Classifiers == nil {
@@ -761,8 +593,7 @@ func (inst *Installer) ensureAssets(vjson *VersionJSON) error {
 	return inst.ensureAssetObjects(indexPath, objectsDir)
 }
 
-// ensureAssetObjects завантажує всі об'єкти асетів (objects/<2>/<hash>) з
-// індексу, яких ще немає на диску. Concurrency — маленький пул (I/O-bound).
+// ensureAssetObjects завантажує всі об'єкти асетів (objects/<2>/<hash>) з індексу, яких ще немає на диску.
 func (inst *Installer) ensureAssetObjects(indexPath, objectsDir string) error {
 	data, err := os.ReadFile(indexPath)
 	if err != nil {
@@ -781,7 +612,6 @@ func (inst *Installer) ensureAssetObjects(indexPath, objectsDir string) error {
 		return nil
 	}
 
-	// Швидкий прохід: які об'єкти вже є (stat дешевий), решта — качаємо.
 	type assetEntry struct {
 		dest string
 		url  string
@@ -792,9 +622,6 @@ func (inst *Installer) ensureAssetObjects(indexPath, objectsDir string) error {
 			continue
 		}
 		dest := filepath.Join(objectsDir, obj.Hash[:2], obj.Hash)
-		// Файл вважається встановленим лише якщо існує І має очікуваний
-		// розмір: порожній/обрізаний файл (урвана качка) не має рахуватись
-		// як встановлений і лишатись назавжди без перекачки.
 		if fi, err := os.Stat(dest); err == nil && fi.Size() == obj.Size {
 			continue
 		}
@@ -818,7 +645,7 @@ func (inst *Installer) ensureAssetObjects(indexPath, objectsDir string) error {
 	for _, ae := range toDownload {
 		wg.Add(1)
 		go func(ae assetEntry) {
-			defer crashguard.Recover("installer.go:795")
+			defer crashguard.Recover("ensureAssetObjects")
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -843,16 +670,12 @@ func (inst *Installer) ensureAssetObjects(indexPath, objectsDir string) error {
 	wg.Wait()
 
 	if firstErr != nil {
-		// Частина асетів могла не скачатись (мережа) — гра все одно може
-		// працювати без них, тому це попередження, не фатальна помилка.
 		inst.log(fmt.Sprintf("Попередження: деякі асети не завантажились: %v", firstErr))
 	}
 	return nil
 }
 
-// ensureNatives розпаковує natives-classifier jar (усіх версій ланцюга
-// InheritsFrom) у теку natives/<versionID>. Шлях передається у JVM через
-// -Djava.library.path (див. Launcher.Launch).
+// ensureNatives розпаковує natives-classifier jar (усіх версій ланцюга InheritsFrom) у теку natives/<versionID>.
 func (inst *Installer) ensureNatives(vjson *VersionJSON, versionID string) error {
 	nativesDir := filepath.Join(inst.baseDir, "versions", versionID, "natives")
 	if err := os.MkdirAll(nativesDir, 0755); err != nil {
@@ -871,9 +694,6 @@ func (inst *Installer) ensureNatives(vjson *VersionJSON, versionID string) error
 		}
 		seen[cur.ID] = true
 		for _, lib := range cur.Libraries {
-			// ОЛД-формат version.json: natives-класифікатор закодований у
-			// назві ("org.lwjgl:lwjgl:3.3.1:natives-windows") окремим
-			// записом. Розпаковуємо jar лише потрібної платформи.
 			if cl := libraryClassifier(lib.Name); cl != "" {
 				if !nativesClassifierMatches(cl) {
 					continue
@@ -906,8 +726,7 @@ func (inst *Installer) ensureNatives(vjson *VersionJSON, versionID string) error
 	return nil
 }
 
-// extractNativeJar розпаковує з natives-jar лише файли нативок (.dll/.so/
-// .dylib/.jnilib), пропускаючи META-INF — за архітектурою MinecraftUpdate.
+// extractNativeJar розпаковує з natives-jar лише файли нативок (.dll/.so/ .dylib/.jnilib), пропускаючи META-INF.
 func extractNativeJar(jarPath, nativesDir string) error {
 	zr, err := zip.OpenReader(jarPath)
 	if err != nil {
@@ -927,7 +746,6 @@ func extractNativeJar(jarPath, nativesDir string) error {
 		if ext != ".dll" && ext != ".so" && ext != ".dylib" && ext != ".jnilib" {
 			continue
 		}
-		// macOS: .jnilib → .dylib
 		filename := f.Name
 		if runtime.GOOS == "darwin" && strings.HasSuffix(strings.ToLower(filename), ".jnilib") {
 			filename = strings.TrimSuffix(filename, ".jnilib") + ".dylib"
@@ -959,14 +777,7 @@ func (inst *Installer) shouldInclude(lib LibraryJSON) bool {
 	return libraryAllowed(lib)
 }
 
-// libraryAllowed визначає, чи бібліотека дозволена на поточній платформі
-// згідно з rules (allow/disallow + os). Без rules — дозволена. Правила
-// обробляються в порядку списку: останній збіг перемагає (Mojang-семантика).
-// Використовується і при завантаженні, і при зборі classpath — інакше
-// macOS-only бібліотеки (напр. ca.weblite:java-objc-bridge) потрапляють
-// у Windows-classpath, і Forge 1.17.x bootstraplauncher (який валідує кожен
-// запис classpath.txt через Files.readAllLines + Paths.get) падає
-// NoSuchFileException.
+// libraryAllowed визначає, чи бібліотека дозволена на поточній платформі згідно з rules (allow/disallow + os).
 func libraryAllowed(lib LibraryJSON) bool {
 	if len(lib.Rules) == 0 {
 		return true
@@ -986,15 +797,7 @@ func (inst *Installer) getNativesKey() string {
 	return nativesBaseKey()
 }
 
-// downloadFile качає файл у dest. Якщо onBytes != nil — звітує прогрес
-// по байтах (для реального % при качці великих файлів: клієнтський jar,
-// asset index тощо). downloadFile качає url у dest. Пише спершу у
-// тимчасовий файл поруч (dest + ".part") і лише при повному успіху (і,
-// якщо переданий expectedSha1, при збігу контрольної суми) перейменовує
-// його в dest — os.Rename атомарний у межах однієї файлової системи. Це
-// усуває клас багів "битий файл на диску сприймається як готовий". X,
-// Exists: true, Reading patch — але фактичний вміст clean-jar не той) і
-// безкінечна перерозпаковка forge-processors при кожному запуску.
+// downloadFile качає файл у dest.
 func (inst *Installer) downloadFile(url, dest string, opts ...interface{}) error {
 	var report func(done, total int64)
 	var expectedSha1 string
@@ -1008,9 +811,6 @@ func (inst *Installer) downloadFile(url, dest string, opts ...interface{}) error
 	}
 
 	tmpPath := dest + ".part"
-	// Range-резюме після «Зупинити»/краху: якщо .part уже є (наприклад,
-	// користувач перервав завантаження клієнтського jar), докачуємо з місця
-	// зупинки, а не з нуля. sha1-хеш наявної частини враховується.
 	var resumeFrom int64
 	if fi, err := os.Stat(tmpPath); err == nil {
 		resumeFrom = fi.Size()
@@ -1032,21 +832,14 @@ func (inst *Installer) downloadFile(url, dest string, opts ...interface{}) error
 	if resp.StatusCode != 200 && resp.StatusCode != 206 {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	// Сервер не підтримує Range — починаємо з нуля.
 	if resp.StatusCode == 200 {
 		resumeFrom = 0
 	}
 
-	// ВАЖЛИВО: os.Create НЕ створює батьківських тек. Асети качаються в
-	// objects/<xx>/<hash> — без MkdirAll кожен файл падав з "no such file
-	// or directory", тіка лишалась порожньою, і асети намагались качатись
-	// ЗАНОВО при кожному запуску гри.
 	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 		return err
 	}
 
-	// O_TRUNC при resumeFrom==0: старий .part не має лишити хвіст у
-	// фінальному файлі, якщо сервер проігнорував Range і віддав 200.
 	flags := os.O_CREATE | os.O_WRONLY
 	if resumeFrom == 0 {
 		flags |= os.O_TRUNC
@@ -1062,9 +855,6 @@ func (inst *Installer) downloadFile(url, dest string, opts ...interface{}) error
 		}
 	}
 
-	// .part прибираємо в усіх випадках, ОКРІМ скасування користувачем
-	// (там файл НЕОБХІДНИЙ для Range-резюме наступного запуску) і успішного
-	// rename в кінці (де tmpPath уже не існує).
 	keepPart := false
 	defer func() {
 		if !keepPart {
@@ -1077,7 +867,6 @@ func (inst *Installer) downloadFile(url, dest string, opts ...interface{}) error
 	if expectedSha1 != "" {
 		w = io.MultiWriter(out, h)
 		if resumeFrom > 0 {
-			// Хеш частини, що вже на диску (resume): читаємо її спочатку.
 			if pf, err := os.Open(tmpPath); err == nil {
 				io.Copy(h, io.LimitReader(pf, resumeFrom))
 				pf.Close()
@@ -1092,9 +881,6 @@ func (inst *Installer) downloadFile(url, dest string, opts ...interface{}) error
 	var done int64 = resumeFrom
 	buf := make([]byte, 64*1024)
 	for {
-		// Кнопка «Зупинити» під час качки компонентів гри: перевіряємо
-		// прапорець на кожному блоці, щоб відгук був швидким (не чекаємо
-		// завершення файлу). .part лишається — наступний запуск докачає.
 		if inst.cancelRequested.Load() {
 			out.Close()
 			keepPart = true
@@ -1133,22 +919,7 @@ func (inst *Installer) downloadFile(url, dest string, opts ...interface{}) error
 	return os.Rename(tmpPath, dest)
 }
 
-// compareVersions порівнює дві maven-версії сегмент за сегментом
-// (роздільники: крапка, дефіс, плюс, підкреслення). Кожен сегмент
-// порівнюється як число, якщо ОБИДВА боки числові в цій позиції; інакше —
-// лексикографічно (рядково). На відміну від старої реалізації, парсинг НЕ
-// обривається на першому нечисловому сегменті — інакше версії з
-// буквено-цифровим "хвостом" (типові для Fabric/Quilt: наприклад
-// "net.fabricmc:mixin:0.13.3+mixin.0.8.5" чи
-// "net.fabricmc:fabric-loader:0.15.11+local") звужувались до самого лише
-// числового префікса ("0.13.3"/"0.15.11") і дві РІЗНІ збірки визнавались
-// РІВНИМИ. Наслідок: byGA[key] у BuildClassPath міг лишити на класшляху
-// довільну (останню за порядком обходу, не обов'язково сумісну) з двох
-// версій бібліотеки, а Fabric Loader у рантаймі бачив у своєму власному
-// класшляху дві несумісні збірки mixin/tiny-remapper одночасно — звідси
-// "TinyRemapper.handleConflicts" при деобфускації клієнта. Це той самий
-// клас багів, що фіксує GradleSpecifier::matchName у Prism Launcher: там
-// версія теж порівнюється ЦІЛІКОМ, а не до першого нечислового символу.
+// compareVersions порівнює дві maven-версії сегмент за сегментом.
 func compareVersions(a, b string) int {
 	if a == b {
 		return 0
@@ -1177,10 +948,6 @@ func compareVersions(a, b string) int {
 			}
 			continue
 		}
-		// Хоча б один сегмент нечисловий (напр. "mixin", "local",
-		// "beta3") — порівнюємо рядково. Порожній сегмент (коротша
-		// версія скінчилась раніше) завжди програє непорожньому:
-		// "1.2" < "1.2.1", так само як "0.15.11" < "0.15.11+local".
 		if av == "" {
 			return -1
 		}
@@ -1195,8 +962,7 @@ func compareVersions(a, b string) int {
 	return 0
 }
 
-// splitVersionSegments розбирає рядок версії на сегменти без відкидання
-// нечислових частин (роздільники: крапка, дефіс, плюс, підкреслення).
+// splitVersionSegments розбирає рядок версії на сегменти без відкидання нечислових частин.
 func splitVersionSegments(v string) []string {
 	if v == "" {
 		return nil
@@ -1206,8 +972,7 @@ func splitVersionSegments(v string) []string {
 	})
 }
 
-// segmentAsInt повертає числове значення сегмента версії й true, якщо
-// сегмент складається ЛИШЕ з цифр (порожній рядок — не число).
+// segmentAsInt повертає числове значення сегмента версії й true.
 func segmentAsInt(seg string) (int, bool) {
 	if seg == "" {
 		return 0, false
@@ -1222,12 +987,7 @@ func segmentAsInt(seg string) (int, bool) {
 	return n, true
 }
 
-// libraryGA повертає ключ "groupId:artifactId" (БЕЗ версії і класифікатора)
-// з maven-координат бібліотеки (lib.Name, напр.
-// "com.google.code.gson:gson:2.10.1" -> "com.google.code.gson:gson"). Це
-// той самий ключ, за яким Prism (LaunchProfile::applyLibrary ->
-// findLibraryByName/GradleSpecifier::matchName) звіряє бібліотеки різних
-// компонентів між собою, ігноруючи версію.
+// libraryGA повертає ключ "groupId:artifactId".
 func libraryGA(name string) string {
 	parts := strings.Split(name, ":")
 	if len(parts) < 2 {
@@ -1236,11 +996,7 @@ func libraryGA(name string) string {
 	return parts[0] + ":" + parts[1]
 }
 
-// libraryClassifier витягує classifier з maven-координат
-// "group:artifact:version[:classifier][@ext]" (частина після версії).
-// Для основного jar (без classifier) повертає "". Для ОЛД-формату
-// version.json (напр. "org.lwjgl:lwjgl:3.3.1:natives-windows") — повертає
-// "natives-windows".
+// libraryClassifier витягує classifier з maven-координат "group:artifact:version[:classifier][@ext]".
 func libraryClassifier(name string) string {
 	parts := strings.Split(name, ":")
 	if len(parts) < 4 {
@@ -1253,14 +1009,7 @@ func libraryClassifier(name string) string {
 	return c
 }
 
-// libraryKey — ключ дедупу бібліотек: "groupId:artifactId" з урахуванням
-// classifier. Для ОЛД-формату version.json, де кожен natives-classifier —
-// ОКРЕМИЙ запис ("org.lwjgl:lwjgl:3.3.1:natives-windows"), classifier
-// ІГНОРУВАТИ не можна: без нього основний jar і всі natives-варіанти
-// зливаються в один ключ, і за дедупом (при рівних версіях) класшлях
-// отримує ЛИШЕ останній natives (напр. ...-natives-windows-x86.jar), а
-// основний "org.lwjgl:lwjgl:3.3.1.jar" (module org.lwjgl) зникає — модульний
-// резолвер падає "Module org.lwjgl not found, required by org.lwjgl.natives".
+// libraryKey — ключ дедупу бібліотек: "groupId:artifactId" з урахуванням classifier.
 func libraryKey(name string) string {
 	key := libraryGA(name)
 	if cl := libraryClassifier(name); cl != "" {
@@ -1269,9 +1018,7 @@ func libraryKey(name string) string {
 	return key
 }
 
-// nativesBaseKey — базова назва natives-classifier для поточної ОС
-// (без суфікса архітектури): "natives-windows", "natives-linux",
-// "natives-osx". Для непідтримуваної ОС — "".
+// nativesBaseKey — базова назва natives-classifier для поточної ОС (без суфікса архітектури).
 func nativesBaseKey() string {
 	switch runtime.GOOS {
 	case "windows":
@@ -1284,13 +1031,7 @@ func nativesBaseKey() string {
 	return ""
 }
 
-// nativesClassifierMatches — чи natives-classifier відповідає поточній
-// платформі (ОС + архітектура). "natives-windows" — це amd64; "-x86" для
-// 32-біт; "-arm64"/"-arm" для ARM. Фільтруємо за архітектурою, бо всі
-// платформенні natives-джарі декларують module org.lwjgl.natives: якщо
-// покласти на класшлях кілька одразу (natives-windows, -x86, -arm64,
-// natives-linux, ...), модульний резолвер падає "duplicate module", і гра
-// не стартує.
+// nativesClassifierMatches — чи natives-classifier відповідає поточній платформі (ОС + архітектура).
 func nativesClassifierMatches(classifier string) bool {
 	base := nativesBaseKey()
 	if base == "" {
@@ -1310,9 +1051,7 @@ func nativesClassifierMatches(classifier string) bool {
 	return false
 }
 
-// libraryVersion повертає версійний сегмент maven-координат
-// ("group:artifact:version") для порівняння, яка з двох бібліотек з
-// однаковим GA новіша.
+// libraryVersion повертає версійний сегмент maven-координат ("group:artifact:version") для порівняння.
 func libraryVersion(name string) string {
 	parts := strings.Split(name, ":")
 	if len(parts) < 3 {
@@ -1321,19 +1060,7 @@ func libraryVersion(name string) string {
 	return parts[2]
 }
 
-// DetectFabricLibraryConflicts повертає людське попередження, якщо в
-// ланцюгу InheritsFrom (той самий chain, що будує BuildClassPath) одна й та
-// сама fabric/quilt/mixin-бібліотека (groupId:artifactId) заявлена у ДВОХ
-// РІЗНИХ версіях, що compareVersions не може впорядкувати як строго
-// новішу/старішу (типово — несумісні "хвости" на кшталт "+mixin.0.8.5" з
-// різних збірок loader/mod). BuildClassPath у такому разі все одно поверне
-// РІВНО один jar на GA (дедуп ніколи не кладе два jar з однаковим GA на
-// classpath одночасно), але обраний jar не обов'язково відповідає
-// intermediary-мапінгу, з яким зібрані решта fabric-компонентів — і саме
-// це Fabric Loader виявляє в рантаймі як
-// "TinyRemapper.handleConflicts"/"propagate" при деобфускації клієнта.
-// Викликається ДО старту JVM (launcher.go), щоб користувач побачив
-// зрозумілу причину в консолі лаунчера замість голого Java-стектрейса.
+// DetectFabricLibraryConflicts повертає людське попередження.
 func DetectFabricLibraryConflicts(baseDir string, vjson *VersionJSON) []string {
 	var chain []*VersionJSON
 	seen := map[string]bool{}
@@ -1353,12 +1080,6 @@ func DetectFabricLibraryConflicts(baseDir string, vjson *VersionJSON) []string {
 	for i := len(chain) - 1; i >= 0; i-- {
 		for _, lib := range chain[i].Libraries {
 			ga := libraryGA(lib.Name)
-			// Обмежуємось родиною бібліотек, де несумісність між збірками
-			// реально ламає деобфускацію/ремапінг (fabric loader сам,
-			// intermediary-мапінг, mixin, tiny-remapper, asm — той самий
-			// стек, що видно в трейсі TinyRemapper). Інші бібліотеки
-			// (gson, guava тощо) на дедуп по GA не зав'язані на ремапінг,
-			// тож зайвий шум по них не потрібен.
 			if !strings.HasPrefix(ga, "net.fabricmc:") &&
 				!strings.HasPrefix(ga, "org.quiltmc:") &&
 				ga != "org.ow2.asm:asm" &&
@@ -1400,53 +1121,28 @@ func DetectFabricLibraryConflicts(baseDir string, vjson *VersionJSON) []string {
 	return warnings
 }
 
-// BuildClassPath збирає classpath з усього ланцюга InheritsFrom (loader +
-// vanilla-батько), дедуплікуючи бібліотеки за maven-координатами
-// "groupId:artifactId" — так само, як це робить Prism Launcher
-// (LaunchProfile::applyLibrary): якщо одна й та сама бібліотека (напр.
-// com.google.code.gson:gson) описана і в батьківському vanilla json, і в
-// дочірньому forge/neoforge json, у підсумковий classpath потрапляє РІВНО
-// ОДИН jar — новіший за версією, а при рівних версіях перевагу має
-// дочірній (loader) компонент.
-//
-// Без цієї дедуплікації один і той самий шлях jar міг потрапити в -cp
-// двічі, і NeoForge/Forge (cpw.mods.securejarhandler, який будує
-// UnionFileSystem з classpath) падає на старті з
-// "IllegalStateException: Duplicate key <шлях до jar>" — саме ця помилка
-// й спостерігалась у логах запуску.
+// BuildClassPath збирає classpath з усього ланцюга InheritsFrom (loader + vanilla-батько).
 func BuildClassPath(baseDir string, vjson *VersionJSON, versionID string) string {
 	var parts []string
 
-	// Для лоадер-версій (Fabric/Forge/…) libraries описані у СВОЄМУ
-	// version.json, а libraries ванилла-батька — у батьківському. Обходимо
-	// весь ланцюг InheritsFrom, щоб класшлях містив і loader, і його базу.
 	var chain []*VersionJSON
 	seen := map[string]bool{}
 	for cur := vjson; cur != nil; cur = cur.inheritsFrom(baseDir) {
 		if seen[cur.ID] {
-			break // захист від циклів
+			break
 		}
 		seen[cur.ID] = true
 		chain = append(chain, cur)
 	}
 
-	// Плоский список бібліотек з усього ланцюга, дедуплікований за GA
-	// (groupId:artifactId) + classifier, у порядку батьківський->дочірній
-	// (щоб дочірні/loader-бібліотеки могли перевизначити батьківські).
-	// classifier обов'язково входить у ключ: у ОЛД-форматі version.json
-	// natives-варіанти ("org.lwjgl:lwjgl:3.3.1:natives-windows") — це ОКРЕМІ
-	// записи, і дедуп за самим GA стирав основний jar на користь останнього
-	// natives (див. libraryKey).
 	byGA := map[string]LibraryJSON{}
-	var order []string // порядок першої появи ключа — стабільний порядок classpath
+	var order []string
 
 	for i := len(chain) - 1; i >= 0; i-- {
 		for _, lib := range chain[i].Libraries {
 			if lib.Downloads.Artifact.Path == "" {
 				continue
 			}
-			// OS-rules (allow/disallow): напр. java-objc-bridge доступна
-			// лише на macOS — на Windows її не включаємо в classpath.
 			if !libraryAllowed(lib) {
 				continue
 			}
@@ -1457,12 +1153,6 @@ func BuildClassPath(baseDir string, vjson *VersionJSON, versionID string) string
 				order = append(order, key)
 				continue
 			}
-			// Вже бачили цю бібліотеку (і у vanilla-батька, і у
-			// forge-нащадка, наприклад). Лишаємо новішу версію; при
-			// рівності (чи якщо версії не порівнюються як числа)
-			// перевагу віддаємо дочірньому компоненту — цикл iде від
-			// найглибшого батька до нащадка, тож поточний lib і є
-			// "пізнішим" за existing.
 			if compareVersions(libraryVersion(lib.Name), libraryVersion(existing.Name)) >= 0 {
 				byGA[key] = lib
 			}
@@ -1471,23 +1161,12 @@ func BuildClassPath(baseDir string, vjson *VersionJSON, versionID string) string
 
 	for _, key := range order {
 		lib := byGA[key]
-		// ОЛД-формат: natives-варіант у назві (classifier). Кладемо на
-		// класшлях ЛИШЕ natives поточної платформи. ВАЖЛИВО: фільтруємо
-		// виключно classifier'и з префіксом "natives-" (natives-windows,
-		// natives-linux, ...) — решта класифікаторів це ЗВИЧАЙНІ
-		// бібліотеки, які обов'язково мають лишитись на класшляху. Напр.
-		// "net.minecraftforge:mergetool:1.1.5:api" (classifier "api")
-		// несе net.minecraftforge.api.distmarker.OnlyIn — без нього
-		// ModLauncher падає "ClassNotFoundException: ...OnlyIn" →
-		// RuntimeDistCleaner не вантажиться → "Dist Cleaner is missing".
 		if cl := libraryClassifier(lib.Name); cl != "" && strings.HasPrefix(cl, "natives-") && !nativesClassifierMatches(cl) {
 			continue
 		}
 		libPath := filepath.Join(baseDir, "libraries", lib.Downloads.Artifact.Path)
 		parts = append(parts, libPath)
 
-		// Новий формат: natives лежать у downloads.classifiers — беремо
-		// той, що відповідає поточній платформі (ОС + архітектура).
 		if lib.Downloads.Classifiers != nil {
 			for cl, c := range lib.Downloads.Classifiers {
 				if nativesClassifierMatches(cl) {
@@ -1497,8 +1176,6 @@ func BuildClassPath(baseDir string, vjson *VersionJSON, versionID string) string
 		}
 	}
 
-	// Клієнтський jar: у loader-версії власного jar немає — беремо jar
-	// найглибшої (ванилла) версії ланцюга.
 	clientJar := filepath.Join(baseDir, "versions", versionID, versionID+".jar")
 	if _, err := os.Stat(clientJar); os.IsNotExist(err) {
 		for _, v := range chain {
@@ -1514,8 +1191,7 @@ func BuildClassPath(baseDir string, vjson *VersionJSON, versionID string) string
 	return strings.Join(parts, string(os.PathListSeparator))
 }
 
-// inheritsFrom читає батьківський version.json зі спільної бази (без
-// мережі) або повертає nil, якщо батька немає.
+// inheritsFrom читає батьківський version.json зі спільної бази (без мережі) або повертає nil.
 func (v *VersionJSON) inheritsFrom(baseDir string) *VersionJSON {
 	if v == nil || v.InheritsFrom == "" {
 		return nil
@@ -1531,29 +1207,13 @@ func (v *VersionJSON) inheritsFrom(baseDir string) *VersionJSON {
 	return &parent
 }
 
-// IsLoader повертає true, якщо версія є лоадер-профілем (має батьківську
-// ванилла-версію) — тоді assets/класшлях рахуються через ланцюг.
+// IsLoader повертає true, якщо версія є лоадер-профілем (має батьківську ванилла-версію).
 func (v *VersionJSON) IsLoader() bool {
 	return v != nil && v.InheritsFrom != ""
 }
 
-// EffectiveJavaMajor повертає major-версію Java, яку ЯВНО вказує сам
-// version.json (поле javaVersion.majorVersion), проходячи весь ланцюг
-// InheritsFrom (loader-профіль зазвичай цього поля не має — воно є лише
-// у батьківському ванилла-json, тому дивимось спочатку на себе, потім
-// на батьків). Повертає 0, якщо жоден json у ланцюгу цього не вказує —
-// у такому разі виклик має впасти на fallback-евристику RecommendedMajor.
-//
-// Це те саме джерело істини, яким користується Prism і офіційний Mojang
-// launcher (напр. для Quilt 26.2 Mojang вказує компоненту
-// java-runtime-epsilon → Java 25 — і саме її Prism реально запускає).
-// Вгадування Java лише за номером версії MC (RecommendedMajor) — це
-// fallback на випадок відсутності цього поля, а не основне джерело.
+// EffectiveJavaMajor повертає major-версію Java.
 func EffectiveJavaMajor(vjson *VersionJSON, baseDir string) int {
-	// Захист від циклічного InheritsFrom у version.json (наприклад A→B→A):
-	// без цього аналіз Java в «Пам'ять і кеш» і запуск збірки назавжди
-	// повисали б у нескінченному циклі. Якщо ID порожній — теж зупиняємось:
-	// таку версію не можна надійно ідентифікувати й довіряти її ланцюгу.
 	seen := map[string]bool{}
 	for cur := vjson; cur != nil; cur = cur.inheritsFrom(baseDir) {
 		if cur.ID == "" || seen[cur.ID] {
@@ -1567,18 +1227,8 @@ func EffectiveJavaMajor(vjson *VersionJSON, baseDir string) int {
 	return 0
 }
 
-// EffectiveJavaComponent повертає назву Java component з version.json
-// (поле javaVersion.component, напр. "java-runtime-epsilon", "java-runtime-zeta"),
-// проходячи весь ланцюг InheritsFrom. Повертає порожній рядок, якщо жоден
-// json у ланцюгу не вказує component — у такому разі використовується
-// fallback-маппінг за major версією (componentForMajor у java/installer.go).
-//
-// Це робить лаунчер повністю автономним: коли Mojang додасть Java 30 як
-// "java-runtime-zeta", version.json нових версій MC міститиме це поле,
-// і лаунчер автоматично завантажить правильну Java БЕЗ оновлення коду.
+// EffectiveJavaComponent повертає назву Java component з version.json.
 func EffectiveJavaComponent(vjson *VersionJSON, baseDir string) string {
-	// Той самий захист від циклів, що й в EffectiveJavaMajor: циклічний
-	// InheritsFrom не повинен зациклювати запуск чи аналіз назавжди.
 	seen := map[string]bool{}
 	for cur := vjson; cur != nil; cur = cur.inheritsFrom(baseDir) {
 		if cur.ID == "" || seen[cur.ID] {

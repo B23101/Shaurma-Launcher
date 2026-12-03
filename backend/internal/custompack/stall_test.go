@@ -16,14 +16,13 @@ import (
 	"time"
 )
 
-// helperServer — test HTTP server serving `content`; supports Range (206)
-// for resume testing.
+// helperServer — test HTTP server serving `content`; supports Range (206) for resume testing.
 type helperServer struct {
-	srv    *httptest.Server
-	reqs   atomic.Int64
-	stall  chan struct{} // closed to release the stalled first request
-	mu     sync.Mutex
-	doStall bool // first full request: send half, then stall
+	srv     *httptest.Server
+	reqs    atomic.Int64
+	stall   chan struct{}
+	mu      sync.Mutex
+	doStall bool
 	started bool
 }
 
@@ -38,15 +37,13 @@ func newHelperServer(content []byte, stallFirst bool) *helperServer {
 			stall := h.doStall && first
 			h.mu.Unlock()
 			if stall {
-				// Simulate a stalled connection: send half the content,
-				// flush, then hang forever (the CDN stops mid-transfer).
 				w.Header().Set("Content-Type", "application/octet-stream")
 				w.WriteHeader(http.StatusOK)
 				w.Write(content[:len(content)/2])
 				if f, ok := w.(http.Flusher); ok {
 					f.Flush()
 				}
-				<-h.stall // block until test releases
+				<-h.stall
 				return
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
@@ -54,7 +51,6 @@ func newHelperServer(content []byte, stallFirst bool) *helperServer {
 			w.Write(content)
 			return
 		}
-		// Range request: serve from the requested offset (resume).
 		rangeVal := r.Header.Get("Range")
 		parts := strings.Split(strings.TrimPrefix(rangeVal, "bytes="), "-")
 		start, _ := strconv.ParseInt(parts[0], 10, 64)
@@ -70,19 +66,12 @@ func newHelperServer(content []byte, stallFirst bool) *helperServer {
 	return h
 }
 
-// TestDownloadOneFileStalledConnectionRecovers — репродукція скарги «качається,
-// потім зависає на одному моді, швидкість 0.0 МБ/с і ніколи не відвисає»: CDN
-// обриває передачу посеред файлу (stall).
 func TestDownloadOneFileStalledConnectionRecovers(t *testing.T) {
 	content := bytes.Repeat([]byte("0123456789abcdef"), 2048)
 	srv := newHelperServer(content, true)
-	// ВАЖЛИВО порядок defer (LIFO): спершу звільняємо stall-каналом handler,
-	// що блокується, і лише потім srv.Close() — інакше Close дочекається
-	// блокування handler і тест зависне.
 	defer srv.srv.Close()
 	defer close(srv.stall)
 
-	// Short stall timeout so the test doesn't wait 30s.
 	oldTimeout := downloadStallTimeout
 	downloadStallTimeout = 150 * time.Millisecond
 	t.Cleanup(func() { downloadStallTimeout = oldTimeout })
@@ -105,19 +94,14 @@ func TestDownloadOneFileStalledConnectionRecovers(t *testing.T) {
 	if !bytes.Equal(got, content) {
 		t.Fatalf("final content mismatch: got %d bytes, want %d", len(got), len(content))
 	}
-	// Request 1 = full (stalled), request 2 = Range resume. Must be ≥2.
 	if n := srv.reqs.Load(); n < 2 {
 		t.Fatalf("expected ≥2 HTTP requests (full + resume), got %d", n)
 	}
-	// After the stall, only the tail was downloaded over the wire.
 	if downloaded <= 0 {
 		t.Fatal("expected progress bytes reported via onBytes")
 	}
 }
 
-// TestDownloadOneFileExhaustsRetries — коли сервер стабільно віддає 500 на
-// кожну спробу, downloadOneFile вичерпує спроби і повертає зрозумілу помилку
-// замість вічного зависання (кількість запитів = downloadMaxAttempts).
 func TestDownloadOneFileExhaustsRetries(t *testing.T) {
 	var reqs atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -144,9 +128,7 @@ func TestDownloadOneFileExhaustsRetries(t *testing.T) {
 	}
 }
 
-// TestDownloadOneFileRetriesOn429 — сервер віддає 429 (rate limit) на першу
-// спробу, потім успішно. downloadOneFile має повторити (це й був прояв
-// «0.0 МБ/с назавжди» на CurseForge CDN при тротлінгу).
+// TestDownloadOneFileRetriesOn429 — сервер віддає 429 (rate limit) на першу спробу, потім успішно.
 func TestDownloadOneFileRetriesOn429(t *testing.T) {
 	content := []byte("rate-limited then served")
 	var reqs atomic.Int64
@@ -179,9 +161,6 @@ func TestDownloadOneFileRetriesOn429(t *testing.T) {
 	}
 }
 
-// TestDownloadOneFileFatalOn404 — 404 не повторюється (fatal), бо повторний
-// запит не виправить відсутність файлу — важливо, щоб retry-цикл не крутив
-// даремні запити до CDN.
 func TestDownloadOneFileFatalOn404(t *testing.T) {
 	var reqs atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -205,11 +184,7 @@ func TestDownloadOneFileFatalOn404(t *testing.T) {
 	}
 }
 
-// TestDownloadOneFile416CompletePartSkipsRedownload — сценарій рев'юера:
-// попередня спроба скачала ВЕСЬ файл у .part і впала на таймауті до
-// перейменування. Нова спроба шле Range на повний розмір → сервер віддає 416.
-// Файл уже повний: downloadOneFile має підтвердити SHA1 .part і перейменувати
-// БЕЗ повторного качання.
+// TestDownloadOneFile416CompletePartSkipsRedownload — сценарій рев'юера.
 func TestDownloadOneFile416CompletePartSkipsRedownload(t *testing.T) {
 	content := bytes.Repeat([]byte("0123456789abcdef"), 512)
 	var fullReqs atomic.Int64
@@ -220,7 +195,6 @@ func TestDownloadOneFile416CompletePartSkipsRedownload(t *testing.T) {
 			w.Write(content)
 			return
 		}
-		// Range на повний розмір або далі — не задовольняємо.
 		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 	}))
 	defer srv.Close()
@@ -228,7 +202,6 @@ func TestDownloadOneFile416CompletePartSkipsRedownload(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "mods", "full.jar")
 	os.MkdirAll(filepath.Dir(dest), 0755)
-	// Попередня спроба: повний вміст у .part (сервер уже віддав усе).
 	if err := os.WriteFile(dest+".part", content, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -242,20 +215,16 @@ func TestDownloadOneFile416CompletePartSkipsRedownload(t *testing.T) {
 	if !bytes.Equal(got, content) {
 		t.Fatalf("content mismatch: %d bytes", len(got))
 	}
-	// Повного качання бути не мало — лише один Range-запит, що дав 416.
 	if fullReqs.Load() != 0 {
 		t.Fatalf("expected 0 full re-downloads (416 + verified .part), got %d", fullReqs.Load())
 	}
 }
 
-// TestStallReaderWrapsProgress — прогрес-колбек отримує байти і після
-// stall-обриву (потрібно для живого UI-прогресу, а не стрибка 0→100%).
 func TestStallReaderWrapsProgress(t *testing.T) {
 	content := bytes.Repeat([]byte("x"), 65536)
-	// Wrap progressReader manually to verify byte counting through stallReader.
 	var counted int64
 	pr := &progressReader{r: io.NopCloser(bytes.NewReader(content)), onBytes: func(n int64) { counted += n }}
-	sr := newStallReader(context.Background(), pr, time.Hour) // never stalls here
+	sr := newStallReader(context.Background(), pr, time.Hour)
 	defer sr.Close()
 	written, err := io.Copy(io.Discard, sr)
 	if err != nil {
@@ -266,14 +235,10 @@ func TestStallReaderWrapsProgress(t *testing.T) {
 	}
 }
 
-// TestStallReaderCancelUnblocksImmediately — скасування користувачем
-// (кнопка «Скасувати»/«Пауза» під час імпорту) має розблокувати
-// заблокований Read МИТТЄВО, а не чекати downloadStallTimeout.
 func TestStallReaderCancelUnblocksImmediately(t *testing.T) {
-	// Блокувальний reader: Read висить, доки його не закриють (стіл).
 	pr, pw := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
-	sr := newStallReader(ctx, pr, time.Hour) // таймер стілу ніколи не спрацює — лише ctx
+	sr := newStallReader(ctx, pr, time.Hour)
 	defer sr.Close()
 
 	errCh := make(chan error, 1)
@@ -282,7 +247,6 @@ func TestStallReaderCancelUnblocksImmediately(t *testing.T) {
 		errCh <- err
 	}()
 
-	// Даємо горутині почати читання (блоковане), потім скасовуємо.
 	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
 	cancel()
@@ -297,6 +261,5 @@ func TestStallReaderCancelUnblocksImmediately(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("cancel took %v — має бути миттєвим", elapsed)
 	}
-	// Зачищаємо pipe, щоб не лишити висячі горутини тесту.
 	pw.Close()
 }

@@ -24,7 +24,7 @@ func (a *App) careDir(id string) (string, error) {
 			return "", fmt.Errorf("спочатку закрийте гру")
 		}
 	}
-	for _, active := range a.GetActiveSyncPackIDs() {
+	for _, active := range a.getActiveSyncPackIDs() {
 		if active == id {
 			return "", fmt.Errorf("дочекайтеся завершення завантаження")
 		}
@@ -39,7 +39,6 @@ func (a *App) ApplyPerformancePreset(id, preset string) error {
 	if err != nil {
 		return err
 	}
-	// Never replace managed mods, loader versions or author JVM flags.
 	return packcare.ApplyPreset(dir, preset)
 }
 

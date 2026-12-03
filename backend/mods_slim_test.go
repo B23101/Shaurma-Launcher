@@ -23,7 +23,6 @@ func TestSlimModEntriesForUIKeepsOriginal(t *testing.T) {
 		out[0].Loaders != nil || out[0].Sha1 != "" {
 		t.Fatal("важкі поля мали бути прибрані з копії")
 	}
-	// Оригінал (кеші бекенду) не чіпаємо.
 	if in[0].Description != long || in[0].Sha1 != "abc" || len(in[0].Loaders) != 1 || len(in[0].DependsOn) != 1 {
 		t.Fatal("оригінальний слайс мутовано")
 	}

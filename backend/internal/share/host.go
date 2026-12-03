@@ -22,15 +22,15 @@ import (
 
 // Стани одержувача з погляду відправника.
 const (
-	StateWaiting      = "waiting"      // ключ видано, одержувач ще не підключався
-	StateTransferring = "transferring" // качає
-	StatePaused       = "paused"       // пауза (хто саме — PausedBy)
-	StateDone         = "done"         // одержувач підтвердив, що все прийняв і перевірив
-	StateDeclined     = "declined"     // відмовився
-	StateFailed       = "failed"       // одержувач повідомив про помилку (Reason — код)
-	StateRevoked      = "revoked"      // відправник скасував доступ
-	StateCancelled    = "cancelled"    // одержувач сам зупинив прийом
-	StateTimeout      = "timeout"      // не прийняв вчасно / зник посеред передачі й не повернувся
+	StateWaiting      = "waiting"
+	StateTransferring = "transferring"
+	StatePaused       = "paused"
+	StateDone         = "done"
+	StateDeclined     = "declined"
+	StateFailed       = "failed"
+	StateRevoked      = "revoked"
+	StateCancelled    = "cancelled"
+	StateTimeout      = "timeout"
 )
 
 // IsFinalState — чи стан одержувача остаточний (передача з ним вирішена).
@@ -44,12 +44,9 @@ func IsFinalState(s string) bool {
 
 // Timeouts — ліміти очікування на боці відправника (нуль = значення за замовчуванням).
 type Timeouts struct {
-	// Accept — скільки чекати, поки одержувач узагалі підключиться (типово 1 год).
-	Accept time.Duration
-	// OfflineAfter — без жодного запиту стільки часу → «друг офлайн» (типово 30 с).
+	Accept       time.Duration
 	OfflineAfter time.Duration
-	// Offline — скільки чекати повернення зниклого одержувача (типово 15 хв).
-	Offline time.Duration
+	Offline      time.Duration
 }
 
 func (t Timeouts) withDefaults() Timeouts {
@@ -69,19 +66,16 @@ func (t Timeouts) withDefaults() Timeouts {
 type RecipientState struct {
 	ID         string `json:"id"`
 	State      string `json:"state"`
-	PausedBy   string `json:"pausedBy,omitempty"` // "sender" | "receiver"
-	BytesSent  int64  `json:"bytesSent"`          // реально віддано з цього ПК
-	BytesDone  int64  `json:"bytesDone"`          // ПІДТВЕРДЖЕНО одержувачем (записано й звірено)
+	PausedBy   string `json:"pausedBy,omitempty"`
+	BytesSent  int64  `json:"bytesSent"`
+	BytesDone  int64  `json:"bytesDone"`
 	FilesDone  int    `json:"filesDone"`
 	FilesTotal int    `json:"filesTotal"`
 	LastSeenMs int64  `json:"lastSeenMs"`
 	Error      string `json:"error,omitempty"`
-	// Reason — код причини для фінальних станів, крім done (див. Reason*).
-	Reason string `json:"reason,omitempty"`
-	// SpeedBPS — швидкість прийому, яку повідомив одержувач.
-	SpeedBPS int64 `json:"speedBps"`
-	// Offline — одержувач давно не виходив на зв'язок (ще не фінал, чекаємо повернення).
-	Offline bool `json:"offline,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	SpeedBPS   int64  `json:"speedBps"`
+	Offline    bool   `json:"offline,omitempty"`
 }
 
 type recipient struct {
@@ -98,12 +92,12 @@ type recipient struct {
 	reason     string
 	speed      int64
 	created    time.Time
-	offline    bool // останній стан «офлайн», про який уже сповістили
+	offline    bool
 
 	sendPaused atomic.Bool
 	revoked    atomic.Bool
 	bytesSent  atomic.Int64
-	sem        chan struct{} // одночасні потоки одного одержувача
+	sem        chan struct{}
 }
 
 // Host — сервер передачі на боці відправника.
@@ -115,18 +109,16 @@ type Host struct {
 	manifestGz   []byte
 
 	mu     sync.Mutex
-	recips map[string]*recipient // за id акаунта
+	recips map[string]*recipient
 	byKey  map[string]*recipient
 
 	onChange func(RecipientState)
 	srv      *http.Server
 	limits   Timeouts
-	// extra — файли поза root (BuildOptions.Extra): шлях у маніфесті → шлях на диску.
-	extra map[string]string
+	extra    map[string]string
 }
 
-// NewHost готує хост для root і маніфесту. onChange (необов'язковий) викликається
-// при будь-якій зміні стану одержувача.
+// NewHost готує хост для root і маніфесту.
 func NewHost(root string, m *Manifest, onChange func(RecipientState)) (*Host, error) {
 	if err := m.Validate(); err != nil {
 		return nil, err
@@ -153,7 +145,6 @@ func NewHost(root string, m *Manifest, onChange func(RecipientState)) (*Host, er
 }
 
 // SetExtraFiles задає файли поза root (те саме відображення, що BuildOptions.Extra).
-// Викликати до Serve.
 func (h *Host) SetExtraFiles(extra map[string]string) {
 	h.mu.Lock()
 	h.extra = extra
@@ -173,9 +164,7 @@ func (h *Host) Manifest() *Manifest { return h.m }
 // ErrTooManyRecipients — ліміт одержувачів на одну передачу.
 var ErrTooManyRecipients = errors.New("одну збірку можна передавати не більше ніж трьом друзям одночасно")
 
-// AddRecipient видає ключ одержувачу (id — акаунт друга). Повторний виклик для
-// того самого id повертає той самий ключ. Новий одержувач одразу потрапляє в onChange
-// (стан waiting), щоб відправник бачив його ще до першого підключення.
+// AddRecipient видає ключ одержувачу (id — акаунт друга).
 func (h *Host) AddRecipient(id string) (string, error) {
 	h.mu.Lock()
 	if r, ok := h.recips[id]; ok {
@@ -199,9 +188,7 @@ func (h *Host) AddRecipient(id string) (string, error) {
 	return r.key, nil
 }
 
-// Forget прибирає одержувача з ФІНАЛЬНИМ станом і звільняє його слот (для передачі в групу, де
-// учасників більше, ніж MaxRecipients, а одночасно їх лише MaxRecipients). Його ключ перестає
-// діяти. false — одержувача нема або він ще не завершив.
+// Forget прибирає одержувача з фінальним станом і звільняє його слот.
 func (h *Host) Forget(id string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -221,9 +208,7 @@ func (h *Host) Forget(id string) bool {
 	return true
 }
 
-// Serve приймає з'єднання на l. expectHandshake=true — кожне з'єднання починається
-// з Minecraft-хендшейку (так приходить трафік через P2P-хост), його відкидаємо.
-// Блокується до Close.
+// Serve приймає з'єднання на l.
 func (h *Host) Serve(l net.Listener, expectHandshake bool) error {
 	if expectHandshake {
 		l = skipListener{l}
@@ -257,7 +242,6 @@ func (h *Host) SetPaused(id string, paused bool) bool {
 }
 
 // Revoke закриває доступ одному одержувачу (його активні потоки обриваються).
-// Повертає true, якщо одержувач існував і ще не мав фінального стану.
 func (h *Host) Revoke(id string) bool { return h.revokeWith(id, ReasonCancelledSender) }
 
 func (h *Host) revokeWith(id, reason string) bool {
@@ -276,8 +260,7 @@ func (h *Host) revokeWith(id, reason string) bool {
 	return changed
 }
 
-// RevokeAll — передача закривається: усім, хто ще не завершив, доступ закрито з причиною
-// reason (ReasonCancelledSender, ReasonTimeout…). Повертає id тих, кого це зачепило.
+// RevokeAll — передача закривається.
 func (h *Host) RevokeAll(reason string) []string {
 	var hit []string
 	for _, id := range h.ids() {
@@ -299,9 +282,7 @@ func (h *Host) Pending() []string {
 	return out
 }
 
-// ApplyControl — фінальна подія від одержувача, що прийшла НЕ через P2P (зашифрований
-// чат: друг відмовився чи зупинив прийом, коли тунель до нас не працює).
-// event: "declined" | "cancelled" | "failed". Повертає true, якщо стан змінився.
+// ApplyControl — фінальна подія від одержувача, що прийшла НЕ через P2P.
 func (h *Host) ApplyControl(id, event, reason string) bool {
 	r := h.get(id)
 	if r == nil {
@@ -333,10 +314,7 @@ func (h *Host) ApplyControl(id, event, reason string) bool {
 	return changed
 }
 
-// Sweep — періодична перевірка тайм-аутів (власник хоста викликає раз на кілька секунд):
-// хто не підключився за Timeouts.Accept → StateTimeout/ReasonTimeout; хто зник посеред
-// передачі — спершу Offline=true (видно в UI), а після Timeouts.Offline → StateTimeout/
-// ReasonReceiverOffline.
+// Sweep — періодична перевірка тайм-аутів (власник хоста викликає раз на кілька секунд).
 func (h *Host) Sweep(now time.Time) {
 	h.mu.Lock()
 	lim := h.limits
@@ -355,7 +333,7 @@ func (h *Host) Sweep(now time.Time) {
 				r.state, r.reason, changed = StateTimeout, ReasonTimeout, true
 			case r.lastSeen != 0 && now.Sub(seen) > lim.Offline:
 				r.state, r.reason, changed = StateTimeout, ReasonReceiverOffline, true
-				r.revoked.Store(true) // активні потоки (якщо зависли) обриваємо
+				r.revoked.Store(true)
 			default:
 				off := r.lastSeen != 0 && now.Sub(seen) > lim.OfflineAfter
 				if off != r.offline {
@@ -395,8 +373,7 @@ func (h *Host) Snapshot() []RecipientState {
 	return out
 }
 
-// AllSettled — чи кожен одержувач або завершив, або відмовився/скасований/впав
-// (план: «передача завершена, коли кожен завершив або відмовився»).
+// AllSettled — чи кожен одержувач або завершив, або відмовився/скасований/впав.
 func (h *Host) AllSettled() bool {
 	for _, s := range h.Snapshot() {
 		if !IsFinalState(s.State) {
@@ -466,8 +443,6 @@ func (h *Host) auth(w http.ResponseWriter, req *http.Request) *recipient {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return nil
 	}
-	// Перегляд вмісту до прийняття — ще не «одержувач на зв'язку»: не чіпаємо ні стан,
-	// ні lastSeen (інакше тайм-аут прийняття перетворився б на «зник посеред передачі»).
 	preview := req.Method == http.MethodGet && req.URL.Path == "/v1/preview"
 	found.mu.Lock()
 	reason := found.reason
@@ -487,7 +462,7 @@ func (h *Host) auth(w http.ResponseWriter, req *http.Request) *recipient {
 		return nil
 	}
 	if back {
-		h.notify(found) // повернувся після «офлайн»
+		h.notify(found)
 	}
 	return found
 }
@@ -524,7 +499,6 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 func (h *Host) serveManifest(w http.ResponseWriter, req *http.Request, r *recipient) {
 	r.mu.Lock()
-	// Одержувач (знову) підключився: чекання, власна зупинка чи збій — уже не фінал.
 	if r.state == StateWaiting || r.state == StateCancelled || r.state == StateFailed {
 		r.state, r.reason, r.errText = StateTransferring, "", ""
 	}
@@ -563,8 +537,7 @@ func (h *Host) gate(w http.ResponseWriter, r *recipient) bool {
 	}
 }
 
-// abortWriter рахує віддані байти й обриває потік, коли відправник поставив
-// паузу або скасував доступ.
+// abortWriter рахує віддані байти й обриває потік, коли відправник поставив паузу або скасував доступ.
 type abortWriter struct {
 	http.ResponseWriter
 	r *recipient
@@ -616,7 +589,7 @@ func (h *Host) serveFile(w http.ResponseWriter, req *http.Request, r *recipient)
 	if err != nil {
 		code := http.StatusNotFound
 		if err.Error() == "file changed" {
-			code = http.StatusConflict // збірку змінили після побудови маніфесту
+			code = http.StatusConflict
 		}
 		http.Error(w, err.Error(), code)
 		return
@@ -641,7 +614,6 @@ func (h *Host) serveBundle(w http.ResponseWriter, req *http.Request, r *recipien
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	// Довжину відомо наперед: одержувач бачить обрив як помилку, а не «короткий файл».
 	var total int64 = 1024
 	seen := map[int]bool{}
 	for _, i := range in.I {
@@ -664,7 +636,7 @@ func (h *Host) serveBundle(w http.ResponseWriter, req *http.Request, r *recipien
 	for _, i := range in.I {
 		f, fe, err := h.openEntry(i)
 		if err != nil {
-			panic(http.ErrAbortHandler) // посеред потоку чесної помилки не передати — рвемо
+			panic(http.ErrAbortHandler)
 		}
 		hdr := &tar.Header{Name: strconv.Itoa(i), Mode: 0o644, Size: fe.Size, Typeflag: tar.TypeReg}
 		if err := tw.WriteHeader(hdr); err != nil {
@@ -686,13 +658,11 @@ func (h *Host) serveBundle(w http.ResponseWriter, req *http.Request, r *recipien
 type ProgressReport struct {
 	Bytes  int64  `json:"bytes"`
 	Files  int    `json:"files"`
-	State  string `json:"state"` // downloading | paused | done | error | cancelled
+	State  string `json:"state"`
 	Paused bool   `json:"paused"`
 	Error  string `json:"error,omitempty"`
-	// Reason — код причини для state=error (старі версії шлють лише Error).
 	Reason string `json:"reason,omitempty"`
-	// Speed — поточна швидкість прийому, байт/с (для ETA у відправника).
-	Speed int64 `json:"speed,omitempty"`
+	Speed  int64  `json:"speed,omitempty"`
 }
 
 func (h *Host) serveProgress(w http.ResponseWriter, req *http.Request, r *recipient) {
@@ -714,7 +684,6 @@ func (h *Host) serveProgress(w http.ResponseWriter, req *http.Request, r *recipi
 	}
 	switch p.State {
 	case "done":
-		// «Готово» приймаємо лише якщо підтверджено ВСЕ — інакше це брехня або гонка.
 		if r.bytesDone == h.m.TotalBytes && r.filesDone == len(h.m.Files) {
 			r.state, r.reason = StateDone, ""
 		}

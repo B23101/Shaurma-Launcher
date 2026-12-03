@@ -1,9 +1,9 @@
 package main
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
 	"strings"
 
 	"shaurma-launcher-backend/internal/api"
@@ -11,43 +11,36 @@ import (
 	"shaurma-launcher-backend/internal/export"
 )
 
-// ── Експорт збірки у .mrpack / .zip ─────────────────────────────────────
-// Кнопка «Експорт» на сторінці збірки (PackInstancePage → ExportPackModal)
-// відкриває модалку: вибір папок/файлів (зберігається у localStorage),
-// тека призначення, формат (.mrpack і/або .zip), назва (дефолт — назва
-// збірки). Якщо цільовий файл уже існує — фронтенд показує модалку
-// перезапису і повторно викликає ExportPack з Force=true.
-//
-// Експорт іде асинхронно (go-routine), прогрес — подією export:progress
-// на кожен файл (назва мода + іконка для резолвнутих). Реалізація —
-// internal/export (патерн Prism ModrinthPackExportTask + Modrinth App).
-
 // ExportCandidate — елемент дерева вибору (транзитний тип для фронтенду).
 type ExportCandidate = export.ExportCandidate
 
 // ExportPackRequest — параметри експорту з фронтенду.
 type ExportPackRequest struct {
 	PackID   string   `json:"packId"`
-	Name     string   `json:"name"`    // назва файлу (без розширення)
-	Version  string   `json:"version"` // mrpack versionId
+	Name     string   `json:"name"`
+	Version  string   `json:"version"`
 	Summary  string   `json:"summary,omitempty"`
-	Author   string   `json:"author,omitempty"` // автор (для curseforge manifest.json)
-	Formats  []string `json:"formats"`          // ["mrpack"] | ["zip"] | ["curseforge"] | комбінації
-	OutDir   string   `json:"outDir"`           // абсолютний шлях теки призначення
-	Included []string `json:"included"`         // відносні шляхи (Unix '/')
-	Excluded []string `json:"excluded"`         // відносні шляхи, зняті вручну
-	Force    bool     `json:"force"`            // true = видалити існуючі файли
+	Author   string   `json:"author,omitempty"`
+	Formats  []string `json:"formats"`
+	OutDir   string   `json:"outDir"`
+	Included []string `json:"included"`
+	Excluded []string `json:"excluded"`
+	Force    bool     `json:"force"`
 }
 
 // ExportPackResult — результат експорту.
 type ExportPackResult struct {
-	Files     []string `json:"files"`               // повні шляхи створених файлів
-	Conflicts []string `json:"conflicts,omitempty"` // лише коли !Force і файли є
+	Files     []string `json:"files"`
+	Conflicts []string `json:"conflicts,omitempty"`
 }
 
-// ListExportCandidates повертає дерево папок/файлів збірки для UI-модалки
-// експорту (з дефолтним вибором і розмірами).
+// ListExportCandidates повертає кореневі папки й файли для діалогу експорту.
 func (a *App) ListExportCandidates(packID string) ([]export.ExportCandidate, error) {
+	return a.ListExportFolderCandidates(packID, "")
+}
+
+// ListExportFolderCandidates повертає безпосередній вміст папки збірки.
+func (a *App) ListExportFolderCandidates(packID, folder string) ([]export.ExportCandidate, error) {
 	build, err := a.resolveLaunchBuild(packID)
 	if err != nil {
 		return nil, errExportNotFound
@@ -59,24 +52,15 @@ func (a *App) ListExportCandidates(packID string) ([]export.ExportCandidate, err
 	if gameDir == "" {
 		return nil, errExportNotFound
 	}
-	if _, err := os.Stat(gameDir); err != nil {
-		return nil, err
-	}
-	return export.ScanCandidates(gameDir)
+	return export.ListCandidateEntries(gameDir, folder)
 }
 
-// ExportPack експортує збірку у обрані формати. При !Force і наявних
-// цільових файлах повертає Conflicts (нічого не створюючи) — фронтенд
-// показує модалку перезапису і викликає повторно з Force=true.
+// ExportPack експортує збірку у обрані формати.
 func (a *App) ExportPack(req ExportPackRequest) (ExportPackResult, error) {
 	build, err := a.resolveLaunchBuild(req.PackID)
 	if err != nil {
 		return ExportPackResult{}, err
 	}
-	// Офіційні Shaurma-збірки експортувати заборонено (мод-пак належить
-	// автору контенту, а не гравцю) — перевірка на бекенді, а не лише
-	// приховуванням кнопки в UI, щоб обмеження не можна було обійти
-	// прямим викликом ExportPack.
 	if build.IsShaurma {
 		return ExportPackResult{}, errExportForbidden
 	}
@@ -100,14 +84,11 @@ func (a *App) ExportPack(req ExportPackRequest) (ExportPackResult, error) {
 		req.Version = "1.0.0"
 	}
 
-	// Цільові файли (один на формат).
 	targets := make([]string, 0, len(req.Formats))
 	for _, f := range req.Formats {
 		targets = append(targets, filepath.Join(req.OutDir, exportTargetName(req.Name, f)))
 	}
 
-	// Перевірка конфліктів: якщо файл уже існує і !Force — повертаємо
-	// список, НЕ починаючи експорт (модалка перезапису на фронтенді).
 	if !req.Force {
 		var conflicts []string
 		for _, t := range targets {
@@ -124,13 +105,10 @@ func (a *App) ExportPack(req ExportPackRequest) (ExportPackResult, error) {
 		}
 	}
 
-	// «Єдине джерело» модів: ПЕРЕД хешуванням/пакуванням (будь-який формат)
-	// оновлюємо mods/ із джерел, щоб у модпак потрапила актуальна версія.
 	if err := a.syncSourcesForExport(req.PackID); err != nil {
 		return ExportPackResult{}, err
 	}
 
-	// Прогрес — через emit (фронтенд-оверлей).
 	progress := func(p export.Progress) {
 		a.emit("export:progress", map[string]any{
 			"packId":   req.PackID,
@@ -144,15 +122,11 @@ func (a *App) ExportPack(req ExportPackRequest) (ExportPackResult, error) {
 		})
 	}
 
-	// Резолв sha512 → Modrinth: повертає мапу sha512 → ResolvedFile.
-	// Назви/іконки модів для прогресу беремо пакетно через
-	// GetProjectsBatch (до 50 проєктів за запит).
 	resolveFn := func(hashes []string) (map[string]export.ResolvedFile, error) {
 		versions, err := a.modrinth.GetVersionsByHashes512(hashes)
 		if err != nil {
 			return nil, err
 		}
-		// projectID → versionID (для іконок).
 		projToVer := map[string]string{}
 		for _, v := range versions {
 			if v.ProjectID != "" && v.ID != "" {
@@ -192,12 +166,10 @@ func (a *App) ExportPack(req ExportPackRequest) (ExportPackResult, error) {
 		return out, nil
 	}
 
-	// Запускаємо в go-routine: експорт може бути довгим (хешування сотень
-	// файлів), а повертатись має одразу, щоб фронтенд показав оверлей.
 	done := make(chan ExportPackResult, 1)
 	errCh := make(chan error, 1)
 	go func() {
-		defer crashguard.Recover("export_pack.go:198")
+		defer crashguard.Recover("ExportPack")
 		res, err := export.Export(gameDir, req.OutDir, export.ExportRequest{
 			Name:         req.Name,
 			Version:      req.Version,
@@ -207,10 +179,7 @@ func (a *App) ExportPack(req ExportPackRequest) (ExportPackResult, error) {
 			Excluded:     req.Excluded,
 			Dependencies: mrpackDependencies(build.Loader, build.MCVersion, build.LoaderVersion),
 			Author:       req.Author,
-			// CFResolver — резолв fingerprint → (projectID, fileID) на
-			// CurseForge для формату curseforge (manifest.json files[]).
-			// Без ключа/мережі — все піде в overrides/, пак валідний.
-			CFResolver: cfExportAdapter{a.cfClient()},
+			CFResolver:   cfExportAdapter{a.cfClient()},
 		}, resolveFn, progress)
 		if err != nil {
 			a.emit("export:error", map[string]string{"packId": req.PackID, "message": err.Error()})
@@ -229,9 +198,7 @@ func (a *App) ExportPack(req ExportPackRequest) (ExportPackResult, error) {
 	}
 }
 
-// exportTargetName — ім'я цільового файлу для формату (той самий, що
-// internal/export пише на диск): mrpack → name.mrpack, zip → name.zip,
-// curseforge → name-curseforge.zip.
+// exportTargetName — ім'я цільового файлу для формату (той самий, що internal/export пише на диск).
 func exportTargetName(name, format string) string {
 	if format == "curseforge" {
 		return export.SanitizeName(name) + "-curseforge.zip"
@@ -239,9 +206,7 @@ func exportTargetName(name, format string) string {
 	return export.SanitizeName(name) + "." + format
 }
 
-// cfExportAdapter адаптує custompack.CurseForgeClient (CFFingerprintMatch)
-// під інтерфейс export.CFResolver (CFResolvedFile) — резолв fingerprint-ів
-// для curseforge-експорту.
+// cfExportAdapter адаптує custompack.CurseForgeClient.
 type cfExportAdapter struct {
 	c *custompack.CurseForgeClient
 }
@@ -268,8 +233,7 @@ func (a cfExportAdapter) ResolveFingerprints(fingerprints []string) (map[string]
 	return out, nil
 }
 
-// mrpackDependencies будує dependencies для modrinth.index.json з
-// лоадера/версії збірки (як Prism generateIndex: ключ за типом лоадера).
+// mrpackDependencies будує dependencies для modrinth.index.json з лоадера/версії збірки.
 func mrpackDependencies(loader, mcVersion, loaderVersion string) map[string]string {
 	deps := map[string]string{}
 	if mcVersion != "" {
@@ -304,9 +268,7 @@ var (
 	errExportForbidden = errString("експорт офіційних Shaurma-збірок заборонено")
 )
 
-// packRootDir повертає теку гри збірки (.minecraft) для будь-якої збірки
-// (кастомна чи Shaurma): InstanceDir/<packID>/.minecraft. Порожній рядок,
-// якщо збірка не існує.
+// packRootDir повертає теку гри збірки (.minecraft) для будь-якої збірки (кастомна чи Shaurma).
 func (a *App) packRootDir(packID string) string {
 	if packID == "" {
 		return ""
@@ -321,19 +283,7 @@ type errString string
 
 func (e errString) Error() string { return string(e) }
 
-// ── Персистентні параметри експорту (ExportPackModal) ──────────────────
-// Параметри зберігаються в SQLite (export_settings) тим самим JSON-блобом, що
-// фронтенд формує для localStorage: бекенд зберігає й повертає його непрозоро і
-// не знає схеми полів (назва, included/excluded, outDir, formats — усе визначає
-// ExportPackModal.svelte).
-//
-// БД може бути недоступна (a.cfg.Store() == nil, напр. у тестовому оточенні) —
-// тоді методи тихо повертають «нічого не збережено» / нічого не роблять, а не
-// падають; localStorage лишається робочим фолбеком.
-
-// GetExportSettings повертає збережений JSON параметрів останнього
-// експорту для збірки, або "" якщо нічого не збережено (перший експорт
-// цієї збірки, чи БД недоступна).
+// GetExportSettings повертає збережений JSON параметрів останнього експорту для збірки.
 func (a *App) GetExportSettings(packID string) string {
 	if packID == "" {
 		return ""

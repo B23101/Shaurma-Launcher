@@ -5,10 +5,7 @@ import (
 	"testing"
 )
 
-// TestRemapAssetPaths перевіряє пере-маппінг абсолютних шляхів асетів після
-// зміни папки даних (SetAppDir): IconPath/BackgroundPath/ArchivePath, що
-// вказували всередину старої папки .shaurm, мають вказати на нову. Шляхи
-// поза папкою даних (користувацький архів в іншій теці) не чіпаються.
+// TestRemapAssetPaths перевіряє пере-маппінг абсолютних шляхів асетів після зміни папки даних (SetAppDir).
 func TestRemapAssetPaths(t *testing.T) {
 	configDir := t.TempDir()
 	oldBase := filepath.Join(configDir, "old-shurm")
@@ -50,8 +47,7 @@ func TestRemapAssetPaths(t *testing.T) {
 	}
 }
 
-// TestRemapAssetPathsOutsideLeavesUntouched — шляхи поза папкою даних
-// (напр. архів, що користувач тримає на іншому диску) лишаються як є.
+// TestRemapAssetPathsOutsideLeavesUntouched — шляхи поза папкою даних лишаються як є.
 func TestRemapAssetPathsOutsideLeavesUntouched(t *testing.T) {
 	configDir := t.TempDir()
 	oldBase := filepath.Join(configDir, "old-shurm")
@@ -102,16 +98,13 @@ func TestRemapAssetPathsSameBaseNoop(t *testing.T) {
 		t.Fatalf("RemapAssetPaths: %v", err)
 	}
 
-	// Файл фолбеку не повинен бути перезаписаний зайвий раз (але це не
-	// критично) — головне, шлях лишився тим самим.
 	got, _ := s.Get("test-pack-3")
 	if got.IconPath != p.IconPath {
 		t.Errorf("IconPath = %q, want %q", got.IconPath, p.IconPath)
 	}
 }
 
-// TestRemapAssetPathsSQLite — той самий ремап, але коли Store працює на
-// SQLite (cfg.Store() != nil): дані зберігаються в БД, не у файл.
+// TestRemapAssetPathsSQLite — той самий ремап, але коли Store працює на SQLite (cfg.Store() != nil).
 func TestRemapAssetPathsFileBased(t *testing.T) {
 	configDir := t.TempDir()
 

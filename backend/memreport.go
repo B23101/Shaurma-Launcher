@@ -1,18 +1,5 @@
 package main
 
-// memreport.go — звіт пам'яті в launcher.log і знімок купи при розростанні.
-//
-// НАВІЩО. Скарги «лаунчер тримає сотні мегабайт» без цифр зводились до
-// здогадів: незрозуміло, чи це Go-купа backend.dll (кеші, відповіді API,
-// P2P-вузли), чи нативна частина процесу (WebView2, Wails), яку Go не бачить.
-// Тепер раз на memReportInterval у лог пишеться один рядок: жива Go-купа,
-// скільки рантайм тримає в ОС, стеки, горутини і приватна пам'ять усього
-// процесу. Різниця «процес − Go» = нативна частина.
-//
-// Якщо жива Go-купа перевищує memProfileThreshold, у теку логів пишеться
-// heap-*.pprof (не частіше memProfileEvery, тримаємо memProfileKeep останніх) —
-// за ним `go tool pprof` показує, ЯКИЙ код тримає пам'ять.
-
 import (
 	"fmt"
 	"os"
@@ -35,7 +22,6 @@ const (
 var memProfileLast time.Time
 
 // reportMemory пише рядок зі станом пам'яті і, якщо купа розрослась, знімок купи.
-// Викликається з фонового прибиральника (memtrim.go).
 func (a *App) reportMemory() {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
@@ -71,7 +57,7 @@ func (a *App) writeHeapProfile() {
 	if err != nil {
 		return
 	}
-	runtime.GC() // знімок живих об'єктів, а не сміття, що чекає збирача
+	runtime.GC()
 	werr := pprof.WriteHeapProfile(f)
 	_ = f.Close()
 	if werr != nil {
@@ -81,7 +67,7 @@ func (a *App) writeHeapProfile() {
 	launchlog.Warn("memory", "Go-купа понад %d МБ — знімок купи збережено: %s", memProfileThreshold>>20, path)
 
 	old, _ := filepath.Glob(filepath.Join(dir, "heap-*.pprof"))
-	sort.Strings(old) // ім'я = час, тож лексикографічно = хронологічно
+	sort.Strings(old)
 	for len(old) > memProfileKeep {
 		_ = os.Remove(old[0])
 		old = old[1:]

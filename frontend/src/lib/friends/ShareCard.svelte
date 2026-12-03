@@ -1,16 +1,14 @@
 <script lang="ts">
+  import { formatBytes } from '../ui/format'
   import { tip as launcherTip } from './tooltip'
 
-  // Картка «Збірку/сервер надіслано» у чаті. Одержувач бачить «Прийняти / Відмовитись», потім
-  // живий прогрес із паузою і підсумок (з причиною); відправник — статус свого друга. Повний
-  // вигляд — у ShareTransferModal («Деталі»). Уся логіка передачі в бекенді (share_shaurma.go).
   import { onMount } from 'svelte'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
   import { tip } from './tooltip'
   import { shareIn, shareOut, openTransfer, dropOffer, errText, rememberPreviewSrc, openContents } from './shareStore.svelte'
-  import { fmtBytes, fmtEta, pctOf, inReasonText, outReasonText, IN_ACTIVE, type ShareCardData } from './shareMsg'
+  import { fmtEta, pctOf, inReasonText, outReasonText, IN_ACTIVE, type ShareCardData } from './shareMsg'
 
   let { card, encoded, own, peerAccountId, peerName }: {
     card: ShareCardData
@@ -20,10 +18,8 @@
     peerName: string
   } = $props()
 
-  // Той самий пристрій (інший акаунт у цьому ж лаунчері): прийняти власну передачу не можна.
   let devTag = $state('')
   onMount(() => { App.ShareDeviceTag().then((v) => (devTag = v || '')).catch(() => {}) })
-  // Звідки брати «Що всередині» для цієї картки (одержувач).
   $effect(() => { if (!own) rememberPreviewSrc(card.sid, encoded, peerAccountId) })
   const sameDevice = $derived(!own && !!card.d && card.d === devTag)
 
@@ -35,7 +31,6 @@
 
   const pct = $derived(inc ? pctOf(inc.progress.bytesDone, inc.progress.bytesTotal || card.b) : 0)
   const eta = $derived(inc ? fmtEta((inc.progress.bytesTotal || card.b) - inc.progress.bytesDone, inc.progress.speedBps) : '')
-  // Відправник скасував / минув термін — приймати вже нічого.
   const senderClosed = $derived(!!inc && inc.phase === 'cancelled' && ['cancelled_sender', 'timeout', 'sender_offline'].includes(inc.reason ?? ''))
 
   async function accept() {
@@ -69,7 +64,7 @@
         {#if card.m?.mc}<span>{card.m.mc}</span>{/if}
         {#if card.m?.loader && card.m.loader !== 'vanilla'}<span>{card.m.loader}</span>{/if}
         {#if card.m?.core}<span>{card.m.core}</span>{/if}
-        <span>{t('share.card.files', { n: card.f })}</span><span>{fmtBytes(card.b)}</span>
+        <span>{t('share.card.files', { n: card.f })}</span><span>{formatBytes(card.b)}</span>
       </div>
     </div>
     {#if !own && !sameDevice && inc?.phase !== 'declined'}
@@ -89,7 +84,7 @@
       {#if !rec}<i class="ti ti-send"></i> {out?.phase === 'preparing' ? t('share.card.preparing') : t('share.card.sentTo', { name: peerName })}
       {:else if rec.offline && ['waiting', 'transferring', 'paused'].includes(rec.state)}<i class="ti ti-wifi-off"></i> {t('share.card.peerOffline', { name: peerName })}
       {:else if rec.state === 'waiting'}<i class="ti ti-hourglass"></i> {t('share.card.peerWaiting', { name: peerName })}
-      {:else if rec.state === 'transferring'}<i class="ti ti-arrows-transfer-down"></i> {t('share.card.peerDownloading', { name: peerName, done: fmtBytes(rec.bytesDone), total: fmtBytes(card.b) })}
+      {:else if rec.state === 'transferring'}<i class="ti ti-arrows-transfer-down"></i> {t('share.card.peerDownloading', { name: peerName, done: formatBytes(rec.bytesDone), total: formatBytes(card.b) })}
       {:else if rec.state === 'paused'}<i class="ti ti-player-pause"></i> {rec.pausedBy === 'sender' ? t('share.out.pausedByMe') : t('share.card.peerPaused', { name: peerName })}
       {:else if rec.state === 'done'}<span class="ok"><i class="ti ti-circle-check"></i> {t('share.card.peerDone', { name: peerName })}</span>
       {:else if rec.state === 'declined'}<span class="warn"><i class="ti ti-circle-x"></i> {t('share.card.peerDeclined', { name: peerName })}</span>
@@ -117,11 +112,11 @@
   {:else if inc.phase === 'downloading' || inc.phase === 'paused'}
     <div class="sh-bar"><div class="sh-fill" class:paused={inc.phase === 'paused' || inc.progress.reconnecting} style="width:{pct}%"></div></div>
     <div class="sh-row">
-      <span>{pct}% · {fmtBytes(inc.progress.bytesDone)} / {fmtBytes(inc.progress.bytesTotal || card.b)}</span>
+      <span>{pct}% · {formatBytes(inc.progress.bytesDone)} / {formatBytes(inc.progress.bytesTotal || card.b)}</span>
       <span>
         {#if inc.phase === 'paused'}{inc.progress.pausedBy === 'sender' ? t('share.in.pausedSender', { name: peerName }) : t('share.in.paused')}
         {:else if inc.progress.reconnecting}{t('share.in.reconnectingShort')}
-        {:else}{fmtBytes(inc.progress.speedBps)}/{t('share.unit.s')}{eta ? ` · ${eta}` : ''}{/if}
+        {:else}{formatBytes(inc.progress.speedBps)}/{t('share.unit.s')}{eta ? ` · ${eta}` : ''}{/if}
       </span>
     </div>
     <div class="sh-acts">

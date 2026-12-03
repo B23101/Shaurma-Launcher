@@ -32,9 +32,8 @@ func getProcessRAMLinux(pid int) int64 {
 	if scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
 		if len(fields) >= 2 {
-			// fields[1] = resident (pages)
 			if pages, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
-				return (pages * 4096) / (1024 * 1024) // bytes → MB
+				return (pages * 4096) / (1024 * 1024)
 			}
 		}
 	}
@@ -51,15 +50,12 @@ func getProcessCPUUnix(pid int) time.Duration {
 	scanner := bufio.NewScanner(f)
 	if scanner.Scan() {
 		text := scanner.Text()
-		// Format: pid (comm) state ppid ... utime(14) stime(15)
-		// Знайти закриту дужку після назви процесу.
 		if idx := strings.LastIndex(text, ")"); idx > 0 {
 			fields := strings.Fields(text[idx+2:])
 			if len(fields) >= 15 {
 				utime, _ := strconv.ParseInt(fields[13], 10, 64)
 				stime, _ := strconv.ParseInt(fields[14], 10, 64)
 				ticks := utime + stime
-				// clk_tck зазвичай 100 на Linux.
 				return time.Duration(ticks) * (time.Second / 100)
 			}
 		}

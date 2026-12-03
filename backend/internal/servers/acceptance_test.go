@@ -44,8 +44,6 @@ func TestAcceptance(t *testing.T) {
 	t.Log("=== ВСІ ACCEPTANCE ТЕСТИ ЗАВЕРШЕНО ===")
 }
 
-// ── Helpers ──────────────────────────────────────────────────────────────
-
 // startAndWaitDone запускає сервер, чекає Done, повертає (cmd, stdin, done).
 func startAndWaitDone(t *testing.T, javaPath string, srv *Server) (*exec.Cmd, *bufio.Writer, chan string) {
 	t.Helper()
@@ -78,8 +76,6 @@ func startAndWaitDone(t *testing.T, javaPath string, srv *Server) (*exec.Cmd, *b
 	return cmd, w, done
 }
 
-// ── E01: Детекція ядра ──────────────────────────────────────────────────
-
 func testAcceptanceDetectCore(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -109,8 +105,6 @@ func testAcceptanceDetectCore(t *testing.T) {
 	}
 }
 
-// ── E02: Створення + запуск ──────────────────────────────────────────────
-
 func testAcceptanceCreateLaunch(t *testing.T, javaPath string, javaMajor int) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "eula.txt"), []byte("eula=true\n"), 0644)
@@ -133,7 +127,6 @@ func testAcceptanceCreateLaunch(t *testing.T, javaPath string, javaMajor int) {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Logf("PID: %d", cmd.Process.Pid)
-	// Merge stdout+stderr into one reader using io.MultiReader
 	merged := io.MultiReader(stdoutPipe, stderrPipe)
 	done := make(chan string, 1)
 	go func() {
@@ -169,8 +162,6 @@ func testAcceptanceCreateLaunch(t *testing.T, javaPath string, javaMajor int) {
 	}
 }
 
-// ── E03: Force kill ──────────────────────────────────────────────────────
-
 func testAcceptanceForceKill(t *testing.T, javaPath string) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "eula.txt"), []byte("eula=true\n"), 0644)
@@ -188,7 +179,6 @@ func testAcceptanceForceKill(t *testing.T, javaPath string) {
 		t.Skip("timeout")
 	}
 
-	// Перезапускаємо для тесту kill
 	cmd := exec.Command(javaPath, buildCommand(srv)...)
 	cmd.Dir = dir
 	cmd.Start()
@@ -208,11 +198,8 @@ func testAcceptanceForceKill(t *testing.T, javaPath string) {
 	}
 }
 
-// ── E03: PortBusy ────────────────────────────────────────────────────────
-
 func testAcceptancePortBusy(t *testing.T) {
 	port := ScanFreePort(25565, nil, "", nil)
-	// Займаємо порт через Go net.
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		t.Skipf("не вдалося зайняти порт: %v", err)
@@ -226,8 +213,6 @@ func testAcceptancePortBusy(t *testing.T) {
 		t.Logf("✅ Port %d busy, holder: %s", port, result.Holder)
 	}
 }
-
-// ── E07: server.properties ───────────────────────────────────────────────
 
 func testAcceptanceProperties(t *testing.T) {
 	dir := t.TempDir()
@@ -266,8 +251,6 @@ max-players=20
 	t.Error("port не оновлено")
 }
 
-// ── E08: Іконки ─────────────────────────────────────────────────────────
-
 func testAcceptanceIcons(t *testing.T) {
 	dir := t.TempDir()
 	png1x1 := []byte{
@@ -292,8 +275,6 @@ func testAcceptanceIcons(t *testing.T) {
 		t.Logf("✅ Icon created: %s", iconPath)
 	}
 }
-
-// ── E09: Світи ──────────────────────────────────────────────────────────
 
 func testAcceptanceWorlds(t *testing.T) {
 	dir := t.TempDir()
@@ -329,8 +310,6 @@ func testAcceptanceWorlds(t *testing.T) {
 	t.Log("✅ Backup CRUD OK")
 }
 
-// ── E05: Моди ────────────────────────────────────────────────────────────
-
 func testAcceptanceMods(t *testing.T) {
 	dir := t.TempDir()
 	modsDir := filepath.Join(dir, "mods")
@@ -349,8 +328,6 @@ func testAcceptanceMods(t *testing.T) {
 	t.Log("✅ Mod toggle/delete OK")
 }
 
-// ── E06: Плагіни ────────────────────────────────────────────────────────
-
 func testAcceptancePlugins(t *testing.T) {
 	dir := t.TempDir()
 	pluginsDir := filepath.Join(dir, "plugins")
@@ -367,8 +344,6 @@ func testAcceptancePlugins(t *testing.T) {
 	ToggleServerPlugin(dir, "EssentialsX.jar")
 	t.Log("✅ Plugin toggle OK")
 }
-
-// ── E10: Зв'язок зі збірками ────────────────────────────────────────────
 
 func testAcceptancePackLink(t *testing.T) {
 	dir := t.TempDir()
@@ -393,8 +368,6 @@ func testAcceptancePackLink(t *testing.T) {
 	t.Log("✅ PackLink CRUD OK")
 }
 
-// ── E14: ШІ-аналіз крашів ──────────────────────────────────────────────
-
 func testAcceptanceCrashAI(t *testing.T) {
 	dir := t.TempDir()
 	crashDir := filepath.Join(dir, "crash-reports")
@@ -417,8 +390,6 @@ func testAcceptanceCrashAI(t *testing.T) {
 	}
 	t.Log("✅ Cache hit OK")
 }
-
-// ── E15: Крос-платформа ────────────────────────────────────────────────
 
 func TestAcceptancePlatformArgs(t *testing.T) {
 	srv := &Server{Core: CoreVelocity, Dir: t.TempDir(), Port: 25565}

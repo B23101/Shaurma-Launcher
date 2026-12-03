@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Вхідний запит у друзі: аватар, нік, кнопки «прийняти / відхилити».
   import { useFriendsStore, clean, initialOf } from './FriendsStore.svelte'
   import { t } from '../i18n.svelte'
   import { tip } from './tooltip'

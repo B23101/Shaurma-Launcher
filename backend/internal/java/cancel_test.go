@@ -5,9 +5,7 @@ import (
 	"testing"
 )
 
-// TestCancelFlag — прапорець скасування: RequestCancelInstall ставить,
-// ResetCancelInstall скидає, ShareCancelFlagWith об'єднує два інстанси
-// (тимчасовий інстанс для кастомної теки користувача слухає основний).
+// TestCancelFlag — прапорець скасування.
 func TestCancelFlag(t *testing.T) {
 	main := NewInstaller(t.TempDir())
 	tmp := NewInstaller(t.TempDir())
@@ -24,7 +22,6 @@ func TestCancelFlag(t *testing.T) {
 		t.Fatal("інший інстанс не має бачити скасування ДО ShareCancelFlagWith")
 	}
 
-	// Тимчасовий інстанс (Java у теці користувача) має слухати основний.
 	tmp.ShareCancelFlagWith(main)
 	if !tmp.IsCancelRequested() {
 		t.Fatal("ShareCancelFlagWith не поширив прапорець на тимчасовий інстанс")
@@ -36,8 +33,6 @@ func TestCancelFlag(t *testing.T) {
 	}
 }
 
-// TestErrInstallCancelled — сентинел помилки впізнається errors.Is (так
-// launchInstallErr у app.go відрізняє скасування від реальної помилки).
 func TestErrInstallCancelled(t *testing.T) {
 	if !errors.Is(ErrInstallCancelled, ErrInstallCancelled) {
 		t.Fatal("errors.Is на самому сентинелі має проходити")

@@ -15,8 +15,7 @@ import (
 	"github.com/go-ole/go-ole/oleutil"
 )
 
-// This mode runs before loading DLLs or starting the UI. Its target is always
-// this executable, never a caller-supplied path. The installer owns these rules.
+// This mode runs before loading DLLs or starting the UI.
 func handleP2PFirewallCommand() {
 	if len(os.Args) != 2 || (os.Args[1] != "--p2p-firewall-status" && os.Args[1] != "--p2p-firewall-repair") {
 		return
@@ -195,8 +194,7 @@ func setP2PRuleProperties(rule *ole.IDispatch, exe string, direction int) error 
 	return nil
 }
 
-// A COM access/service error is not proof that a rule is absent. Never replace
-// a potentially unrelated rule after an unsuccessful ownership check.
+// A COM access/service error is not proof that a rule is absent.
 func firewallRuleMissing(err error) bool {
 	var e *ole.OleError
 	if !errors.As(err, &e) {
@@ -204,7 +202,7 @@ func firewallRuleMissing(err error) bool {
 	}
 	if uint32(e.Code()) == 0x80070002 {
 		return true
-	} // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
+	}
 	if sub, ok := e.SubError().(interface{ SCODE() uint32 }); ok {
 		return sub.SCODE() == 0x80070002
 	}

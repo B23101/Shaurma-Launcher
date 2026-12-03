@@ -1,6 +1,4 @@
 <script lang="ts">
-  // 2D-голова гравця, вирізана прямо зі скіна 64×64 (обличчя 8×8 + шар
-  // «капелюха»), або готова картинка голови (src). Пікселі без розмиття.
   import steve from '../../assets/skins/steve.png'
   import alex from '../../assets/skins/alex.png'
   import ari from '../../assets/skins/ari.png'
@@ -41,7 +39,6 @@
     image-rendering: pixelated; image-rendering: crisp-edges;
   }
   .ph-img { width: 100%; height: 100%; object-fit: cover; }
-  /* Скін 64×64: обличчя на (8,8), шар капелюха на (40,8). Масштаб ×(s/8). */
   .ph-face, .ph-hat {
     background-repeat: no-repeat;
     background-size: calc(var(--s) * 8) calc(var(--s) * 8);

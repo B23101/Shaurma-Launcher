@@ -1,11 +1,4 @@
-// disabled_notice.go — автовідповідач на вході P2P, коли гравець сам вимкнув
-// P2P у лаунчері.
-//
-// Без нього адреса <код>.play.… резолвиться на 127.0.0.2:25565, де ніхто не
-// слухає, і гра показує голе «Connection refused». Тепер на цьому ж вході
-// працює крихітний слухач без мережі, tsnet і VPS: він відповідає грі
-// поясненням (MOTD у списку серверів, екран відмови при вході), а на спробу
-// входу кличе onLogin — лаунчер пропонує увімкнути P2P.
+// disabled_notice.go — автовідповідач на вході P2P, коли гравець сам вимкнув P2P у лаунчері.
 package p2p
 
 import (
@@ -17,8 +10,7 @@ import (
 	"shaurma-launcher-backend/internal/crashguard"
 )
 
-// disabledHitGap — не частіше одного сигналу в лаунчер на цей проміжок
-// (гра може ретраїти вхід, а вікно в лаунчері досить показати раз).
+// disabledHitGap — не частіше одного сигналу в лаунчер на цей проміжок.
 const disabledHitGap = 5 * time.Second
 
 type disabledNotice struct {
@@ -42,7 +34,7 @@ func (d *disabledNotice) loop() {
 	for {
 		c, err := d.ln.Accept()
 		if err != nil {
-			return // слухач закрито
+			return
 		}
 		go func() {
 			defer crashguard.Recover("p2p.disabledNotice")
@@ -57,12 +49,12 @@ func (d *disabledNotice) serve(c net.Conn) {
 	br := bufio.NewReader(c)
 	hs, err := ReadHandshake(br)
 	if err != nil {
-		return // не Minecraft
+		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
 	RejectClient(&bufConn{Conn: c, r: br}, hs.ProtocolVersion, hs.NextState, RejP2PDisabled, false)
 	if hs.NextState == 1 || d.onLogin == nil {
-		return // пінг списку серверів: досить MOTD, лаунчер не смикаємо
+		return
 	}
 	now := time.Now().UnixMilli()
 	prev := d.lastHit.Load()

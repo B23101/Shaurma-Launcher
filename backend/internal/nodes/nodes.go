@@ -1,10 +1,4 @@
 // Package nodes — вибір VPS-вузла для запитів лаунчера (скіни, акаунти, друзі).
-//
-// Лаунчер бере список живих вузлів у Worker (GET /nodes), сам обирає власника
-// за зваженим rendezvous-хешем (та сама функція, що й на сервері:
-// vps/internal/cluster/ring.go — вектори в тестах збігаються) і йде туди.
-// Збій вузла → наступний за рейтингом → у крайньому разі прямо Worker
-// (читання скінів працюють, зміни Worker відхилить — і це правильно).
 package nodes
 
 import (
@@ -73,16 +67,16 @@ func Rank(key string, nodes []Node, role string) []Node {
 // Pool — кеш списку вузлів + виконання запитів із failover.
 type Pool struct {
 	WorkerBase string
-	Headers    func() http.Header // UA + X-Shaurma-Token
+	Headers    func() http.Header
 	HTTP       *http.Client
-	TTL        time.Duration // скільки живе список (за замовчуванням 5 хв)
-	MaxTries   int           // скільки вузлів пробувати (за замовчуванням 2)
+	TTL        time.Duration
+	MaxTries   int
 	Now        func() time.Time
 
 	mu       sync.Mutex
 	nodes    []Node
 	fetched  time.Time
-	badUntil map[string]time.Time // вузол «в карантині» після збою
+	badUntil map[string]time.Time
 }
 
 func (p *Pool) now() time.Time {
@@ -99,8 +93,7 @@ func (p *Pool) client() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
-// Refresh тягне список. Збій не критичний: лишається старий (або порожній →
-// запити йдуть прямо у Worker).
+// Refresh тягне список.
 func (p *Pool) Refresh() error {
 	req, err := http.NewRequest(http.MethodGet, p.WorkerBase+"/nodes", nil)
 	if err != nil {
@@ -127,8 +120,6 @@ func (p *Pool) Refresh() error {
 	}
 	var ok []Node
 	for _, n := range body.Nodes {
-		// Довіряємо лише https і лише DNS-іменам: навіть скомпрометований
-		// список не відправить токен на http:// чи на сиру IP-адресу.
 		if strings.HasPrefix(n.URL, "https://") && !strings.ContainsAny(n.URL[8:], "@?# ") {
 			n.URL = strings.TrimRight(n.URL, "/")
 			ok = append(ok, n)
@@ -153,9 +144,9 @@ func (p *Pool) ranked(key string) []Node {
 	stale := p.now().Sub(p.fetched) > ttl
 	p.mu.Unlock()
 	if stale {
-		_ = p.Refresh() // не вдалося — користуємось тим, що є
+		_ = p.Refresh()
 		p.mu.Lock()
-		if p.fetched.IsZero() { // ще жодного разу — не спамимо Worker кожним запитом
+		if p.fetched.IsZero() {
 			p.fetched = p.now().Add(-ttl + 30*time.Second)
 		}
 		p.mu.Unlock()
@@ -194,9 +185,7 @@ func retryAfter(v string) time.Duration {
 	return time.Duration(min(max(n, 5), 120)) * time.Second
 }
 
-// Do виконує запит на вузол-власник ключа; при мережевій помилці чи 5xx пробує
-// наступний. build створює свіжий *http.Request для заданої бази
-// (тіло потрібно відтворювати щоразу).
+// Do виконує запит на вузол-власник ключа; при мережевій помилці чи 5xx пробує наступний.
 func (p *Pool) Do(key string, build func(base string) (*http.Request, error)) (*http.Response, error) {
 	tries := p.MaxTries
 	if tries <= 0 {
@@ -216,7 +205,6 @@ func (p *Pool) Do(key string, build func(base string) (*http.Request, error)) (*
 		if err == nil && resp.StatusCode < 500 {
 			return resp, nil
 		}
-		// 503 + Retry-After — вузол перевантажений (shield): відпочиває стільки, скільки просить.
 		if err == nil && resp.StatusCode == http.StatusServiceUnavailable {
 			p.markBadFor(n.ID, retryAfter(resp.Header.Get("Retry-After")))
 		} else {
@@ -227,7 +215,6 @@ func (p *Pool) Do(key string, build func(base string) (*http.Request, error)) (*
 		}
 		lastResp, lastErr = resp, err
 	}
-	// Усі вузли відмовили: віддаємо останню відповідь або помилку (запасного шляху поза кластером немає).
 	if lastResp != nil {
 		return lastResp, nil
 	}
@@ -237,15 +224,7 @@ func (p *Pool) Do(key string, build func(base string) (*http.Request, error)) (*
 	return nil, errors.New("жоден вузол VPS недоступний")
 }
 
-func firstErr(a, b error) error {
-	if a != nil {
-		return a
-	}
-	return b
-}
-
-// Prime один раз підтягує список, якщо його ще не було (для місць, яким адреса
-// потрібна до першого запиту, напр. створення соціального сервісу).
+// Prime один раз підтягує список.
 func (p *Pool) Prime() {
 	p.mu.Lock()
 	never := p.fetched.IsZero()
@@ -267,8 +246,7 @@ func (p *Pool) SocialWSURL() (string, bool) {
 	return "", false
 }
 
-// GatewayBases — бази (https-URL) вузлів-шлюзів у порядку переваги для ключа,
-// не більше MaxTries (2 за замовчуванням). Порожньо, якщо кластер не відомий.
+// GatewayBases — бази (https-URL) вузлів-шлюзів у порядку переваги для ключа.
 func (p *Pool) GatewayBases(key string) []string {
 	tries := p.MaxTries
 	if tries <= 0 {

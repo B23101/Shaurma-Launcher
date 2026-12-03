@@ -1,16 +1,12 @@
-// yamlkv.go — точкове читання/запис скалярів у блочному YAML (конфіги
-// Paper: config/paper-global.yml, paper.yml) за шляхом ключів.
-//
-// Повний YAML-парсер тут не потрібен: Paper пише конфіги у простому
-// блочному стилі з відступами пробілами.
+// yamlkv.go — точкове читання/запис скалярів у блочному YAML.
 package servers
 
 import "strings"
 
 type yamlLine struct {
 	indent int
-	key    string // "" — порожній рядок / коментар / елемент списку
-	value  string // значення після «key:» (може бути порожнім)
+	key    string
+	value  string
 }
 
 func parseYAMLLine(s string) yamlLine {
@@ -29,9 +25,7 @@ func parseYAMLLine(s string) yamlLine {
 	return l
 }
 
-// yamlFind шукає ключ серед прямих дітей блоку lines[lo:hi] з відступом
-// батька parentIndent. Повертає індекс рядка ключа, кінець його блоку і
-// відступ дітей блоку (для вставки нових ключів).
+// yamlFind шукає ключ серед прямих дітей блоку lines[lo:hi] з відступом батька parentIndent.
 func yamlFind(lines []string, lo, hi, parentIndent int, key string) (idx, end, childIndent int) {
 	childIndent = -1
 	idx = -1
@@ -62,8 +56,7 @@ func yamlFind(lines []string, lo, hi, parentIndent int, key string) (idx, end, c
 	return idx, end, childIndent
 }
 
-// yamlBlockEnd — кінець блоку батька: останній рядок, що належить йому
-// (без хвостових порожніх рядків — нові ключі стають поруч із сусідами).
+// yamlBlockEnd — кінець блоку батька.
 func yamlBlockEnd(lines []string, lo, hi int) int {
 	end := lo
 	for i := lo; i < hi; i++ {
@@ -91,9 +84,7 @@ func getYAMLScalar(doc string, path []string) (string, bool) {
 	return "", false
 }
 
-// setYAMLScalar ставить value (уже у YAML-вигляді: true, 'текст', 42) за
-// шляхом path, створюючи відсутні проміжні мапи. Решта документа лишається
-// як була.
+// setYAMLScalar ставить value.
 func setYAMLScalar(doc string, path []string, value string) string {
 	lines := strings.Split(doc, "\n")
 	lo, hi, parent := 0, len(lines), -1
@@ -107,7 +98,6 @@ func setYAMLScalar(doc string, path []string, value string) string {
 			}
 		}
 		if idx < 0 {
-			// Вставляємо решту шляху в кінець блоку батька.
 			at := yamlBlockEnd(lines, lo, hi)
 			if parent < 0 {
 				at = yamlBlockEnd(lines, 0, len(lines))
@@ -129,7 +119,6 @@ func setYAMLScalar(doc string, path []string, value string) string {
 			lines[idx] = pad + key + ": " + value
 			return strings.Join(lines, "\n")
 		}
-		// Проміжний ключ з інлайн-значенням (напр. «velocity: {}») стає мапою.
 		if parseYAMLLine(lines[idx]).value != "" {
 			lines[idx] = pad + key + ":"
 		}

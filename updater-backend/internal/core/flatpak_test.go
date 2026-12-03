@@ -1,9 +1,5 @@
 package core
 
-// flatpak_test.go — фільтр self-update у Flatpak: shell живе в read-only
-// /app/bin і оновлюється тільки `flatpak update`, тож його компонент не
-// повинен потрапляти в качку (див. flatpak.go).
-
 import (
 	"testing"
 
@@ -26,8 +22,6 @@ func TestDropComponentByBaseNameDropsShellOnly(t *testing.T) {
 			t.Fatalf("shell не мав лишитись у списку: %v", got)
 		}
 	}
-	// Вхідний слайс не мутуємо — інакше решта логіки Run бачила б
-	// «вже відфільтрований» список там, де це не потрібно.
 	if len(list) != 4 {
 		t.Fatalf("вхідний список змінено: %v", list)
 	}
@@ -52,9 +46,7 @@ func TestDropComponentByBaseNameKeepsEverythingWhenNoMatch(t *testing.T) {
 	}
 }
 
-// dropFlatpakShellComponent поза Flatpak (/.flatpak-info немає — типовий
-// прогін тестів на будь-якій машині) не повинен чіпати список: інакше
-// Windows/AppImage/DEB/RPM втратили б self-update shell.
+// dropFlatpakShellComponent поза Flatpak.
 func TestDropFlatpakShellComponentOutsideFlatpakIsNoOp(t *testing.T) {
 	if runningInFlatpak() {
 		t.Skip("тест має сенс лише поза Flatpak-пісочницею")

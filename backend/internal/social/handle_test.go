@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// ТІ САМІ вектори, що в vps/internal/accounts/handle_test.go і worker/tests/test.mjs.
+// ТІ самі вектори, що в vps/internal/accounts/handle_test.go і worker/tests/test.mjs.
 var handleVectors = []struct {
 	in, out string
 	ok      bool

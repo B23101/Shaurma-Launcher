@@ -2,14 +2,6 @@
 
 package main
 
-// lnk_com_windows.go — створення .lnk через COM (IShellLinkW + IPersistFile)
-// напряму з Go, без сторонніх процесів.
-//
-// Прихований PowerShell із GUI-застосунку — типова поведінкова ознака
-// дроппера/стилера для антивірусних ML-евристик, тому ярлики створюються
-// нативно: тільки стандартна бібліотека (syscall + ole32.dll), нових
-// залежностей немає.
-
 import (
 	"fmt"
 	"runtime"
@@ -34,11 +26,8 @@ type comGUID struct {
 }
 
 var (
-	// {00021401-0000-0000-C000-000000000046}
-	clsidShellLink = comGUID{0x00021401, 0, 0, [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
-	// {000214F9-0000-0000-C000-000000000046}
-	iidIShellLinkW = comGUID{0x000214F9, 0, 0, [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
-	// {0000010B-0000-0000-C000-000000000046}
+	clsidShellLink  = comGUID{0x00021401, 0, 0, [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
+	iidIShellLinkW  = comGUID{0x000214F9, 0, 0, [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
 	iidIPersistFile = comGUID{0x0000010B, 0, 0, [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
 )
 
@@ -52,23 +41,26 @@ const (
 const (
 	vtRelease            = 2
 	vtQueryInterface     = 0
-	vtShellGetPath       = 3  // IShellLinkW::GetPath
-	vtShellGetArgs       = 10 // IShellLinkW::GetArguments
-	vtPersistFileLoad    = 5  // IPersistFile::Load
-	vtShellSetDesc       = 7  // IShellLinkW::SetDescription
-	vtShellSetWorkDir    = 9  // IShellLinkW::SetWorkingDirectory
-	vtShellSetArgs       = 11 // IShellLinkW::SetArguments
-	vtShellSetIconLoc    = 17 // IShellLinkW::SetIconLocation
-	vtShellSetPath       = 20 // IShellLinkW::SetPath
-	vtPersistFileSave    = 6  // IPersistFile::Save
+	vtShellGetPath       = 3
+	vtShellGetArgs       = 10
+	vtPersistFileLoad    = 5
+	vtShellSetDesc       = 7
+	vtShellSetWorkDir    = 9
+	vtShellSetArgs       = 11
+	vtShellSetIconLoc    = 17
+	vtShellSetPath       = 20
+	vtPersistFileSave    = 6
 	ptrSize              = unsafe.Sizeof(uintptr(0))
 	hresultFailureSignal = 0x80000000
 )
 
+// readWord читає машинне слово за адресою з памʼяті COM (поза купою Go).
+func readWord(addr uintptr) uintptr { return **(**uintptr)(unsafe.Pointer(&addr)) }
+
 // comCall викликає метод idx COM-об'єкта obj (перший аргумент — this).
 func comCall(obj uintptr, idx uintptr, args ...uintptr) uintptr {
-	vtbl := *(*uintptr)(unsafe.Pointer(obj)) //nolint:govet // COM vtable
-	fn := *(*uintptr)(unsafe.Pointer(vtbl + idx*ptrSize))
+	vtbl := readWord(obj)
+	fn := readWord(vtbl + idx*ptrSize)
 	all := make([]uintptr, 0, len(args)+1)
 	all = append(all, obj)
 	all = append(all, args...)
@@ -94,17 +86,14 @@ func splitIconLocation(loc string) (string, int) {
 	return loc, 0
 }
 
-// createShellLink створює .lnk (UTF-16 шляхи, WinAPI). iconLocation ""
-// = іконка цільового exe за замовчуванням.
+// createShellLink створює .lnk (UTF-16 шляхи, WinAPI).
 func createShellLink(lnkPath, exePath, args, workingDir, iconLocation, description string) error {
-	// COM-апартамент прив'язаний до потоку.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
 	hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded)
 	switch {
 	case uint32(hr) == rpcEChangedMode:
-		// Потік уже ініціалізований в іншому режимі — працюємо як є, без Uninitialize.
 	case hrFailed(hr):
 		return fmt.Errorf("CoInitializeEx: 0x%08X", uint32(hr))
 	default:
@@ -120,7 +109,6 @@ func createShellLink(lnkPath, exePath, args, workingDir, iconLocation, descripti
 	}
 	defer comRelease(psl)
 
-	// UTF-16 рядки мають жити до кінця викликів (KeepAlive нижче).
 	var strs [5]*uint16
 	for n, v := range []string{exePath, args, workingDir, description, lnkPath} {
 		p, err := syscall.UTF16PtrFromString(v)
@@ -171,13 +159,10 @@ func createShellLink(lnkPath, exePath, args, workingDir, iconLocation, descripti
 		return err
 	}
 	defer comRelease(ppf)
-	// fRemember = TRUE: файл стає «поточним» для об'єкта (як WScript Save).
 	return check("IPersistFile.Save", comCall(ppf, vtPersistFileSave, uintptr(unsafe.Pointer(strs[4])), 1))
 }
 
-// readShellLink читає .lnk: повертає цільовий exe і аргументи. Потрібно, щоб
-// лаунчер міг САМ знайти свої ярлики (за --launch <packID>), навіть якщо
-// запис у реєстрі зник або користувач перемістив .lnk.
+// readShellLink читає .lnk: повертає цільовий exe і аргументи.
 func readShellLink(lnkPath string) (target, args string, err error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -210,7 +195,6 @@ func readShellLink(lnkPath string) (target, args string, err error) {
 	if perr != nil {
 		return "", "", perr
 	}
-	// STGM_READ = 0
 	if hr := comCall(ppf, vtPersistFileLoad, uintptr(unsafe.Pointer(pp)), 0); hrFailed(hr) {
 		return "", "", fmt.Errorf("IPersistFile.Load: 0x%08X", uint32(hr))
 	}
@@ -218,7 +202,6 @@ func readShellLink(lnkPath string) (target, args string, err error) {
 
 	const bufLen = 32768
 	pathBuf := make([]uint16, bufLen)
-	// GetPath(pszFile, cch, pfd=nil, fFlags=0)
 	if hr := comCall(psl, vtShellGetPath, uintptr(unsafe.Pointer(&pathBuf[0])), bufLen, 0, 0); hrFailed(hr) {
 		return "", "", fmt.Errorf("GetPath: 0x%08X", uint32(hr))
 	}

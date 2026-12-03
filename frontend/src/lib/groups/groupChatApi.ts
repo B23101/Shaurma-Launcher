@@ -1,9 +1,6 @@
-// groupChatApi.ts — груповий чат через ТОЙ САМИЙ ShaurmaChat, що й особистий.
-//
-// Перекладає операції group_op і живі події group_* у формат, який чат уже вміє показувати
-// (SocialChatPage, події chat:*). Права, ліміти й очищення тексту, як і раніше, на сервері.
+import { errorText } from '../ui/errors'
 import { App } from '../wails'
-import { toast } from '../toast.svelte'
+import { toast } from '../ui/toast.svelte'
 import type { ChatApi, ChatSendState } from '../friends/chatApi'
 import type { SocialChatMessage, SocialChatPage } from '../types'
 import { GROUP_PAGE, type GroupsStore } from './GroupsStore.svelte'
@@ -25,7 +22,7 @@ export function toChatMessage(m: GroupMessage): SocialChatMessage {
 }
 
 const codeOf = (e: unknown) => {
-  const m = /social:([A-Za-z_ ]+)/.exec(String((e as any)?.message ?? e ?? ''))
+  const m = /social:([A-Za-z_ ]+)/.exec(errorText(e))
   return m ? m[1].trim().replace(/ /g, '_') : 'unknown'
 }
 
@@ -38,7 +35,7 @@ function newClientId(): string {
 export function groupChatApi(store: GroupsStore, gid: string): ChatApi {
   const states = new Map<string, ChatSendState>()
   const local = new Map<string, Set<(d: any) => void>>()
-  const emit = (ev: string, d: any) => local.get(ev)?.forEach((cb) => { try { cb(d) } catch { /* слухач чату */ } })
+  const emit = (ev: string, d: any) => local.get(ev)?.forEach((cb) => { try { cb(d) } catch { } })
 
   async function page(fields: Record<string, unknown>): Promise<SocialChatPage> {
     return toPage(await App.GroupRequest('history', { groupId: gid, ...fields }))
@@ -72,7 +69,6 @@ export function groupChatApi(store: GroupsStore, gid: string): ChatApi {
     return cid
   }
 
-  // Живі події стору → події чату (лише цієї групи).
   function fromStore(event: string, cb: (d: any) => void): () => void {
     return store.listen((type, d) => {
       const m: GroupMessage | undefined = d?.message
@@ -98,12 +94,10 @@ export function groupChatApi(store: GroupsStore, gid: string): ChatApi {
     cursor: 'id',
     pageSize: GROUP_PAGE,
     unread: async () => store.openedUnread[gid] ?? 0,
-    // Найновіша сторінка вже могла завантажитись при наведенні/кліку на групу — забираємо її без нового запиту.
     history: async (_p, before, limit) => (before === 0 ? toPage(await store.takeFirstPage(gid, limit)) : page({ before, limit })),
     historyAfter: (_p, after, limit) => page({ after: Math.max(0, after), limit }),
     markRead: (_p, upTo) => store.markRead(gid, upTo),
     send: async (_p, text, replyTo) => dispatch(text, replyTo, newClientId()),
-    // Той самий clientMessageId: сервер відкидає дубль, якщо перша спроба таки дійшла.
     retry: async (_p, text, cid) => dispatch(text, 0, cid || newClientId()),
     sendState: async (cid) => states.get(cid) ?? { status: 'unknown' },
     typing: async () => store.sendTyping(gid),
@@ -120,7 +114,7 @@ export function groupChatApi(store: GroupsStore, gid: string): ChatApi {
         return () => { set.delete(cb) }
       }
       if (['chat:message', 'chat:edited', 'chat:deleted', 'chat:pins', 'chat:reactions'].includes(event)) return fromStore(event, cb)
-      return () => {}  // прочитання, запрошення на сервер, тимчасові доступи — лише в особистих чатах
+      return () => {}
     },
   }
 }

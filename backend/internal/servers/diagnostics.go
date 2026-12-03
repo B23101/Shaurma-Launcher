@@ -21,42 +21,16 @@ type CheckPortResult struct {
 	OurServer string `json:"ourServer,omitempty"`
 }
 
-// RunningChecker визначає, чи сервер із даним ID зараз запущений
-// (реальний живий процес, а не просто запис у сторі). Реалізується
-// Manager.IsRunning; передається окремо, щоб diagnostics.go не залежав
-// від Manager напряму і легко тестувався.
+// RunningChecker визначає.
 type RunningChecker func(serverID string) bool
 
 // isPortActuallyBound перевіряє реальну зайнятість TCP-порту.
-//
-// ГОЛОВНЕ ПРАВИЛО: порт «зайнятий» лише тоді, коли його ЗАРАЗ активно
-// слухає якийсь процес. Сам факт того, що net.Listen не вдається, — НЕ
-// доказ: після зупинки сервера ОС (Windows тим паче) тримає сокет у
-// стані TIME_WAIT ще 30–120 секунд, і Listen на цей час хибно відмовляє.
-// Саме через це лаунчер вічно писав «порт зайнятий» на ПОВНІСТЮ вільних
-// портах — «вічно», бо кожна перевірка знову бачила TIME_WAIT-примару.
-//
-// Тому першочергово питаємо ОС, чи є СПРАВЖНІЙ LISTENING-сокет:
-//   - Windows: netstat -ano (рядки з LISTENING);
-//   - Linux:   ss -ltnH (fallback: lsof).
-//
-// Якщо утиліта працює — її відповідь і є істиною (LISTENING є → зайнято,
-// немає → вільно, незалежно від TIME_WAIT). Ліші фолбеки (dial/listen)
-// використовуються лише там, де утиліт немає (мінімальні системи).
 func isPortActuallyBound(port int) bool {
-	// 1. Пряма мова ОС: LISTENING або живий вихідний сокет на цьому порту.
 	busy, _, netstatOK := activeListener(port)
 	if busy {
 		return true
 	}
 
-	// 2. Контрольна перевірка dial-ом: хтось ПРИЙМАЄ з'єднання на loopback.
-	//    Потрібна навіть тоді, коли утиліта ОС відповіла «вільно»: netstat
-	//    може працювати з обмеженими правами/в ізольованому оточенні й не
-	//    бачити сокетів — саме так лаунчер казав «порт вільний» на зайнятому
-	//    порту. На закритому порту dial падає одразу (RST), тож перевірка
-	//    майже безкоштовна; на TIME_WAIT він теж не спрацьовує — примара не
-	//    відповідає, тому хибних «зайнято» немає.
 	if dialLoopback(port) {
 		return true
 	}
@@ -64,9 +38,6 @@ func isPortActuallyBound(port int) bool {
 		return false
 	}
 
-	// 3. Утиліт ОС немає зовсім: остання інстанція — пробний bind (так само,
-	//    як це робитиме сервер). Тут можливі хибні «зайнято» через
-	//    TIME_WAIT — але без іншого джерела правди краще так.
 	ln, lErr := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if lErr == nil {
 		ln.Close()
@@ -75,8 +46,7 @@ func isPortActuallyBound(port int) bool {
 	return true
 }
 
-// dialLoopback — чи відповідає хтось на 127.0.0.1:port (тобто порт реально
-// слухають). Короткий таймаут: на закритому порту ОС відповідає одразу.
+// dialLoopback — чи відповідає хтось на 127.0.0.1:port (тобто порт реально слухають).
 func dialLoopback(port int) bool {
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 300*time.Millisecond)
 	if err != nil {
@@ -86,8 +56,7 @@ func dialLoopback(port int) bool {
 	return true
 }
 
-// activeListener шукає СПРАВЖНІЙ активний слухач порту через утиліти ОС.
-// Повертає ok=false, якщо жодна утиліта недоступна (тоді фолбек вище).
+// activeListener шукає справжній активний слухач порту через утиліти ОС.
 func activeListener(port int) (busy bool, holder string, ok bool) {
 	if runtime.GOOS == "windows" {
 		return activeListenerWindows(port)
@@ -95,10 +64,7 @@ func activeListener(port int) (busy bool, holder string, ok bool) {
 	return activeListenerUnix(port)
 }
 
-// ── Кеш знімка портів (1 c) ──────────────────────────────────────────
-// netstat/ss — процеси ОС, їх запускати на кожен ітер порту у ScanFreePort
-// (а там десятки ітерацій) надто дорого. Знімок валідний 1 секунду: цього
-// достатньо для швидкого підбору, але достатньо свіжо, щоб не збрехати.
+// netstat/ss — процеси ОС.
 var (
 	portSnapMu    sync.Mutex
 	portSnapLines []string
@@ -132,18 +98,7 @@ func portSnapshot() ([]string, bool) {
 	return portSnapLines, true
 }
 
-// activeListenerWindows — netstat -ano: рядок із LISTENING і локальним
-// адресом :<port>. Якщо netstat запустився — ми довіряємо його відповіді
-// (ok=true), навіть коли LISTENING не знайдено: це й означає «вільно».
-//
-// ДРУГИЙ ВИПАДОК — вихідний сокет на тому ж локальному порту. Для bind
-// це така сама зайнятість: якщо будь-яке з'єднання вже використовує
-// локальний порт 65017 (192.168.0.218:65017 → 1.2.3.4:443), сервер не
-// зможе зайняти *:65017 і впаде з «Address already in use: bind» — хоча
-// LISTENING-рядка немає і стара перевірка казала «вільно». Саме так
-// виглядав краш на порту з ефемерного діапазону.
-// TIME_WAIT навмисно ігноруємо (див. isPortActuallyBound): це примара
-// щойно закритого з'єднання, вона не блокує bind і давала хибні «зайнято».
+// activeListenerWindows — netstat -ano: рядок із LISTENING і локальним адресом :<port>.
 func activeListenerWindows(port int) (bool, string, bool) {
 	lines, ok := portSnapshot()
 	if !ok {
@@ -153,15 +108,11 @@ func activeListenerWindows(port int) (bool, string, bool) {
 	return busy, holder, true
 }
 
-// scanWindowsPortRows розбирає вивід netstat -ano і каже, чи зайнятий
-// ЛОКАЛЬНИЙ порт. Окрема функція — щоб розбір рядків можна було
-// перевірити юніт-тестом без реального netstat.
+// scanWindowsPortRows розбирає вивід netstat -ano і каже, чи зайнятий локальний порт.
 func scanWindowsPortRows(lines []string, port int) (bool, string) {
 	suffix := fmt.Sprintf(":%d", port)
 	holder := ""
 	for _, line := range lines {
-		// netstat -ano: рядки починаються з пробілів («  TCP  0.0.0.0:25565 …»),
-		// тому перед перевіркою протоколу обрізаємо відступ.
 		lower := strings.ToLower(strings.TrimSpace(line))
 		if !strings.HasPrefix(lower, "tcp") {
 			continue
@@ -170,7 +121,6 @@ func scanWindowsPortRows(lines []string, port int) (bool, string) {
 		if len(fields) < 5 {
 			continue
 		}
-		// Локальна адреса — друге поле (TCP 0.0.0.0:25565 LISTENING 1234).
 		local := fields[1]
 		if !strings.HasSuffix(local, suffix) {
 			continue
@@ -178,11 +128,9 @@ func scanWindowsPortRows(lines []string, port int) (bool, string) {
 		if strings.Contains(lower, "listening") {
 			return true, fmt.Sprintf("PID %s", fields[len(fields)-1])
 		}
-		// TIME_WAIT — примара щойно закритого з'єднання, bind не блокує.
 		if strings.Contains(lower, "time_wait") {
 			continue
 		}
-		// Живий вихідний сокет на цьому ж локальному порту.
 		if holder == "" {
 			holder = fmt.Sprintf("вихідне з'єднання (PID %s)", fields[len(fields)-1])
 		}
@@ -194,14 +142,9 @@ func scanWindowsPortRows(lines []string, port int) (bool, string) {
 }
 
 // firstEphemeralPort — початок динамічного (ефемерного) діапазону Windows.
-// Порти звідси ОС сама роздає вихідним з'єднанням (браузер, лаунчер, будь-яка
-// програма з HTTPS), тому тримати на них ігровий сервер не можна: порт може
-// «зникнути» в будь-яку мить і сервер не забайндиться.
 const firstEphemeralPort = 49152
 
 // inEphemeralPortRange — чи порт лежить у динамічному діапазоні ОС.
-// Перевіряємо лише Windows: там межа фіксована (49152–65535), а на Linux
-// вона залежить від net.ipv4.ip_local_port_range.
 func inEphemeralPortRange(port int) bool {
 	return runtime.GOOS == "windows" && port >= firstEphemeralPort && port <= 65535
 }
@@ -214,8 +157,7 @@ func portScanLimit() int {
 	return 65536
 }
 
-// activeListenerUnix — ss -ltnH (fallback: lsof). Порожній вивід = ніхто
-// не слухає → вільно.
+// activeListenerUnix — ss -ltnH (fallback: lsof).
 func activeListenerUnix(port int) (bool, string, bool) {
 	suffix := fmt.Sprintf(":%d", port)
 	if lines, ok := portSnapshot(); ok {
@@ -224,7 +166,6 @@ func activeListenerUnix(port int) (bool, string, bool) {
 			if len(fields) < 4 || fields[0] != "LISTEN" {
 				continue
 			}
-			// ss: State Recv-Q Send-Q Local:Port Peer:Port
 			if !strings.HasSuffix(fields[3], suffix) {
 				continue
 			}
@@ -232,7 +173,6 @@ func activeListenerUnix(port int) (bool, string, bool) {
 		}
 		return false, "", true
 	}
-	// ss недоступний — пробуємо lsof.
 	if out, err := exec.Command("lsof", "-n", "-P", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN").CombinedOutput(); err == nil {
 		text := strings.TrimSpace(string(out))
 		if text == "" {
@@ -256,15 +196,7 @@ func firstLineHolder(text string) string {
 }
 
 // CheckPortFree перевіряє, чи вільний порт для запуску сервера.
-// excludeServerID — ID сервера, який ми зараз намагаємось запустити;
-// його власний запис у ourServers ігнорується (інакше сервер завжди
-// «займає» свій же порт, навіть коли він вимкнений).
-// isRunning — визначає, чи сервер із map ourServers реально запущений
-// (nil = вважати всіх нерунаючими і покладатись лише на реальний
-// TCP-байнд).
 func CheckPortFree(port int, ourServers map[string]*Server, excludeServerID string, isRunning RunningChecker) CheckPortResult {
-	// Спершу перевіряємо НАШІ ЗАПУЩЕНІ сервери — це швидко і дає
-	// зрозуміле ім'я замість голого "порт зайнятий".
 	for _, srv := range ourServers {
 		if srv.ID == excludeServerID {
 			continue
@@ -273,8 +205,6 @@ func CheckPortFree(port int, ourServers map[string]*Server, excludeServerID stri
 			continue
 		}
 		if isRunning != nil && !isRunning(srv.ID) {
-			// Запис у сторі є, але процес не запущений — порт цим
-			// сервером зараз не займається.
 			continue
 		}
 		return CheckPortResult{
@@ -284,14 +214,10 @@ func CheckPortFree(port int, ourServers map[string]*Server, excludeServerID stri
 		}
 	}
 
-	// Якщо САМ сервер (excludeServerID) зараз запущений — цей порт
-	// тримає саме він, і для своєї ж перевірки (налаштування/діагностика)
-	// він «вільний»: інакше чинний сервер вічно сварився б із самим собою.
 	if excludeServerID != "" && isRunning != nil && isRunning(excludeServerID) {
 		return CheckPortResult{Free: true}
 	}
 
-	// Реальна перевірка: хтось слухає порт прямо зараз?
 	if isPortActuallyBound(port) {
 		holder := detectPortHolder(port)
 		return CheckPortResult{Free: false, Holder: holder}
@@ -299,23 +225,23 @@ func CheckPortFree(port int, ourServers map[string]*Server, excludeServerID stri
 	return CheckPortResult{Free: true}
 }
 
-// ScanFreePort шукає вільний порт починаючи з preferred, ігноруючи
-// порти власних запущених серверів (excludeServerID виключає себе).
-//
-// Автопідбір НІКОЛИ не бере порт з ефемерного діапазону ОС: такий порт
-// займе будь-яке вихідне з'єднання (див. inEphemeralPortRange), і сервер
-// упаде з «Address already in use: bind» без жодного видимого винуватця.
+// ScanFreePort шукає вільний порт починаючи з preferred.
 func ScanFreePort(preferred int, ourServers map[string]*Server, excludeServerID string, isRunning RunningChecker) int {
-	if preferred <= 0 || preferred > 65535 {
-		preferred = 25565
-	}
+	const vanillaPort = 25565
+	const firstAutomaticPort = vanillaPort + 1
+
 	limit := portScanLimit()
-	if preferred >= limit {
-		preferred = 25565
+	if preferred <= 0 || preferred >= limit {
+		preferred = firstAutomaticPort
 	}
+	reserved := reservedServerPorts(ourServers, excludeServerID)
+	reserved[vanillaPort] = true
 	scan := func(from, to int) int {
 		for port := from; port < to; port++ {
-			if CheckPortFree(port, ourServers, excludeServerID, isRunning).Free {
+			if reserved[port] || !CheckPortFree(port, ourServers, excludeServerID, isRunning).Free {
+				continue
+			}
+			if canBindServerPort(port) {
 				return port
 			}
 		}
@@ -324,13 +250,35 @@ func ScanFreePort(preferred int, ourServers map[string]*Server, excludeServerID 
 	if port := scan(preferred, limit); port != 0 {
 		return port
 	}
-	// Хвіст діапазону нижче preferred (порти вище — ефемерні або зайняті).
-	if preferred > 25565 {
-		if port := scan(25565, preferred); port != 0 {
-			return port
+	return scan(firstAutomaticPort, preferred)
+}
+
+func reservedServerPorts(ourServers map[string]*Server, excludeServerID string) map[int]bool {
+	reserved := make(map[int]bool, len(ourServers)+1)
+	for _, srv := range ourServers {
+		if srv.ID == excludeServerID {
+			continue
+		}
+		reserved[srv.Port] = true
+		if srv.Core == CoreVelocity {
+			reserved[detectVelocityPort(srv.Dir)] = true
+		} else {
+			props := parsePropertiesFile(filepath.Join(srv.Dir, "server.properties"))
+			if port, err := strconv.Atoi(props["server-port"]); err == nil {
+				reserved[port] = true
+			}
 		}
 	}
-	return preferred
+	return reserved
+}
+
+func canBindServerPort(port int) bool {
+	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return false
+	}
+	listener.Close()
+	return true
 }
 
 // CheckRAMResult — результат перевірки пам'яті.
@@ -342,20 +290,12 @@ type CheckRAMResult struct {
 	UsedByServers  int  `json:"usedByServers"`
 }
 
-// ramSafetyMarginMB — запас, який лишаємо системі поверх ВЖЕ вільної пам'яті,
-// щоб попередити (не заблокувати) про старт «впритул».
 const ramSafetyMarginMB = 512
 
 // CheckRAM перевіряє, чи вистачить RAM для сервера.
-//
-// Available — РЕАЛЬНО вільна фізична пам'ять зараз (на Windows це
-// ullAvailPhys, на Linux MemAvailable): вона вже враховує і ОС, і всі
-// запущені програми та сервери. Ok = сервер вміщується з запасом
-// ramSafetyMarginMB.
 func CheckRAM(ramMB int, usedByServers int) CheckRAMResult {
 	totalMB, availMB := getSystemRAM()
 
-	// Не вдалося дізнатись вільну пам'ять — не блокуємо старт хибним нулем.
 	if availMB <= 0 {
 		return CheckRAMResult{Ok: true, Available: totalMB, Total: totalMB, UsedByServers: usedByServers}
 	}
@@ -370,7 +310,6 @@ func CheckRAM(ramMB int, usedByServers int) CheckRAMResult {
 
 // RecommendRAMMB рекомендує RAM для сервера за фізичною пам'яттю та ядром.
 func RecommendRAMMB(totalPhysMB int, core string) int {
-	// Базова рекомендація за обсягом пам'яті.
 	var base int
 	switch {
 	case totalPhysMB >= 16384:
@@ -385,12 +324,9 @@ func RecommendRAMMB(totalPhysMB int, core string) int {
 		base = 2048
 	}
 
-	// Paper/Purpur потребують більше.
 	if core == CorePaper || core == CorePurpur {
 		base += 512
 	}
-	// Проксі не тримає світів: Velocity рекомендує 512 МБ, на великих
-	// мережах (сотні гравців) — 1 ГБ.
 	if core == CoreVelocity {
 		if totalPhysMB >= 16384 {
 			return 1024
@@ -398,7 +334,6 @@ func RecommendRAMMB(totalPhysMB int, core string) int {
 		return 512
 	}
 
-	// Не виділяємо більше 75% фізичної.
 	maxAllowed := totalPhysMB * 75 / 100
 	if maxAllowed < 1024 {
 		maxAllowed = 1024
@@ -452,28 +387,18 @@ func detectPortHolderWindows(port int) string {
 	return fmt.Sprintf("порт %d зайнятий", port)
 }
 
-// ── Кеш результатів FindJavaPath ─────────────────────────────────────────
-//
-// КРИТИЧНО ДЛЯ ШВИДКОСТІ. FindJavaPath СПАВНИТЬ процеси (`java -version` по
-// кандидатах), а ListServers → toView викликав його для КОЖНОГО сервера на
-// КОЖНОМУ опитуванні списку. Бібліотека серверів перепитує список раз на
-// 2 секунди, поки хоч один сервер живий — тобто на слабкому залізі це були
-// десятки запусків Java за секунди (найдовша частина «завантаження
-// серверів»). Кеш з TTL прибирає процеси з гарячого шляху повністю:
-// позитивний результат перевикористовується, негативний теж (щоб не шукати
-// кожні 2 секунди те, чого немає).
+// критично для швидкості.
 type javaPathCacheEntry struct {
 	path string
 	at   time.Time
 }
 
 var (
-	javaPathCache    sync.Map // javaMajor(int) → javaPathCacheEntry
+	javaPathCache    sync.Map
 	javaPathCacheTTL = 60 * time.Second
 )
 
-// InvalidateJavaPathCache скидає кеш (викликати після встановлення Java,
-// щоб свіжовстановлена версія підхопилась одразу, а не через TTL).
+// InvalidateJavaPathCache скидає кеш.
 func InvalidateJavaPathCache() {
 	javaPathCache.Range(func(k, _ any) bool { javaPathCache.Delete(k); return true })
 }
@@ -501,8 +426,6 @@ func FindJavaPath(javaMajor int) (string, error) {
 
 // findJavaPathUncached — власне пошук (без кешу): саме тут спавняться процеси.
 func findJavaPathUncached(javaMajor int) (string, error) {
-	// Спроба 0: Java лаунчера (встановлена через java.Installer).
-	// Перевіряємо ПЕРШОЮ, бо лаунчер завжди має потрібну версію.
 	for _, c := range getLauncherJavaCandidates(javaMajor) {
 		checkCmd := exec.Command(c, "-version")
 		hideConsoleWindow(checkCmd)
@@ -511,7 +434,6 @@ func findJavaPathUncached(javaMajor int) (string, error) {
 		}
 	}
 
-	// Спроба 1: java -version з PATH.
 	verCmd := exec.Command("java", "-version")
 	hideConsoleWindow(verCmd)
 	out, err := verCmd.CombinedOutput()
@@ -525,7 +447,6 @@ func findJavaPathUncached(javaMajor int) (string, error) {
 		}
 	}
 
-	// Спроба 2: шукаємо у типових місцях.
 	candidates := javaCandidates(javaMajor)
 	for _, c := range candidates {
 		checkCmd := exec.Command(c, "-version")
@@ -539,11 +460,9 @@ func findJavaPathUncached(javaMajor int) (string, error) {
 }
 
 func parseJavaMajorFromOutput(output string) int {
-	// 'openjdk version "17.0.2"' or 'java version "1.8.0_361"'
 	lines := strings.Split(output, "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		// Шукаємо "version X.Y.Z" або "version X.Y"
 		idx := strings.Index(line, "version \"")
 		if idx < 0 {
 			continue
@@ -571,7 +490,6 @@ func parseJavaMajorFromOutput(output string) int {
 func javaCandidates(major int) []string {
 	var paths []string
 	if runtime.GOOS == "windows" {
-		// Шукаємо в Program Files та .jdks
 		programFiles := []string{
 			`C:\Program Files\Eclipse Adoptium`,
 			`C:\Program Files\AdoptOpenJDK`,
@@ -584,12 +502,10 @@ func javaCandidates(major int) []string {
 			matches, _ := filepath.Glob(filepath.Join(pf, pattern, "bin", "java.exe"))
 			paths = append(paths, matches...)
 		}
-		// JAVA_HOME
 		if jh := strings.TrimSpace(execEnv("JAVA_HOME")); jh != "" {
 			paths = append(paths, filepath.Join(jh, "bin", "java.exe"))
 		}
 	} else {
-		// Unix
 		paths = append(paths,
 			fmt.Sprintf("/usr/lib/jvm/java-%d-open/bin/java", major),
 			fmt.Sprintf("/usr/lib/jvm/java-%d/bin/java", major),
@@ -599,21 +515,16 @@ func javaCandidates(major int) []string {
 }
 
 func execEnv(name string) string {
-	// os.Getenv читає змінну оточення напряму — без спавну cmd.exe.
 	return strings.TrimSpace(os.Getenv(name))
 }
 
 // launcherJavaDir — тека Java лаунчера (встановлюється з app.go).
-// FindJavaPath перевіряє її ПЕРШОЮ, бо лаунчер завжди ставить Java
-// у свій javaDir/java-<major>/bin/javaw.exe.
 var launcherJavaDir string
 
 // SetLauncherJavaDir встановлює шлях до теки Java лаунчера.
-// Викликається з rewireComponents/app.go при старті.
 func SetLauncherJavaDir(dir string) { launcherJavaDir = dir }
 
 // getLauncherJavaCandidates повертає кандидати Java з теки лаунчера.
-// major=0 = будь-який Java (шукати у всіх java-*/ підтеках).
 func getLauncherJavaCandidates(major int) []string {
 	if launcherJavaDir == "" {
 		return nil
@@ -623,16 +534,13 @@ func getLauncherJavaCandidates(major int) []string {
 		exe = "javaw.exe"
 	}
 	var paths []string
-	// Спочатку — конкретний мажор (пріоритет).
 	if major > 0 {
 		paths = append(paths, filepath.Join(launcherJavaDir, fmt.Sprintf("java-%d", major), "bin", exe))
 	}
-	// Якщо major=0 — шукаємо в УСІХ java-*/ підтеках (базова + мажорні).
 	if major == 0 {
 		matches, _ := filepath.Glob(filepath.Join(launcherJavaDir, "java-*", "bin", exe))
 		paths = append(paths, matches...)
 	}
-	// Корінь: javaDir/bin/javaw.exe (стара/базова Java 21 — ставиться майстром).
 	paths = append(paths, filepath.Join(launcherJavaDir, "bin", exe))
 	return paths
 }

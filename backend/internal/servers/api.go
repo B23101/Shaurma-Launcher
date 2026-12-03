@@ -1,15 +1,14 @@
 // api.go — Wails API-методи для серверного менеджера.
-// Ці методи реєструються в App і викликаються з фронтенду через Wails Binding.
 package servers
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,30 +22,22 @@ import (
 
 // API — загальний контекст для серверних API-викликів.
 type API struct {
-	store    *Store
-	manager  *Manager
-	dataDir  string
-	javaInst *java.Installer
-	// backupProgress — колбек подій прогресу бекапів світів (ставить app.go
-	// → a.emit("server:backup-progress", …)).
+	// preStart — викликається на початку кожного запуску (кнопка, мережа, віддалений запуск): звільнити порт від
+	// «сторожа» вимкненого сервера (wakeproxy), інакше перевірка порту побачить його зайнятим.
+	preStart       func(serverID string)
+	store          *Store
+	manager        *Manager
+	dataDir        string
+	javaInst       *java.Installer
+	createMu       sync.Mutex
 	backupMu       sync.RWMutex
 	backupProgress func(serverID string, p BackupProgress)
-	// backupLocks — по одному м'ютексу на сервер. Два бекапи ОДНОГО сервера
-	// одночасно (напр. таймер і «бекап при зупинці») писали б у той самий
-	// файл — ім'я zip має секундну точність, тож колізія імен цілком
-	// реальна, а результат — побитий архів замість двох бекапів.
-	backupLocksMu sync.Mutex
-	backupLocks   map[string]*sync.Mutex
-	// netNotify — повідомлення фонових ланцюгів запуску мережі Velocity
-	// (network_api.go → app.go → подія "server:network-event").
-	netNotifyMu sync.RWMutex
-	netNotify   func(proxyID, serverID, message string)
-	// versions — той самий провайдер MC-версій/лоадер-версій, що юзає
-	// створення збірок (custompack.VersionsProvider): переліки vanilla/
-	// fabric/forge/neoforge/quilt для UI створення сервера НЕ дублюються,
-	// а Paper/Purpur (яких немає в клієнтському лоадер-переліку) якаються
-	// окремо у versions.go цього пакета.
-	versions *custompack.VersionsProvider
+	importProgress func(serverID string, p WorldImportProgress)
+	backupLocksMu  sync.Mutex
+	backupLocks    map[string]*sync.Mutex
+	netNotifyMu    sync.RWMutex
+	netNotify      func(proxyID, serverID, message string)
+	versions       *custompack.VersionsProvider
 }
 
 // NewAPI створює серверний API з поточним dataDir та java-інсталером.
@@ -65,8 +56,6 @@ func (a *API) Store() *Store { return a.store }
 
 // Manager повертає менеджер процесів.
 func (a *API) Manager() *Manager { return a.manager }
-
-// ── CRUD ────────────────────────────────────────────────────────────────
 
 // ListServers повертає список всіх серверів зі статусами.
 func (a *API) ListServers() ([]ServerView, error) {
@@ -95,7 +84,6 @@ func (a *API) DetectCore(dir string) (CoreDetectResult, error) {
 
 // AddServerFromFolder імпортує існуючий сервер з папки.
 func (a *API) AddServerFromFolder(dir string, name string, ramMB int, acceptEULA bool) (ServerView, error) {
-	// Детекція ядра.
 	det, err := DetectCore(dir)
 	if err != nil {
 		return ServerView{}, err
@@ -104,8 +92,6 @@ func (a *API) AddServerFromFolder(dir string, name string, ramMB int, acceptEULA
 		return ServerView{}, fmt.Errorf("низька впевненість у визначенні ядра: %s", strings.Join(det.Messages, "; "))
 	}
 
-	// EULA — лише для серверів Minecraft: Velocity не запускає server.jar
-	// Mojang і eula.txt не має.
 	if !acceptEULA && det.Core != CoreVelocity {
 		eulaPath := filepath.Join(dir, "eula.txt")
 		if _, err := os.Stat(eulaPath); os.IsNotExist(err) {
@@ -121,7 +107,7 @@ func (a *API) AddServerFromFolder(dir string, name string, ramMB int, acceptEULA
 		name = filepath.Base(dir)
 	}
 	if ramMB == 0 {
-		ramMB = RecommendRAMMB(8192, det.Core) // дефолт
+		ramMB = RecommendRAMMB(8192, det.Core)
 	}
 
 	srv := &Server{
@@ -144,26 +130,19 @@ func (a *API) AddServerFromFolder(dir string, name string, ramMB int, acceptEULA
 	return a.toView(srv), nil
 }
 
-// validateCoreCompatible перевіряє, що обране ядро реально підтримує
-// вказану версію Minecraft, ЗАПИТУЮЧИ джерело правди (Fabric/Quilt/Forge/
-// NeoForge meta API або Paper/Purpur API), а не покладаючись на те, що
-// фронтенд правильно відфільтрував список. Порожній список версій ядра
-// для цієї MC — ознака несумісності (Fabric ніколи не підтримував 1.8,
-// Paper не публікує білди для дуже старих версій тощо).
+// validateCoreCompatible перевіряє.
 func (a *API) validateCoreCompatible(core, mcVersion, loaderVer string) error {
-	// Статична межа — перше й найнадійніше джерело: якщо лоадер історично
-	// не міг існувати для цієї версії MC, відхиляємо без мережі.
 	if !minCoreMCVersionOK(core, mcVersion) {
 		return fmt.Errorf("%s не підтримує Minecraft %s — оберіть іншу версію гри або інше ядро", CoreLabel(core), mcVersion)
 	}
 	switch core {
 	case CoreFabric, CoreForge, CoreNeoForge, CoreQuilt:
 		if a.versions == nil {
-			return nil // провайдер недоступний — не блокуємо, install сам провалиться з чіткою помилкою
+			return nil
 		}
 		list, err := a.versions.GetLoaderVersions(custompack.Loader(core), mcVersion)
 		if err != nil {
-			return nil // мережева помилка при валідації ≠ несумісність — не блокуємо створення
+			return nil
 		}
 		if len(list) == 0 {
 			return fmt.Errorf("%s не підтримує Minecraft %s — оберіть іншу версію гри або інше ядро", CoreLabel(core), mcVersion)
@@ -219,59 +198,68 @@ func (a *API) CreateServer(req NewServerRequest) (ServerView, error) {
 		return ServerView{}, fmt.Errorf("прийміть EULA Minecraft")
 	}
 
-	// Перевірка сумісності ядра з версією Minecraft — ОСТАННЯ лінія
-	// захисту, незалежна від фронтенду: навіть якщо селектор помилково
-	// дозволив обрати несумісну пару (напр. Fabric під MC 1.8, якого
-	// Fabric ніколи не підтримував), CreateServer відхилить її тут, а не
-	// мовчки створить сервер, що не зможе встановити ядро при старті.
 	if req.Core != CoreVanilla && req.Core != CoreVelocity {
 		if err := a.validateCoreCompatible(req.Core, req.MCVersion, req.LoaderVer); err != nil {
 			return ServerView{}, err
 		}
 	}
 
-	// Визначаємо Java.
 	javaMajor := req.JavaMajor
 	if javaMajor == 0 {
 		if req.Core == CoreVelocity {
-			// Velocity: мінімальна Java залежить від версії проксі (4.x → 25,
-			// 3.5.x → 21) — беремо з API; дефолт Java 25 безпечний для обох
-			// гілок (25 ≥ будь-якого мінімуму), якщо API недоступний.
 			javaMajor = velocityJavaForVersion(req.LoaderVer)
 		} else {
 			javaMajor = JavaMajorForVersion(req.MCVersion)
 		}
 	}
 
-	// Визначаємо RAM.
 	ramMB := req.RAMMB
 	if ramMB == 0 {
 		ramMB = RecommendRAMMB(8192, req.Core)
 	}
 
-	// Визначаємо порт.
-	//
-	// ПОРТ — це властивість САМОГО server.properties (єдине джерело правди:
-	// туди його пише лаунчер при першому запуску, там його редагує гравець і
-	// гра). Окремий порт у лаунчері — лише кеш для списку серверів.
-	//
-	// Зайнятий порт БІЛЬШЕ НЕ ВАЛИТЬ СТВОРЕННЯ. Тепер беремо наступний
-	// вільний порт, а гравець у будь-який момент міняє його в
-	// server.properties (вкладка «Властивості» → server-port).
+	a.createMu.Lock()
+	defer a.createMu.Unlock()
+
+	configuredServers := a.store.LoadAll()
 	port := req.Port
+	if req.RequirePort {
+		if port < 1 || port > 65534 {
+			return ServerView{}, fmt.Errorf("port must be between 1 and 65534")
+		}
+		if reservedServerPorts(configuredServers, "")[port] || !canBindServerPort(port) {
+			return ServerView{}, fmt.Errorf("порт %d зайнятий або недоступний", port)
+		}
+	} else {
+		port = ScanFreePort(req.Port, configuredServers, "", a.manager.IsRunning)
+	}
 	if port == 0 {
-		port = ScanFreePort(25565, a.store.LoadAll(), "", a.manager.IsRunning)
-	} else if check := CheckPortFree(port, a.store.LoadAll(), "", a.manager.IsRunning); !check.Free {
-		port = ScanFreePort(port+1, a.store.LoadAll(), "", a.manager.IsRunning)
+		return ServerView{}, fmt.Errorf("не знайдено вільного порту для сервера")
 	}
 
-	// Визначаємо папку.
-	//
-	// ID сервера (ім'я теки) може задати сам гравець — як ID збірки. Якщо
-	// ні — виводимо з назви через SanitizeServerFolder (кирилиця й пробіли
-	// зберігаються, на відміну від slugify). Однакова тека означала б, що
-	// два сервери лежать в одній папці й перетирають світи/конфіги — тому
-	// зайнятий ID це помилка, а не мовчазне злиття.
+	var updates []PropUpdate
+	if req.Core != CoreVelocity {
+		if req.OnlineMode != nil {
+			updates = append(updates, PropUpdate{Key: "online-mode", Value: strconv.FormatBool(*req.OnlineMode)})
+		}
+		if req.CommandBlocks != nil && PropStatus(PropertiesSchema["enable-command-block"], req.MCVersion) == "" {
+			updates = append(updates, PropUpdate{Key: "enable-command-block", Value: strconv.FormatBool(*req.CommandBlocks)})
+		}
+		if req.MaxPlayers != nil {
+			value := strconv.Itoa(*req.MaxPlayers)
+			if err := ValidateProperty("max-players", value); err != nil {
+				return ServerView{}, err
+			}
+			updates = append(updates, PropUpdate{Key: "max-players", Value: value})
+		}
+		if req.MOTD != nil {
+			if hasControlChars(*req.MOTD) {
+				return ServerView{}, fmt.Errorf("опис сервера має бути в одному рядку")
+			}
+			updates = append(updates, PropUpdate{Key: "motd", Value: *req.MOTD})
+		}
+	}
+
 	dir := req.Dir
 	if dir == "" {
 		folder := strings.TrimSpace(req.ID)
@@ -286,12 +274,10 @@ func (a *API) CreateServer(req NewServerRequest) (ServerView, error) {
 		}
 	}
 
-	// Створюємо папку.
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return ServerView{}, fmt.Errorf("створення папки: %w", err)
 	}
 
-	// EULA.
 	eulaPath := filepath.Join(dir, "eula.txt")
 	if err := os.WriteFile(eulaPath, []byte("eula=true\n"), 0644); err != nil {
 		return ServerView{}, fmt.Errorf("запис eula.txt: %w", err)
@@ -312,6 +298,22 @@ func (a *API) CreateServer(req NewServerRequest) (ServerView, error) {
 		CreatedAt:   NowMs(),
 	}
 
+	if srv.Core == CoreVelocity {
+		if !fileExists(filepath.Join(dir, "velocity.toml")) {
+			if err := a.applyNetwork(srv, NewNetwork(srv)); err != nil {
+				return ServerView{}, err
+			}
+		}
+	} else if !fileExists(filepath.Join(dir, "server.properties")) || len(updates) > 0 || req.RequirePort {
+		updates = append(updates,
+			PropUpdate{Key: "server-port", Value: strconv.Itoa(port)},
+			PropUpdate{Key: "allow-flight", Value: "true"},
+		)
+		if err := WriteServerPropertiesForVersion(dir, srv.MCVersion, updates); err != nil {
+			return ServerView{}, err
+		}
+	}
+
 	if err := a.store.Save(srv); err != nil {
 		return ServerView{}, fmt.Errorf("збереження: %w", err)
 	}
@@ -319,9 +321,7 @@ func (a *API) CreateServer(req NewServerRequest) (ServerView, error) {
 	return a.toView(srv), nil
 }
 
-// CheckServerFolder перевіряє ID сервера (ім'я теки) до створення: чи він
-// коректний після санітизації і чи вільний. Фронтенд кличе це на кожне
-// натискання клавіші в полі «ID сервера» — як у діалозі дублювання збірки.
+// CheckServerFolder перевіряє ID сервера (ім'я теки) до створення.
 func (a *API) CheckServerFolder(name string) ServerFolderCheck {
 	raw := strings.TrimSpace(name)
 	res := ServerFolderCheck{Folder: SanitizeServerFolder(raw)}
@@ -341,9 +341,7 @@ func (a *API) CheckServerFolder(name string) ServerFolderCheck {
 	return res
 }
 
-// RenameServerFolder змінює ID сервера = ім'я його теки на диску (як зміна
-// ID збірки). Сервер має бути ЗУПИНЕНИЙ: Java тримає відкритими файли
-// світу й логів, і rename під час гри зламав би і світ, і процес.
+// RenameServerFolder змінює ID сервера = ім'я його теки на диску (як зміна ID збірки).
 func (a *API) RenameServerFolder(id, newFolder string) (ServerView, error) {
 	srv, err := a.store.Get(id)
 	if err != nil {
@@ -357,7 +355,7 @@ func (a *API) RenameServerFolder(id, newFolder string) (ServerView, error) {
 	}
 	folder := SanitizeServerFolder(newFolder)
 	if filepath.Base(srv.Dir) == folder {
-		return a.toView(srv), nil // нічого не змінилось
+		return a.toView(srv), nil
 	}
 	newDir := filepath.Join(filepath.Dir(srv.Dir), folder)
 	if _, err := os.Stat(newDir); err == nil {
@@ -367,12 +365,8 @@ func (a *API) RenameServerFolder(id, newFolder string) (ServerView, error) {
 	if err := os.Rename(oldDir, newDir); err != nil {
 		return ServerView{}, fmt.Errorf("перейменування теки: %w", err)
 	}
-	// Єдине джерело шляху — сам server.json: усе інше (світи, моди,
-	// server.properties, бекапи) читається через srv.Dir, тож перезапису
-	// абсолютного Dir достатньо.
 	srv.Dir = newDir
 	if err := a.store.Save(srv); err != nil {
-		// Відкат rename, щоб не лишити сервер із битим Dir.
 		_ = os.Rename(newDir, oldDir)
 		srv.Dir = oldDir
 		return ServerView{}, fmt.Errorf("збереження: %w", err)
@@ -380,24 +374,19 @@ func (a *API) RenameServerFolder(id, newFolder string) (ServerView, error) {
 	return a.toView(srv), nil
 }
 
-// DeleteServer видаляє сервер з індексу (файли на диску НЕ чіпаються —
-// .shaurma/server.json прибирається, сама тека лишається на місці).
+// DeleteServer видаляє сервер з індексу.
 func (a *API) DeleteServer(id string) error {
-	// Зупиняємо, якщо запущено.
 	if a.manager.IsRunning(id) {
 		_ = a.manager.Stop(id, false)
 	}
 	if err := a.store.Delete(id); err != nil {
 		return err
 	}
-	a.SyncNetworksFor(id) // проксі забуває видалений сервер
+	a.SyncNetworksFor(id)
 	return nil
 }
 
-// DeleteServerWithFiles зупиняє сервер, прибирає його з бібліотеки І
-// фізично видаляє всю теку сервера (world, mods, логі, конфіги,
-// .shaurma/). Викликається з діалогу видалення з галочкою «Видалити
-// файли на диску» — дія незворотна, про що попереджає сам діалог.
+// DeleteServerWithFiles зупиняє сервер.
 func (a *API) DeleteServerWithFiles(id string) error {
 	srv, err := a.store.Get(id)
 	if err != nil {
@@ -409,7 +398,7 @@ func (a *API) DeleteServerWithFiles(id string) error {
 	if err := a.store.Delete(id); err != nil {
 		return err
 	}
-	a.SyncNetworksFor(id) // проксі забуває видалений сервер
+	a.SyncNetworksFor(id)
 	return safedel.RemoveAll(srv.Dir)
 }
 
@@ -446,10 +435,6 @@ func (a *API) SaveServerConfig(id string, patch ServerConfigPatch) (ServerView, 
 	}
 	if patch.Icon != nil {
 		srv.Icon = *patch.Icon
-		// Явний вибір пресету скасовує лаунчер-PNG (той самий принцип, що
-		// в custompack.Update(), але тут БЕЗ бага: код виконується лише
-		// коли patch.Icon != nil, тобто користувач реально щось обрав у
-		// цьому виклику). Файл може не існувати — помилку ігноруємо.
 		if *patch.Icon != "" {
 			_ = ResetLauncherIcon(srv.Dir)
 			srv.LauncherIconPath = ""
@@ -466,8 +451,6 @@ func (a *API) SaveServerConfig(id string, patch ServerConfigPatch) (ServerView, 
 	}
 	if patch.AutoBackup != nil {
 		cfg := *patch.AutoBackup
-		// Саніта: некоректні значення не мають потрапити у файл — інакше
-		// таймер бігав би з interval=0 (щосекунди) або зберігав мільйон копій.
 		if cfg.IntervalMin < 0 {
 			cfg.IntervalMin = 0
 		}
@@ -491,21 +474,30 @@ func (a *API) SaveServerConfig(id string, patch ServerConfigPatch) (ServerView, 
 	if patch.AutoStartP2P != nil {
 		srv.AutoStartP2P = *patch.AutoStartP2P
 	}
+	if patch.IdleStopMin != nil {
+		n := *patch.IdleStopMin
+		if n < 0 {
+			n = 0
+		}
+		if n > 24*60 {
+			n = 24 * 60
+		}
+		srv.IdleStopMin = n
+	}
+	if patch.WakeOnJoin != nil {
+		srv.WakeOnJoin = *patch.WakeOnJoin
+	}
 
 	if err := a.store.Save(srv); err != nil {
 		return ServerView{}, err
 	}
 	if patch.Port != nil || patch.Name != nil {
-		a.SyncNetworksFor(id) // проксі одразу знає новий порт сервера
+		a.SyncNetworksFor(id)
 	}
 	return a.toView(srv), nil
 }
 
-// ── Зміна ядра ──────────────────────────────────────────────────────────
-
-// coreArtifactFiles — файли, які створює САМЕ ядро (не гравець). Їх
-// зносимо при зміні ядра. Жоден із них не є даними гравця: світи, моди,
-// плагіни, конфіги, server.properties, eula.txt і .shaurma — НЕ тут.
+// coreArtifactFiles — файли, які створює саме ядро (не гравець).
 var coreArtifactFiles = []string{
 	"server.jar",
 	"fabric-server-launch.jar",
@@ -519,9 +511,7 @@ var coreArtifactFiles = []string{
 	"user_jvm_args.txt",
 }
 
-// coreArtifactDirs — теки, які цілком належать ядру (кеш бібліотек і
-// завантаженого серверного jar). Їх безпечно видаляти: інсталятор
-// завантажить усе заново. Сюди НЕ входять mods/plugins/world/config тощо.
+// coreArtifactDirs — теки, які цілком належать ядру (кеш бібліотек і завантаженого серверного jar).
 var coreArtifactDirs = []string{
 	"libraries",
 	"versions",
@@ -530,10 +520,7 @@ var coreArtifactDirs = []string{
 	".quilt",
 }
 
-// removeCoreArtifacts прибирає слід старого ядра перед встановленням
-// нового. Без цього CoreInstalled() вважав би нове ядро встановленим
-// (напр. колишній Paper «server.jar» підійшов би під Forge-перевірку
-// fallback-ом) і сервер стартував би зі старим ядром.
+// removeCoreArtifacts прибирає слід старого ядра перед встановленням нового.
 func removeCoreArtifacts(dir string) error {
 	for _, name := range coreArtifactFiles {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
@@ -541,9 +528,6 @@ func removeCoreArtifacts(dir string) error {
 		}
 	}
 
-	// Файли з версією в імені: forge-<ver>-installer.jar,
-	// neoforge-<ver>-universal.jar, fabric-server-launch.jar (уже вище),
-	// paper-*.jar, purpur-*.jar тощо.
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -569,8 +553,6 @@ func removeCoreArtifacts(dir string) error {
 		if !isCoreJar {
 			continue
 		}
-		// fabric/quilt-server-launch.jar — це РОБОЧІ jar'и, їх уже прибрали
-		// вище; у масці їх пропускаємо, щоб не плутати з інсталяторами.
 		if lower == "fabric-server-launch.jar" || lower == "quilt-server-launch.jar" {
 			continue
 		}
@@ -585,17 +567,7 @@ func removeCoreArtifacts(dir string) error {
 	return nil
 }
 
-// ChangeServerCore замінює ядро (і/або версію гри/лоадера) ВЖЕ створеного
-// сервера, НЕ втрачаючи світи, моди, плагіни й конфіги.
-//
-// Чому не просто «змінити три поля в конфізі»: файли ядра (server.jar,
-// libraries/, fabric-server-launch.jar, launch_config.json...) належать
-// САМЕ старому ядру. Якщо їх не прибрати, CoreInstalled() вважатиме нове
-// ядро встановленим і сервер стартував би зі старим jar під новою назвою.
-// Тому: сервер має бути зупинений → перевіряємо сумісність → зносимо
-// старий core-footprint → пишемо нові Core/MCVersion/LoaderVer/JavaMajor →
-// одразу встановлюємо нове ядро (з тим самим прогресом, що при старті),
-// щоб «перемкнув і забув», а не довантаження аж при наступному запуску.
+// ChangeServerCore замінює ядро (і/або версію гри/лоадера) вже створеного сервера.
 func (a *API) ChangeServerCore(id string, req ChangeCoreRequest) (ServerView, error) {
 	srv, err := a.store.Get(id)
 	if err != nil {
@@ -622,25 +594,20 @@ func (a *API) ChangeServerCore(id string, req ChangeCoreRequest) (ServerView, er
 	}
 
 	loaderVer := strings.TrimSpace(req.LoaderVer)
-	// Порожній LoaderVer = «рекомендована» лише коли ядро/версія РЕАЛЬНО
-	// змінюються; якщо все те саме — лишаємо наявну версію лоадера, щоб не
-	// переустановлювати те саме.
 	if loaderVer == "" && core == srv.Core && mcVersion == srv.MCVersion {
 		loaderVer = srv.LoaderVer
 	}
 
 	if core == srv.Core && mcVersion == srv.MCVersion && loaderVer == srv.LoaderVer {
-		return a.toView(srv), nil // нічого не змінилось — не чіпаємо файли
+		return a.toView(srv), nil
 	}
 
-	// Сумісність — та сама перевірка, що при створенні сервера.
 	if core != CoreVanilla && core != CoreVelocity {
 		if err := a.validateCoreCompatible(core, mcVersion, loaderVer); err != nil {
 			return ServerView{}, err
 		}
 	}
 
-	// Java: явна з запиту, інакше авто за версією гри (як CreateServer).
 	javaMajor := req.JavaMajor
 	if javaMajor == 0 {
 		if core == CoreVelocity {
@@ -650,8 +617,6 @@ func (a *API) ChangeServerCore(id string, req ChangeCoreRequest) (ServerView, er
 		}
 	}
 
-	// Зносимо старий core-footprint ПЕРЕД записом конфіга: якщо видалення
-	// впаде — сервер лишиться зі СТАРИМ робочим ядром, а не в напівстані.
 	if err := removeCoreArtifacts(srv.Dir); err != nil {
 		return ServerView{}, fmt.Errorf("прибирання старого ядра: %w", err)
 	}
@@ -664,8 +629,6 @@ func (a *API) ChangeServerCore(id string, req ChangeCoreRequest) (ServerView, er
 		return ServerView{}, fmt.Errorf("збереження: %w", err)
 	}
 
-	// Java потрібного мажора (та сама послідовність, що prepareAndStart,
-	// але без самого запуску сервера).
 	var javaPath string
 	if a.javaInst != nil {
 		a.manager.NotifyInstallStatus(id, "installing")
@@ -696,8 +659,6 @@ func (a *API) ChangeServerCore(id string, req ChangeCoreRequest) (ServerView, er
 		return a.toView(srv), fmt.Errorf("встановлення ядра: %w", err)
 	}
 
-	// InstallCore міг сам визначити фактичну версію лоадера (порожній
-	// LoaderVer → «рекомендована») — зберігаємо її назад у конфіг.
 	if err := a.store.Save(srv); err != nil {
 		return ServerView{}, fmt.Errorf("збереження: %w", err)
 	}
@@ -705,10 +666,14 @@ func (a *API) ChangeServerCore(id string, req ChangeCoreRequest) (ServerView, er
 	return a.toView(srv), nil
 }
 
-// ── Процеси ─────────────────────────────────────────────────────────────
-
 // StartServer запускає сервер.
+// SetPreStartHook — див. API.preStart.
+func (a *API) SetPreStartHook(fn func(serverID string)) { a.preStart = fn }
+
 func (a *API) StartServer(id string) error {
+	if a.preStart != nil {
+		a.preStart(id)
+	}
 	srv, err := a.store.Get(id)
 	if err != nil {
 		return err
@@ -718,12 +683,7 @@ func (a *API) StartServer(id string) error {
 		return fmt.Errorf("сервер вже запущено")
 	}
 
-	// Порт беремо з server.properties (джерело правди), а не з кешу в
-	// store: гравець міг змінити server-port файлом або самою грою після
-	// останнього збереження лаунчером.
 	port := a.effectiveServerPort(srv)
-	// excludeServerID=srv.ID — сервер не повинен блокувати сам себе своїм же
-	// портом, коли він ще не запущений.
 	portCheck := CheckPortFree(port, a.store.LoadAll(), srv.ID, a.manager.IsRunning)
 	if !portCheck.Free {
 		return fmt.Errorf(
@@ -731,15 +691,6 @@ func (a *API) StartServer(id string) error {
 			port, portCheck.Holder, portCheck.Holder)
 	}
 
-	// RAM тут НЕ блокує старт: нестача вільної пам'яті — це лише
-	// попередження передстарту (preflight.go, модалка з кнопкою «Запустити»),
-	// так само як RAM-попередження збірок. Рішення приймає людина.
-
-	// Знаходимо/встановлюємо Java → ліниво ставимо ядро → запускаємо.
-	// (Спільний шлях з NetworkStart — кожен сервер мережі стартує через
-	// той самий prepareAndStart, щоб логіка не дублювалась.)
-	// Проксі стартує зі свіжим конфігом мережі (порти й імена серверів
-	// могли змінитись, поки він стояв).
 	if srv.Core == CoreVelocity {
 		if net, err := LoadNetwork(srv.Dir); err == nil {
 			if err := a.applyNetwork(srv, net); err != nil {
@@ -750,23 +701,11 @@ func (a *API) StartServer(id string) error {
 	if err := a.prepareAndStart(srv); err != nil {
 		return err
 	}
-	// Ланцюги мережі Velocity: проксі піднімає свої сервери, сервер із
-	// «запускає мережу» — проксі (network_api.go).
 	a.afterUserStart(srv)
 	return nil
 }
 
-// effectiveServerPort повертає АКТУАЛЬНИЙ порт сервера: server-port із
-// server.properties, якщо файл існує (це джерело правди — туди пише і
-// лаунчер, і сама гра), інакше — збережений у store srv.Port (сервер ще
-// жодного разу не запускався, тому файлу немає; у проксі Velocity замість
-// server.properties свій velocity.toml — там лишається srv.Port).
-//
-// Знайдене значення синхронізуємо в store, щоб список серверів і UI
-// показували те саме, що реально стоїть у файлі.
-//
-// Свідомо НЕ викликається з ListServers/toView: читання файлів на кожен
-// сервер у списку — саме те, через що список вантажився довго.
+// effectiveServerPort повертає актуальний порт сервера.
 func (a *API) effectiveServerPort(srv *Server) int {
 	path := filepath.Join(srv.Dir, "server.properties")
 	if _, err := os.Stat(path); err != nil {
@@ -788,16 +727,9 @@ func (a *API) effectiveServerPort(srv *Server) int {
 	return port
 }
 
-// prepareAndStart готує і запускає ОДИН сервер: встановлює Java потрібного
-// мажора через java.Installer (з прогресами в "server:install-progress"),
-// ліниво доставляє ядро (якщо його ще немає на диску — InstallCore) і
-// запускає java через manager. Використовується і StartServer, і
-// NetworkStart (мережа Velocity: проксі та кожен backend-сервер).
+// prepareAndStart готує і запускає один сервер.
 func (a *API) prepareAndStart(srv *Server) error {
 	id := srv.ID
-	// «Єдине джерело» модів/плагінів: перед запуском звіряємо хеші джерел із
-	// mods/plugins і копіюємо змінене (прогрес — server:install-progress зі
-	// stage "mod_sources"). Збої не блокують старт — лише попередження в лог.
 	if len(a.SyncServerSources(srv)) > 0 {
 		log.Printf("[servers] %s: синхронізація джерел модів завершилась із попередженнями", srv.Name)
 	}
@@ -815,9 +747,6 @@ func (a *API) prepareAndStart(srv *Server) error {
 		})
 		path, javaErr := a.javaInst.EnsureMajorWithComponent(srv.JavaMajor, "")
 		a.javaInst.SetProgressHandler(prevHandler)
-		// Java могла щойно з'явитись/оновитись — скидаємо кеш FindJavaPath,
-		// щоб список серверів одразу показував javaInstalled=true, а не чекав
-		// докинутий TTL.
 		InvalidateJavaPathCache()
 		if javaErr != nil {
 			a.manager.NotifyInstallStatus(id, "error")
@@ -826,15 +755,12 @@ func (a *API) prepareAndStart(srv *Server) error {
 		}
 		javaPath = path
 	} else {
-		// Fallback якщо javaInst не ініціалізовано (не повинно траплятись).
 		javaPath, _ = FindJavaPath(srv.JavaMajor)
 		if javaPath == "" {
 			return fmt.Errorf("Java %d не знайдена", srv.JavaMajor)
 		}
 	}
 
-	// Встановлення ядра — ЛІНИВЕ: CreateServer зберіг конфіг, але не качав
-	// нічого. Якщо ядра немає на диску — качаємо зараз, синхронно.
 	if !CoreInstalled(srv) {
 		a.manager.NotifyInstallStatus(id, "installing")
 		if err := InstallCore(srv, javaPath, func(p ServerInstallProgress) {
@@ -844,10 +770,6 @@ func (a *API) prepareAndStart(srv *Server) error {
 			a.manager.NotifyInstallProgress(id, ServerInstallProgress{Stage: "core", Percent: -1, Message: "Помилка: " + err.Error()})
 			return fmt.Errorf("встановлення ядра: %w", err)
 		}
-		// installFabricCore/installForgeCore тощо можуть визначити
-		// LoaderVer автоматично (порожній → "рекомендована") — зберігаємо
-		// фактично встановлену версію назад у конфіг, щоб перезапуск не
-		// тригерив повторне встановлення і щоб UI показував реальну версію.
 		if err := a.store.Save(srv); err != nil {
 			log.Printf("[servers] не вдалося зберегти LoaderVer після встановлення: %v", err)
 		}
@@ -855,12 +777,7 @@ func (a *API) prepareAndStart(srv *Server) error {
 
 	startErr := a.manager.Start(srv, javaPath)
 	if startErr == nil {
-		// Авто-бекапи світів: фоновий цикл читає AutoBackup з диска, тож
-		// гравець може увімкнути/налаштувати їх просто під час роботи.
 		a.scheduleAutoBackup(id)
-		// Бекап ПРИ СТАРТІ (якщо увімкнено у вкладці «Світи») — знімок стану
-		// світу до того, як сервер почне його змінювати. У фоні: пакування
-		// великого світу не має затримувати відповідь StartServer.
 		if cfg := srv.AutoBackup; cfg.Enabled && cfg.BackupOnStart {
 			{
 				_f, _a0, _a1 := a.runAutoBackups, srv, cfg
@@ -875,17 +792,10 @@ func (a *API) prepareAndStart(srv *Server) error {
 }
 
 // StopServer зупиняє сервер.
-//
-// Після УСПІШНОЇ звичайної зупинки (не Kill) робимо бекап світів, якщо
-// гравець увімкнув «бекап при зупинці»: саме ЦЕЙ знімок консистентний
-// (Java вже закрила регіони й дописала level.dat), на відміну від бекапу
-// під час роботи. Kill цю гілку не тригерить — примусове вбивство процесу
-// може лишити світ у недописаному стані, і мовчки знімати таку копію
-// означало б плодити бекапи, які неможливо відновити.
 func (a *API) StopServer(id string, graceful bool) error {
 	if graceful {
 		if srv, ok := a.store.GetNoErr(id); ok {
-			a.beforeUserStop(srv) // проксі спершу зупиняє свою мережу
+			a.beforeUserStop(srv)
 		}
 	}
 	err := a.manager.Stop(id, graceful)
@@ -919,16 +829,12 @@ func (a *API) ServerStatus(id string) ServerStatus {
 	return a.manager.GetStatus(id)
 }
 
-// ── Діагностика ─────────────────────────────────────────────────────────
-
-// CheckPortFreeAPI перевіряє порт (для UI — майстра створення й налаштувань,
-// коли ще немає конкретного serverID, з яким порт асоційований).
+// CheckPortFreeAPI перевіряє порт.
 func (a *API) CheckPortFreeAPI(port int) CheckPortResult {
 	return CheckPortFree(port, a.store.LoadAll(), "", a.manager.IsRunning)
 }
 
-// CheckPortFreeForServer перевіряє порт, виключаючи власний сервер
-// (щоб редагування налаштувань не показувало «зайнято» через себе ж).
+// CheckPortFreeForServer перевіряє порт.
 func (a *API) CheckPortFreeForServer(serverID string, port int) CheckPortResult {
 	return CheckPortFree(port, a.store.LoadAll(), serverID, a.manager.IsRunning)
 }
@@ -943,16 +849,12 @@ func (a *API) CheckRAMAPI(ramMB int) CheckRAMResult {
 	return CheckRAM(ramMB, a.getUsedRAM())
 }
 
-// ── server.properties ───────────────────────────────────────────────────
-
 // GetServerProperties читає server.properties.
 func (a *API) GetServerProperties(id string) (PropertiesDoc, error) {
 	srv, err := a.store.Get(id)
 	if err != nil {
 		return PropertiesDoc{}, err
 	}
-	// Версія гри потрібна, щоб позначити ключі, які в ній уже не діють (pvp →
-	// gamerule з 1.21.9 тощо), і підставити правильні default'и.
 	return ReadServerPropertiesForVersion(srv.Dir, srv.MCVersion)
 }
 
@@ -963,13 +865,10 @@ func (a *API) SaveServerProperties(id string, updates []PropUpdate) error {
 		return err
 	}
 
-	// Спершу пишемо файл: WriteServerProperties валідує значення (діапазони
-	// портів тощо) і може відхилити виклик.
 	if err := WriteServerPropertiesForVersion(srv.Dir, srv.MCVersion, updates); err != nil {
 		return err
 	}
 
-	// Порт у сторі — кеш server-port з файлу.
 	for _, u := range updates {
 		if u.Key == "server-port" {
 			var p int
@@ -977,14 +876,12 @@ func (a *API) SaveServerProperties(id string, updates []PropUpdate) error {
 			if n == 1 && p > 0 {
 				srv.Port = p
 				_ = a.store.Save(srv)
-				a.SyncNetworksFor(id) // проксі одразу знає новий порт сервера
+				a.SyncNetworksFor(id)
 			}
 		}
 	}
 	return nil
 }
-
-// ── Іконки ──────────────────────────────────────────────────────────────
 
 // SetServerIconAPI встановлює іконку сервера.
 func (a *API) SetServerIconAPI(id string, imageDataBase64 string) (string, error) {
@@ -1004,8 +901,7 @@ func (a *API) GetServerIconAPI(id string) (string, error) {
 	return GetServerIcon(srv.Dir)
 }
 
-// ResetServerIconAPI видаляє server-icon.png (сервер повертається до
-// стандартної іконки Mojang / іконки ядра).
+// ResetServerIconAPI видаляє server-icon.png (сервер повертається до стандартної іконки Mojang / іконки ядра).
 func (a *API) ResetServerIconAPI(id string) error {
 	srv, err := a.store.Get(id)
 	if err != nil {
@@ -1014,9 +910,7 @@ func (a *API) ResetServerIconAPI(id string) error {
 	return ResetServerIcon(srv.Dir)
 }
 
-// SetLauncherIconAPI встановлює іконку ЛАУНЧЕРА (картка/сайдбар/списки в
-// UI) з локального файлу — окремо від протокольної server-icon.png.
-// Файл копіюється як є (без ресайзу), шлях фіксується в конфізі сервера.
+// SetLauncherIconAPI встановлює іконку лаунчера (картка/сайдбар/списки в UI) з локального файлу.
 func (a *API) SetLauncherIconAPI(id, srcPath string) (ServerView, error) {
 	srv, err := a.store.Get(id)
 	if err != nil {
@@ -1027,8 +921,6 @@ func (a *API) SetLauncherIconAPI(id, srcPath string) (ServerView, error) {
 		return ServerView{}, err
 	}
 	srv.LauncherIconPath = rel
-	// PNG лаунчера має пріоритет над пресетом — чистимо пресет, щоб у UI не
-	// було двох «джерел правди» (той самий принцип, що при виборі PNG у збірці).
 	srv.Icon = ""
 	if err := a.store.Save(srv); err != nil {
 		return ServerView{}, err
@@ -1045,8 +937,7 @@ func (a *API) GetLauncherIconAPI(id string) (string, error) {
 	return GetLauncherIcon(srv.Dir, srv.LauncherIconPath)
 }
 
-// ResetLauncherIconAPI видаляє іконку лаунчера (пресет/іконка ядра
-// повертаються як fallback у UI).
+// ResetLauncherIconAPI видаляє іконку лаунчера (пресет/іконка ядра повертаються як fallback у UI).
 func (a *API) ResetLauncherIconAPI(id string) (ServerView, error) {
 	srv, err := a.store.Get(id)
 	if err != nil {
@@ -1059,8 +950,6 @@ func (a *API) ResetLauncherIconAPI(id string) (ServerView, error) {
 	}
 	return a.toView(srv), nil
 }
-
-// ── Live-статистика ─────────────────────────────────────────────────────
 
 // GetServerStats повертає live-статистику сервера (RAM, CPU, гравці, uptime).
 func (a *API) GetServerStats(id string) LiveStats {
@@ -1078,8 +967,6 @@ func (a *API) HasRunningServers() bool {
 func (a *API) StopAllServers() {
 	a.manager.StopAll()
 }
-
-// ── Допоміжні ───────────────────────────────────────────────────────────
 
 func (a *API) toView(srv *Server) ServerView {
 	status := a.manager.GetStatus(srv.ID)
@@ -1122,6 +1009,8 @@ func (a *API) toView(srv *Server) ServerView {
 		CreatedAt:        srv.CreatedAt,
 		AutoBackup:       srv.AutoBackup,
 		AutoStartP2P:     srv.AutoStartP2P,
+		IdleStopMin:      srv.IdleStopMin,
+		WakeOnJoin:       srv.WakeOnJoin,
 	}
 }
 
@@ -1138,7 +1027,6 @@ func (a *API) getUsedRAM() int {
 
 func generateID() string {
 	b := make([]byte, 16)
-	// Генеруємо випадковий ID.
 	rand.Read(b)
 	return fmt.Sprintf("%x", b)
 }
@@ -1159,8 +1047,6 @@ func slugify(s string) string {
 	return string(buf)
 }
 
-// ── Світи + бекапи ──────────────────────────────────────────────────────
-
 // SetBackupProgressCallback встановлює отримувача подій прогресу бекапів.
 func (a *API) SetBackupProgressCallback(fn func(serverID string, p BackupProgress)) {
 	a.backupMu.Lock()
@@ -1177,7 +1063,87 @@ func (a *API) notifyBackupProgress(serverID string, p BackupProgress) {
 	}
 }
 
-// backupLock повертає м'ютекс сервера для створення бекапів (див. backupLocks).
+// SetWorldImportProgressCallback встановлює отримувача подій прогресу імпорту світів.
+func (a *API) SetWorldImportProgressCallback(fn func(serverID string, p WorldImportProgress)) {
+	a.backupMu.Lock()
+	a.importProgress = fn
+	a.backupMu.Unlock()
+}
+
+func (a *API) notifyImportProgress(serverID string, p WorldImportProgress) {
+	a.backupMu.RLock()
+	fn := a.importProgress
+	a.backupMu.RUnlock()
+	if fn != nil {
+		fn(serverID, p)
+	}
+}
+
+// PreviewWorldImport — що знайдено в zip/теці (level.dat, розмір, запропонована назва).
+func (a *API) PreviewWorldImport(serverID, srcPath string) (WorldImportPreview, error) {
+	srv, err := a.store.Get(serverID)
+	if err != nil {
+		return WorldImportPreview{}, err
+	}
+	return PreviewWorldImport(srv.Dir, srcPath)
+}
+
+// ImportWorld імпортує світ із zip/теки під назвою name.
+func (a *API) ImportWorld(serverID, srcPath, name string) (WorldInfo, error) {
+	srv, err := a.store.Get(serverID)
+	if err != nil {
+		return WorldInfo{}, err
+	}
+	mu := a.backupLock(serverID)
+	mu.Lock()
+	defer mu.Unlock()
+
+	report := func(p WorldImportProgress) {
+		p.World = name
+		a.notifyImportProgress(serverID, p)
+	}
+	report(WorldImportProgress{Stage: "importing", Percent: -1, Message: "Підготовка…"})
+	lastPct := -1
+	w, err := ImportWorld(srv.Dir, srcPath, name, func(done, total int) {
+		pct := -1
+		if total > 0 {
+			pct = done * 100 / total
+		}
+		if pct == lastPct {
+			return
+		}
+		lastPct = pct
+		report(WorldImportProgress{Stage: "importing", Files: total, Done: done, Percent: pct,
+			Message: fmt.Sprintf("Імпорт… %d/%d", done, total)})
+	})
+	if err != nil {
+		report(WorldImportProgress{Stage: "error", Percent: -1, Error: err.Error()})
+		return WorldInfo{}, err
+	}
+	report(WorldImportProgress{Stage: "done", Percent: 100, Message: "Світ імпортовано"})
+	return w, nil
+}
+
+// SetActiveWorld робить світ активним: пише level-name у server.properties.
+func (a *API) SetActiveWorld(serverID, worldName string) error {
+	srv, err := a.store.Get(serverID)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, w := range ListWorlds(srv.Dir) {
+		if w.Name == worldName {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("світ «%s» не знайдено на сервері", worldName)
+	}
+	return WriteServerPropertiesForVersion(srv.Dir, srv.MCVersion, []PropUpdate{{Key: "level-name", Value: worldName}})
+}
+
+// backupLock повертає м'ютекс сервера для створення бекапів.
 func (a *API) backupLock(serverID string) *sync.Mutex {
 	a.backupLocksMu.Lock()
 	defer a.backupLocksMu.Unlock()
@@ -1201,15 +1167,11 @@ func (a *API) ListWorlds(serverID string) ([]WorldInfo, error) {
 }
 
 // CreateWorldBackup — ручний бекап світу (кнопка у вкладці «Світи»).
-// Звітує прогресс через "server:backup-progress", тож гравець бачить
-// прогрес-бар, а не «нічого не відбувається» на великому світі.
 func (a *API) CreateWorldBackup(serverID, worldName string) (string, error) {
 	srv, err := a.store.Get(serverID)
 	if err != nil {
 		return "", err
 	}
-	// Один бекап на сервер за раз (див. backupLocks): ручна кнопка не має
-	// зіштовхуватись із авто-бекапом на тому самому світі.
 	mu := a.backupLock(serverID)
 	mu.Lock()
 	defer mu.Unlock()
@@ -1226,10 +1188,7 @@ func (a *API) ListWorldBackups(serverID, worldName string) ([]BackupInfo, error)
 	return ListBackups(srv.Dir, worldName, ""), nil
 }
 
-// RestoreWorldBackup відновлює світ з бекапу. Сервер МУСИТЬ бути
-// зупинений: Java тримає відкритими файли регіонів, і підміна теки під
-// живим процесом ламає і світ, і сервер. UI цю кнопку й так вимикає, але
-// перевірка тут — остання лінія захисту (виклик міг прийти з-поза UI).
+// RestoreWorldBackup відновлює світ з бекапу.
 func (a *API) RestoreWorldBackup(serverID, worldName, backupID string) error {
 	srv, err := a.store.Get(serverID)
 	if err != nil {
@@ -1250,14 +1209,12 @@ func (a *API) DeleteWorldBackup(serverID, worldName, backupID string) error {
 	return DeleteBackupForServer(srv.Dir, backupID)
 }
 
-// OnlinePlayers — хто зараз на сервері (нік + час входу). Реєстр веде
-// internal/servers/players.go з рядків логу java.
+// OnlinePlayers — хто зараз на сервері (нік + час входу).
 func (a *API) OnlinePlayers(serverID string) []PlayerPresence {
 	return ListOnlinePlayers(serverID)
 }
 
-// AddServerModFile зберігає jar-файл (base64 від input[type=file] UI) у
-// теку mods/ або plugins/ сервера. kind: "mods" | "plugins".
+// AddServerModFile зберігає jar-файл (base64 від input[type=file] UI) у теку mods/ або plugins/ сервера.
 func (a *API) AddServerModFile(serverID, kind, fileName, dataBase64 string) error {
 	if kind != "mods" && kind != "plugins" {
 		return fmt.Errorf("невідомий тип контенту: %s (очікували mods|plugins)", kind)
@@ -1274,7 +1231,6 @@ func (a *API) AddServerModFile(serverID, kind, fileName, dataBase64 string) erro
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(dataBase64, "data:application/octet-stream;base64,"))
 	if err != nil {
-		// Можливо прийшов data URL — пробуємо розібрати після коми.
 		if idx := strings.Index(dataBase64, ","); idx > 0 {
 			raw, err = base64.StdEncoding.DecodeString(dataBase64[idx+1:])
 		}
@@ -1297,8 +1253,6 @@ func (a *API) AddServerModFile(serverID, kind, fileName, dataBase64 string) erro
 	return os.WriteFile(filepath.Join(dir, safe), raw, 0644)
 }
 
-// ── Моди сервера ──────────────────────────────────────────────────────
-
 func (a *API) ListServerMods(serverID string) ([]model.ModEntry, error) {
 	srv, err := a.store.Get(serverID)
 	if err != nil {
@@ -1309,29 +1263,25 @@ func (a *API) ListServerMods(serverID string) ([]model.ModEntry, error) {
 	return mods, nil
 }
 
-func (a *API) ToggleServerMod(serverID, fileName string) error {
+// withEditableContent перевіряє, що файл контенту сервера можна змінювати, і викликає fn для теки сервера.
+func (a *API) withEditableContent(serverID, kind, fileName string, fn func(dir, fileName string) error) error {
 	srv, err := a.store.Get(serverID)
 	if err != nil {
 		return err
 	}
-	if err := serverContentLockedErr(srv, modsource.NameMods, fileName); err != nil {
+	if err := serverContentLockedErr(srv, kind, fileName); err != nil {
 		return err
 	}
-	return ToggleServerMod(srv.Dir, fileName)
+	return fn(srv.Dir, fileName)
+}
+
+func (a *API) ToggleServerMod(serverID, fileName string) error {
+	return a.withEditableContent(serverID, modsource.NameMods, fileName, ToggleServerMod)
 }
 
 func (a *API) DeleteServerMod(serverID, fileName string) error {
-	srv, err := a.store.Get(serverID)
-	if err != nil {
-		return err
-	}
-	if err := serverContentLockedErr(srv, modsource.NameMods, fileName); err != nil {
-		return err
-	}
-	return DeleteServerMod(srv.Dir, fileName)
+	return a.withEditableContent(serverID, modsource.NameMods, fileName, DeleteServerMod)
 }
-
-// ── Плагіни сервера ──────────────────────────────────────────────────
 
 func (a *API) ListServerPlugins(serverID string) ([]ServerPluginInfo, error) {
 	srv, err := a.store.Get(serverID)
@@ -1344,28 +1294,12 @@ func (a *API) ListServerPlugins(serverID string) ([]ServerPluginInfo, error) {
 }
 
 func (a *API) ToggleServerPlugin(serverID, fileName string) error {
-	srv, err := a.store.Get(serverID)
-	if err != nil {
-		return err
-	}
-	if err := serverContentLockedErr(srv, modsource.NamePlugins, fileName); err != nil {
-		return err
-	}
-	return ToggleServerPlugin(srv.Dir, fileName)
+	return a.withEditableContent(serverID, modsource.NamePlugins, fileName, ToggleServerPlugin)
 }
 
 func (a *API) DeleteServerPlugin(serverID, fileName string) error {
-	srv, err := a.store.Get(serverID)
-	if err != nil {
-		return err
-	}
-	if err := serverContentLockedErr(srv, modsource.NamePlugins, fileName); err != nil {
-		return err
-	}
-	return DeleteServerPlugin(srv.Dir, fileName)
+	return a.withEditableContent(serverID, modsource.NamePlugins, fileName, DeleteServerPlugin)
 }
-
-// ── ШІ-аналіз крашів ──────────────────────────────────────────────────
 
 func (a *API) AnalyzeServerCrash(serverID string) (CrashAnalysis, error) {
 	srv, err := a.store.Get(serverID)
@@ -1382,9 +1316,6 @@ func (a *API) HasCrashReport(serverID string) bool {
 	}
 	return HasCrashReport(srv.Dir)
 }
-
-
-// ── Зв'язок зі збірками ───────────────────────────────────────────────
 
 func (a *API) GetPackServerLinks(packID string) []PackServerLink {
 	store := NewPackLinkStore(a.store.dataDir)
@@ -1418,11 +1349,9 @@ func (a *API) RemovePackServerLink(packID, serverID string) error {
 
 func (a *API) SetPackServerLinks(packID string, links []PackServerLink) error {
 	store := NewPackLinkStore(a.store.dataDir)
-	// Видаляємо старі
 	for _, l := range store.GetLinksForPack(packID) {
 		store.RemoveLink(packID, l.ServerID)
 	}
-	// Додаємо нові
 	for _, l := range links {
 		l.PackID = packID
 		store.AddLink(l)

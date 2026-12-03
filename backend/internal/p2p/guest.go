@@ -1,23 +1,4 @@
-// guest.go — сторона Guest у схемі «розумного маршрутизатора»: один
-// зовнішній listener на 127.0.0.2:25565 (куди резолвиться DNS-wildcard
-// "*.play.shaurma-launcher.org"), що читає домен із першого пакета і РОУТИТЬ
-// (без підміни самих байтів пакета) з'єднання до потрібної кімнати.
-// Кожна ОДНОЧАСНА кімната отримує окрему внутрішню 127.0.0.X (з пулу), і на
-// ній так само слухає стандартний порт 25565 — тож будь-який клієнт
-// (включно з модованим — див. Handshake.Address) підключається так, ніби це
-// прямий, звичайний Minecraft-сервер.
-//
-// Принципи:
-//
-//  1. ГОСТЬОВА НОДА ОДНА на весь сервіс (створюється один раз, лінько, і
-//     перевикористовується всіма кімнатами) — усі хости в Headscale-мережі,
-//     тож однієї ноди досить, щоб дістатись будь-кого, а підйом ноди не лежить
-//     на критичному шляху пінгу (реєстрація в Headscale займає 1-3 с, а клієнт
-//     Minecraft чекає на відповідь статусу значно менше).
-//  2. Пінг (NextState == 1) НЕ займає слот кімнати: він резолвиться транзитно
-//     (JoinAddress → dial → pipe) і не витрачає один із MaxConcurrentRooms слотів.
-//  3. Кімнати мають idle-eviction: після roomIdleTimeout без жодного
-//     активного з'єднання кімната закривається і слот повертається в пул.
+// guest.go — сторона Guest у схемі «розумного маршрутизатора».
 package p2p
 
 import (
@@ -36,87 +17,50 @@ import (
 	"tailscale.com/tsnet"
 )
 
-// guestExternalAddr — ЄДИНА адреса, куди резолвиться DNS-wildcard
-// "*.play.shaurma-launcher.org" (A-запис) — саме сюди спершу приходить
-// будь-яке P2P-підключення, незалежно від того, до якої кімнати гравець
-// насправді йде. Порт стандартний, тому SRV-запис не потрібен узагалі.
 const guestExternalAddr = "127.0.0.2:25565"
 
-// guestExternalIP — IP зовнішнього входу. Той самий IP, що й у TCP-входу:
-// клієнт (і гра, і голосовий мод) стукає на адресу з домену, тобто на
-// 127.0.0.2, тож UDP-вхід теж мусить слухати саме тут, а не на 127.0.0.X
-// кімнати. Порт UDP-входу = UDPPort, який опублікував хост (без підмін).
+// guestExternalIP — IP зовнішнього входу.
 const guestExternalIP = "127.0.0.2"
 
-// Внутрішній TCP-порт кімнати НЕ константа: кожна кімната слухає на тому
-// порту, який опублікував хост (RoomInfo.HostPort) — див. guestRoom.tcpPort.
-// Зовнішній вхід guestExternalAddr лишається фіксованим, бо DNS-wildcard
-// резолвиться саме в нього і гравець вводить адресу без порту.
-
-// roomIdleTimeout — скільки кімната живе БЕЗ жодного активного з'єднання.
-// Потрібно, щоб пінг/разове підключення не тримало слот із пулу вічно:
-// ліміт MaxConcurrentRooms — це ресурси (listener + запис), і вони мають
-// звільнятись, коли гравець давно пішов.
+// roomIdleTimeout — скільки кімната живе без жодного активного з'єднання.
 const roomIdleTimeout = 5 * time.Minute
 
-// nodeRetryAfter — якщо спільна гостьова нода не піднялась, не битимемо
-// Headscale на кожному пакеті: повторюємо спробу не частіше, ніж раз на цей
-// інтервал (мережа могла тимчасово відвалитись — тоді повторна спроба
-// потрібна, але не 100 разів на секунду).
+// nodeRetryAfter — якщо спільна гостьова нода не піднялась, не битимемо Headscale на кожному пакеті.
 const nodeRetryAfter = 30 * time.Second
 
-// GuestService — фоновий слухач гостьової сторони. Один екземпляр на весь
-// час роботи лаунчера: гравець може заходити на різні "ABCD.play..." адреси
-// без перезапуску сервісу, і тримати кілька таких з'єднань одночасно
-// (до MaxConcurrentRooms), кожне на власній внутрішній 127.0.0.X.
+// GuestService — фоновий слухач гостьової сторони.
 type GuestService struct {
 	cfg GuestConfig
 
-	// tickets — адреса тимчасового запрошення → преамбула з квитком (tinvite_gate.go).
-	tickets sync.Map
-	// p2pTickets — квитки допуску кімнат із режимом доступу != all (p2p_gate.go): беруться з join,
-	// оновлюються заздалегідь, преамбулу SHP2P1 додає preambleFor.
+	tickets    sync.Map
 	p2pTickets *ticketStore
-	// resolver — зливає паралельні /p2p/join і коротко кешує відмови для пінгу списку серверів
-	// (resolve_gate.go): оновлення списку не б'є по VPS щоразу.
-	resolver resolveGate
+	resolver   resolveGate
 
 	mu       sync.Mutex
-	listener net.Listener // зовнішній вхід, guestExternalAddr
+	listener net.Listener
 	closed   chan struct{}
 	stopOnce sync.Once
 
-	// ── Спільна tsnet-нода ────────────────────────────────────────────
-	// nodeMu захищає лінивий підйом ноди (він довгий, тож решта горутин
-	// мають чекати, а не плодити паралельні ноди).
 	nodeMu    sync.Mutex
 	node      *tsnet.Server
 	nodeDir   string
 	nodeErr   error
 	nodeErrAt time.Time
-	nodeStop  func() // зупинка «пульсу» гостьової ноди (trace_ts.go)
+	nodeStop  func()
 
-	// dialFails — скільки діалів до хоста підряд провалилось; lastNodeReset — коли востаннє
-	// перестворювали гостьову ноду (UnixNano). Див. noteDialResult.
 	dialFails     atomic.Int32
 	lastNodeReset atomic.Int64
 
 	pool *localIPPool
 
-	// createMu серіалізує СТВОРЕННЯ кімнат: два одночасні підключення до
-	// тієї самої нової адреси не мають підняти дві кімнати й два listener'и
-	// на одному 127.0.0.X.
 	createMu sync.Mutex
 
 	roomsMu sync.Mutex
 	rooms   map[string]*guestRoom
 
 	udpMu      sync.Mutex
-	udpEnabled bool // галочка UI (SetP2PUDP); тунель тепер завжди автоматичний
+	udpEnabled bool
 
-	// udpIn — UDP-входи на guestExternalIP:<порт>, по одному на порт. Як і
-	// TCP-вхід, вони спільні для всіх кімнат і розкидають пакети по
-	// кімнатах (див. udpInbound).
 	udpInMu sync.Mutex
 	udpIn   map[int]*udpInbound
 
@@ -124,39 +68,31 @@ type GuestService struct {
 	lastRoom *RoomInfo
 }
 
-// udpInbound — один UDP-сокет 127.0.0.2:<port>. У UDP немає хендшейку з
-// доменом, тож кімнату визначаємо так: (1) джерело, яке вже має сесію,
-// лишається у своїй кімнаті; (2) нове джерело йде в ОСТАННЮ активну
-// кімнату, що публікує цей UDP-порт.
+// udpInbound — один UDP-сокет 127.0.0.2:<port>.
 type udpInbound struct {
 	port int
 	pc   net.PacketConn
 
 	mu      sync.Mutex
-	bySrc   map[string]*guestRoom // джерело → кімната
-	current *guestRoom            // остання активна кімната цього порту
+	bySrc   map[string]*guestRoom
+	current *guestRoom
 
-	// Локальний маршрут: адресу хостить ЦЕЙ ЖЕ лаунчер → голос іде прямо на
-	// localTarget (127.0.0.1:<порт>) без tsnet. preferLocal — що з двох
-	// (локальний сервер чи чужа кімната) обрано останнім для НОВИХ джерел.
 	localTarget string
 	localRelay  *udpRelay
 	localSrc    map[string]bool
 	preferLocal bool
 
-	dropGate *logGate // ліміт логів «пакет відкинуто» (голос шле десятки пакетів/с)
+	dropGate *logGate
 }
 
 // udpNoTunnelGate — ліміт логів «хост не публікує UDP-тунель» на рівні пакета.
 var udpNoTunnelGate = newLogGate(10 * time.Second)
 
-// guestRoom — одна конкретна P2P-адреса (кімната), до якої гість
-// підключився: власна внутрішня IP і TCP-listener на ній. tsnet-нода тут НЕ
-// власна — усі кімнати діляться спільною гостьовою нодою (див. ensureNode).
+// guestRoom — одна конкретна P2P-адреса (кімната), до якої гість підключився.
 type guestRoom struct {
 	address   string
 	localIP   string
-	tcpPort   string // TCP-порт кімнати = HostPort хоста (не хардкод)
+	tcpPort   string
 	listener  net.Listener
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -164,22 +100,8 @@ type guestRoom struct {
 	mu         sync.Mutex
 	active     int
 	lastActive time.Time
-	// roomInfo — останні відомі HostTailscaleIP/HostPort/UDPPort для цієї
-	// адреси. Кімната живе довго (до roomIdleTimeout), а хост тим часом
-	// може перезапустити P2P і отримати нову tsnet-ноду з новою
-	// tailnet-адресою — тож це поле НЕ константа з моменту створення
-	// кімнати, а оновлюється перед кожним новим з'єднанням (див.
-	// tunnelToHost), інакше гість довго довбеться в мертву адресу
-	// (dial tcp ...: i/o timeout / connection refused).
-	roomInfo RoomInfo
+	roomInfo   RoomInfo
 
-	// ── UDP-тунель голосового чату ЦІЄЇ кімнати ─────────────────────────
-	// На відміну від попередньої версії (один спільний 127.0.0.1:<port>
-	// на весь GuestService), тунельний слухач тепер сидить на r.localIP —
-	// ТІЙ САМІЙ внутрішній loopback-адресі, що й TCP-listener цієї
-	// кімнати (127.0.0.3, 127.0.0.4, ...). Так UDP і TCP цієї кімнати
-	// завжди мають однаковий IP:порт, як і в TCP/UDP хоста (host.go:
-	// ts.Listen/ts.ListenPacket на одному tailnet ip4:MinecraftPort).
 	udpMu      sync.Mutex
 	udpRelay   *udpRelay
 	tunnelPort int
@@ -227,32 +149,17 @@ func (r *guestRoom) idleFor() (time.Duration, bool) {
 
 // GuestConfig — параметри для NewGuestService.
 type GuestConfig struct {
-	StateDir     string // тека лаунчера для tsnet state (.shaurma/p2p/)
-	ControlURL   string // адреса Headscale (https://vpn.shaurma-launcher.org)
-	PlaySuffix   string // "play.shaurma-launcher.org" — без коду кімнати спереду
+	StateDir     string
+	ControlURL   string
+	PlaySuffix   string
 	LobbyBaseURL string
 	LobbyToken   string
-	LobbyAuth    AuthFunc // JWT+HWID акаунта: без нього вузол не видасть квиток (nil = анонімно)
+	LobbyAuth    AuthFunc
 
-	// AuthKeyFunc видає свіжий ephemeral auth key на вимогу (дзвонить у
-	// Worker /p2p/auth-key). Функція, а не готовий ключ: ключ має бути щойно
-	// виданий — не той, що міг протухнути.
 	AuthKeyFunc func(ctx context.Context) (string, error)
 
-	// LocalHostPort повертає локальний TCP-порт гри, якщо цю адресу хостить
-	// САМЕ цей лаунчер (той самий ПК), і false — якщо адреса чужа.
-	//
-	// Навіщо: якщо гравець відкриває свою ж P2P-адресу на тій самій
-	// машині, tsnet-діал "до себе" йде через Headscale-ноду, яка щойно
-	// піднялась, і часто не встигає/не працює — гра бачить «сервер
-	// недоступний». Прямий похід на 127.0.0.1:<порт> завжди працює і не
-	// витрачає слот кімнати.
 	LocalHostPort func(subdomain string) (string, bool)
 
-	// LocalHostUDPPort — те саме для UDP-голосу: порт голосового мода локальної
-	// хост-сесії цієї адреси. Якщо задано, голос такого гравця йде НАПРЯМУ на
-	// 127.0.0.1:<порт>, а не лишається без тунелю (кімнату для локальної
-	// адреси ми не створюємо, тож звичайний UDP-вхід для неї не піднімався).
 	LocalHostUDPPort func(subdomain string) (string, bool)
 }
 
@@ -285,13 +192,10 @@ func NewGuestService(cfg GuestConfig) *GuestService {
 	return g
 }
 
-// ActiveRoomCount — скільки P2P-кімнат гість тримає відкритими просто
-// зараз (для показу "2/3" у статусі UI).
+// ActiveRoomCount — скільки P2P-кімнат гість тримає відкритими просто зараз (для показу "2/3" у статусі UI).
 func (g *GuestService) ActiveRoomCount() int { return g.pool.count() }
 
-// Start піднімає ЄДИНИЙ зовнішній TCP-listener на guestExternalAddr.
-// Ідемпотентний (повторний Start — no-op), бо викликається з автостарту
-// лаунчера й може випадково зазватись двічі.
+// Start піднімає єдиний зовнішній TCP-listener на guestExternalAddr.
 func (g *GuestService) Start() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -346,14 +250,7 @@ func (g *GuestService) acceptLoop(ln net.Listener) {
 	}
 }
 
-// routeConn — «розумний маршрутизатор»: читає перший пакет, з'ясовує
-// кімнату з домену і ПЕРЕНАПРАВЛЯЄ (proxy на рівні TCP, без модифікації
-// байтів) на внутрішній listener цієї кімнати. Той самий байт-у-байт
-// фрейм переграється далі — гра про перенаправлення нічого не знає.
-//
-// Головне розділення: NextState==2 (логін) — реальний захід у гру, він
-// займає слот кімнати; NextState==1 (status) — просте оновлення списку
-// серверів, воно НЕ займає слот (див. routeStatus).
+// routeConn — «розумний маршрутизатор».
 func (g *GuestService) routeConn(conn net.Conn) {
 	defer conn.Close()
 	cid := newTraceID("g")
@@ -364,14 +261,10 @@ func (g *GuestService) routeConn(conn net.Conn) {
 	br := bufio.NewReader(conn)
 	hs, err := ReadHandshake(br)
 	if err != nil {
-		// Не Minecraft-хендшейк (сканер порту, помилковий клієнт) — не
-		// error, щоб не спамити на кожен випадковий пінг.
 		launchlog.Debug(compGuest, "[%s] не Minecraft handshake з %s (%s): %v", cid, conn.RemoteAddr(), sw, err)
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
-	// Усе, що клієнт устиг надіслати слідом за хендшейком (Status Request, Login Start),
-	// лежить у br: далі читаємо ТІЛЬКИ через обгортку, інакше ці байти загубились би.
 	tuneConn(conn)
 	conn = &bufConn{Conn: conn, r: br}
 	launchlog.Debug(compGuest, "[%s] handshake за %s: протокол=%d адреса=%q порт=%d стан=%s (%d Б)",
@@ -384,12 +277,9 @@ func (g *GuestService) routeConn(conn net.Conn) {
 		return
 	}
 
-	// Адресу хостить САМЕ цей лаунчер (гравець грає на тому ж ПК, де й
-	// сервер) — маршрутизуємо одразу на локальну гру, без tsnet-тунелю
-	// «до себе» та без зайняття слоту кімнати.
 	if port, ok := g.localHostPort(address); ok {
 		launchlog.Info(compGuest, "[%s] %s: адресу хостить ЦЕЙ ЖЕ лаунчер → пряме проксі на 127.0.0.1:%s (стан=%s)", cid, address, port, nextStateName(hs.NextState))
-		if hs.NextState != 1 { // лише реальний вхід у гру, не пінг списку серверів
+		if hs.NextState != 1 {
 			g.ensureLocalUDP(address, cid)
 		}
 		g.routeLocal(conn, hs, port, cid)
@@ -417,8 +307,7 @@ func nextStateName(n int64) string {
 	return fmt.Sprintf("%d(?)", n)
 }
 
-// localHostPort звертається до колбеку API: чи хостить цю адресу цей же
-// лаунчер (тоді — локальний порт гри).
+// localHostPort звертається до колбеку API: чи хостить цю адресу цей же лаунчер (тоді — локальний порт гри).
 func (g *GuestService) localHostPort(address string) (string, bool) {
 	if g.cfg.LocalHostPort == nil {
 		return "", false
@@ -426,10 +315,7 @@ func (g *GuestService) localHostPort(address string) (string, bool) {
 	return g.cfg.LocalHostPort(address)
 }
 
-// routeLocal — пряме проксі на локальну гру (без tsnet). Використовується,
-// коли гравець і хост — один і той самий ПК: локальна гра завжди доступна
-// на 127.0.0.1:<порт>, тож гнати пакети через Headscale-ноду "до себе"
-// немає сенсу.
+// routeLocal — пряме проксі на локальну гру (без tsnet).
 func (g *GuestService) routeLocal(conn net.Conn, hs Handshake, port, cid string) {
 	dsw := startWatch()
 	local, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", port), 5*time.Second)
@@ -447,12 +333,7 @@ func (g *GuestService) routeLocal(conn net.Conn, hs Handshake, port, cid string)
 	launchlog.Info(compGuest, "[%s] локальна сесія завершена: %s", cid, stats.describe("клієнт", "гра"))
 }
 
-// routeLogin — гравець реально заходить у гру. Піднімаємо (або перевико-
-// ристовуємо) повноцінну кімнату зі своїм 127.0.0.X і тунелюємо через неї.
-//
-// Якщо зайти неможливо (хост офлайн, немає доступу, VPS недоступний, хост відмовив
-// чи мовчки закрив з'єднання) — гравцеві йде Login Disconnect із причиною його
-// мовою (reject.go), а не безіменний «Connection reset».
+// routeLogin — гравець реально заходить у гру.
 func (g *GuestService) routeLogin(conn net.Conn, hs Handshake, address, cid string) {
 	room, err := g.roomFor(address, cid)
 	if err != nil {
@@ -480,8 +361,6 @@ func (g *GuestService) routeLogin(conn net.Conn, hs Handshake, address, cid stri
 		g.rejectClient(conn, hs, RejInternal, cid, false)
 		return
 	}
-	// Перше читання відповіді хоста перевіряє маркер відмови (reject.go): хост
-	// каже ПРИЧИНУ кодом, а текст формуємо тут — мовою лаунчера гравця.
 	sniff := newRejectSniffConn(local, func(r RejectReason) {
 		sent := writeReject(conn, hs.ProtocolVersion, hs.NextState, r, false)
 		launchlog.Info(compGuest, "[%s] %s: хост не пустив: %s (надіслано=%v)", cid, address, RejectKey(r), sent)
@@ -498,15 +377,7 @@ func (g *GuestService) routeLogin(conn net.Conn, hs Handshake, address, cid stri
 	lvl(compGuest, "[%s] %s: сесія завершена: %s%s", cid, address, stats.describe("клієнт", "кімната"), extra)
 }
 
-// routeStatus — оновлення списку серверів (ping). Слот кімнати НЕ займаємо:
-// якщо кімната вже піднята — перевикористовуємо її (це і швидко, і чесно),
-// інакше робимо транзитний маршрут і одразу його закриваємо.
-//
-// Саме це лікує «сервер виглядає закритим».
-//
-// Коли хост недоступний, замість сірого «Can't connect» гравець бачить у списку
-// MOTD із причиною (reject.go). Вердикт кілька секунд кешується (resolve_gate.go),
-// щоб оновлення списку не навантажувало VPS.
+// routeStatus — оновлення списку серверів (ping).
 func (g *GuestService) routeStatus(conn net.Conn, hs Handshake, address, cid string) {
 	sw := startWatch()
 	if room, ok := g.existingRoom(address); ok {
@@ -527,7 +398,6 @@ func (g *GuestService) routeStatus(conn net.Conn, hs Handshake, address, cid str
 
 	host, err := g.resolveHostPing(address, cid)
 	if err != nil {
-		// Хост офлайн / немає доступу / VPS недоступний — гравець бачить причину в списку.
 		reason := g.reasonFor(err)
 		launchlog.Debug(compGuest, "[%s] статус %s: %v  ⇒ %s", cid, address, err, explainLobbyErr(err))
 		g.rejectClient(conn, hs, reason, cid, false)
@@ -555,9 +425,7 @@ func (g *GuestService) existingRoom(address string) (*guestRoom, bool) {
 	return r, ok
 }
 
-// roomFor повертає вже підняту кімнату для цієї адреси (ідемпотентно —
-// повторні підключення перевикористовують і IP, і listener), або піднімає
-// нову — в межах MaxConcurrentRooms.
+// roomFor повертає вже підняту кімнату для цієї адреси.
 func (g *GuestService) roomFor(address, cid string) (*guestRoom, error) {
 	if r, ok := g.existingRoom(address); ok {
 		r.touch()
@@ -568,8 +436,6 @@ func (g *GuestService) roomFor(address, cid string) (*guestRoom, error) {
 	g.createMu.Lock()
 	defer g.createMu.Unlock()
 
-	// Повторна перевірка під замком: поки ми чекали, інша горутина могла
-	// підняти цю саму кімнату (див. createMu).
 	if r, ok := g.existingRoom(address); ok {
 		r.touch()
 		launchlog.Debug(compGuest, "[%s] кімнату %s тим часом підняло інше з'єднання — перевикористовую", cid, address)
@@ -581,8 +447,6 @@ func (g *GuestService) roomFor(address, cid string) (*guestRoom, error) {
 
 	localIP, err := g.pool.acquire(address)
 	if err != nil {
-		// ErrPoolExhausted — гравець уже тримає MaxConcurrentRooms
-		// одночасних P2P-з'єднань. Це свідомий хард-ліміт, а не збій мережі.
 		launchlog.Error(compGuest, "[%s] немає вільного слота для %s: %v  ⇒ уже відкрито %d/%d P2P-кімнат; слот звільниться, коли одна простоїть %s без з'єднань", cid, address, err, g.pool.count(), MaxConcurrentRooms, roomIdleTimeout)
 		return nil, err
 	}
@@ -646,9 +510,7 @@ func (g *GuestService) roomFor(address, cid string) (*guestRoom, error) {
 	return r, nil
 }
 
-// resolveHostOnce — один справжній запит до lobby (обгортки resolveHost /
-// resolveHostPing у reject_guest.go зливають паралельні виклики й кешують
-// відмови для пінгу). tag — ID з'єднання для логів.
+// resolveHostOnce — один справжній запит до lobby.
 func (g *GuestService) resolveHostOnce(address, tag string) (*RoomInfo, error) {
 	client := NewLobbyClient(g.cfg.LobbyBaseURL, g.cfg.LobbyToken).WithAuth(g.cfg.LobbyAuth)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
@@ -660,15 +522,13 @@ func (g *GuestService) resolveHostOnce(address, tag string) (*RoomInfo, error) {
 		launchlog.Warn(compGuest, "[%s] резолв %s НЕ вдався за %s: %v  ⇒ %s | гравцеві буде показано: %s", tag, address, sw, err, explainLobbyErr(err), RejectKey(reason))
 		return nil, withReason(reason, fmt.Errorf("адресу не знайдено: %w", err))
 	}
-	roomInfo.Subdomain = address // див. коментар біля поля RoomInfo.Subdomain
+	roomInfo.Subdomain = address
 	g.p2pTickets.remember(address, roomInfo.Ticket, roomInfo.TicketExpiresAt)
 	launchlog.Debug(compGuest, "[%s] резолв %s → хост %s:%s udp=%q за %s", tag, address, roomInfo.HostTailscaleIP, roomInfo.HostPort, roomInfo.UDPPort, sw)
 	return &roomInfo, nil
 }
 
-// roomAcceptLoop приймає з'єднання на внутрішньому listener'і кімнати (їх
-// подає routeConn через local Dial) і тунелює кожне до Host через СПІЛЬНУ
-// гостьову ноду.
+// roomAcceptLoop приймає з'єднання на внутрішньому listener'і кімнати.
 func (g *GuestService) roomAcceptLoop(r *guestRoom, roomInfo RoomInfo) {
 	for {
 		conn, err := r.listener.Accept()
@@ -692,14 +552,7 @@ func (g *GuestService) roomAcceptLoop(r *guestRoom, roomInfo RoomInfo) {
 	}
 }
 
-// tunnelToHost тунелює одне з'єднання до Host. Перед кожним дзвінком
-// перезапитуємо лобі за свіжими HostTailscaleIP/HostPort: кімната гостя
-// живе довго (до roomIdleTimeout), і за цей час хост міг зупинити й
-// заново запустити P2P — тоді в нього НОВА tsnet-нода з новою tailnet-
-// адресою, а стара закешована адреса призводить до "i/o timeout" /
-// "connection refused" аж до протухання кімнати. Якщо лобі недоступне —
-// падаємо назад на останню відому адресу (best-effort), а не валимо
-// з'єднання одразу.
+// tunnelToHost тунелює одне з'єднання до Host.
 func (g *GuestService) tunnelToHost(conn net.Conn, r *guestRoom) {
 	defer conn.Close()
 	r.touch()
@@ -715,10 +568,6 @@ func (g *GuestService) tunnelToHost(conn net.Conn, r *guestRoom) {
 		}
 		roomInfo = *fresh
 		r.setRoomInfo(*fresh)
-		// Хост міг УВІМКНУТИ UDP пізніше (галочку голосу можна перемкнути
-		// без перезапуску P2P-хостингу) — тож на кожне свіже підключення
-		// теж пере-перевіряємо: раптом з'явився UDPPort, якого не було на
-		// момент створення кімнати.
 		g.setLastRoom(r, *fresh)
 	} else {
 		launchlog.Warn(compGuest, "[%s] оновлення адреси хоста %s не вдалось, використовую останню відому %s:%s: %v", tid, r.address, prev.HostTailscaleIP, prev.HostPort, err)
@@ -751,8 +600,6 @@ func (g *GuestService) tunnelToHost(conn net.Conn, r *guestRoom) {
 }
 
 // dialHost відкриває TCP-з'єднання до хоста через спільну гостьову ноду.
-// Хости завжди в тій самій Headscale-мережі, тож однієї ноди достатньо.
-// tag — ID з'єднання для логів.
 func (g *GuestService) dialHost(ctx context.Context, roomInfo *RoomInfo, tag string) (net.Conn, error) {
 	ts, err := g.ensureNode(ctx)
 	if err != nil {
@@ -763,8 +610,6 @@ func (g *GuestService) dialHost(ctx context.Context, roomInfo *RoomInfo, tag str
 	launchlog.Debug(compGuest, "[%s] діал tsnet tcp %s …", tag, hostAddr)
 	conn, err := ts.Dial(ctx, "tcp", hostAddr)
 	if err != nil {
-		// Причину збою (немає в netmap / offline / немає шляху) з'ясовуємо у
-		// фоні: гравець не чекає, а в лозі з'являється повна діагностика.
 		{
 			_f, _a0, _a1, _a2, _a3, _a4, _a5 := diagDialFailure, "guest", tag, ts, roomInfo.HostTailscaleIP, roomInfo.HostPort, err
 			go func() {
@@ -774,7 +619,6 @@ func (g *GuestService) dialHost(ctx context.Context, roomInfo *RoomInfo, tag str
 		}
 		return nil, withReason(RejHostNoResponse, err)
 	}
-	// Прогріваємо прямий шлях у фоні: менше стрибків пінгу на початку сесії.
 	warmDirectPath(ts, roomInfo.HostTailscaleIP, tag)
 	return conn, nil
 }
@@ -796,9 +640,7 @@ func (g *GuestService) focusIPs() []string {
 	return out
 }
 
-// ensureNode повертає спільну гостьову tsnet-ноду, піднімаючи її лінько при
-// першому використанні. Невдала спроба кешується на nodeRetryAfter, щоб не
-// бити Headscale на кожному пакеті.
+// ensureNode повертає спільну гостьову tsnet-ноду, піднімаючи її лінько при першому використанні.
 func (g *GuestService) ensureNode(ctx context.Context) (*tsnet.Server, error) {
 	g.nodeMu.Lock()
 	defer g.nodeMu.Unlock()
@@ -865,7 +707,7 @@ func (g *GuestService) ensureNode(ctx context.Context) (*tsnet.Server, error) {
 	return ts, nil
 }
 
-// cacheNodeErr — ЛИШЕ з-під nodeMu.
+// cacheNodeErr — лише з-під nodeMu.
 func (g *GuestService) cacheNodeErr(err error) {
 	g.nodeErr = err
 	g.nodeErrAt = time.Now()
@@ -895,8 +737,7 @@ func (g *GuestService) dropNode() {
 	dropNodeStateDir(dir)
 }
 
-// janitorLoop закриває кімнати, які давно без активних з'єднань, щоб
-// випадкові пінги й покинуті підключення не тримали слоти пулу вічно.
+// janitorLoop закриває кімнати.
 func (g *GuestService) janitorLoop() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -926,9 +767,7 @@ func (g *GuestService) evictIdleRooms() {
 	}
 }
 
-// evictRoom прибирає кімнату з мапи й гасить її — якщо вона досі та сама. Потрібно, коли
-// внутрішній маршрут помер (listener впав, порт занято): інакше «жива» мертва кімната
-// перевикористовується для кожного наступного входу, і лікує це лише перезапуск лаунчера.
+// evictRoom прибирає кімнату з мапи й гасить її — якщо вона досі та сама.
 func (g *GuestService) evictRoom(r *guestRoom) {
 	if r == nil {
 		return
@@ -941,9 +780,7 @@ func (g *GuestService) evictRoom(r *guestRoom) {
 	g.closeRoom(r)
 }
 
-// noteDialResult веде лічильник невдалих діалів до хоста підряд. Після двох поспіль гостьову
-// tsnet-ноду перестворюємо (нова реєстрація, чисті мережеві шляхи). Не частіше ніж раз на 20
-// с, щоб не штормити Headscale.
+// noteDialResult веде лічильник невдалих діалів до хоста підряд.
 func (g *GuestService) noteDialResult(ok bool, tag string) {
 	if ok {
 		g.dialFails.Store(0)
@@ -966,9 +803,7 @@ func (g *GuestService) noteDialResult(ok bool, tag string) {
 	reportNetworkFailure()
 }
 
-// closeRoom гасить одну кімнату: TCP-listener, її per-room UDP-тунель
-// (якщо був піднятий), слот у пулі IP і прибирає її з мапи. tsnet-нода НЕ
-// чіпається — вона спільна для всіх кімнат.
+// closeRoom гасить одну кімнату.
 func (g *GuestService) closeRoom(r *guestRoom) {
 	r.closeOnce.Do(func() {
 		launchlog.Debug(compGuest, "закриваю кімнату %s (%s:%s), слот у пулі звільняється", r.address, r.localIP, r.tcpPort)
@@ -984,17 +819,11 @@ func (g *GuestService) closeRoom(r *guestRoom) {
 	})
 }
 
-// setLastRoom — оновлює "останню активну кімнату" і, якщо хост публікує
-// UDP (room.UDPPort), піднімає UDP-вхід на 127.0.0.2:<UDPPort> — тому ж IP,
-// що й TCP-вхід (клієнт голосу шле на адресу з домену). Порт береться з
-// UDPPort хоста без підмін (за замовчуванням = порт сервера). Вхід
-// перекидає пакети в кімнату так само, як TCP-вхід — див. udpInbound.
+// setLastRoom — оновлює "останню активну кімнату" і.
 func (g *GuestService) setLastRoom(r *guestRoom, room RoomInfo) {
 	g.roomMu.Lock()
 	g.lastRoom = &room
 	g.roomMu.Unlock()
-	// Гість НІЧОГО не вмикає сам — лише хост вирішує, публікувати UDP-тунель
-	// чи ні (галочка при старті хостингу, room.UDPPort).
 	if room.UDPPort == "" {
 		return
 	}
@@ -1015,11 +844,7 @@ func (g *GuestService) lastRoomSnapshot() *RoomInfo {
 	return &r
 }
 
-// ── UDP-тунель для голосового чату ────────────────────────────────────
-
-// ensureUDPInbound піднімає (ідемпотентно) UDP-вхід 127.0.0.2:<port> і
-// робить кімнату r «поточною» для цього порту. Порт береться з UDPPort
-// хоста без жодних підмін.
+// ensureUDPInbound піднімає.
 func (g *GuestService) ensureUDPInbound(r *guestRoom, port int) {
 	in := g.inboundFor(port)
 	if in == nil {
@@ -1028,7 +853,6 @@ func (g *GuestService) ensureUDPInbound(r *guestRoom, port int) {
 
 	in.mu.Lock()
 	if in.preferLocal {
-		// Перемкнулись із локального сервера на чужу кімнату: старі закріплення джерел скидаємо.
 		in.localSrc = make(map[string]bool)
 	}
 	in.preferLocal = false
@@ -1042,7 +866,6 @@ func (g *GuestService) ensureUDPInbound(r *guestRoom, port int) {
 	in.current = r
 	in.mu.Unlock()
 
-	// relay кімнати потрібен для сесій цієї кімнати.
 	r.udpMu.Lock()
 	if r.udpRelay == nil {
 		r.udpRelay = newUDPRelay().withLabel("guest " + r.address)
@@ -1052,7 +875,6 @@ func (g *GuestService) ensureUDPInbound(r *guestRoom, port int) {
 }
 
 // inboundFor повертає (створює при потребі) UDP-вхід guestExternalIP:<port>.
-// nil — порт не вдалося зайняти (помилка вже залогована).
 func (g *GuestService) inboundFor(port int) *udpInbound {
 	g.udpInMu.Lock()
 	defer g.udpInMu.Unlock()
@@ -1077,18 +899,14 @@ func (g *GuestService) inboundFor(port int) *udpInbound {
 	return in
 }
 
-// ensureLocalUDP — гравець зайшов на адресу, яку хостить ЦЕЙ ЖЕ лаунчер.
-// Голос такого гравця тунелювати не треба: пересилаємо його на локальний
-// голосовий порт сервера (127.0.0.1:<порт>). Без цього голос залежав від того,
-// що мод слухає 0.0.0.0, і ламався, коли одночасно відкрита чужа кімната з тим
-// самим UDP-портом (вхід 127.0.0.2:<порт> перехоплював пакети).
+// ensureLocalUDP — гравець зайшов на адресу, яку хостить цей ЖЕ лаунчер.
 func (g *GuestService) ensureLocalUDP(address, cid string) {
 	if g.cfg.LocalHostUDPPort == nil {
 		return
 	}
 	portStr, ok := g.cfg.LocalHostUDPPort(address)
 	if !ok {
-		return // голос на цьому сервері вимкнено
+		return
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > 65535 {
@@ -1096,8 +914,6 @@ func (g *GuestService) ensureLocalUDP(address, cid string) {
 	}
 	in := g.inboundFor(port)
 	if in == nil {
-		// Порт зайнятий (напр. мод слухає саме на 127.0.0.2) — тоді клієнт і так
-		// говорить із модом напряму, тунель не потрібен.
 		return
 	}
 	in.mu.Lock()
@@ -1109,7 +925,6 @@ func (g *GuestService) ensureLocalUDP(address, cid string) {
 		launchlog.Info(compGuest, "[%s] UDP-вхід порту %d: локальний сервер %s → голос напряму на %s", cid, port, address, target)
 	}
 	if !in.preferLocal {
-		// Перемкнулись на локальний сервер: джерела, закріплені за чужою кімнатою, скидаємо.
 		in.bySrc = make(map[string]*guestRoom)
 	}
 	in.localTarget = target
@@ -1134,8 +949,6 @@ func (g *GuestService) udpInboundLoop(in *udpInbound) {
 
 		key := src.String()
 		in.mu.Lock()
-		// Локальний сервер: джерело вже закріплене за ним, або це нове джерело
-		// і останнім обрано локальний маршрут.
 		if in.localTarget != "" && (in.localSrc[key] || (in.bySrc[key] == nil && in.preferLocal)) {
 			if !in.localSrc[key] {
 				in.localSrc[key] = true
@@ -1196,14 +1009,12 @@ func (g *GuestService) closeUDPInbounds() {
 	}
 }
 
-// ensureRoomTunnel лишено для сумісності викликів; UDP тепер іде через
-// спільний вхід 127.0.0.2 (ensureUDPInbound).
+// ensureRoomTunnel лишено для сумісності викликів.
 func (g *GuestService) ensureRoomTunnel(r *guestRoom, port int) {
 	g.ensureUDPInbound(r, port)
 }
 
-// forwardToRoom — пакет прийшов на тунельний слухач конкретної кімнати r,
-// форвардимо саме в неї (адреса вже однозначна, бо сокет per-room).
+// forwardToRoom — пакет прийшов на тунельний слухач конкретної кімнати r.
 func (g *GuestService) forwardToRoom(r *guestRoom, pc net.PacketConn, src net.Addr, payload []byte) {
 	room := r.getRoomInfo()
 	if room.HostTailscaleIP == "" || room.UDPPort == "" {
@@ -1223,8 +1034,7 @@ func (g *GuestService) forwardToRoom(r *guestRoom, pc net.PacketConn, src net.Ad
 	})
 }
 
-// dialVoiceTunnel відкриває UDP-з'єднання до хоста через спільну гостьову
-// ноду — tailnet IP і порт хоста (room.HostTailscaleIP:room.UDPPort).
+// dialVoiceTunnel відкриває UDP-з'єднання до хоста через спільну гостьову ноду.
 func (g *GuestService) dialVoiceTunnel(room RoomInfo) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -1242,11 +1052,7 @@ func (g *GuestService) dialVoiceTunnel(room RoomInfo) (net.Conn, error) {
 	return conn, nil
 }
 
-// StopUDP більше нічого локально не слухає (запасний спільний слухач
-// 127.0.0.1:<port> видалено — голосовий клієнт ходить прямо на IP:порт
-// тунелю кімнати). Лишається лише для сумісності з UI: знімає галочку
-// статусу. Per-room тунелі тут НЕ чіпаємо — вони гаснуть разом зі своєю
-// кімнатою (closeRoom).
+// StopUDP більше нічого локально не слухає.
 func (g *GuestService) StopUDP() error {
 	g.udpMu.Lock()
 	g.udpEnabled = false
@@ -1254,11 +1060,7 @@ func (g *GuestService) StopUDP() error {
 	return nil
 }
 
-// SetVoicePort — лишається для сумісності з наявним UI (галочка+поле
-// порту), але більше не піднімає жодного локального слухача: голос
-// тепер тунелюється автоматично разом із кімнатою (setLastRoom →
-// ensureRoomTunnel), на IP:порту самого сервера, а не на окремому
-// 127.0.0.1:<port>. Тут лише зберігаємо стан галочки для UDPStatus.
+// SetVoicePort — лишається для сумісності з наявним UI (галочка+поле порту).
 func (g *GuestService) SetVoicePort(enabled bool, voicePort int) error {
 	if enabled && (voicePort <= 0 || voicePort > 65535) {
 		return fmt.Errorf("p2p: некоректний порт голосу: %d", voicePort)
@@ -1269,10 +1071,7 @@ func (g *GuestService) SetVoicePort(enabled bool, voicePort int) error {
 	return nil
 }
 
-// UDPStatus повертає (увімкнено, порт тунелю) для UI. Порт голосу мода
-// (127.0.0.1:X) більше не існує як окрема сутність — гравець ходить
-// прямо на порт тунелю кімнати, тому другим значенням повертаємо той
-// самий tunnelPort (щоб не ламати сигнатуру виклику в api.go).
+// UDPStatus повертає (увімкнено, порт тунелю) для UI.
 func (g *GuestService) UDPStatus() (bool, int, int) {
 	g.udpMu.Lock()
 	enabled := g.udpEnabled
@@ -1292,8 +1091,7 @@ func (g *GuestService) UDPStatus() (bool, int, int) {
 	return enabled, tunnelPort, tunnelPort
 }
 
-// Stop зупиняє зовнішній listener, гасить УСІ активні кімнати і спільну
-// tsnet-ноду. Викликається при закритті лаунчера.
+// Stop зупиняє зовнішній listener, гасить усі активні кімнати і спільну tsnet-ноду.
 func (g *GuestService) Stop() error {
 	var err error
 	g.stopOnce.Do(func() {

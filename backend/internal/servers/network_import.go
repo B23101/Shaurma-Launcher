@@ -1,7 +1,4 @@
-// network_import.go — додавання готової мережі з теки: проксі Velocity і
-// сервери лежать у підтеках однієї папки (напр. CYBERCLUB/velocity,
-// CYBERCLUB/hub, CYBERCLUB/survival). Лаунчер додає їх усі разом, а мережу
-// бере з velocity.toml проксі — імена й порядок входу лишаються як були.
+// network_import.go — додавання готової мережі з теки: проксі Velocity і сервери лежать у підтеках однієї папки.
 package servers
 
 import (
@@ -19,10 +16,8 @@ type NetworkFolderServer struct {
 	Core      string `json:"core"`
 	MCVersion string `json:"mcVersion"`
 	Port      int    `json:"port"`
-	// Known — уже доданий у лаунчер (буде лише прив'язаний до мережі).
-	Known bool `json:"known"`
-	// Skip — чому сервер не буде додано ("" — додається).
-	Skip string `json:"skip,omitempty"`
+	Known     bool   `json:"known"`
+	Skip      string `json:"skip,omitempty"`
 }
 
 // NetworkFolderInfo — що лежить у теці мережі.
@@ -47,7 +42,6 @@ func (a *API) serverByDir(dir string) *Server {
 }
 
 // DetectNetworkFolder дивиться підтеки: які з них сервери і чи є проксі.
-// Мережа — це ≥2 сервери, серед них Velocity.
 func (a *API) DetectNetworkFolder(dir string) (NetworkFolderInfo, error) {
 	info := NetworkFolderInfo{Dir: dir, Servers: []NetworkFolderServer{}}
 	entries, err := os.ReadDir(dir)
@@ -74,7 +68,6 @@ func (a *API) DetectNetworkFolder(dir string) (NetworkFolderInfo, error) {
 		}
 		info.Servers = append(info.Servers, fs)
 	}
-	// Проксі першим, далі за назвою.
 	sort.SliceStable(info.Servers, func(i, j int) bool {
 		pi, pj := info.Servers[i].Core == CoreVelocity, info.Servers[j].Core == CoreVelocity
 		if pi != pj {
@@ -97,8 +90,7 @@ type NetworkImportResult struct {
 	Errors  []string `json:"errors"`
 }
 
-// ImportNetworkFolder додає всі сервери теки (крім уже доданих і без EULA)
-// і будує мережу проксі з його velocity.toml.
+// ImportNetworkFolder додає всі сервери теки.
 func (a *API) ImportNetworkFolder(dir string) (NetworkImportResult, error) {
 	res := NetworkImportResult{Errors: []string{}}
 	info, err := a.DetectNetworkFolder(dir)
@@ -109,7 +101,6 @@ func (a *API) ImportNetworkFolder(dir string) (NetworkImportResult, error) {
 		return res, fmt.Errorf("у теці немає проксі Velocity (velocity.toml + velocity.jar)")
 	}
 	proxyID := ""
-	// Спершу backend-и: імпорт мережі зіставляє їх із [servers] за портом.
 	for _, pass := range []bool{false, true} {
 		for _, fs := range info.Servers {
 			if (fs.Core == CoreVelocity) != pass || fs.Skip != "" {
@@ -140,8 +131,6 @@ func (a *API) ImportNetworkFolder(dir string) (NetworkImportResult, error) {
 	if err != nil {
 		return res, err
 	}
-	// Мережу будуємо одразу (імпорт з velocity.toml), але файли не
-	// переписуємо, поки користувач нічого не змінив і не запустив проксі.
 	if _, err := LoadNetwork(proxy.Dir); err != nil {
 		a.loadNetwork(proxy)
 	}

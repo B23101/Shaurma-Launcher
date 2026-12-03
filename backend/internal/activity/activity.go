@@ -1,8 +1,4 @@
-// Package activity — єдиний реєстр довгих операцій лаунчера (передачі
-// друзям, встановлення ядра сервера, міграції, експорт, бекапи…). Із нього
-// живиться індикатор активності у верхній панелі та прогрес у панелі
-// завдань Windows. Реєстр нічого не знає про Wails: App оновлює його з
-// подій прогресу й сам розсилає знімок.
+// Package activity.
 package activity
 
 import (
@@ -15,8 +11,6 @@ import (
 const (
 	StateRunning = "running"
 	StatePaused  = "paused"
-	// StateWaiting — операція відкрита, але зараз нічого не робить (напр.
-	// передача чекає, поки друг прийме). Видно у списку, але не в таскбарі.
 	StateWaiting = "waiting"
 	StateError   = "error"
 	StateDone    = "done"
@@ -25,21 +19,17 @@ const (
 // Linger — скільки завершена операція ще видна у списку (підсумок не губиться).
 const Linger = 8 * time.Second
 
-// Stale — операцію без оновлень довше за цей час вважаємо покинутою
-// (подія завершення загубилась) і прибираємо, щоб таскбар не «висів».
+// Stale — операцію без оновлень довше за цей час вважаємо покинутою (подія завершення загубилась) і прибираємо.
 const Stale = 2 * time.Minute
 
 // Activity — одна довга операція.
 type Activity struct {
-	ID    string `json:"id"`
-	Kind  string `json:"kind"`
-	Title string `json:"title"`
-	// Detail — поточний крок / файл / причина помилки.
-	Detail string `json:"detail,omitempty"`
-	// Percent — 0..100; -1 — невідомо (нескінченний бар).
-	Percent int    `json:"percent"`
-	State   string `json:"state"`
-	// Target — id об'єкта (збірка, сервер, передача) для переходу з UI.
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Title     string `json:"title"`
+	Detail    string `json:"detail,omitempty"`
+	Percent   int    `json:"percent"`
+	State     string `json:"state"`
 	Target    string `json:"target,omitempty"`
 	StartedAt int64  `json:"startedAt"`
 	UpdatedAt int64  `json:"updatedAt"`
@@ -68,8 +58,7 @@ func (r *Registry) Has(id string) bool {
 	return ok
 }
 
-// Update додає або оновлює операцію. Порожні Kind/Title/Target не
-// затирають уже відомі. Повертає true, якщо щось змінилось.
+// Update додає або оновлює операцію.
 func (r *Registry) Update(a Activity) bool {
 	if a.ID == "" {
 		return false
@@ -102,11 +91,9 @@ func (r *Registry) Update(a Activity) bool {
 		a.Target = cur.Target
 	}
 	a.StartedAt = cur.StartedAt
-	// Завершена операція знову стає активною — це новий запуск (повтор).
 	if cur.Finished() && !a.Finished() {
 		a.StartedAt = ms
 	}
-	// UpdatedAt оновлюється завжди (операція жива), але змінами не рахується.
 	a.UpdatedAt = cur.UpdatedAt
 	changed := *cur != a
 	a.UpdatedAt = ms
@@ -114,8 +101,7 @@ func (r *Registry) Update(a Activity) bool {
 	return changed
 }
 
-// Finish позначає операцію завершеною (errText != "" — помилкою). Невідомий
-// id ігнорується: завершувати нема чого.
+// Finish позначає операцію завершеною (errText != "" — помилкою).
 func (r *Registry) Finish(id, errText string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -131,7 +117,7 @@ func (r *Registry) Finish(id, errText string) bool {
 	return true
 }
 
-// Remove прибирає операцію без підсумку (напр. користувач відхилив передачу).
+// Remove прибирає операцію без підсумку.
 func (r *Registry) Remove(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -142,10 +128,7 @@ func (r *Registry) Remove(id string) bool {
 	return true
 }
 
-// Snapshot повертає поточний список (від найстаршої до найновішої),
-// попередньо прибравши завершені довше за Linger і покинуті довше за Stale.
-// next — коли наступна завершена операція має зникнути (0 — таких немає):
-// викликач перемальовує UI в цей момент.
+// Snapshot повертає поточний список (від найстаршої до найновішої).
 func (r *Registry) Snapshot() (list []Activity, next time.Duration) {
 	now := r.now()
 	ms := now.UnixMilli()
@@ -174,14 +157,11 @@ func (r *Registry) Snapshot() (list []Activity, next time.Duration) {
 	return list, next
 }
 
-// Aggregate зводить операції до одного стану панелі завдань: найбільший %
-// серед активних (indeterminate, якщо жодна не знає свого %), інакше
-// найбільший % серед призупинених, інакше помилка, якщо щойно була.
+// Aggregate зводить операції до одного стану панелі завдань.
 type Aggregate struct {
 	Running, Paused, Error bool
-	// RunningPercent — -1, якщо жодна активна не знає свого %.
-	RunningPercent int
-	PausedPercent  int
+	RunningPercent         int
+	PausedPercent          int
 }
 
 // Add враховує одну операцію (state + percent) в агрегаті.

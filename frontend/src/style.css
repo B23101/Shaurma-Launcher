@@ -1,6 +1,5 @@
 @import '@tabler/icons-webfont/dist/tabler-icons.min.css';
 
-/* Native controls retain the appearance of the existing selectable rows. */
 :where(button.ctx-item, button.dd-item, button.chip, button.loader-opt, button.lang-opt, button.accent-opt) {
   appearance: none; font: inherit; color: inherit; text-align: inherit; background: none; border: 0;
 }
@@ -9,23 +8,11 @@
   outline: 2px solid var(--orange); outline-offset: 2px;
 }
 
-/* ── Заповнені (filled) іконки Tabler ────────────────────────────────────
-   tabler-icons.min.css (контурний шрифт) НЕ містить жодного гліфа
-   ti-*-filled — вони лежать в ОКРЕМОМУ шрифті tabler-icons-filled, який
-   пакет не підключає. Через це всі «заповнені» іконки інтерфейсу
-   (заповнена зірочка закладки, кнопка ▶ відео, індикатор «запущено»,
-   галочка обраної теми) рендерились НЕВИДИМИМИ: клас був, а гліфа в
-   завантаженому шрифті немає. Рішення: підключаємо filled-шрифт і
-   точечно перемикаємо на нього ТІЛЬКИ ті класи, що реально
-   використовуються в коді (кодпоінти взяті з tabler-icons-filled.css).
-   Глобально шрифт НЕ міняється — звичайні контурні іконки лишаються як є. */
 @font-face {
   font-family: "tabler-icons-filled";
   font-style: normal;
   font-weight: 400;
   font-display: block;
-  /* Лише woff2: WebView2 (Windows) і WebKitGTK (Linux) його підтримують, а
-     .woff/.ttf того самого шрифта лише роздували інсталятор на кілька МБ. */
   src: url("../node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons-filled.woff2?v3.46.0") format("woff2");
 }
 .ti-star-filled { font-family: "tabler-icons-filled" !important; }
@@ -39,24 +26,8 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
-/* Картинки не можна хапати і перетягувати (HTML-драг картинки залишає
-   «примару» і збиває drag&drop збірок/серверів) — вимикаємо глобально. */
 img { -webkit-user-drag: none; user-drag: none; user-select: none; -webkit-user-select: none; }
 
-/* ═══ Глобальний кастомний скролбар (замість ванільного зі стрілками) ═══
-   Кожен скрольований елемент отримує стиль лаунчера автоматично:
-   тонкий, без стрілок зверху/знизу (::-webkit-scrollbar-button сховані),
-   колір через CSS-змінні — тому коректно працює і в білій темі
-   (html[data-theme="light"] перевизначає --hover-strong/--border-hi).
-   Більш специфічні правила (напр. .content, .gc-term) перекривають
-   ширину/радіус поверх цих дефолтів. */
-/* ЄДИНИЙ скролбар для всього лаунчера. Раніше на `*` стояло
-   `scrollbar-width`/`scrollbar-color`: у сучасному Chromium (WebView2) вони
-   ВІДМИКАЮТЬ ::-webkit-scrollbar, тож одні блоки (.content) малювали кастомний
-   стрілочний скрол, а інші (.st-main у налаштуваннях) — системний тонкий.
-   Тепер стандартні властивості діють лише там, де ::-webkit-scrollbar не
-   підтримується (Firefox), а у Chromium/WebKit усюди один стиль нижче.
-   Локальні перевизначення ширини/кольору скролбара не додавати. */
 @supports not selector(::-webkit-scrollbar) {
   * { scrollbar-width: thin; scrollbar-color: var(--hover-strong) transparent; }
 }
@@ -67,14 +38,10 @@ img { -webkit-user-drag: none; user-drag: none; user-select: none; -webkit-user-
 *::-webkit-scrollbar-button { display:none; width:0; height:0; }
 *::-webkit-scrollbar-corner { background:transparent; }
 
-/* Числові поля: нативні стрілки сховані скрізь — крок дає NumberInput. */
 input[type=number] { -moz-appearance:textfield; appearance:textfield; }
 input[type=number]::-webkit-inner-spin-button,
 input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; appearance:none; margin:0; display:none; }
 
-/* Ванільний <select>: страховка на випадок, якщо десь лишився нативний
-   випадаючий список — виглядає як кастомний контрол лаунчера (без
-   системних стрілок, з шевроном, підтримує білу тему). */
 select {
   appearance:none; -webkit-appearance:none;
   background:var(--bg-input) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;
@@ -88,9 +55,6 @@ select:focus { outline:none; border-color:var(--violet); }
 select option { background:var(--bg-panel); color:var(--text); }
 
 :root {
-  /* Аліас --bg (старий код місцями використовував var(--bg), якого ніколи
-     не було — фони виходили прозорими/битими). Тепер синонім панельного
-     фону; у світлій темі перевизначається разом з --bg-panel. */
   --bg:          var(--bg-panel);
   --bg-app:      #0f0f0f;
   --bg-window:   #161616;
@@ -104,45 +68,33 @@ select option { background:var(--bg-panel); color:var(--text); }
   --hover-strong:rgba(255,255,255,.10);
   --text:        #ffffff;
   --text-mute:   #a0a0a0;
-  /* #666 на #1e1e1e давав ~3.3:1; #8c8c8c ≥ 4.5:1 на картках і панелях */
   --text-dim:    #8c8c8c;
   --orange:      #ff901e;
   --orange-2:    #ff8633;
-  --orange-rgb:  255, 144, 30; /* для rgba(var(--orange-rgb), .x) — акцентна тема */
-  /* Готовий акцентний градієнт (ставиться applyAccent), дефолт = помаранч.
-     Для «градієнтних» акцентів (sunset/ocean/aurora) — видимий двоколір. */
+  --orange-rgb:  255, 144, 30;
   --accent-grad: linear-gradient(135deg, var(--orange), var(--orange-2));
   --violet:      #7b4dff;
   --violet-l:    #9d7cff;
   --green:       #10b981;
   --blue:        #3b82f6;
-  --blue-rgb:    59, 130, 246; /* для rgba(var(--blue-rgb), .x) — оновлення лаунчера (синє, не помаранчеве) */
+  --blue-rgb:    59, 130, 246;
   --red:         #ef4444;
   --yellow:      #f59e0b;
-  --st-away:     #a78bfa; /* статус «відійшов» — фіолетовий, щоб не плутався з помаранчевим «у грі» */
+  --st-away:     #a78bfa;
   --r-sm: 8px;  --r-md: 10px;  --r-lg: 16px;  --r-xl: 24px;
-  /* Найменший розмір тексту в інтерфейсі. Нижче 11px текст нечитабельний на
-     ноутбуках зі шкалою Windows 100% (дрібні підписи, бейджі, kbd-підказки). */
   --fs-min: 11px;
-  /* Відступ модалок від країв вікна (оверлей + max-height). На низьких
-     вікнах ноутбука зменшується в блоці «Ноутбуки» в кінці файлу. */
   --modal-gap: 30px;
   --font-ui:  'Inter','Segoe UI',sans-serif;
   --font-mono: 'JetBrains Mono','Consolas',monospace;
-  /* ── Глибина (як на сайті): одна шкала тіней замість рамок «для об'єму».
-     --lift — поверхня, що лежить на фоні (тонкий обвід + м'яка тінь);
-     --elev-1..4 — дедалі вищі шари: підказки → меню → модалки → повноекранні. */
   --lift: 0 1px 0 rgba(255,255,255,.04) inset, 0 0 0 1px var(--border), 0 1px 2px rgba(0,0,0,.3), 0 12px 32px -12px rgba(0,0,0,.5);
   --elev-1: 0 1px 2px rgba(0,0,0,.3);
   --elev-2: 0 6px 16px -6px rgba(0,0,0,.5);
   --elev-3: 0 18px 40px -14px rgba(0,0,0,.6);
   --elev-4: 0 40px 90px -30px rgba(0,0,0,.7);
-  --accent-ink: #1c0e00; /* текст на акцентній заливці; applyAccent уточнює */
+  --accent-ink: #1c0e00;
   --ease-out: cubic-bezier(.2,0,0,1);
 }
 
-/* Світла тема: data-theme="light" на <html> (встановлюється theme.svelte.ts
-   applyTheme). Перевизначає лише кольори — розміри/радіуси спільні. */
 html[data-theme="light"] {
   --bg-app:      #f3f4f6;
   --bg-window:   #ffffff;
@@ -156,7 +108,6 @@ html[data-theme="light"] {
   --hover-strong:rgba(0,0,0,.09);
   --text:        #1a1a1a;
   --text-mute:   #5c6570;
-  /* #9aa1ab на білому давав 2.6:1 — нечитабельно; #646b76 ≥ 4.5:1 на всіх фонах теми */
   --text-dim:    #646b76;
   --lift: 0 0 0 1px var(--border), 0 1px 2px rgba(0,0,0,.06), 0 12px 32px -14px rgba(0,0,0,.18);
   --elev-1: 0 1px 2px rgba(0,0,0,.08);
@@ -165,10 +116,6 @@ html[data-theme="light"] {
   --elev-4: 0 40px 90px -30px rgba(0,0,0,.28);
 }
 
-/* OLED-тема: СУТНЬО чистий чорний — класичний #000 (не #0f0f0f!).
-   Справжній чорний вимикає OLED-пікселі → зекономлена батарея і глибший
-   контраст. Картки ледь темно-сірі (#0c0c0c), щоб їх межі візуально
-   відділялися від фону тонкими світлими рамками. */
 html[data-theme="oled"] {
   --bg-app:      #000000;
   --bg-window:   #000000;
@@ -193,10 +140,9 @@ body {
 }
 
 #app { width:100%; height:100vh; display:flex; }
+html[data-ui-zoom] #app { height:100%; }
 
 .sidebar {
-  /* Ширина керується з JS: --sb-w (від 220 до 400px, localStorage).
-     Стиснений стан (68px) — окремим правилом нижче. */
   width:var(--sb-w, 220px); min-width:var(--sb-w, 220px);
   background:var(--bg-window);
   border-right:1px solid var(--border);
@@ -207,15 +153,6 @@ body {
 }
 .sidebar.collapsed { width:68px; min-width:68px; }
 
-/* ── Плавне згортання sidebar ─────────────────────────────────────────
-   Раніше текстові/другорядні елементи (назва лаунчера, підписи навігації,
-   інфо збірки, метадані папки, акаунт у футері) ховались миттєвим
-   display:none — сайдбар анімував лише свою ширину (.22s), а вміст
-   всередині «стрибав» без жодного переходу, через що collapse/expand
-   виглядав різким і кривим. Тепер ці елементи анімуються opacity+width
-   у тому самому темпі й easing, що й сама колонка, і escape із display:
-   none/flex тільки ПІСЛЯ завершення переходу (visibility), щоб текст не
-   переносився й не «блимав» посеред анімації. */
 .logo-text,
 .nav-item span:not(.nav-tag),
 .user-meta,
@@ -236,31 +173,16 @@ body {
 .sidebar.collapsed .section-header { display:none; }
 .sidebar.collapsed .logo-area { justify-content:center; padding:16px 0 18px; }
 .sidebar.collapsed .sidebar-footer { justify-content:center; padding:10px 0 14px; gap:0; }
-/* gap:0 — приховані .user-meta/.dot-btn мають max-width:0, але flex-gap між
-   ними лишався (11px × кількість елементів) і зсував аватар вліво від центру. */
 .sidebar.collapsed .sidebar-collapse-btn { transform:rotate(180deg); }
-/* У стисненому sidebar навігація — квадратні іконки по центру, більші
-   (не видовжені вправо): приховуємо текст, центруємо і збільшуємо іконку. */
 .sidebar.collapsed .nav-list { padding:0 0 6px; align-items:center; }
 .sidebar.collapsed .nav-item { box-sizing:border-box; width:var(--sbc-tile); margin:0 auto; justify-content:center; padding:10px 0; gap:0; }
 .sidebar.collapsed .nav-item i { font-size:18px; width:auto; }
 
-/* ── Голови друзів онлайн на пункті «Друзі» ───────────────────────────
-   Пункт навігації лишається однією кнопкою: підпис, стек 2D-голів і
-   бейдж непрочитаного лежать в одному рядку. .nav-aside притискається
-   вправо (замість старого margin-left:auto у самого .nav-badge). */
 .nav-item .nav-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .nav-item .nav-aside { margin-left:auto; display:flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; }
-/* padding+від'ємний margin: кільце статусу (outline за межами голови) не обрізається
-   і не змінює розкладку рядка. */
 .nav-item .nav-heads { display:flex; align-items:center; gap:8px; min-width:0; overflow:visible; padding:4px; margin:-4px; }
-/* Голови — не «справжні» іконки пункту: гасимо загальні правила .nav-item i
-   (ширина 17px, pop-анімація) для крапки статусу всередині голови. */
 .nav-item .nav-heads i { width:auto; font-size:12px; transform:none !important; }
 .nav-item .nav-heads-more { font:800 var(--fs-min)/1 var(--font-ui); color:var(--text-dim); }
-/* ── Іконки запущених серверів на пункті «Сервери» ──
-   Квадратики 22px у кольорі сервера (PNG або пресет-іконка) із зеленим
-   кільцем «працює» — за аналогією з головами друзів. */
 .nav-item .nav-srv {
   position:relative; width:22px; height:22px; flex:0 0 22px; border-radius:6px;
   display:inline-flex; align-items:center; justify-content:center;
@@ -269,26 +191,16 @@ body {
 }
 .nav-item .nav-srv img { width:100%; height:100%; object-fit:cover; display:block; border-radius:inherit; }
 .nav-item .nav-heads .nav-srv i { font-size:13px; line-height:1; }
-/* Крапка «є запущені сервери» — лише у згорнутому sidebar (де підпис і
-   іконки серверів сховані). <i>, а не <span>: правило .nav-item span:not()
-   ховає всі span у згорнутому стані. */
 .nav-item i.nav-live-dot { display:none; }
 .sidebar.collapsed .nav-item i.nav-live-dot {
   display:block; position:absolute; top:6px; right:10px; width:8px; height:8px; font-size:0;
   border-radius:50%; background:var(--green, #10b981); box-shadow:0 0 0 2px var(--bg-window);
   transform:none !important; animation:none !important;
 }
-/* Голови — прикраса, а не зміст: вони ніколи не мають «налягати» на підпис.
-   Тому при ВУЗЬКОМУ розгорнутому sidebar (клас narrow ставить JS) і в
-   ЗГОРНУТОМУ (де лишилась лише іконка) голови зникають, а бейдж і підпис
-   лишаються. */
 .sidebar.narrow .nav-item .nav-heads,
 .sidebar.collapsed .nav-item .nav-heads { display:none; }
-/* Згорнутий sidebar: підпис і голови зникають, бейдж непрочитаного
-   лишається (він і так позиціонується абсолютно у кутику пункту). */
 .sidebar.collapsed .nav-item .nav-aside { opacity:1; max-width:none; visibility:visible; overflow:visible; margin:0; }
 
-/* ── Ресайз-хендл правого краю ── */
 .sb-resize {
   position:absolute; top:0; right:-1px; bottom:0; width:5px;
   cursor:col-resize; z-index:4;
@@ -317,9 +229,6 @@ body {
 .logo-text { display:flex; flex-direction:column; gap:1px; }
 .logo-title { font-size:14.5px; font-weight:800; letter-spacing:.3px; }
 .logo-sub   { font-size:8.5px; font-weight:700; color:var(--text-mute); letter-spacing:1.8px; }
-/* Позначка «офлайн» під назвою лаунчера (network:status з бекенду):
-   маленький помаранчевий бейдж з іконкою wifi-off, видимий на всіх
-   сторінках, доки інтернет не відновиться. */
 .logo-offline {
   display:inline-flex; align-items:center; gap:4px; margin-top:3px;
   font-size:var(--fs-min); font-weight:700; letter-spacing:.4px; color:var(--orange);
@@ -355,14 +264,6 @@ body {
   animation:nav-activate .28s cubic-bezier(.34,1.56,.64,1);
 }
 .nav-item.active i { color:var(--orange); animation:nav-icon-pop .3s cubic-bezier(.34,1.56,.64,1); }
-/* Деактивація: пункт, що ЩОЙНО втратив .active (переключились на інший
-   розділ), на короткий час отримує від JS клас .just-deactivated і грає
-   «згасання» фону/бордера — симетрично до nav-activate. Клас навмисно
-   НЕ прив'язаний до :not(.active) (це спрацьовувало б і на звичайний
-   mount кожного неактивного пункту) — його додає/знімає JS лише в
-   момент реальної зміни активного пункту, тому анімація йде рівно один
-   раз на реальний перехід. animation-fill-mode:both тримає кінцевий
-   (прозорий) стан, поки клас не знято таймером. */
 .nav-item.just-deactivated {
   animation:nav-deactivate .22s ease-out both;
 }
@@ -370,10 +271,6 @@ body {
   0%   { background:var(--bg-card); border-color:var(--border-hi); box-shadow:0 4px 12px rgba(0,0,0,.2); }
   100% { background:transparent; border-color:transparent; box-shadow:none; }
 }
-/* Переключення між розділами sidebar: коротка пружна поява картки/іконки
-   замість миттєвої зміни фону — робить факт перемикання розділу помітним,
-   а не «клацнув і ніби нічого не сталось». Один прогін, без нескінченного
-   зациклення (щоб активний пункт не «дихав» постійно). */
 @keyframes nav-activate {
   0%   { transform:scale(.94); box-shadow:0 0 0 rgba(0,0,0,0); }
   60%  { transform:scale(1.015); }
@@ -385,23 +282,12 @@ body {
   100% { transform:scale(1) rotate(0deg); }
 }
 
-/* ── Каскадна поява елементів списків (моди, сервери, збірки, версії) ──
-   Клас .rise-in задає анімацію появи знизу вгору; елементи, що хочуть
-   каскад (один за одним), додатково задають inline animation-delay через
-   індекс у {#each}. Без цього класу списки з'являлися б "стрибком". */
-/* backwards, а не both: після кінця анімації елемент повертається до звичайних
-   стилів — без постійного composited-шару на кожній плитці і з робочим
-   hover-transform (fill-mode forwards перекривав його). */
 .rise-in { animation:rise-in .16s cubic-bezier(.22,1,.36,1) backwards; }
 @keyframes rise-in {
   from { opacity:0; transform:translateY(4px); }
   to   { opacity:1; transform:translateY(0); }
 }
 
-/* М'який «підйом-опускання» іконки порожнього стану (порожня галерея
-   збірки, порожні вкладки сторінки мода) — той самий підхід, що
-   cb-float у браузері контенту: порожній стан виглядає живим, а не
-   статичною заглушкою. Вішається класом .empty-float на саму іконку. */
 .empty-float { animation:empty-float 4s ease-in-out infinite; }
 @keyframes empty-float {
   0%, 100% { transform:translateY(0); }
@@ -409,28 +295,11 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .rise-in, .cb-card, .inst-tile, .sb-pack { animation-duration:.01s !important; animation-delay:0ms !important; }
-  /* infinite-анімація при 1ms «тремтіла» б — повністю вимикаємо */
   .empty-float { animation:none; }
 }
-/* Те саме для перемикача «Анімації інтерфейсу» і Performance Mode:
-   глобальне правило ставить infinite-анімаціям 1ms (рестарт щомс) —
-   явно глушимо до нуля. */
 html[data-animations="off"] .empty-float,
 html[data-performance-mode="on"] .empty-float { animation:none !important; }
 
-/* ── Глобальний вимикач декоративних анімацій (Налаштування → Вигляд →
-   «Анімації інтерфейсу») ─────────────────────────────────────────────
-   За замовчуванням data-animations="on" (сет в applyAnimations() при
-   старті). Коли "off": глушимо ВСІ CSS animation/transition в інтерфейсі
-   до 1ms — той самий підхід, що вже є вище для prefers-reduced-motion,
-   але як явний перемикач користувача, а не системна ОС-налаштування.
-   1ms замість 0ms: 0 у деяких браузерах взагалі пропускає animationend
-   і ламає код, що чекає на завершення переходу (наприклад
-   .just-deactivated таймери в App.svelte, чи Svelte-transition'и) —
-   1ms спрацьовує миттєво для ока, але події все ще стріляють.
-   Виняток — .spin/@keyframes spin та інші ІНФОРМАТИВНІ індикатори
-   завантаження (крутиться, поки триває реальна дія): вони НЕ декоративні,
-   а показують реальний стан, тому не вимикаються цим перемикачем. */
 html[data-animations="off"] *,
 html[data-animations="off"] *::before,
 html[data-animations="off"] *::after {
@@ -446,35 +315,14 @@ html[data-animations="off"] [class*="spin"] {
   animation-duration: 1s !important;
 }
 
-/* ── Performance Mode (Налаштування → Вигляд → «Режим продуктивності») ──
-   Окремо від data-animations: той лише глушить тривалість переходів,
-   а Performance Mode ще й ЗНІМАЄ важкі композиційні ефекти — насамперед
-   backdrop-filter: blur() (найдорожча GPU-композиція в Chromium/WebView2,
-   і в цьому лаунчері використовується масово: модалки, sticky-топбари,
-   картки, dropdown-меню) та box-shadow/filter:blur() на декоративних
-   елементах. Призначено для справді слабких/старих iGPU, де самого
-   вимкнення анімацій замало — блюр рендериться навіть у статичному кадрі.
-   Не займає transition/animation — за них відповідає data-animations,
-   обидва перемикачі незалежні й можуть бути увімкнені окремо. */
 html[data-performance-mode="on"] *,
 html[data-performance-mode="on"] *::before,
 html[data-performance-mode="on"] *::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  /* filter: ЗНІМАЄМО з УСІХ елементів (не лише зі списку класів):
-     aurora-блоби, розмиття фону карток, glow-ефекти — усе, що
-     рендерить GPU-композицію в кожному кадрі. Раніше покривалися
-     лише окремі класи + inline blur, і половина декоративних blur()
-     лишалась — «режим працював на словах». */
   filter: none !important;
-  /* box-shadow: великі/багатошарові тіні — теж дорога композиція
-     (особливо на картках з hover-підсвіткою). У режимі продуктивності
-     інтерфейс стає плоским. */
   box-shadow: none !important;
 }
-/* «Важкі переходи» (опис налаштування): тривалість transition/animation
-   обнуляється, як у data-animations, — щоб режим працював повністю,
-   а не лише знімав blur. Спінери лишаються живими (1s, як нижче). */
 html[data-performance-mode="on"] *,
 html[data-performance-mode="on"] *::before,
 html[data-performance-mode="on"] *::after {
@@ -489,9 +337,6 @@ html[data-performance-mode="on"] .ti-loader,
 html[data-performance-mode="on"] [class*="spin"] {
   animation-duration: 1s !important;
 }
-/* Скелетон-шимер і float-іконки у режимі продуктивності:
-   1ms-анімація на infinite робить їх «дьорганими» (кожен мс — рестарт).
-   Вимикаємо повністю — статичний фон без мерехтіння. */
 html[data-performance-mode="on"] .cb-skel,
 html[data-performance-mode="on"] .cb-card-skel,
 html[data-performance-mode="on"] .cb-empty i {
@@ -500,20 +345,6 @@ html[data-performance-mode="on"] .cb-empty i {
   background: var(--bg-input) !important;
 }
 
-/* ── Linux (WebKitGTK): автоматичне зняття backdrop-filter ─────────────
-   data-platform="linux" ставиться в App.svelte з App.GetPlatform()
-   (runtime.GOOS) одразу при старті — ДО Performance Mode і НЕЗАЛЕЖНО від
-   нього: рушій вікна на Linux (WebKitGTK) не Chromium/WebView2, як на
-   Windows, і backdrop-filter: blur() (модалки, sticky-топбари,
-   dropdown-меню — використовується масово) там рендериться без апаратної
-   GPU-композиції — кожен кадр перераховується програмно, тому будь-який
-   transition/анімація поруч із blur-елементом стабільно «сіпається».
-   Це властивість платформи, а не щось, що користувач мав би вмикати
-   вручну через Режим продуктивності (який до того ж прибирає ще й
-   box-shadow/filter та обнуляє transition/animation — набагато грубіше,
-   ніж потрібно тут). Знімаємо ЛИШЕ backdrop-filter, лишаючи звичайні
-   transition/animation/box-shadow живими — на Linux дьоргається саме
-   blur-композиція, а не переходи самі по собі. */
 html[data-platform="linux"] *,
 html[data-platform="linux"] *::before,
 html[data-platform="linux"] *::after {
@@ -521,17 +352,11 @@ html[data-platform="linux"] *::after {
   -webkit-backdrop-filter: none !important;
 }
 
-/* Правило «вікно неактивне → анімації не грають»: коли лаунчер поза
-   фокусом (App.svelte ставить data-window-active="off"), ПАУЗИМО всі CSS
-   keyframes на поточному кадрі (animation-play-state: paused — справжня
-   пауза; animation-duration:1ms на infinite-анімаціях виглядав як шалене
-   «продовження» і разом з підміною GIF-картинок створював дригання).
-   GIF/WebP-іконки заморожуються окремо — компонентом AnimatedIcon
-   (поточний кадр через canvas, без стрибка на перший кадр). */
-html[data-window-active="off"] *,
-html[data-window-active="off"] *::before,
-html[data-window-active="off"] *::after {
-  animation-play-state: paused !important;
+html[data-window-active="off"]:not([data-inactive-freeze="off"]) *,
+html[data-window-active="off"]:not([data-inactive-freeze="off"]) *::before,
+html[data-window-active="off"]:not([data-inactive-freeze="off"]) *::after {
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
   animation-delay: 0ms !important;
   transition-duration: 1ms !important;
   transition-delay: 0ms !important;
@@ -546,13 +371,6 @@ html[data-window-active="off"] *::after {
   transition:background .15s, border-color .15s, box-shadow .2s ease,
     transform .15s cubic-bezier(.34,1.56,.64,1);
   position:relative; flex-direction:row; flex-wrap:wrap;
-  /* ВАЖЛИВО: тут НЕМАЄ always-on анімації появи (animation: sb-pack-in).
-     Раніше вона жила в базовому правилі, і коли після перемикання збірки
-     JS знімав клас .just-deactivated (240 мс), animation-name повертався
-     на sb-pack-in — браузер ПЕРЕЗАПУСКАВ анімацію появи на старій картці
-     (баг «стара збірка грає появу замість девибору»). Тепер поява йде
-     через Svelte-перехід in:fly на самому елементі — він відпрацьовує
-     ЛИШЕ при монтуванні вузла і ніколи не перезапускається зміною класів. */
 }
 @keyframes sb-pack-in {
   from { opacity:0; transform:translateY(-4px) scale(.98); }
@@ -560,17 +378,9 @@ html[data-window-active="off"] *::after {
 }
 .sb-pack:hover {
   background: color-mix(in srgb, var(--pcol, var(--orange)) 6%, var(--hover));
-  /* Тонке кольорове обведення кольором збірки (inset — не чіпає
-     border-left активного стану). Під час drag&drop .sb-pack.drop-*
-     перекриває box-shadow своїм none. */
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pcol, var(--orange)) 26%, transparent);
 }
 
-/* «Блиск» по картці sidebar при наведенні — та сама shine-анімація, що й
-   на .inst-tile «Моїх збірок»: світлий градієнт пробігає по діагоналі
-   (background-position анімується, сам градієнт обрізаний межами
-   елемента). Під час drag&drop .sb-pack.drop-after::after має вищу
-   специфічність і приходить пізніше — лінія вставки лишається видимою. */
 .sb-pack::after {
   content:''; position:absolute; inset:0; border-radius:inherit;
   pointer-events:none;
@@ -586,40 +396,18 @@ html[data-window-active="off"] *::after {
 }
 .sb-pack:active { transform:scale(.985); }
 .sb-pack.active { background:var(--bg-card); border-color:var(--border-hi); }
-/* Закріплені збірки — трохи інша тональність фону (у колірі збірки):
-   у sidebar це окрема секція під піном, тож підсвітка допомагає бачити,
-   які збірки закріплені (якщо увімкнено «лише закріплені» — не впливає). */
 .sb-pack.sb-pinned { background:color-mix(in srgb, var(--pcol, var(--orange)) 8%, var(--hover)); }
 .sb-pack.sb-pinned:hover { background:color-mix(in srgb, var(--pcol, var(--orange)) 11%, var(--hover)); }
 .sb-pack.sb-pinned.active { background:color-mix(in srgb, var(--pcol, var(--orange)) 8%, var(--bg-card)); }
-/* Кольорова лінія зліва в ОБРАНІЙ збірці сайдбара — переписано з нуля.
-   Раніше це був окремий абсолютно-позиційований псевдоелемент (::before,
-   position:absolute; left:1px; top:1px; bottom:1px), тобто пряма лінія
-   ПОВЕРХ картки, що ігнорувала border-radius картки й виглядала як
-   окремий прямокутний шматок, а не як обведення лівого краю блока.
-   Тепер це справжній border-left самої картки: border-radius картки
-   застосовується до нього нативно (браузер сам скруглює кут бордера),
-   лінія росте/звужується разом із висотою картки (в т.ч. коли
-   flex-wrap переносить рядок і картка стає вищою), і немає жодного
-   зсуву контенту, бо border-left:3px transparent завжди зарезервований
-   в базовому стані — колір лише вмикається на .active. */
 .sb-pack.active {
   border-left-color: var(--pcol, var(--orange));
   animation:sb-pack-activate .28s cubic-bezier(.34,1.56,.64,1);
 }
-/* Той самий принцип, що й у .nav-item.active — коротка пружна поява при
-   переключенні на іншу картку збірки, а не миттєва зміна фону/бордера.
-   scale застосовуємо через transform на .sb-pack (не .sp-ic окремо), щоб
-   не з'їжджав drag&drop hit-box картки під час анімації. */
 @keyframes sb-pack-activate {
   0%   { transform:scale(.97); }
   55%  { transform:scale(1.012); }
   100% { transform:scale(1); }
 }
-/* Деактивація картки збірки в sidebar: та сама ідея, що й .nav-item —
-   .just-deactivated додає/знімає JS рівно на момент реального переходу
-   активної картки на іншу, щоб стара картка «здувалась» замість
-   миттєвого зникнення підсвітки. */
 .sb-pack.just-deactivated {
   animation:sb-pack-deactivate .22s ease-out both;
 }
@@ -628,7 +416,6 @@ html[data-window-active="off"] *::after {
   100% { background:transparent; border-left-color:transparent; transform:scale(1); }
 }
 
-/* ── Папки кастомних збірок (sidebar) ── */
 .sb-folder {
   border:1px dashed transparent; border-radius:var(--r-md);
   margin:1px 0; transition:border-color .18s, background .18s, box-shadow .2s;
@@ -662,8 +449,6 @@ html[data-window-active="off"] *::after {
   font-size:13px; color:var(--pcol, var(--orange));
 }
 .sf-stack-fallback i { font-size:13px; }
-/* Порожня папка в sidebar: іконка папки по центру стеку (без зсуву
-   другого/третього елемента, як у звичайному стеку). */
 .sf-stack .sf-stack-empty {
   left:4px; top:4px; width:22px; height:22px;
   background:color-mix(in srgb, var(--pcol, var(--orange)) 14%, var(--bg-card));
@@ -672,13 +457,6 @@ html[data-window-active="off"] *::after {
 .sf-meta { flex:1; min-width:0; }
 .sf-name { font-size:12px; font-weight:700; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sf-count { font-size:var(--fs-min); color:var(--text-mute); }
-/* Стрілка папки ПРИКЛІПЛЕНА до правого краю рядка (з відступом 7px) і не
-   залежить від довжини назви/лічильника: позиціюємо її абсолютно в .sf-row
-   (position:relative задано нижче для drop-ліній), а назва обрізається за
-   26px до краю, тож текст ніколи не підлазить під стрілку. Раніше стрілка
-   була flex-елементом після .sf-meta — при анімації розширення сайдбару
-   (max-width .sf-meta 0→160px) вона «їздила» по рядку, поки текст не
-   зайняв всю ширину; тепер її позиція константна в будь-якому стані. */
 .sf-arrow {
   position:absolute; right:7px; top:50%;
   font-size:14px; color:var(--text-mute);
@@ -686,9 +464,6 @@ html[data-window-active="off"] *::after {
   transition:transform .22s cubic-bezier(.34,1.56,.64,1);
 }
 .sb-folder.open .sf-arrow { transform:translateY(-50%) rotate(180deg); }
-/* Плавне розкриття папки в sidebar: grid-template-rows 0fr→1fr анімує
-   висоту без JS (висота контенту невідома). Згорнута папка не анімується
-   лише при першому рендері (overflow:hidden + 0fr). */
 .sf-packs {
   display:grid; grid-template-rows:0fr;
   transition:grid-template-rows .28s cubic-bezier(.22,1,.36,1);
@@ -705,13 +480,6 @@ html[data-window-active="off"] *::after {
   .sf-packs { transition:none; }
 }
 
-/* ── Плитка папки в «Мої збірки» ──
-   folder-tile стоїть РАЗОМ з .inst-tile у розмітці, а .inst-tile (grid
-   38px | 1fr | auto) розрахований на картку збірки. Щоб папка мала свій
-   лейаут, перекриваємо його композитним селектором .inst-tile.folder-tile
-   (вища специфічність, не залежить від порядку правил): горизонтально
-   стек міні-іконок + назва/кількість, той самий відступ і висота, що й
-   у карток збірок. Колір папки (--pcol) тонує фон, рамку, стек і назву. */
 .inst-tile.folder-tile {
   cursor:pointer; position:relative;
   display:flex; align-items:center; gap:10px;
@@ -748,7 +516,6 @@ html[data-window-active="off"] *::after {
   font-size:14px; color:var(--pcol, var(--orange));
 }
 .ft-stack-fallback i { font-size:14px; }
-/* Порожня папка в сітці «Мої збірки»: іконка по центру плитки-стеку. */
 .ft-stack .ft-stack-empty {
   left:6px; top:6px; width:26px; height:26px;
   background:color-mix(in srgb, var(--pcol, var(--orange)) 14%, var(--bg-card));
@@ -777,23 +544,14 @@ html[data-window-active="off"] *::after {
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 
-/* ── Модальне вікно папки (збірки й сервери) ──
-   Лише глобальні токени/класи лаунчера. Контейнерні запити (@container)
-   рахують ширину САМОГО вікна, а не екрана: вікно може бути вузьким і на
-   великому моніторі. Без підтримки @container діє flex-wrap — текст усе
-   одно не обрізається, кнопки просто переносяться на другий рядок. */
 .folder-modal { container-type:inline-size; container-name:foldermodal; }
 .folder-modal .ui-head { flex-wrap:wrap; }
-/* Хрестик завжди справа вгорі в рядку з назвою; кнопки дій — окремим рядком під нею.
-   Раніше при переносі хрестик опускався вниз до кнопок. */
 .folder-modal .ui-title-row { order:1; }
 .folder-modal .ui-x { order:2; }
 .folder-modal .ui-acts { order:3; flex:1 0 100%; justify-content:flex-start; }
 .fm-btn { white-space:nowrap; flex:none; }
 .fm-btn.danger { color:var(--red); }
 .fm-btn.danger:hover { background:rgba(239,68,68,.12); border-color:rgba(239,68,68,.5); }
-/* Вузьке вікно: кнопки — іконки (підпис лишається в title/aria-label),
-   лишаються в одному рядку з назвою. */
 @container foldermodal (max-width: 600px) {
   .fm-btn { padding:8px; }
   .fm-btn span { display:none; }
@@ -807,14 +565,9 @@ html[data-window-active="off"] *::after {
 }
 .fm-hint-top { margin:-4px 0 14px; padding-bottom:12px; border-bottom:1px solid var(--border); }
 .fm-hint i { font-size:14px; flex:none; }
-/* Назва збірки в папці переноситься на 2 рядки замість «Снайпера Індуст…» */
 .fm-tile .it-name { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
 
-/* Статуси та дії на плитках збірки ВСЕРЕДИНІ папки (folder modal) */
 .fm-tile { position:relative; }
-/* .fm-act позиційована absolute (не в grid-потоці), тому текст в .it-info
-   інакше розтягується на всю ширину плитки і заходить під кнопку —
-   лишаємо місце під неї праворуч (ширина кнопки 30px + відступи). */
 .fm-tile .it-info { padding-right:38px; }
 .fm-status {
   position:absolute; right:-4px; top:-4px; width:20px; height:20px; border-radius:50%;
@@ -844,7 +597,6 @@ html[data-window-active="off"] *::after {
 .fm-act.it-paused { background:var(--green); }
 .fm-act.it-download { background:var(--orange); }
 
-/* ── Папки в sidebar: індикатор вставки в проміжку (як у збірок) ── */
 .sf-row { position:relative; }
 .sf-row.drop-before::before,
 .sf-row.drop-after::after {
@@ -863,7 +615,6 @@ html[data-window-active="off"] *::after {
 .sf-row.drop-after::after { bottom: -4px; }
 .sb-folder .sf-row.drag-src { opacity:.45; }
 
-/* Сучасний редактор папки (назва + колір) */
 .fe-modal { width:min(380px, 92vw); }
 .fe-body { display:flex; flex-direction:column; gap:14px; padding:18px 20px; }
 .fe-field { display:flex; flex-direction:column; gap:6px; }
@@ -899,7 +650,6 @@ html[data-window-active="off"] *::after {
 .fe-color-dot:hover { transform:scale(1.15); }
 .fe-color-dot.sel { border-color:var(--text); }
 
-/* Створення папки: вибір збірок (список з чекбоксами + кольорова крапка). */
 .fe-modal-create { width:min(460px, 94vw); }
 .fe-count { color:var(--orange); font-size:12px; margin-left:6px; }
 .fe-pack-list {
@@ -935,7 +685,6 @@ html[data-window-active="off"] *::after {
 .fm-color-dot:hover { transform:scale(1.15); }
 .fm-color-dot.sel { border-color:var(--text); transform:scale(1.15); }
 
-/* ── Кнопка «Створити збірку» у sidebar ── */
 .sb-create {
   display:flex; align-items:center; justify-content:center; gap:7px;
   margin:4px 10px 2px; padding:8px 10px;
@@ -954,23 +703,12 @@ html[data-window-active="off"] *::after {
 .sb-create { transition:border-color .15s, color .15s, background .15s, margin .22s cubic-bezier(.4,0,.2,1), padding .22s cubic-bezier(.4,0,.2,1), gap .22s cubic-bezier(.4,0,.2,1); }
 .sidebar.collapsed .sb-create span { opacity:0; max-width:0; }
 
-/* ── «Живі» іконки стадій запуску на картці (замість кнопки) ──
-   Поки збірка встановлює Java/лоадер/файли, кнопка дії ховається і
-   показується індикатор без функцій:
-   checking → лупа, що слабо рухається вгору-вниз;
-   worker_update → оновлення, що крутиться 360°;
-   java → ЧЕРВОНА іконка Java, вгору-вниз;
-   loader → іконка лоадера збірки, вгору-вниз. */
 .sp-st {
   width:26px; height:26px; min-width:26px; border-radius:7px;
   display:flex; align-items:center; justify-content:center;
   pointer-events:none; overflow:hidden;
   background:var(--bg-input-hi); color:var(--text-mute);
 }
-/* Кнопка «Стоп» під час встановлення компонентів гри: та сама стадія,
-   але тепер це реальна кнопка — курсор, hover-підсвітка, focus-кільце.
-   Раніше .sp-st була суто декоративним div (pointer-events:none), тож
-   зупинити завантаження Java/лоадера/файлів було неможливо. */
 button.sp-st, button.it-st {
   pointer-events:auto; cursor:pointer; border:1px solid transparent;
   transition:border-color .15s, transform .1s, background .15s;
@@ -986,12 +724,7 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .sp-st.st-check { color:var(--text-mute); animation:st-pan 2.4s ease-in-out infinite; }
 .sp-st.st-update { color:var(--blue); background:rgba(59,130,246,.13); }
 .sp-st.st-update i { animation:sb-spin 1s linear infinite; }
-  /* Індикатори стадій СИНХРОНІЗАЦІЇ ФАЙЛІВ (sync:progress) — той самий
-     принцип, що для запуску: своя іконка/колір/анімація на кожну
-     стадію (downloading/manifest_fetched/extracting/finalizing). */
 .sp-st.st-dl-download { background:rgba(var(--orange-rgb),.15); color:var(--orange); }
-/* Іконка качання — стрілка вниз, а не коло: КРУТИТИ її не можна
-   (виглядає як баг), тому рухаємо вгору-вниз (st-bob) — як «падає» файл. */
 .sp-st.st-dl-download i { animation:st-bob 1.1s ease-in-out infinite; }
 .sp-st.st-dl-manifest { background:rgba(59,130,246,.13); color:var(--blue); animation:st-pan 2s ease-in-out infinite; }
 .sp-st.st-dl-extracting { background:rgba(245,158,11,.15); color:var(--yellow); animation:st-bob 1.2s ease-in-out infinite; }
@@ -1023,19 +756,13 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
     font-size .22s cubic-bezier(.4,0,.2,1), transform .15s;
 }
 .sb-pack .sp-ic img { width:100%; height:100%; object-fit:cover; border-radius:inherit; }
-.sb-pack .sp-ic.has-icon { background:transparent; } /* іконка прозора (PNG) — не показуємо кольоровий квадрат за нею */  .sb-pack .sp-ic i { display:block; }
-  /* Блимає САМА іконка (як у старого лаунчера), а не кільце-спінер біля неї
-     і не підкладка-квадрат: анімуємо img/i всередині .sp-ic/.it-ic */
+.sb-pack .sp-ic.has-icon { background:transparent; } .sb-pack .sp-ic i { display:block; }
   .sb-pack .sp-ic.blink img, .sb-pack .sp-ic.blink i,
   .inst-tile .it-ic.blink img, .inst-tile .it-ic.blink i { animation:sb-blink 1s ease-in-out infinite; }
   @keyframes sb-blink { 0%,100% { opacity:1; } 50% { opacity:.35; } }
-  /* Іконка завантаження, що крутиться (кнопка дії під час качки) */
   .spin { display:inline-block; animation:sb-spin 1.1s linear infinite; }
   @keyframes sb-spin { to { transform:rotate(360deg); } }
 .sb-pack .sp-info { flex:1; min-width:0; }
-/* Назва збірки + бейдж «авто» (авто-збірки auto-vanilla/auto-snapshot):
-   рядок flex — текст обрізається (ellipsis), а бейдж НЕ стискається і
-   завжди лишається видимим праворуч від назви. */
 .sb-pack .sp-name { font-size:12.5px; font-weight:700; display:flex; align-items:center; gap:6px; min-width:0; }
 .sb-pack .sp-name .sp-name-txt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .sb-pack .sp-auto-badge {
@@ -1049,8 +776,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .sb-pack .sp-auto-badge::before { content:''; width:4px; height:4px; border-radius:50%; background:currentColor; opacity:.9; }
 .sb-pack .sp-sub  { font-size:var(--fs-min); color:var(--text-mute); font-family:var(--font-mono); margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-/* «Живий» підпис (качка/запуск): оранжевий, з іконкою, файл/стадія
-   замість «лоадер · версія» — юзер бачить, ЩО зараз відбувається. */
 .sb-pack .sp-sub.live { color:var(--orange); display:flex; align-items:center; gap:4px; }
 .sb-pack .sp-sub.live span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sb-pack .sp-sub.live i { flex-shrink:0; font-size:10px; }
@@ -1060,8 +785,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .sb-pack .sp-run img { width:13px; height:13px; border-radius:50%; flex-shrink:0; image-rendering:auto; }
 .sb-pack .sp-prog {
-  /* Накладення, а не рядок потоку: поява/зникнення смужки більше не міняє
-     висоту картки і не зсуває сусідні збірки (раніше +5px стрибок). */
   position:absolute; left:7px; right:7px; bottom:1px; z-index:1;
   height:3px; background:var(--bg-input-hi); border-radius:2px; overflow:hidden;
   pointer-events:none;
@@ -1073,7 +796,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .sb-pack .sp-stage i { color:var(--orange); font-size:10px; }
-/* Обгортка для плавного розкриття рядка з файлом (svelte slide) */
 .sb-pack .sp-stage-wrap { overflow:hidden; }
 .sidebar.collapsed .sb-pack .sp-stage-wrap { display:none; }
 
@@ -1083,9 +805,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   font-size:13px; transition:background .15s, color .15s, transform .15s;
 }
 .sp-btn:hover { transform:scale(1.08); }  .sp-btn:disabled { opacity:.45; cursor:default; transform:none; }
-  /* Під час качки іконка завантаження крутиться і має бути ЯСКРАВОЮ,
-     а не сірою: `.spin` всередині дійсної кнопки дії (завантажити/оновити)
-     отримує акцентний колір незалежно від класу стану. */
   .sp-btn .spin { color:var(--orange); filter:drop-shadow(0 0 4px rgba(var(--orange-rgb),.5)); }
 .sp-btn.sp-play     { background:rgba(16,185,129,.15); color:var(--green); }
 .sp-btn.sp-play:hover     { background:var(--green); color:#fff; }
@@ -1094,17 +813,11 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .sp-btn.sp-download:hover { background:var(--orange); color:#fff; }
 .sp-btn.sp-pause { background:rgba(59,130,246,.16); color:#60a5fa; animation:sp-pause-glow 1.8s ease-in-out infinite; }
 .sp-btn.sp-pause:hover { background:#3b82f6; color:#fff; animation:none; }
-/* Синя «пульсація» кнопки паузи (запит: кнопка паузи синя з анімаціями):
-   м'яке світіння вказує, що качка іде і клік призупинить її. */
 @keyframes sp-pause-glow {
   0%, 100% { box-shadow:0 0 0 0 rgba(59,130,246,.0); }
   50%      { box-shadow:0 0 10px 1px rgba(59,130,246,.45); }
 }
 
-/* ═══ Передзапускове попередження про моди (дублікати/залежності) ═══
-   Модалка перед «Грати»: групи дублікатів картками з файлами, чіпи
-   залежностей, швидкі дії (видалити дублікати і запустити / відкрити
-   «Моди» / все одно запустити). */
 .pl-modal { width:min(520px, 94vw); }
 .pl-modal .modal-head { padding:14px 18px 12px; }
 .pl-title-ic {
@@ -1164,7 +877,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .pl-modal .modal-foot { padding:12px 18px 14px; gap:8px; }
 .sp-btn.sp-disabled { background:var(--bg-input-hi); color:var(--text-mute); }
 
-/* ── Закріплення збірки (канцелярка) ── */
 .sp-btn.sp-pin {
   width:24px; height:24px; min-width:24px;
   background:transparent; color:var(--text-dim);
@@ -1175,7 +887,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .sp-btn.sp-pin.on { color:var(--orange); }
 .sp-btn.sp-pin.on i { transform:rotate(45deg); }
 
-/* ── Секція «Закріплені» у sidebar ── */
 .sb-pin-label {
   display:flex; align-items:center; gap:6px;
   padding:6px 8px 2px; font-size:var(--fs-min); font-weight:700;
@@ -1183,8 +894,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .sb-pin-label i { font-size:11px; color:var(--orange); }
 
-/* Підказка у порожньому sidebar при «лише закріплені» без жодного
-   закріпленого збірки — щоб панель не виглядала зламаною. */
 .sb-empty-hint {
   display:flex; align-items:center; gap:7px;
   padding:8px 10px; border-radius:var(--r-md);
@@ -1193,9 +902,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .sb-empty-hint i { color:var(--text-dim); font-size:12px; flex-shrink:0; }
 
-/* Порожня АКТИВНА вкладка sidebar (збірки є в іншій) — компактний стан
-   з діями: раніше це була просто порожня сіра зона. Та сама мова, що й
-   .sb-empty, але менша, бо вміщується під перемикачем вкладок. */
 .sb-tab-empty {
   display:flex; flex-direction:column; align-items:center; text-align:center;
   gap:8px; padding:18px 10px; margin:2px 0;
@@ -1207,8 +913,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .sb-tab-empty-acts .btn { width:100%; justify-content:center; }
 .sidebar.collapsed .sb-tab-empty { display:none; }
 
-/* ── Меню по кліку на пусте місце sidebar (створити/імпортувати/відкрити
-     теку збірок). Fixed-позиція у viewport; бекдроп ловить клік поза ним ── */
 .sb-empty-backdrop {
   position:fixed; inset:0; z-index:499;
 }
@@ -1237,31 +941,13 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .sb-empty-menu button i { font-size:14px; color:var(--text-dim); }
 .sb-empty-menu-sep { height:1px; margin:3px 6px; background:var(--border); }
 
-/* ══ Drag&drop ghost-slide — «розсувний» індикатор вставки ═══════════════
-   Картка-джерело стає напівпрозорою пунктиром (placeholder).
-   Ціль отримує margin що «розсовує» сусідів + псевдо-елемент з яскравою
-   лінією там де впаде картка. Transition робить це плавним (slide-in/out).
 
-   SIDEBAR (.sb-pack — flex-column):
-     drop-before → margin-top розсовує вгору, лінія зверху
-     drop-after  → margin-bottom розсовує вниз, лінія знизу
-
-   МЕНІ ЗБІРКИ (.inst-tile — css grid авто-fill):
-     В grid margin між cells не анімується так само, тому використовуємо
-     translate для «зсуву» картки + absolute лінія через overflow:visible.
-     drop-before → translateX(-6px) + лінія ліворуч
-     drop-after  → translateX(+6px) + лінія праворуч
-*/
-
-/* ── Спільне: джерело drag ── */
 .sb-pack.drag-src, .inst-tile.drag-src {
   opacity:.32; filter:saturate(.35);
   border-style:dashed;
   animation:none;
 }
 
-/* ── «Реальна картка» за курсором під час перетягування (Modrinth-style) ──
-   Фіксована міні-картка йде за курсором, поки тягнемо збірку/папку. */
 .pack-drag-ghost {
   position: fixed;
   z-index: 3000;
@@ -1296,11 +982,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   min-width: 0;
 }
 
-/* ── Індикатор вставки в ПРОМІЖКУ між картками (а не підсвітка картки) ──
-   SIDEBAR (.sb-pack — вертикальний flex-список): тонка лінія кольором
-   збірки малюється в зазорі МІЖ картками (зверху для before, знизу для
-   after) через псевдоелементи — так видно, КУДИ саме впаде збірка.
-   Після дропу позицію анімує animate:flip. */
 .sb-pack.drop-before, .sb-pack.drop-after {
   box-shadow: none;
   transform: none;
@@ -1325,19 +1006,12 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   to   { opacity: 1; transform: scaleY(1); }
 }
 
-/* МОЇ ЗБІРКИ (.inst-tile — css grid): підсвітка картки кольором збірки
-   (у grid зазор між картками не стабільний, тому лишаємо ободок). */
 .inst-tile.drop-before, .inst-tile.drop-after {
   box-shadow: 0 0 0 2px var(--drop-c, var(--orange)), 0 8px 26px color-mix(in srgb, var(--drop-c, var(--orange)) 30%, transparent);
   transform: translateY(-2px) scale(1.03);
   z-index: 5;
 }
 
-/* ── SIDEBAR: вертикальний flex-список ──
-   width/height/padding/border-radius додано до transition: без них
-   перехід картки з повнорозмірного рядка (з іменем/кнопкою) у 42×42
-   квадрат collapsed-режиму стрибав миттєво, хоча сам sidebar плавно
-   звужувався навколо — контент «телепортувався» в новий розмір. */
 .sb-pack {
   overflow:visible;
   transition:border-color .15s, background .15s, transform .15s, box-shadow .15s,
@@ -1346,13 +1020,11 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
     justify-content .22s;
 }
 
-/* ── МОЇ ЗБІРКИ: grid (авто-fill колонки, горизонтальний drop) ── */
 .inst-tile {
   overflow:visible;
   transition:border-color .18s ease, transform .22s cubic-bezier(.34,1.56,.64,1), background .18s ease, box-shadow .22s ease;
 }
 
-/* Канцелярка на тайлі «Мої збірки» */
 .inst-tile .it-pin {
   position:absolute; top:6px; right:6px; width:22px; height:22px;
   border:none; border-radius:6px; background:rgba(0,0,0,.35);
@@ -1385,8 +1057,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .pack-switch button.active.violet { background:var(--violet); }
 .pack-switch button.active i { animation:tab-icon-pop .26s cubic-bezier(.34,1.56,.64,1); }
-/* Перемикач типів збірок (Shaurma/Кастомні) у sidebar — та сама пружна
-   поява активної кнопки, що й в інших перемикачах (.tab-btn, .sni). */
 @keyframes pack-switch-activate {
   0%   { transform:scale(.9); }
   60%  { transform:scale(1.04); }
@@ -1399,11 +1069,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   overflow:hidden; opacity:1; max-width:100px;
   transition:opacity .16s ease, max-width .2s cubic-bezier(.4,0,.2,1);
 }
-/* Текст/кнопка всередині картки спершу тане (opacity), і лише ПІСЛЯ
-   цього (visibility з delay) картка стискається в 42px квадрат — без
-   цього текст різко зникав по display:none в той самий момент, коли
-   .sb-pack ще анімувала свою ширину, і на півдорозі виглядало як
-   обрізаний/скручений рядок замість плавного колапсу. */
 .sb-pack .sp-info, .sb-pack .sp-btn, .sb-pack .sp-prog, .sb-pack .sp-stage, .sb-pack .sp-run {
   opacity:1; visibility:visible;
   transition:opacity .14s ease, visibility 0s linear 0s;
@@ -1417,15 +1082,9 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   transition:opacity .1s ease, visibility 0s linear .1s;
 }
 .sidebar.collapsed .sb-pin-label { display:none; }
-/* У стисненому режимі стан показує «сяйво» (glow-*), а не старе блимання:
-   вимикаємо blink, щоб вони не працювали одночасно. */
 .sidebar.collapsed .sb-pack .sp-ic.blink img,
 .sidebar.collapsed .sb-pack .sp-ic.blink i { animation:none; }
 
-/* ── «Сяйво» іконки збірки у стисненому sidebar ──
-   Реальний стан там не видно, але ритмічне сяйво (стухає/розтухається)
-   підказує його. Кольори: зелений=гра йде, оранжевий=качає файли збірки,
-   червоний=качає Java/лоадер, синій=оновлює файли. */
 @keyframes sb-glow {
   0%, 100% { box-shadow:0 0 4px 1px var(--glow-c); }
   50%      { box-shadow:0 0 16px 5px var(--glow-c); }
@@ -1478,31 +1137,15 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .sidebar.collapsed .nav-item { position:relative; }
 .dot-btn.on { color:var(--orange); background:rgba(var(--orange-rgb),.12); }
 .dot-btn i { transition:transform .22s cubic-bezier(.4,0,.2,1); display:inline-block; }
-/* Повертаємо ТІЛЬКИ стрілку розкриття меню акаунта (остання кнопка),
-   а не іконку друзів — раніше селектор зачіпав усі dot-btn, тож іконка
-   друзів (ti-users) переверталась при відкритті меню. */
 .sidebar-footer.open .dot-btn:last-child i { transform:rotate(180deg); }
-/* Анімація footer при відкритому дропдауні — підсвітка + легкий "натиск"
-   аватарки, щоб клік по віджету акаунта відчувався так само живо, як
-   переключення розділів/збірок вище. */
 .sidebar-footer.open { background:var(--hover); }
 .sidebar-footer { transition:background .15s, transform .12s ease, gap .22s cubic-bezier(.4,0,.2,1); }
-/* :active поширюється на предків: натиск на пункт меню статусу (position:fixed усередині футера)
-   масштабував би футер, і fixed-підменю «їхало» разом із ним — клік не доходив до пункту.
-   Тож «натиск» лише коли тиснуть не всередині дропдауна. */
 .sidebar-footer:active:not(:has(.acc-dropdown:active)) { transform:scale(.985); }
-/* ── Віджет акаунта: стан мережі + мій статус ────────────────────────
-   Мережа — крапкою на аватарі (видно і в згорнутому sidebar), статус —
-   чипом під типом акаунта: клік відкриває меню «В мережі / Не турбувати».
-   Меню позиціонується від .sidebar-footer (у .user-meta overflow:hidden,
-   тож усередині нього воно було б обрізане). */
 .user-avatar { position:relative; }
 .ua-net {
   position:absolute; right:2px; bottom:2px; width:8px; height:8px; border-radius:50%;
   border:2px solid var(--bg-panel); box-sizing:content-box; pointer-events:none;
 }
-/* Віджет акаунта v2: обличчя окремо (clip + вирізане кільце під крапкою), крапка — поза
-   clip-контейнером, тож не обрізається і завжди кругла. */
 .user-avatar.ua-v2 { overflow:visible; background:none; }
 .user-avatar.ua-v2 .ua-face {
   position:absolute; inset:0; border-radius:9px; overflow:hidden; display:block;
@@ -1517,8 +1160,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   box-shadow:0 0 0 0 transparent;
 }
 .ua-net.on, .ua-net.online { background:var(--green); }
-/* Кружок акаунта = мій статус (як у Discord): в мережі / відійшов (півмісяць) / не турбувати
-   (риска) / невидимий (порожнє коло) / у грі / немає зʼєднання. */
 .ua-net { width:9px; height:9px; right:0; bottom:0; overflow:hidden; transition:background .2s; }
 .ua-net.away { background:var(--st-away); }
 .ua-net.away::after { content:""; position:absolute; top:-2px; left:-2px; width:7px; height:7px; border-radius:50%; background:var(--bg-panel); }
@@ -1530,8 +1171,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .ua-net.offline, .ua-net.connecting { background:#6b7280; }
 .um-dot.invisible { background:#6b7280; box-shadow:0 0 0 2px rgba(107,114,128,.2); }
 .um-dot.offline, .um-dot.connecting { background:#6b7280; }
-/* Пункт статусу у випадному списку акаунтів + підменю праворуч (position:fixed — щоб sidebar
-   з overflow не обрізав його). */
 .acc-st-row { width:100%; display:flex; align-items:center; gap:10px; padding:9px 10px; border:0; border-radius:9px; background:transparent; color:var(--text); cursor:pointer; text-align:left; font:600 13px/1.2 var(--font-ui); }
 .acc-st-row:hover:not(:disabled), .acc-st-row.open { background:var(--hover); }
 .acc-st-row:disabled { opacity:.6; cursor:default; }
@@ -1558,8 +1197,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .um-chip.dnd { border-color:rgba(239,68,68,.4); color:var(--red); background:rgba(239,68,68,.08); }
 .um-chip.game { border-color:rgba(var(--orange-rgb),.45); color:var(--orange); background:rgba(var(--orange-rgb),.1); }
 .um-chip.away { border-color:rgba(167,139,250,.4); color:var(--st-away); background:rgba(167,139,250,.1); }
-/* Офлайн — не кнопка, а констатація: вибирати статус, коли немає з'єднання,
-   безглуздо, тож чип лише показує стан (без hover-стрілки й без кліку). */
 .um-chip.off { cursor:default; opacity:.85; }
 .um-chip.off:hover { background:var(--hover); border-color:var(--border); color:var(--text-mute); }
 .um-i { font-size:12px; flex:0 0 auto; }
@@ -1569,8 +1206,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .um-dot.dnd { background:var(--red); box-shadow:0 0 0 2px rgba(239,68,68,.18); }
 .um-dot.away { background:var(--st-away); box-shadow:0 0 0 2px rgba(167,139,250,.2); }
 .um-dot.in_game { background:var(--orange); box-shadow:0 0 0 2px rgba(var(--orange-rgb),.2); }
-/* Звук сповіщень чату: маленька іконка поруч зі статусом. Приглушено —
-   червона й помітна без наведення (щоб «лаунчер мовчить» було видно). */
 .um-snd {
   flex:0 0 auto; width:22px; height:22px; border-radius:999px; cursor:pointer;
   display:inline-flex; align-items:center; justify-content:center;
@@ -1628,8 +1263,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .acc-dd-item .adi-av img { width:100%; height:100%; object-fit:cover; display:block; }
 .acc-dd-item .adi-info { flex:1; min-width:0; }
 .acc-dd-item .adi-name { font-size:12.5px; font-weight:700; display:flex; align-items:center; gap:6px; }
-/* Бейдж «нік зайнятий ліцензійним акаунтом»: скіном під цим ніком керує
-   ліцензійний акаунт (у грі — скін з Mojang), тож редактор скіна закритий. */
 .acc-dd-item .adi-lock { display:inline-flex; align-items:center; font-size:11px; color:#f59e0b; }
 .acc-dd-item .adi-sub { font-size:var(--fs-min); color:var(--text-mute); margin-top:1px; display:flex; align-items:center; gap:4px; }
 .acc-dd-item .adi-sub.licensed { color:var(--green); }
@@ -1640,8 +1273,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   animation:acc-item-activate .24s cubic-bezier(.34,1.56,.64,1);
 }
 .acc-dd-item.active .adi-av { box-shadow:0 0 0 2px rgba(var(--orange-rgb),.5); }
-/* Переключення активного акаунта у випадаючому списку — коротка пружна
-   поява підсвітки/рамки замість миттєвого перемикання кольору. */
 @keyframes acc-item-activate {
   0%   { transform:scale(.95); }
   60%  { transform:scale(1.015); }
@@ -1680,8 +1311,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 
 .main { flex:1; display:flex; flex-direction:column; min-width:0; }
 .topbar {
-  /* Висока панель з іконкою розділу + заголовком + описом; кнопки вікна
-     мають відступи між верхом і низом (висота 72px задана в App.svelte). */
   height:72px; min-height:72px; padding:0 18px 0 20px;
   display:flex; align-items:center; gap:12px;
   border-bottom:1px solid var(--border);
@@ -1709,50 +1338,19 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 
 .content { flex:1; overflow-y:auto; overflow-x:hidden; padding:24px 30px 30px; position:relative; scrollbar-gutter:stable; overflow-anchor:none; }
 
-/* Сторінка "Гардероб" має власний внутрішній скрол галереї карток —
-   головний .content НЕ повинен скролитись сам, інакше двигуни скролу
-   конфліктують (як домовлено — "не чіпати головний scroll вікна"). */
 .content.content-no-scroll { overflow-y:hidden; display:flex; flex-direction:column; }
-/* Відкрита збірка: сторінка починається з тулбара, який при скролі
-   прилипає до верху. Щоб він лип РІВНО під верхню панель (без смуги
-   контенту, що просвічує між панеллю та прилиплим тулбаром), знімаємо
-   верхній паддинг контейнера: sticky-елемент не може піднятись вище
-   свого containing block (.page-view), а той починається після паддингу
-   .content — з паддингом тулбар «застрягав» на 24px нижче верху і
-   контент прокручувався видимою смугою над ним. */
 .content.content-pack-open { padding-top: 0; }
-/* Сторінка «Друзі»: без внутрішніх відступів — список друзів стикується з
-   головним sidebar (як другий sidebar), чат займає решту на всю висоту. */
-/* Сторінки без власного скролу не резервують смугу під скролбар. */
 .content.content-no-scroll { scrollbar-gutter: auto; }
 .content.content-no-scroll > .page-hero { flex:0 0 auto; }
 .content.content-no-scroll > .wr-layout { flex:1; min-height:0; }
-/* Обгортка .page-view (перехід між розділами) встає між .content і
-   контентом — у no-scroll режимах (гардероб/браузер) вона має теж
-   розтягуватись, щоб flex-ланцюг .content → .page-view → .wr-layout
-   не обірвався і контент заповнював висоту. */
 .content.content-no-scroll > .page-view { flex:1; min-height:0; display:flex; flex-direction:column; }
 .content.content-no-scroll > .page-view > .wr-layout { flex:1; min-height:0; }
-/* Сторінка проєкту (ModpackPage): той самий принцип, що .wr-layout —
-   .mp-wrap займає всю висоту .page-view і сама ділить її на дві НЕЗАЛЕЖНІ
-   колонки зі своїм скролом (див. .mp-main/.mp-col/.mp-side у
-   ModpackPage.svelte), а не sticky-панель, приліплену до потоку опису. */
 .content.content-no-scroll > .page-view > .mp-wrap { flex:1; min-height:0; }
-/* [hidden] на .page-view: браузер монтує свій контент у постійний
-   .cb-page-holder, а ця обгортка порожня. Без цього правила display:flex
-   вище (авторський стиль) перекривав би вбудований [hidden]{display:none}
-   (стиль UA) — порожня обгортка забирала половину flex-висоти й контент
-   браузера «опускався» на середину вікна. Як для .cb-page-holder нижче. */
 .content.content-no-scroll > .page-view[hidden] { display:none; }
 
-/* Заголовок + опис сторінки тепер у верхній панелі (topbar); тут лишається
-   лише компактний рядок дій сторінки (кнопки/підказки). */
 .page-hero { display:flex; align-items:flex-start; justify-content:space-between; gap:24px; margin-bottom:20px; flex-wrap:wrap; }
 .page-hero .badge-mc { font-family:var(--font-mono); font-size:11px; font-weight:700; padding:4px 9px; border-radius:7px; background:rgba(123,77,255,.15); color:var(--violet-l); }
 .h-acts { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-/* Прилипла панель дій «Скасувати»/«Створити» на сторінці створення
-   збірки — форма (особливо міграція модів на вкладці «Імпортувати»)
-   довга, і без sticky кнопки залишались тільки вгорі за екраном. */
 .create-footer {
   position: sticky; bottom: -30px; z-index: 45;
   display:flex; align-items:center; justify-content:flex-end; gap:8px;
@@ -1765,16 +1363,19 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   display:flex; align-items:center; justify-content:flex-end; gap:8px;
   margin:0 0 16px; flex-wrap:wrap;
 }
-/* Єдиний рядок дій сторінки збірки: «Назад» зліва, решта кнопок справа,
-   «⋯» і «Грати» в ОДНОМУ рядку поряд одне з одним. */
 .pack-toolbar {
   display:flex; align-items:center; gap:8px;
-  margin-bottom:16px; flex-wrap:wrap;
+  margin-bottom:16px; flex-wrap:nowrap; container: pack-toolbar / inline-size;
 }
-.pack-toolbar .pt-spacer { flex:1; }
+.pack-toolbar > .pt-spacer { flex: 1 1 0; min-width: 0; }
+.pack-toolbar > .btn { white-space: nowrap; }
 
-/* Консоль як вкладка на сторінці збірки: висота адаптивна, але не менша
-   за 300px, щоб консоль була зручною. Внутрішні відступи бере GameConsole. */
+@container pack-toolbar (max-width: 1100px) {
+  .pack-toolbar:not(.mafia-layout *) > .btn-ghost.btn-sm {
+    font-size: 0; gap: 0; padding-inline: 10px;
+  }
+}
+
 .console-tab-wrap {
   height: min(78vh, 900px);
   min-height: 420px;
@@ -1796,10 +1397,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .tab-btn i { font-size:15px; transition:transform .2s cubic-bezier(.34,1.56,.64,1); }
 .tab-btn:hover { color:var(--text); }
-/* Фокус: браузерне біле подвійне кільце на вкладці (було видно на «Онлайн»
-   після кліку/Tab) виглядало як глюк. Мишею рамки нема взагалі; з клавіатури —
-   тонке помаранчеве кільце, а на АКТИВНІЙ вкладці (вона й так підсвічена) його
-   немає зовсім. */
 .tab-btn:focus { outline:none; }
 .tab-btn:focus-visible:not(.active) { outline:2px solid rgba(var(--orange-rgb),.55); outline-offset:2px; }
 .tab-btn:active { transform:scale(.95); }
@@ -1810,9 +1407,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .tab-btn.active.violet { background:var(--violet); box-shadow:0 4px 12px rgba(123,77,255,.35); }
 .tab-btn.active i { animation:tab-icon-pop .28s cubic-bezier(.34,1.56,.64,1); }
 .tab-btn .num { font-family:var(--font-mono); font-size:var(--fs-min); opacity:.7; }
-/* Переключення типу/режиму (вкладки «Вручну»/«Імпортувати» на створенні
-   збірки, і будь-де ще, де використовується .tabbar/.tab-btn) — коротка
-   пружна поява активної вкладки замість миттєвої зміни кольору. */
 @keyframes tab-activate {
   0%   { transform:scale(.92); }
   60%  { transform:scale(1.03); }
@@ -1824,10 +1418,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   100% { transform:scale(1) rotate(0deg); }
 }
 
-/* ── Блок інструментів (.tool-cluster) ──────────────────────────────────
-   Рідкісні дії тулбара (тека, джерела, резервні копії…) — одним компактним
-   «пеналом» іконок із підказками замість ряду великих підписаних кнопок,
-   що розповзались на кілька рядків. Головні дії лишаються підписаними. */
 .tool-cluster {
   display:inline-flex; align-items:center; gap:2px; flex:0 0 auto;
   height:36px; padding:3px; box-sizing:border-box; border-radius:12px;
@@ -1845,14 +1435,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .tool-cluster > button:focus-visible { outline:2px solid var(--orange); outline-offset:-2px; }
 .tool-cluster > .tc-sep { width:1px; height:18px; margin:0 3px; background:var(--border); flex:0 0 auto; }
 
-/* ── Ковзний таббар (.tabbar.tb-slide): сторінки збірки й сервера ──────────
-   Скляна доріжка з внутрішнім відблиском; під активною вкладкою ковзає
-   напівпрозора «лінза» акцентного кольору з рамкою, а під нею — неонова
-   смужка, що світиться. Позицію дають --tb-ind-l/--tb-ind-w (PackInstancePage
-   міряє сам, решта — дія slideTabs). Акцент — --tb-acc (за замовчуванням
-   помаранчевий лаунчера; сторінка сервера ставить колір сервера).
-   Одна лінія без переносу: у вузькому вікні бар гортається, а лінза їде
-   разом із вкладками (absolute усередині контейнера прокрутки). */
 .tabbar.tb-slide {
   --tb-acc: var(--orange);
   position:relative; isolation:isolate;
@@ -1868,7 +1450,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .tabbar.tb-slide::-webkit-scrollbar { display:none; }
 .tabbar.tb-slide:not(.tb-full) { margin-left:auto; margin-right:auto; }
-/* Лінза активної вкладки */
 .tabbar.tb-slide::before {
   content:''; position:absolute; z-index:0; pointer-events:none;
   top:5px; bottom:5px;
@@ -1883,7 +1464,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
     0 6px 18px -6px color-mix(in srgb, var(--tb-acc) 60%, transparent);
   transition:left .32s cubic-bezier(.22,1,.36,1), width .32s cubic-bezier(.22,1,.36,1);
 }
-/* Неонова смужка під активною вкладкою */
 .tabbar.tb-slide::after {
   content:''; position:absolute; z-index:0; pointer-events:none;
   bottom:5px; height:2px; border-radius:2px;
@@ -1917,7 +1497,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .tabbar.tb-slide .tab-btn.active .num { background:color-mix(in srgb, var(--tb-acc) 26%, transparent); color:var(--text); }
 .tabbar.tb-slide .tab-btn:focus-visible:not(.active) { outline:2px solid color-mix(in srgb, var(--tb-acc) 55%, transparent); outline-offset:-2px; }
-/* На арт-банері (повноширинна збірка) текст завжди світлий */
 .pack-hero-full > .tabbar.tb-slide .tab-btn { color:rgba(255,255,255,.72); }
 .pack-hero-full > .tabbar.tb-slide .tab-btn.active,
 .pack-hero-full > .tabbar.tb-slide .tab-btn:not(.active):hover { color:#fff; }
@@ -1926,20 +1505,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 
 .tile-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:10px; }
-/* ── Картка збірки (сітка «Мої збірки») — переписано з нуля ──────────────
-   Раніше: display:flex + flex-wrap:wrap на всій картці, а прогрес-бар —
-   position:absolute; bottom:0, прибитий до низу КАРТКИ, а не до низу її
-   вмісту. Коли контенту було багато (підпис якості + рядок міграції +
-   час гри) і рядок переносився через flex-wrap, картка ставала вищою,
-   але прогрес-бар лишався абсолютним і "з'їжджав" відносно контенту —
-   іноді перекриваючи останній рядок тексту, іноді видно було, що він
-   виходить за скруглену нижню лінію картки (бо border-radius картки і
-   border-radius бару рахувались незалежно, з різним заокругленням при
-   різній фактичній висоті).
-   Тепер картка — це CSS grid з двома явними колонками (іконка й дії) і
-   одним рядком-контентом, що сам може рости, а прогрес-бар — звичайний
-   IN-FLOW рядок сітки на всю ширину картки внизу. Він більше фізично не
-   може вилізти за межі картки, бо він її частина, а не накладення. */
 .inst-tile {
   position:relative; display:grid;
   grid-template-columns:38px 1fr auto;
@@ -1960,9 +1525,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
     inset 0 1px 0 rgba(255,255,255,.05);
 }
 
-/* «Блиск» по картці при наведенні: світлий градієнт пробігає по діагоналі
-   (background-position анімується — градієнт сам обрізаний межами
-   елемента, тож overflow:visible батька не заважає). */
 .inst-tile::after {
   content:''; position:absolute; inset:0; border-radius:inherit;
   pointer-events:none;
@@ -2010,7 +1572,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .inst-tile .it-stage i { color:var(--orange); font-size:10px; }
-/* Обгортка для плавного розкриття рядка з файлом (svelte slide) */
 .inst-tile .it-stage-wrap { overflow:hidden; }
 .inst-tile .it-time {
   font-size:var(--fs-min); color:var(--text-mute);
@@ -2029,8 +1590,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .inst-tile .it-btn:hover { background:var(--hover); color:var(--text); }
 .inst-tile .it-btn i { font-size:15px; }
 .inst-tile .it-btn img { width:16px; height:16px; object-fit:contain; }
-  /* Кольорова кнопка дії — 1:1 дзеркало .sp-btn.sp-* із sidebar, під
-     префіксом it- (клас кнопки тут it-btn, не sp-btn). */
   .inst-tile .it-btn .spin { color:var(--orange); filter:drop-shadow(0 0 4px rgba(var(--orange-rgb),.5)); }
 .inst-tile .it-btn.it-play     { background:rgba(16,185,129,.15); color:var(--green); }
 .inst-tile .it-btn.it-play:hover     { background:var(--green); color:#fff; }
@@ -2042,9 +1601,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .inst-tile .it-btn.it-pause:hover { background:#3b82f6; color:#fff; animation:none; }
 .fm-act.it-pause { background:#3b82f6; animation:sp-pause-glow 1.8s ease-in-out infinite; }
 .inst-tile .it-btn.it-disabled { background:var(--bg-input-hi); color:var(--text-mute); }
-  /* Індикатор стадії запуску (checking/worker_update/java/loader) —
-     1:1 дзеркало .sp-st із sidebar: замінює кнопку дії, поки триває
-     встановлення Java/лоадера/файлів, не клікабельний. */
 .inst-tile .it-st {
   grid-column:3; grid-row:1; align-self:center;
   width:32px; height:32px; min-width:32px; border-radius:8px;
@@ -2060,8 +1616,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .inst-tile .it-st.st-check { color:var(--text-mute); animation:st-pan 2.4s ease-in-out infinite; }
 .inst-tile .it-st.st-update { color:var(--blue); background:rgba(59,130,246,.13); }
 .inst-tile .it-st.st-update i { animation:sb-spin 1s linear infinite; }
-  /* Індикатори стадій СИНХРОНІЗАЦІЇ ФАЙЛІВ — той самий принцип, що для
-     запуску, перенесений і в .inst-tile (сітка "Моїх збірок"). */
 .inst-tile .it-st.st-dl-download { background:rgba(var(--orange-rgb),.15); color:var(--orange); }
 .inst-tile .it-st.st-dl-download i { animation:st-bob 1.1s ease-in-out infinite; }
 .inst-tile .it-st.st-dl-manifest { background:rgba(59,130,246,.13); color:var(--blue); animation:st-pan 2s ease-in-out infinite; }
@@ -2069,8 +1623,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .inst-tile .it-st.st-dl-finalizing { background:rgba(16,185,129,.15); color:var(--green); }
 .inst-tile .it-st.st-dl-finalizing i { animation:st-check-pop .6s ease-out; }
 .inst-tile .it-prog {
-  /* Накладення у нижньому паддінгу тайла: поява смужки не збільшує тайл
-     (раніше +12px і перестановка всього рядка сітки). */
   position:absolute; left:12px; right:12px; bottom:4px; z-index:1;
   height:3px;
   background:var(--bg-input-hi); overflow:hidden;
@@ -2078,12 +1630,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .inst-tile .it-prog-fill { display:block; height:100%; max-width:100%; background:var(--pcol, var(--orange)); transition:width .2s ease, background .2s ease; }
 .inst-tile.running { border-color:rgba(16,185,129,.5); }
-  /* «Сяйво» іконки збірки — за твоїм рішенням додано і тут, хоч у
-     реальному коді (до цієї правки) glow малювався лише для згорнутого
-     sidebar (.sidebar.collapsed .sb-pack.glow-*), бо в .inst-tile і так
-     все видно через текст/прогрес-бар. Кольори/швидкість — ті самі, що
-     в sb-glow: зелений=гра йде, оранжевий=качає файли, червоний=качає
-     Java/лоадер, синій=оновлює файли. */
 .inst-tile.glow-green .it-ic  { --glow-c:rgba(16,185,129,.8); animation:sb-glow 2.2s ease-in-out infinite; }
 .inst-tile.glow-orange .it-ic { --glow-c:rgba(var(--orange-rgb),.85); animation:sb-glow 1.6s ease-in-out infinite; }
 .inst-tile.glow-red .it-ic    { --glow-c:rgba(239,68,68,.8); animation:sb-glow 1.3s ease-in-out infinite; }
@@ -2092,10 +1638,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .sb-pack .sp-heads { display:inline-flex; align-items:center; vertical-align:middle; }
 .sb-pack .sp-heads img { width:15px; height:15px; border-radius:50%; border:1px solid rgba(16,185,129,.55); flex-shrink:0; }
 .sb-pack .sp-heads img:not(:first-child) { margin-left:-4px; }
-/* Віджет «хто ще грає» (окрема картка під банером) прибрано зі сторінки
-   збірки: акаунти, на яких запущено збірку, показуються квадратними
-   головами із закругленням прямо в тулбарі (.pt-heads, PackInstancePage). */
-/* Час на сторінці збірки: жива сесія + загальний час у збірці. */
 .pip-time {
   display:flex; align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap;
 }
@@ -2120,10 +1662,7 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .add-inst-card i { font-size:42px; }
 .add-inst-card .ai-l { font-size:13px; font-weight:700; }
 
-/* Порожній стан «Мої збірки» (розділ кастомних збірок): іконка + напис +
-   кнопки «Створити збірку» / «Імпортувати». */
 
-/* Порожній sidebar (немає жодної збірки): компактний варіант того ж стану. */
 .sb-empty {
   display:flex; flex-direction:column; align-items:center; gap:10px;
   padding:20px 14px; margin:6px 10px; text-align:center;
@@ -2137,9 +1676,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .sidebar.collapsed .sb-empty-acts { display:none; }
 
 .card { background:color-mix(in srgb, var(--bg-card) 88%, transparent); border:1px solid var(--border); border-radius:var(--r-lg); margin-bottom:18px; backdrop-filter:blur(8px); transition:border-color .2s ease, box-shadow .25s ease, transform .25s cubic-bezier(.34,1.56,.64,1); }
-/* Загальний hover-підйом для карток поза settings/create (ті мають власні
-   .card:hover правила вище/нижче з іншими тінями — не перекриваємо їх,
-   :not() виключає елементи, що вже в контейнерах зі своїм hover-стилем). */
 .card:not(.settings-tab-panel *):not(.create-page *):not(.st-root *):hover {
   border-color:var(--border-hi); transform:translateY(-2px);
 }
@@ -2171,12 +1707,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .select i.tr { position:absolute; right:10px; color:var(--text-mute); font-size:14px; }
 .select i.lf { color:var(--orange); font-size:14px; }
 
-/* ── Кастомний dropdown у .select (ГЛОБАЛЬНО) ────────────────────────────
-   Стилі селектів-дропдаунів (прозора кнопка-тригер поверх, меню, пункти)
-   використовуються І SettingRow, І MinecraftDefaultsTab («Гра за умовч.»).
-   Раніше вони були лише у scoped-стилях SettingRow — тому селекти мови/
-   масштабу на вкладці «Гра за умовч.» НЕ відкривались (у них не було ні
-   клікабельного тригера, ні позиціонованого меню). Тепер — спільні. */
 .select .sel-label { font-size: 12px; font-weight: 600; }
 .select.open { border-color: var(--violet); box-shadow: 0 0 0 2px rgba(123,77,255,.2); }
 .select .sel-trigger {
@@ -2184,10 +1714,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   border:none; background:transparent; cursor:pointer; border-radius:inherit;
 }
 .select .dd-menu {
-  /* Базове позиціонування — JS-портал перезапише на position:fixed (див.
-     SettingRow/MinecraftDefaultsTab); absolute лишається як фолбек-кадр.
-     z-index — максимум (як SelectField), щоб навіть до перенесення в body
-     меню не "провалювалось" під сусідні картки налаштувань. */
   position:absolute; top:calc(100% + 4px); left:0; min-width:100%; z-index:2147483000;
   background:var(--bg-card); border:1px solid var(--border);
   border-radius:var(--r-md); box-shadow:0 8px 24px rgba(0,0,0,.4);
@@ -2229,26 +1755,17 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .btn-ghost:hover { background:var(--hover-strong); border-color:var(--border-hi); }
 .btn-primary { background:var(--orange); color:var(--accent-ink); box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 2px 6px rgba(0,0,0,.12); }
 .btn-primary:hover { background:var(--orange-2); }
-/* .btn-secondary — раніше без ЖОДНОГО правила в усьому style.css: кнопка
-   отримувала лише дефолтний вигляд <button> з WebView2 (світлий/білий
-   фон), що виглядало «криво» і чужорідно на темній темі (модалка
-   «встановити копію»/«перейти до збірки», кнопки в «Про застосунок»,
-   закріплені сервери). Другорядна акцентна дія: помітніша за btn-ghost
-   (є колір), але не конкурує з btn-primary (без суцільної заливки). */
 .btn-secondary {
   background:rgba(var(--orange-rgb),.1); color:var(--orange);
   border:1px solid rgba(var(--orange-rgb),.35);
 }
 .btn-secondary:hover { background:rgba(var(--orange-rgb),.18); border-color:rgba(var(--orange-rgb),.55); }
-/* Оновлення лаунчера — синє (не помаранчеве), щоб не плутати з
-   активними завантаженнями/встановленням збірок. */
 .btn-update { background:rgba(var(--blue-rgb),.15); color:var(--blue); }
 .btn-update:hover { background:var(--blue); color:#fff; }
 .btn-violet { background:#7536e8; color:#fff; }
 .btn-violet:hover { background:#561bc6; }
 .btn-danger { background:transparent; color:var(--red); border:1px solid rgba(239,68,68,.4); }
 .btn-danger:hover { background:rgba(239,68,68,.1); border-color:var(--red); }
-/* Тиха небезпека: нейтральна кнопка, червоніє лише при наведенні — для повторюваних дій у списках. */
 .btn-danger-quiet { background:transparent; color:var(--text-mute); border:1px solid var(--border-hi); }
 .btn-danger-quiet:hover:not(:disabled) { background:rgba(239,68,68,.1); color:var(--red); border-color:rgba(239,68,68,.45); }
 .btn-warning { background:rgba(245,158,11,.15); color:var(--yellow); border:1px solid rgba(245,158,11,.35); }
@@ -2259,7 +1776,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .btn-lg { min-height:44px; padding:12px 22px; font-size:14px; }
 .btn:disabled { opacity:.7; cursor:default; pointer-events:none; transform:none; translate:none; box-shadow:none; }
 .btn:disabled:hover { transform:none; }
-/* Кнопка запуску з живим станом: плавний перехід кольору при зміні стадії */
 .play-launch-btn { transition:background .3s, color .3s, border-color .3s, box-shadow .3s; }
 @keyframes launch-icon-bounce {
   0%,100% { transform:translateY(-2px); }
@@ -2277,8 +1793,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .chip { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:999px; font-size:11px; font-weight:600; background:var(--hover); border:1px solid var(--border); color:var(--text-mute); }
 .chip.on { background:rgba(var(--orange-rgb),.13); border-color:rgba(var(--orange-rgb),.35); color:var(--orange); }
 .chip.v { background:rgba(123,77,255,.13); border-color:rgba(123,77,255,.35); color:var(--violet-l); }
-/* Хрестик видалення імпортованої мови всередині .chip (Налаштування →
-   Мова). Раніше без стилю — гола нативна кнопка в чіпі. */
 .chip-x {
   width:18px; height:18px; flex-shrink:0; border:none; border-radius:50%;
   background:rgba(255,255,255,.12); color:inherit; cursor:pointer;
@@ -2378,10 +1892,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   transition:background .15s, color .15s, transform .12s ease;
   position:relative; overflow:hidden;
 }
-/* Хвиля кольору, що «протікає» зліва направо при активації пункту —
-   додаткова цікава деталь поверх поп-анімації фону/іконки: короткий
-   градієнтний спалах, що женеться вздовж пункту й зникає. Псевдоелемент,
-   тому не займає layout і не заважає drag/click. */
 .sub-nav .sni.active::after {
   content:''; position:absolute; inset:0; pointer-events:none;
   background:linear-gradient(90deg, transparent, rgba(var(--orange-rgb),.22), transparent);
@@ -2399,8 +1909,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   animation:sni-activate .24s cubic-bezier(.34,1.56,.64,1);
 }
 .sub-nav .sni.active i { animation:sni-icon-pop .26s cubic-bezier(.34,1.56,.64,1); }
-/* Переключення між розділами налаштувань — коротка пружна поява активного
-   пункту замість миттєвої зміни кольору/фону. */
 @keyframes sni-activate {
   0%   { transform:translateX(-2px) scale(.97); }
   60%  { transform:translateX(0) scale(1.01); }
@@ -2413,31 +1921,14 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 
 .settings-grid { display:grid; grid-template-columns:220px 1fr; gap:18px; align-items:start; }
-/* .sub-nav (меню зліва) НІКОЛИ не перемонтовується при зміні вкладки —
-   лишається поза {#key}, тому саме воно вирішує скаргу «меню блимає»:
-   тепер моргає (плавно, fade+fly) лише вміст вкладки праворуч. */
-/* Sidebar налаштувань закріплений: при прокручуванні довгої сторінки
-   налаштувань меню зліва лишається на місці (sticky), а не їде вгору
-   разом з контентом (баг: «sidebar налаштувань рухається зі скролом»). */
 .settings-grid .sub-nav { position: sticky; top: 0; max-height: calc(100vh - 120px); overflow-y: auto; }
 .settings-tab-panel { min-width:0; }
 
-/* ── Меню налаштувань: преміум-редизайн ─────────────────────────────────
-   Рівніша геометрія (однакові висоти пунктів, єдина сітка), плаваюча
-   пігулка активного розділу, що ковзає між пунктами (--ind-top/--ind-h
-   виставляє App.svelte), м'які hover-стани і каскадне входження рядків. */
 .settings-page { min-width:0; }
 
-/* Шапка сторінки: іконка-градієнт, назва розділу + підзаголовок активного
-   розділу, автосейв праворуч. */
 .settings-header {
   display:flex; align-items:center; gap:14px; flex-wrap:wrap;
   margin:0 0 16px; padding:2px 2px 0;
-  /* Власний stacking context ВИЩЕ за картки вкладки: випадаючий список
-     пошуку налаштувань не повинен «провалюватись» під .card (у карток
-     backdrop-filter → свій stacking context, і БЕЗ цього dropdown із
-     z-index:200 всередині header малювався б під картками, що йдуть
-     ПІСЛЯ header у DOM). */
   position: relative; z-index: 20;
 }
 .settings-title { display:flex; align-items:center; gap:12px; min-width:0; }
@@ -2455,9 +1946,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .settings-title-sub { font-size:12px; color:var(--text-mute); margin-top:2px; }
 .settings-header .auto-save-hint { margin-left:auto; }
 
-/* ── Пошук по налаштуваннях (поле у шапці сторінки Налаштувань) ──
-   Знаходить будь-яке налаштування у ВСІХ розділах; випадаючий список
-   збігів, клік — перехід до розділу + скрол + підсвітка рядка. */
 .settings-search {
   position: relative;
   display: flex; align-items: center; gap: 8px;
@@ -2480,10 +1968,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .settings-search input::placeholder { color: var(--text-dim); }
 .settings-search-results {
-  /* Фіксована ширина (а не left:0;right:0) — інакше якщо найближчий
-     позиційований предок з якоїсь причини виявиться ширшим за сам
-     .settings-search (напр. .settings-header при переносі рядків),
-     список розтягується на всю ширину сторінки й перекриває сайдбар. */
   position: absolute; top: calc(100% + 8px); right: 0;
   width: max(280px, 100%);
   background: var(--bg-card);
@@ -2491,8 +1975,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   border-radius: var(--r-md);
   box-shadow: 0 14px 34px -10px rgba(0,0,0,.55);
   max-height: 340px; overflow-y: auto;
-  /* Вище за .sidebar/.topbar (z-index у них ≤10) і за картки вкладки
-     (у .settings-header тепер z-index:20 — сюди досить великого значення). */
   z-index: 200; padding: 4px;
 }
 .ssr-item {
@@ -2509,8 +1991,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   display: flex; align-items: center; gap: 8px;
   padding: 10px; font-size: 12px; color: var(--text-dim);
 }
-/* Deep search — окремий пункт нижче звичайних результатів: він шукає не в
-   схемі, а по видимому тексту всіх карток, тож візуально відділений. */
 .ssr-deep {
   margin-top: 3px; padding-top: 9px;
   border-top: 1px solid var(--border);
@@ -2518,7 +1998,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .ssr-deep > i { color: var(--orange); }
 
-/* Бічна навігація: position:relative + ::before-пігулка, що ковзає. */
 .sub-nav {
   display:flex; flex-direction:column; gap:2px;
   background:var(--bg-input); border:1px solid var(--border);
@@ -2548,24 +2027,16 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .sub-nav .sni:hover { background:var(--hover); color:var(--text); }
 .sub-nav .sni:hover i { transform:scale(1.18); }
 .sub-nav .sni:active { transform:scale(.98); }
-/* Активний пункт: фон дає пігулка ::before, тут лишаємо колір/жирність. */
 .sub-nav .sni.active { background:transparent; color:var(--orange); font-weight:700; }
 .sub-nav .sni.active i { animation:sni-icon-pop .3s cubic-bezier(.34,1.56,.64,1); }
-/* Стара «хвиля» на .sni.active::after більше не потрібна — її замінює
-   пігулка-індикатор. */
 .sub-nav .sni.active::after { display:none; }
 
-/* Поява вкладки: fade + slide + scale + blur — преміум-перехід. */
 @keyframes st-panel-in {
   from { opacity:0; transform:translateY(12px) scale(.992); filter:blur(4px); }
   to   { opacity:1; transform:none; filter:none; }
 }
 .settings-tab-panel { animation:st-panel-in .34s cubic-bezier(.16,1,.3,1) both; }
 
-/* Картки: легкий hover-підйом + м'яка тінь; рядки підсвічуються.
-   Раніше селектор був .settings-page .card — але класу .settings-page в
-   розмітці НЕМАЄ (сторінка живе у .settings-grid/.settings-tab-panel), тож
-   усі ці стилі були мертвим кодом. Тепер — .settings-tab-panel. */
 .settings-tab-panel .card {
   transition:border-color .18s, box-shadow .22s, transform .22s;
 }
@@ -2575,8 +2046,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .settings-tab-panel .card-head .ci { transition:transform .22s cubic-bezier(.34,1.56,.64,1); }
 .settings-tab-panel .card-head:hover .ci { transform:scale(1.1) rotate(-4deg); }
 
-/* Каскадний вхід КАРТОК розділу: кожна наступна картка (об'єднаний розділ
-   на кшталт «Гра» = 5 карток) в'їжджає на 45 мс пізніше за попередню. */
 @keyframes st-card-in {
   from { opacity:0; transform:translateY(12px); }
   to   { opacity:1; transform:none; }
@@ -2589,8 +2058,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .settings-tab-panel > .card:nth-child(6)  { animation-delay:.2s; }
 .settings-tab-panel > .card:nth-child(7)  { animation-delay:.24s; }
 
-/* Каскадне (staggered) входження рядків налаштувань: перший рядок одразу,
-   кожен наступний на 22 мс пізніше (nth-child ураховує .card-head). */
 @keyframes st-row-in {
   from { opacity:0; transform:translateY(9px); }
   to   { opacity:1; transform:none; }
@@ -2612,14 +2079,11 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .settings-tab-panel .card > .row:nth-child(15) { animation-delay:.301s; }
 .settings-tab-panel .card > .row:nth-child(16) { animation-delay:.323s; }
 
-/* Заголовок-мітка над списком розділів у .sub-nav («РОЗДІЛИ») */
 .sub-nav-label {
   padding:8px 12px 4px; font-size:var(--fs-min); font-weight:800; letter-spacing:.08em;
   text-transform:uppercase; color:var(--text-dim); user-select:none;
 }
 
-/* Поява сторінки налаштувань: шапка і меню зліва трохи запізнюються один
-   за одним (сам контент вкладки анімує через st-panel-in). */
 @keyframes st-header-in {
   from { opacity:0; transform:translateY(8px); }
   to   { opacity:1; transform:none; }
@@ -2641,9 +2105,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   position:fixed; inset:0; z-index:1000000;
   background:rgba(0,0,0,.65); backdrop-filter:blur(6px);
   display:flex; align-items:center; justify-content:center; padding:var(--modal-gap);
-  /* Поява модалки: оверлей плавно «проявляється», а сама модалка
-     виростає з легким пружним ефектом + blur. Одна анімація на обидва
-     — щоб фон і картка не розривались у часі. */
   animation:modal-overlay-in .22s ease-out both;
 }
 @keyframes modal-overlay-in {
@@ -2655,10 +2116,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   border-radius:var(--r-lg); width:100%; max-width:480px;
   box-shadow:0 30px 60px rgba(0,0,0,.7);
   overflow:hidden;
-  /* Модалка більше не розтягується на весь екран, коли контенту багато
-     (наприклад, велика сітка плащів у редакторі гардеробу) — висота
-     обмежена висотою viewport-у мінус відступи .modal-overlay, а скрол
-     тепер живе в .modal-body, не в самій модалці. */
   max-height:calc(100vh - 2 * var(--modal-gap));
   display:flex; flex-direction:column;
   animation:modal-in .26s cubic-bezier(.22,1.2,.36,1) both;
@@ -2676,12 +2133,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .modal-body { flex:1; min-height:0; overflow-y:auto; padding:18px 22px; }
 .modal-foot { flex:0 0 auto; padding:14px 22px; border-top:1px solid var(--border); display:flex; gap:8px; justify-content:flex-end; }
 
-/* Кнопка «закрити» модалки (хрестик). Раніше стилізувалась лише локально
-   всередині окремих компонентів (PackModsSection, Wardrobe...) — у
-   компонентах без власного <style> для .md-close/.icon-btn (CreatePackPage,
-   ModMigrationDialog, PackGameSection, MinecraftDefaultsTab) кнопка
-   рендерилась без жодного стилю — гола нативна <button>, непомітна на
-   фоні. Винесено в глобальний style.css, щоб працювало однаково скрізь. */
 .md-close {
   flex-shrink:0; width:30px; height:30px; border-radius:8px;
   background:none; border:none; color:var(--text-dim); font-size:16px;
@@ -2692,8 +2143,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .md-close:active { transform:scale(.92); }
 .md-close:disabled { opacity:.4; cursor:default; }
 
-/* Хрестик модалок краху/попереджень (CrashModal, BlockedModsDialog,
-   PreLaunchModsWarning, RamWarningModal) — червоний hover. */
 .crash-modal-close {
   width:26px; height:26px; border:none; background:transparent;
   color:var(--text-dim); cursor:pointer; border-radius:7px;
@@ -2738,13 +2187,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   }
   .inst-progress .ip-actions { display:flex; gap:8px; margin-top:12px; }
 
-/* ── Прогрес запуску (launch:progress) ──────────────────────────────────
-   Зверху — кроки-процеси: іконка в кружку (галочка = пройдений, кільце =
-   активний; кільце заповнюється реальним % стадії). Нижче ОДНА лінія за
-   вагою стадій, колір змінюється разом зі стадією (checking=жовтий,
-   mod_sources=фіолетовий, worker_update=синій, java=червоний, loader=
-   зелений). Якщо % стадії ще невідомий — лінія стоїть на початку стадії,
-   а в решті її відрізка біжить «скан» (.lp-scan), без вигаданих відсотків. */
 .scroll-slot { display:flow-root; }
 .launch-prog {
   --lp-c:var(--orange);
@@ -2756,8 +2198,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   transition:border-color .3s;
 }
 .launch-prog.err { border-color:rgba(239,68,68,.35); }
-/* Шапка: велика іконка поточного етапу з кільцем-прогресом, назва + крок,
-   жива підказка, час, % і «Скасувати». */
 .launch-prog .lp-head { display:flex; align-items:center; gap:14px; margin-bottom:14px; min-width:0; }
 .launch-prog .lp-hico {
   position:relative; flex:none; width:44px; height:44px; border-radius:14px;
@@ -2793,7 +2233,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 }
 .launch-prog .lp-cancel:hover:not(:disabled) { color:var(--red); border-color:rgba(239,68,68,.45); background:rgba(239,68,68,.08); }
 .launch-prog .lp-cancel:disabled { cursor:default; opacity:.75; }
-/* Кроки-процеси під баром: степер, пройдені кроки з'єднані кольоровою лінією. */
 .launch-prog .lp-stages {
   list-style:none; margin:12px 0 0; padding:0;
   display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:0;
@@ -2833,7 +2272,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   .launch-prog .lp-name { display:none; }
   .launch-prog .lp-time { display:none; }
 }
-/* Обвідка-прогрес навколо великої іконки (SVG по контуру заокругленого квадрата). */
 .launch-prog .lp-ring { position:absolute; inset:-4px; width:52px; height:52px; overflow:visible; pointer-events:none; }
 .launch-prog .lp-ring rect { fill:none; stroke-width:3; }
 .launch-prog .lp-ring-trk { stroke:color-mix(in srgb, var(--seg-color) 22%, transparent); }
@@ -2861,7 +2299,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   animation:lp-scan 1.3s ease-in-out infinite;
 }
 @keyframes lp-scan { from { transform:translateX(-100%); } to { transform:translateX(230%); } }
-/* Межі стадій на лінії — тонкі проміжки кольору картки. */
 .launch-prog .lp-tick {
   position:absolute; top:0; bottom:0; z-index:2; width:2px; margin-left:-1px;
   background:var(--bg-card);
@@ -2872,8 +2309,6 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   background:color-mix(in srgb, var(--lp-c) 12%, transparent);
   border:1px solid color-mix(in srgb, var(--lp-c) 30%, transparent);
 }
-/* Кільце — це індикатор стану, тож у режимах без анімацій лишається живим
-   (як .spin); декоративний «скан» у них стоїть статично. */
 html[data-animations="off"] .launch-prog .lp-ring-val.run,
 html[data-performance-mode="on"] .launch-prog .lp-ring-val.run { animation-duration:1.3s !important; }
 html[data-animations="off"] .launch-prog .lp-scan::before,
@@ -2901,7 +2336,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .text-orange { color:var(--orange); } .text-violet { color:var(--violet-l); }
 .text-green { color:var(--green); } .text-red { color:var(--red); }
 
-/* ═══════════════ Спільні контроли (майстер + налаштування) ═══════════════ */
 .lang-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
 .lang-opt {
   display:flex; flex-direction:column; align-items:center; gap:6px;
@@ -2923,7 +2357,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .accent-opt:hover { transform:scale(1.08); }
 .accent-opt.sel { border-color:var(--text); }
 
-/* ── Кастомний акцент: Gradient/Flat + Color 1/Color 2 + preview ── */
 .accent-custom-picker {
   margin: 12px 16px 16px; padding: 16px; border-radius: var(--r-md);
   background: var(--bg-panel); border: 1px solid var(--border);
@@ -2950,23 +2383,24 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .acp-preview-label { font-size: 11px; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .03em; }
 .acp-preview { height: 44px; border-radius: var(--r-md); border: 1px solid var(--border); }
 
+/* Саморобні повзунки RAM — той самий вигляд, що й input[type=range] нижче. */
 .ram-track {
-  height:6px; border-radius:6px; background:var(--bg-input);
+  height:8px; border-radius:999px; background:var(--hover-strong);
   position:relative; margin:14px 0 6px; cursor:pointer; touch-action:none;
 }
-.ram-fill {
-  position:absolute; height:100%; border-radius:6px;
-  background:linear-gradient(90deg,var(--orange),var(--orange-2)); pointer-events:none;
-}
+.ram-fill { position:absolute; height:100%; border-radius:999px; background:var(--slider-c); pointer-events:none; }
 .ram-knob {
-  position:absolute; top:50%; width:16px; height:16px; border-radius:50%;
-  background:#fff; transform:translate(-50%,-50%);
-  box-shadow:0 2px 6px rgba(0,0,0,.5); cursor:grab;
+  position:absolute; top:50%; width:20px; height:20px; border-radius:50%;
+  background:#fff; transform:translate(-50%,-50%); cursor:grab;
+  box-shadow:0 1px 3px rgba(0,0,0,.35), 0 0 0 0 color-mix(in srgb, var(--slider-c) 25%, transparent);
+  transition:box-shadow .18s ease, transform .18s ease;
 }
+.ram-track:hover .ram-knob { box-shadow:0 1px 3px rgba(0,0,0,.35), 0 0 0 6px color-mix(in srgb, var(--slider-c) 22%, transparent); }
+.ram-track:active .ram-knob { transform:translate(-50%,-50%) scale(1.06); cursor:grabbing; box-shadow:0 1px 3px rgba(0,0,0,.35), 0 0 0 8px color-mix(in srgb, var(--slider-c) 28%, transparent); }
+/* Майстри створення: колір збірки/сервера, як і раніше. */
+.create-page { --slider-c: var(--pc, var(--orange)); }
 .ram-ticks { display:flex; justify-content:space-between; font-size:var(--fs-min); color:var(--text-dim); font-family:var(--font-mono); margin-top:2px; }
 
-/* ── Готові теми (власна тема): стовпчик = фон/картка/текст ── */
-/* ── Візуальні картки теми (замість дропдауна у «Вигляді») ── */
 .set-subhead {
   display:flex; align-items:center; gap:8px; padding:15px 16px 5px;
   font-size:var(--fs-min); font-weight:800; letter-spacing:.05em; text-transform:uppercase;
@@ -2996,7 +2430,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .tc-name { font-size:11px; font-weight:700; color:var(--text-mute); white-space:nowrap; }
 .theme-card.sel .tc-name { color:var(--orange); }
 
-/* ── Помилка валідації поля (нікнейм тощо) ── */
 .input-err {
   border-color:var(--red) !important;
   box-shadow:0 0 0 3px rgba(239,68,68,.16) !important;
@@ -3021,7 +2454,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .tp-name { font-size:var(--fs-min); color:var(--text-mute); font-weight:600; white-space:nowrap; }
 .tp-col.sel .tp-name { color:var(--orange); }
 
-/* ── Вкладка «Про лаунчер» ── */
 .about-card { padding-bottom: 6px; }
 .about-hero {
   display:flex; align-items:center; gap:16px; padding:22px 22px 18px;
@@ -3031,7 +2463,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
     transparent 55%);
 }
 .about-logo {
-  /* Іконка лаунчера БЕЗ квадрата акцентного кольору за нею — просто PNG. */
   width:60px; height:60px; border-radius:0; flex-shrink:0;
   display:flex; align-items:center; justify-content:center;
   overflow:hidden;
@@ -3094,7 +2525,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .au-checked b { color:var(--text); font-weight:600; }
 .au-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 
-/* ── Секція «Знайшли баг?» (Discord) ── */
 .about-bug {
   display:flex; align-items:flex-start; gap:13px; padding:14px 16px;
   background:var(--bg-input); border:1px solid var(--border);
@@ -3116,20 +2546,13 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 
 .folder-row { display:flex; gap:8px; }
 
-/* Примітка: .mig-mini-* та .mig-after-create (картка у "Створенні збірки")
-   тепер живуть як scoped CSS у lib/MigrationPanel.svelte — компонент
-   переписаний з нуля, щоб позбутись подвійного визначення тих самих
-   класів, яке було тут раніше (див. git-історію) і ламало верстку рядків. */
 
-/* Підказка «аналіз скасовано» (глобально — діалог і мод-міграція) */
 .mig-cancelled-hint {
   display:flex; align-items:center; gap:7px; margin:8px 0 2px; padding:8px 12px;
   font-size:11.5px; color:var(--yellow, #eab308); background:rgba(234,179,8,.08);
   border:1px solid rgba(234,179,8,.25); border-radius:var(--r-sm);
 }
 
-/* Бейдж джерела мода (Modrinth/CurseForge) — глобально: діалог і міні-картка.
-   Іконка — PNG-лого сервісу (Modrinth_icon.webp / curseforge_icon.png). */
 .mig-src {
   position:absolute; right:-5px; bottom:-5px; width:15px; height:15px; border-radius:50%;
   overflow:hidden;
@@ -3138,14 +2561,12 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 }
 .mig-src img { width:100%; height:100%; object-fit:cover; display:block; }
 
-/* Поля майстра/модалки входу (wizard + login modal) */
 .wiz-field-row { display:flex; gap:8px; align-items:center; width:100%; }
 .wiz-hint { font-size:12px; color:var(--text-mute); padding:6px 0; display:flex; align-items:center; gap:6px; }
 .wiz-hint i { color:var(--orange); }
 .wiz-hint code { background:var(--bg-card); padding:1px 5px; border-radius:3px; font-size:11px; }
 .wiz-divider { border-top:1px solid var(--border); padding-top:12px; margin:12px 0 8px; text-align:center; font-size:12px; color:var(--text-mute); width:100%; }
 
-/* Очікування входу Microsoft (спінер) */
 .ms-waiting {
   display:flex; flex-direction:column; align-items:center; gap:14px;
   padding:18px 10px; text-align:center;
@@ -3159,13 +2580,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 }
 @keyframes spin { to { transform:rotate(360deg) } }
 
-/* ═══ Сторінка збірки (Shaurma instance detail) ═══ */
-/* Банер — завжди темний фон (фонова картинка збірки або градієнт-
-   заглушка + затемнюючий оверлей ib-name::after), незалежно від теми
-   лаунчера: колір --text у світлій темі темний і на такому фоні майже
-   не читається (баг: назва збірки зливалась з банером у білій темі).
-   Тому весь текст і бейджі всередині банера — фіксовано світлі, як і
-   було задумано дизайном банера, а не успадковані від теми. */
 .inst-banner {
   position:relative; height:150px; border-radius:var(--r-lg);
   overflow:hidden; margin-bottom:18px;
@@ -3183,8 +2597,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
   position:relative; z-index:1;
   display:flex; align-items:center; gap:14px; min-width:0;
 }
-/* Назва збірки живе у банері на фоні сторінки (не у topbar): іконка +
-   назва + версія/лоадер + теги поверх фонового арту збірки. */
 .inst-banner .ib-meta,
 .pack-hero-full .ib-meta { display:flex; flex-direction:column; gap:6px; min-width:0; }
 .inst-banner .ib-name,
@@ -3207,8 +2619,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
   font-size:var(--fs-min); font-weight:600; padding:3px 9px; border-radius:999px;
   background:rgba(255,138,0,.16); border:1px solid rgba(255,138,0,.35); color:var(--orange);
 }
-/* Єдині чипи шапки збірки: однакова висота й радіус для версії, тегів і позначок.
-   Теги користувача — нейтральні (скло); акцент лишається за позначками стану (ШІ, Захешовано). */
 .inst-banner .ib-badges > *,
 .pack-hero-full .ib-badges > * {
   display:inline-flex; align-items:center; gap:5px; box-sizing:border-box;
@@ -3255,23 +2665,11 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 }
 .pack-hero-full .ib-running i { color:var(--green); font-size:14px; }
 .pack-hero-full .ib-running-heads { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-/* Той самий перехід коло→квадрат-заокруглений і збільшення розміру, що
-   .pip-heads вище — тут ще й підпис ніка не влазить у вузьку плашку
-   банера так само вільно, тож лишаємо title-tooltip на img (як було),
-   але саму іконку роблю досить великою, щоб скін голови розрізнявся. */
 .pack-hero-full .ib-running-heads img {
   width:24px; height:24px; border-radius:7px;
   border:1px solid rgba(16,185,129,.65);
 }
 
-/* ── Банер на всю ширину РОЗДІЛУ (packBannerFull) ───────────────────────
-   Геро-блок на всю ширину контенту: негативні маржі прибирають паддинги
-   .content (30px з боків) — банер іде край-у-край від краю розділу до
-   краю. Сайдбар лаунчера НЕ чіпаємо (професійний підхід: геро в межах
-   свого розділу). Розмітка й основні стилі — .pack-hero-full у
-   PackInstancePage.svelte (scoped :global блок); тут лишились тільки
-   деталі, спільні з рештою банерних стилів (велика іконка/назва,
-   «дихаюча» підсвітка), під тим самим namespace .pack-hero-full. */
 .pack-hero-full .ib-title .ib-ic {
   width: 78px; height: 78px; border-radius: 20px;
   font-size: 34px;
@@ -3289,9 +2687,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
   50%      { opacity: .65; }
 }
 
-/* Hero-стан невстановленої збірки: фон розтягнутий на всю доступну висоту
-   вікна (топбар 56 + back-hero ~46 + паддинги .content 24+30), щоб не було
-   порожнечі під банером. Конфіг-вкладки під ним приховані ({#if installed}). */
 .pack-empty {
   position:relative; min-height:max(440px, calc(100vh - 156px)); border-radius:var(--r-lg);
   overflow:hidden; margin-bottom:0; display:flex;
@@ -3368,22 +2763,15 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
   background:rgba(16,185,129,.15); color:var(--green); text-transform:uppercase;
 }
 
-/* Примітка в низу картки: відступи як у .row, іконка окремою колонкою — текст не підлазить під неї. */
 .card-note { display:flex; align-items:flex-start; gap:10px; padding:12px 22px; font-size:11.5px; line-height:1.55; color:var(--text-dim); }
 .card-note > i { flex:none; margin-top:2px; font-size:14px; }
 .card-note > span { min-width:0; max-width:640px; }
 .field-hint { font-size:11px; color:var(--text-dim); margin-top:5px; line-height:1.5; }
 .field-locked { opacity:.55; pointer-events:none; }
 
-/* ═══ Створення кастомної збірки (CreatePackPage.svelte) ═══════════════
-   Портовано 1:1 зі схеми 01-stvorennya-zbirky.html. .ram-track/.ram-fill/
-   .ram-knob, .card, .toggle, .tabbar/.tab-btn, .select, .input, .chip
-   вже визначені вище — тут лише те, чого бракувало. */
 .create-grid { display:grid; grid-template-columns:1fr 360px; gap:22px; align-items:start; padding-bottom:20px; }
-/* Поки файл не обрано, праворуч нічого показувати: одна колонка по центру замість порожньої «дірки». */
 .create-grid.single { grid-template-columns:minmax(0, 720px); justify-content:center; }
 .dropzone.big { padding:56px 28px; }
-/* Сторінка створення збірки на всю висоту: нижня панель дій тримається внизу вікна, а не посеред екрана. */
 .content:has(> .page-view > .create-page) { display:flex; flex-direction:column; }
 .content:has(> .page-view > .create-page) > .page-view { flex:1; display:flex; flex-direction:column; min-height:0; }
 .content:has(> .page-view > .create-page) > .page-view > .create-page { flex:1; display:flex; flex-direction:column; }
@@ -3407,8 +2795,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .icon-pick.has-icon:not(:has(img)) i { font-size:38px; }
 .icon-pick img { width:100%; height:100%; object-fit:cover; border-radius:14px; }
 
-/* Пресет-іконка (використовується у PresetIconPicker та інших місцях):
-   Tabler-іконка кольором збірки. */
 .icon-preset {
   display:flex; align-items:center; justify-content:center;
   width:100%; aspect-ratio:1; border-radius:9px;
@@ -3422,26 +2808,14 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
   background:color-mix(in srgb, var(--pcol, var(--orange)) 14%, var(--bg-input));
 }
 
-/* auto-fill/minmax замість фіксованих 5 колонок — з набором ядер сервера
-   (Vanilla/Paper/Purpur/Fabric/Forge/NeoForge/Quilt = 7 елементів) 5 колонок
-   лишали 2 картки-сироти в останньому ряду, а вузька колонка (~90px) не
-   мала запасу під довгі підписи ("Форк Paper з фічами Purpur"), тож текст
-   наліз сам на себе. minmax(108px, 1fr) дає картці мінімальну ширину, під
-   яку вже підібрано перенос/обрізання підписів нижче. */
 .loader-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(108px, 1fr)); gap:8px; }
 .loader-opt { display:flex; flex-direction:column; align-items:center; gap:6px; padding:12px 6px; border-radius:var(--r-md); background:var(--bg-input); border:1.5px solid var(--border); cursor:pointer; transition:border-color .15s, background .15s; min-width:0; }
 .loader-opt:hover { border-color:var(--border-hi); }
 .loader-opt.sel { border-color:var(--orange); background:rgba(var(--orange-rgb),.08); }
-/* Заблоковані контроли (напр. версія/лоадер авто-збірок Vanilla Release/
-   Snapshot — керуються фоновою синхронізацією, а не вручну). */
 .loader-opt.disabled { cursor:not-allowed; opacity:.5; pointer-events:none; }
 .disabled-block { opacity:.55; pointer-events:none; }
 .disabled-block :global(*) { cursor:not-allowed !important; }
 .loader-opt i { font-size:22px; }
-/* Назва — в один рядок з обрізанням (не розтягує картку і не наїжджає на
-   сусідню); підзаголовок — до 2 рядків з переносом замість виходу за межі
-   картки (раніше жодного обмеження не було, і довгі "Форк Fabric" /
-   "Класичний модлоадер" підписи перекривали сусідні картки). */
 .loader-opt .ln { font-size:11px; font-weight:700; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .loader-opt .lt { font-size:var(--fs-min); color:var(--text-mute); text-align:center; line-height:1.25; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 
@@ -3449,14 +2823,12 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .color-swatches .sw { width:28px; height:28px; border-radius:8px; cursor:pointer; border:2px solid transparent; padding:0; }
 .color-swatches .sw.sel { border-color:#fff; }
 
-/* Підказка-плашка ("Імпорт готового модпаку") */
 .idea { display:flex; gap:14px; align-items:flex-start; background:color-mix(in srgb, var(--bg-card) 88%, transparent); border:1px solid var(--border); border-radius:var(--r-lg); padding:16px 18px; margin-bottom:18px; }
 .idea .ico { width:36px; height:36px; min-width:36px; border-radius:var(--r-sm); background:rgba(var(--orange-rgb),.13); color:var(--orange); display:flex; align-items:center; justify-content:center; font-size:18px; }
 .idea h4 { font-size:13px; font-weight:700; margin-bottom:4px; }
 .idea p { font-size:11.5px; color:var(--text-mute); line-height:1.6; }
 .idea code { font-family:var(--font-mono); background:var(--bg-input); padding:1px 5px; border-radius:4px; font-size:var(--fs-min); }
 
-/* Dropzone імпорту модпаку */
 .dropzone { border:1.5px dashed var(--border-hi); border-radius:var(--r-md); padding:28px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; cursor:pointer; text-align:center; transition:border-color .15s, background .15s; background:var(--bg-input); }
 .dropzone:hover, .dropzone.drag-over { border-color:var(--orange); background:rgba(var(--orange-rgb),.06); }
 .dropzone i { font-size:32px; color:var(--orange); }
@@ -3470,7 +2842,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .detected-pack .dp-meta { font-size:11px; color:var(--text-mute); margin-top:2px; font-family:var(--font-mono); }
 .detected-pack.warn { background:rgba(245,158,11,.08); border-color:rgba(245,158,11,.25); }
 .detected-pack.warn i.ok { color:var(--yellow); }
-/* Список збірок у .shaurmbundle (імпорт набору) */
 .bundle-pack-list { display:flex; flex-direction:column; gap:4px; max-height:min(38vh,300px); overflow-y:auto; padding:2px; }
 .bundle-pack-row {
   display:flex; align-items:center; gap:10px; padding:7px 9px;
@@ -3489,7 +2860,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 }
 .bundle-pack-row .rl-sub { font-size:var(--fs-min); }
 .bundle-pack-row:hover { border-color:var(--border-hi); background:var(--bg-input-hi); }
-/* Прогрес експорту папки у .shaurmbundle (модалка експорту) */
 .bundle-export-progress {
   height:6px; border-radius:3px; overflow:hidden; margin-top:8px;
   background:var(--bg-input-hi);
@@ -3500,10 +2870,8 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
   transition:width .25s ease;
 }
 
-/* Малий підпис-ярлик над блоком (напр. "ПЕРЕГЛЯД КАРТКИ") */
 .section-label { font-size:11px; font-weight:800; letter-spacing:.07em; color:var(--text-mute); text-transform:uppercase; }
 
-/* Перемикачі станів під прев'ю-карткою */
 .status-pills .pill {
   display:inline-flex; align-items:center; gap:5px;
   padding:5px 10px; border-radius:999px; border:1px solid var(--border);
@@ -3515,10 +2883,8 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .status-pills .pill.sel { background:rgba(var(--orange-rgb),.13); border-color:rgba(var(--orange-rgb),.4); color:var(--orange); }
 .status-pills .pill i { font-size:12px; }
 
-/* Іконка лоадера у .loader-opt (PNG зі старого лаунчера) */
 .loader-opt .loader-ic { width:30px; height:30px; object-fit:contain; filter:drop-shadow(0 2px 5px rgba(0,0,0,.4)); }
 
-/* Свояк-пресет кастомного кольору: заливка з --cc, поверх невидимий <input type=color> */
 .color-swatches .sw-custom {
   position:relative; overflow:hidden;
   background:
@@ -3533,7 +2899,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 }
 .color-swatches .sw-custom:hover { transform:scale(1.08); }
 
-/* Hex-інпут власного кольору */
 .color-hex { display:flex; align-items:center; gap:2px; width:100%; }
 .color-hex .rl-sub { margin-top:0; }
 .color-hex-input { flex:1; min-width:0; padding:7px 10px; font-size:12px; text-transform:lowercase; }
@@ -3542,7 +2907,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .mono { font-family:var(--font-mono); }
 .chip[role="button"], .toggle[role="button"], .loader-opt[role="button"], .icon-pick[role="button"], .dropzone[role="button"], .sw[role="button"] { cursor:pointer; }
 
-/* ── Розмір елементів sidebar (Налаштування → Вигляд) ── */
 .sidebar { --sb-scale: 1; }
 .sidebar .nav-item { font-size: calc(12.5px * var(--sb-scale)); padding-top: calc(8px * var(--sb-scale)); padding-bottom: calc(8px * var(--sb-scale)); }
 .sidebar .nav-item i { font-size: calc(16px * var(--sb-scale)); width: calc(17px * var(--sb-scale)); }
@@ -3555,7 +2919,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .sidebar .logo-icon-box { width: calc(36px * var(--sb-scale)); height: calc(36px * var(--sb-scale)); border-radius: calc(11px * var(--sb-scale)); }
 .sidebar.collapsed .nav-item i { font-size: calc(18px * var(--sb-scale)); }
 
-/* ── Сегментний перемикач (розмір sidebar у налаштуваннях) ── */
 .seg-ctl { display: flex; gap: 3px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 10px; padding: 3px; }
 .seg-btn {
   border: none; background: transparent; color: var(--text-mute);
@@ -3566,7 +2929,6 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .seg-btn.on { background: var(--orange); color: #fff; }
 button.sw { appearance:none; -webkit-appearance:none; }
 
-/* ── AI-панель консолі: згорнутий стан ── */
 .ai-mini {
   display: flex; align-items: center; gap: 8px;
   padding: 8px 14px; cursor: pointer;
@@ -3577,7 +2939,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .ai-mini:hover { color: var(--violet-l); background: rgba(123,77,255,.06); }
 .ai-mini i { font-size: 14px; }
 
-/* ── Голови акаунтів у перемикачі консолі ── */
 .acc-head {
   width: 20px; height: 20px; min-width: 20px; border-radius: 6px;
   object-fit: cover; display: block;
@@ -3585,7 +2946,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .acc-sel .acc-head { width: 18px; height: 18px; min-width: 18px; border-radius: 5px; }
 .acc-item .acc-head { width: 22px; height: 22px; min-width: 22px; border-radius: 6px; }
 
-/* ── Контекстне меню (ПКМ на картках збірок) ── */
 .ctx-menu {
   position: fixed; z-index: 300; min-width: 210px;
   background: var(--bg-card);
@@ -3609,19 +2969,12 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .ctx-item.danger { color:var(--red); }
 .ctx-item.danger:hover { background:rgba(239,68,68,.12); }
 .ctx-sep { height:1px; background:var(--border); margin:5px 4px; }
-/* Підказка в контекстному меню (напр. «керується Pack Manager» для
-   серверних папок шаурма-збірок) — не клікабельна, як .ctx-item, лише
-   пояснює чому нема Rename/Delete. */
 .ctx-hint {
   padding: 8px 10px 4px;
   font-size: 11px; line-height: 1.4;
   color: var(--text-mute);
 }
 
-/* ── Міграція модів: картка збірки (анімована іконка + прогрес) ──────
-   Колір стану — СИНІЙ (окремий від сяйва запуску/качки), як просив
-   ужиток: «на карці збірки колір буде блакитним і буде іконка міграції
-   та прогрес-бар скачування». */
 .inst-tile.glow-mig { animation: mig-glow 1.6s ease-in-out infinite; }
 .inst-tile.glow-mig .it-ic { box-shadow: 0 0 0 2px rgba(59,130,246,.45), 0 0 16px rgba(59,130,246,.35); }
 .sb-pack.glow-mig { border-color: rgba(59,130,246,.4); }
@@ -3637,11 +2990,7 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .mig-chip i { flex-shrink: 0; }
 .mig-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .spin-slow { display: inline-block; animation: spin 1.6s linear infinite; }
-/* Кнопка «Грати»/дії під час міграції — заблокована іконка перенесення */
 .it-btn.it-mig, .sp-btn.sp-mig { background: rgba(59,130,246,.14); color: var(--blue); }
-/* Міні-бейдж міграції модів поверх іконки збірки (картка «Мої збірки» та
-   sidebar): завжди видно, поки йде міграція, навіть коли збірка паралельно
-   качається і підпис зайнятий прогресом качки. */
 .it-mig-badge {
   position: absolute; right: -4px; top: -4px;
   width: 18px; height: 18px; border-radius: 50%;
@@ -3663,15 +3012,10 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .it-mig-name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .it-prog-fill.mig-fill { background: linear-gradient(90deg, var(--violet), var(--orange)); }
 
-/* ── Браузер контенту: контейнер-холдер, що ховається, але не
-   розмонтовується (стан пошуку/фільтрів зберігається між переходами). */
 .cb-page-holder { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .cb-page-holder[hidden] { display: none; }
-/* Коли браузер активний, .content не скролиться сам — скроляться окремо
-   колонки результатів і фільтрів (.cb-main/.cb-sidebar у ContentBrowser). */
 .content.content-no-scroll .cb-wrap { height: 100%; min-height: 0; }
 
-/* ── Міграція: банер на сторінці збірки ─────────────────────────────── */
 .mig-banner {
   border: 1px solid rgba(157,124,255,.35); border-radius: var(--r-md);
   background: linear-gradient(135deg, rgba(157,124,255,.10), rgba(255,138,0,.06));
@@ -3693,14 +3037,12 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .mig-banner-file { font-size: var(--fs-min); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
 .mig-banner-sub { font-size: 11px; color: var(--text-mute); margin-top: 8px; }
 
-/* ── Модалка конфлікту ID (створення збірки) ─────────────────────────── */
 .id-conflict-preview {
   display: flex; align-items: center; gap: 10px;
   background: var(--bg-input); border: 1px solid var(--border); border-radius: 10px;
   padding: 10px 12px; font-size: 12px; color: var(--text-mute);
 }
 .id-conflict-preview b { color: var(--orange); font-size: 13px; }
-/* ── Модалка експорту збірки (.mrpack/.zip) ──────────────────────────── */
 .export-modal { max-width: 860px; }
 .ep-subtitle {
   font-size: 12.5px; color: var(--text-mute); line-height: 1.55;
@@ -3739,7 +3081,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .ep-selected-size {
   margin-left: auto; font-family: var(--font-mono); font-weight: 600; color: var(--text-mute);
 }
-/* Рядки дерева (.ep-node-*) — у ExportTreeNode.svelte (локальні стилі). */
 .ep-field { display: flex; flex-direction: column; gap: 6px; }
 .ep-field > span { font-size: 11.5px; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .04em; }
 .ep-field > span small { font-weight: 500; color: var(--text-mute); text-transform: none; letter-spacing: 0; }
@@ -3753,7 +3094,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .ep-field input:focus, .ep-field textarea:focus { border-color: rgba(var(--orange-rgb), .7); box-shadow: 0 0 0 3px rgba(var(--orange-rgb), .13); outline: none; }
 .ep-formats { display: flex; flex-direction: column; gap: 6px; }
 .ep-format-hint { font-size:var(--fs-min); color:var(--text-dim); margin-top:4px; line-height:1.45; }
-/* Формат — картка зі справжньою іконкою сервісу й галочкою справа. */
 .ep-format {
   position: relative; display: flex; align-items: center; gap: 11px; cursor: pointer;
   padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-input);
@@ -3775,7 +3115,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .ep-outdir input { flex: 1; min-width: 0; }
 .ep-outdir .btn { height: 38px; flex: none; }
 
-/* Прогрес експорту */
 .ep-stage { font-size: 13px; font-weight: 700; color: var(--text); margin-bottom: 10px; }
 .ep-track {
   height: 8px; background: var(--bg-input); border: 1px solid var(--border);
@@ -3816,15 +3155,7 @@ button.sw { appearance:none; -webkit-appearance:none; }
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ── Мікро-анімації та hover-відгуки ────────────────────────────────────
-   Додаткові «живі» деталі поверх базових станів. Всі вони поважають
-   глобальні вимикачі вище: data-animations="off" (Налаштування → Вигляд)
-   пришвидшує їх до 1ms, а data-window-active="off" (вікно неактивне)
-   ставить на паузу. */
 
-/* Іконка збірки в sidebar/сітці м'яко «дихає» при наведенні на картку.
-   Масштабуємо КОНТЕЙНЕР (.sp-ic/.it-ic), а не сам <img>: у контейнера
-   overflow:hidden (28px) — scale на img обрізав би краї. */
 .sb-pack .sp-ic,
 .inst-tile .it-ic {
   transition: transform .2s cubic-bezier(.34,1.56,.64,1);
@@ -3835,7 +3166,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .sb-folder:hover .sf-stack img:nth-child(2) { transform: translateY(-2px); }
 .sb-folder:hover .sf-stack img:nth-child(3) { transform: translateY(-3px) rotate(3deg); }
 
-/* Назва збірки при наведенні плавно підсвічується кольором збірки. */
 .sb-pack .sp-name,
 .inst-tile .it-name {
   transition: color .18s ease;
@@ -3843,26 +3173,16 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .sb-pack:hover:not(.active) .sp-name { color: color-mix(in srgb, var(--pcol, var(--orange)) 72%, var(--text)); }
 .inst-tile:hover .it-name { color: color-mix(in srgb, var(--pcol, var(--orange)) 72%, var(--text)); }
 
-/* Кнопки дій: при наведенні з'являється кольорове сяйво стану, при
-   натисканні кнопка «втискається». */
 .sp-btn, .it-btn {
   transition: background .15s, color .15s, transform .15s, box-shadow .18s ease;
 }
 .sp-btn:hover, .it-btn:hover { box-shadow: 0 0 10px rgba(255,255,255,.08) inset; }
 .sp-btn:active, .it-btn:active { transform: scale(.9); }
 
-/* Стрілка папки завжди притиснута до правого краю рядка і не може бути
-   стиснута текстом назви (flex-shrink:0). Свідомо БЕЗ hover-зсуву
-   translateX: при розкритті папки він раптово знімався (transform
-   переходив на rotate(180deg)), і стрілка смикалась на 2px убік —
-   читалось як «стрілка від'їжджає при розкритті». Лишаємо лише плавний
-   поворот chevron. */
 .sf-arrow { flex-shrink:0; }
 .sb-folder .sf-arrow { transform:translateY(-50%); }
 .sb-folder.open .sf-arrow { transform:translateY(-50%) rotate(180deg); }
 
-/* Блиск по прогрес-бару качки — показує, що процес «живий», а не
-   завислий. М'який градієнт, що пробігає по заповненій частині. */
 .sb-pack .sp-prog-fill,
 .inst-tile .it-prog-fill {
   position: relative; overflow: hidden;
@@ -3878,10 +3198,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
   to { transform: translateX(100%); }
 }
 
-/* Папки «Мої збірки»: при наведенні плитка трохи піднімається і
-   отримує м'яку тінь у колірі папки. :not(.folder-drop) — щоб НЕ
-   перебивати індикатор дропу (кольорове кільце + scale(1.02)), який
-   має ту саму специфічність і визначений РАНІШЕ в файлі. */
 .ft-info { min-width:0; max-width:100%; }
 .folder-tile:hover:not(.folder-drop) {
   transform: translateY(-3px);
@@ -3894,42 +3210,13 @@ button.sw { appearance:none; -webkit-appearance:none; }
   .export-modal { max-width: 520px; }
 }
 
-/* ═══ Перехід між розділами sidebar (.page-view) ════════════════════════
-   {#key pageKey} у App.svelte перемонтовує .page-view при зміні сторінки /
-   відкритті збірки / «Нової збірки» — тут м'яка поява: fade + slide + blur.
-   fill:backwards (не both), щоб після завершення hover-трансформації
-   (підйом карток тощо) працювали як звичайно. Оновлено: трохи довша
-   «преміум»-версія з легким skew і плавним блюром (пружинна крива
-   cubic-bezier(.16,1,.3,1)), щоб перемикання розділів відчувалось як
-   ковзання «вглиб», а не миттєвий стрибок.
-   ВИПРАВЛЕНО (спільний скрол замість власного на правій панелі
-   ModpackPage): .page-view — ПРЯМИЙ ПРЕДОК усього дерева сторінки, в
-   тому числі ModpackPage → .mp-wrap → .mp-main → .mp-side (права
-   панель версій/сумісності/деталей/автора/тегів, яка мала прилипати й
-   скролитись ОКРЕМО від опису зліва через власний position:sticky).
-   Будь-який елемент з CSS-анімацією, що торкається transform або
-   filter (навіть якщо кінцеве значення "none"/"blur(0)"), створює для
-   position:fixed/sticky-нащадків containing block, ВІДМІННИЙ від
-   справжнього скрол-контейнера сторінки (.content) — тому sticky на
-   .mp-side рахувався неправильно, і вся права панель просто пливла в
-   загальному потоці, скролячись ОДНИМ спільним скролбаром разом з
-   лівим описом, замість власного окремого скролу. Прибрано
-   transform/filter з keyframes, лишився лише opacity (fade без
-   slide/scale/skew/blur) — .page-view більше не ламає sticky для
-   жодної сторінки, що рендериться всередині. */
 .page-view { animation:page-view-in .26s cubic-bezier(.22,.61,.36,1) backwards; }
-/* Сторінки, що монтуються прямо під .content (гардероб, друзі, налаштування,
-   аналітика, браузер контенту) не мали жодної анімації — з'являлись різко.
-   Той самий fade. */
 .content > :not(.page-view):not([hidden]) { animation:page-view-in .22s cubic-bezier(.22,.61,.36,1) backwards; }
 @keyframes page-view-in {
   0%   { opacity:0; }
   100% { opacity:1; }
 }
 
-/* ═══ «Нова збірка»: унікальна м'яка поява розділу ═════════════════════
-   Обгортка .create-page «проявляється» цілком (blur + scale), а картки
-   всередині в'їжджають каскадом — як у преміум-застосунках. */
 .create-page { animation:create-page-in .5s cubic-bezier(.16,1,.3,1) backwards; }
 @keyframes create-page-in {
   0%   { opacity:0; transform:translateY(16px) scale(.985); filter:blur(8px); }
@@ -3942,7 +3229,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
   from { opacity:0; transform:translateY(8px); }
   to   { opacity:1; transform:none; }
 }
-/* Ліва колонка: картки каскадом (nth-child по прямих .card). */
 .create-grid > div:first-child > .card { animation:create-card-in .46s cubic-bezier(.16,1,.3,1) backwards; }
 .create-grid > div:first-child > .card:nth-child(1) { animation-delay:.05s; }
 .create-grid > div:first-child > .card:nth-child(2) { animation-delay:.11s; }
@@ -3955,25 +3241,21 @@ button.sw { appearance:none; -webkit-appearance:none; }
   from { opacity:0; transform:translateY(14px); }
   to   { opacity:1; transform:none; }
 }
-/* Права колонка (прев'ю) — м'який «сплив» справа. */
 .preview-col { animation:preview-col-in .5s cubic-bezier(.16,1,.3,1) .16s backwards; }
 @keyframes preview-col-in {
   from { opacity:0; transform:translateX(14px); }
   to   { opacity:1; transform:none; }
 }
-/* Перемикання вкладок «Вручну»/«Імпортувати» всередині розділу. */
 .create-form { animation:create-form-in .3s cubic-bezier(.16,1,.3,1) backwards; }
 @keyframes create-form-in {
   from { opacity:0; transform:translateY(8px); }
   to   { opacity:1; transform:none; }
 }
 
-/* ── Полірування «Нової збірки» ──────────────────────────────────────── */
 .create-grid { grid-template-columns:minmax(0,1fr) 380px; }
 .create-page .card { transition:border-color .18s, box-shadow .22s, transform .22s; }
 .create-page .card:hover { border-color:var(--border-hi); box-shadow:0 8px 26px rgba(0,0,0,.14); }
 
-/* Пружний pop обраного лоадера + підсвітка іконки кольором лоадера. */
 .loader-opt { transition:border-color .18s, background .18s, transform .18s cubic-bezier(.34,1.56,.64,1), box-shadow .18s; }
 .loader-opt:hover { transform:translateY(-2px); border-color:color-mix(in srgb, var(--lcol, var(--orange)) 55%, var(--border)); box-shadow:0 4px 14px rgba(0,0,0,.25); }
 .loader-opt.sel {
@@ -3990,17 +3272,14 @@ button.sw { appearance:none; -webkit-appearance:none; }
   100% { transform:scale(1); }
 }
 
-/* Пресет-іконки: підйом на hover і pop при виборі. */
 .icon-preset { transition:border-color .15s, background .15s, color .15s, transform .18s cubic-bezier(.34,1.56,.64,1), box-shadow .18s; }
 .icon-preset:hover { transform:translateY(-1px) scale(1.08); box-shadow:0 3px 10px rgba(0,0,0,.25); }
 .icon-preset.sel { animation:loader-sel-pop .3s cubic-bezier(.34,1.56,.64,1); box-shadow:0 0 0 2px color-mix(in srgb, var(--pcol, var(--orange)) 45%, transparent); }
 
-/* Кольорові свотчі: пружний вибір з кільцем кольору. */
 .color-swatches .sw { transition:transform .18s cubic-bezier(.34,1.56,.64,1), box-shadow .18s, border-color .15s; }
 .color-swatches .sw:hover { transform:scale(1.14); }
 .color-swatches .sw.sel { transform:scale(1.12); border-color:#fff; box-shadow:0 0 0 2px var(--bg-card), 0 0 0 4px var(--orange), 0 4px 12px rgba(0,0,0,.35); }
 
-/* Dropzone імпорту: підйом + пульс кільця під час перетягування. */
 .dropzone { transition:border-color .18s, background .18s, transform .18s; }
 .dropzone:hover { transform:translateY(-1px); }
 .dropzone.drag-over { animation:dropzone-pulse 1.1s ease-in-out infinite; }
@@ -4010,46 +3289,28 @@ button.sw { appearance:none; -webkit-appearance:none; }
   50%     { box-shadow:0 0 0 6px rgba(var(--orange-rgb),.16); }
 }
 
-/* Розпізнаний модпак: м'яка поява. */
 .detected-pack { animation:create-card-in .38s cubic-bezier(.16,1,.3,1) backwards; }
 
-/* RAM-повзунок: підсвітка треку при натиску. */
-.ram-track:active .ram-fill { box-shadow:0 0 0 3px rgba(var(--orange-rgb),.18); }
 
-/* ═══ Доробки: сторінка збірки (PackInstancePage) ═══════════════════════ */
-/* Рядок дій сторінки збірки («Назад»/«Грати»/«⋯») прилипає до верху під
-   час скролу вкладок — кнопки завжди на видноті, а не їдуть за екран.
-   Напівпрозоре «скло», щоб контент не світив крізь текст. */
 .pack-toolbar {
   position:sticky; top:0; z-index:30;
   padding:10px 6px; margin:0 -6px 12px;
   background:linear-gradient(180deg, var(--bg-app) 0%, color-mix(in srgb, var(--bg-app) 90%, transparent) 100%);
   backdrop-filter:blur(8px);
 }
-/* Поява контенту вкладки сторінки збірки (обгортка {#key tab}). */
-/* Старий і новий розділ лежать в одній клітинці grid і перетікають
-   (crossfade — transition у PackInstancePage): без різкого «зникло → з'явилось»
-   і без стрибка висоти. */
 .tab-panel-host { position:relative; display:grid; }
 .tab-panel-anim { grid-area:1 / 1; min-width:0; }
-/* Лише opacity: translate/blur розширювали область прокрутки й перемальовували
-   текст — саме це «трясло» екран при перемиканні розділів. */
 @keyframes tab-panel-in {
   from { opacity:0; }
   to   { opacity:1; }
 }
-/* Банер сторінки збірки: м'який «спуск» згори з блюром. */
 .inst-banner { animation:inst-banner-in .5s cubic-bezier(.16,1,.3,1) both; }
 @keyframes inst-banner-in {
   from { opacity:0; transform:translateY(-10px) scale(.992); filter:blur(3px); }
   to   { opacity:1; transform:none; filter:none; }
 }
-/* «Порожня» сторінка невстановленої збірки — та сама поява, що й банер. */
 .pack-empty { animation:inst-banner-in .5s cubic-bezier(.16,1,.3,1) both; }
 
-/* ═══ «Нова збірка»: преміум-герой + степ-бейджі ════════════════════════ */
-/* Герой сторінки створення: градієнтна плашка з декоративним світінням,
-   градієнтний заголовок (не дублює topbar, а доповнює його описом). */
 .create-page .page-hero {
   display:flex; align-items:center; gap:14px;
   margin-bottom:22px; padding:18px 22px;
@@ -4075,8 +3336,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
   -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent;
 }
 .create-page .page-hero .h-sub { font-size:12px; color:var(--text-mute); margin-top:4px; max-width:560px; line-height:1.55; }
-/* Іконка-«плюс» героя сторінки створення — градієнтний квадрат, як у
-   заголовку налаштувань, з м'яким світінням. */
 .cp-hero-ic {
   width:44px; height:44px; min-width:44px; border-radius:13px;
   display:flex; align-items:center; justify-content:center;
@@ -4087,8 +3346,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
 }
 .create-page .page-hero:hover .cp-hero-ic { transform:rotate(-8deg) scale(1.06); }
 
-/* Степ-бейджі у card-head: 1→2→3 — орієнтир по кроках форми, щоб було
-   зрозуміло, що спочатку (назва → версія → продуктивність → Java). */
 .step-num {
   margin-left:auto; width:22px; height:22px; min-width:22px; border-radius:7px;
   display:inline-flex; align-items:center; justify-content:center;
@@ -4100,13 +3357,9 @@ button.sw { appearance:none; -webkit-appearance:none; }
   color:var(--orange); border-color:rgba(var(--orange-rgb),.45); background:rgba(var(--orange-rgb),.1);
   transform:scale(1.12);
 }
-/* Футер форми створення: підкреслюємо «скляний» фон тінню догори, щоб
-   картки під ним не «злипались» з панеллю кнопок. */
 .create-footer { box-shadow:0 -10px 26px rgba(0,0,0,.18); }
 .create-footer .btn-primary { min-width:180px; justify-content:center; }
 
-/* Прев'ю-картка у «Новій збірці»: легкий pop при зміні стану (перемикачі
-   станів/запуск), щоб прев'ю «відгукувалось» на клік, а не застигало. */
 .pv-tile { animation:pv-tile-pop .26s cubic-bezier(.34,1.56,.64,1); }
 @keyframes pv-tile-pop {
   0%   { transform:scale(.975); }
@@ -4114,7 +3367,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
   100% { transform:scale(1); }
 }
 
-/* Обраний лоадер: галочка-бейдж у кутку, як у сучасних пікерів. */
 .loader-opt { position:relative; }
 .loader-opt .lo-check {
   position:absolute; top:6px; right:6px; width:16px; height:16px; border-radius:50%;
@@ -4127,7 +3379,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .loader-opt.sel .lo-check { opacity:1; transform:scale(1); }
 .loader-opt.sel .lo-check i { animation:tab-icon-pop .3s cubic-bezier(.34,1.56,.64,1); }
 
-/* ═══ Налаштування: м'яке декоративне світіння ═════════════════════════ */
 .settings-grid { position:relative; }
 .settings-grid::before {
   content:''; position:absolute; inset:0; pointer-events:none; z-index:0;
@@ -4137,13 +3388,7 @@ button.sw { appearance:none; -webkit-appearance:none; }
 }
 .settings-grid > * { position:relative; z-index:1; }
 
-/* ══════════════ ГЛОБАЛЬНИЙ ПОШУК (Ctrl+K) ══════════════
-   Увесь вигляд модалки пошуку живе у GlobalSearchModal.svelte (scoped-стилі).
-   Старі глобальні правила (.global-search, .gs-input-row, .gs-ic, .gs-item…)
-   прибрано: вони накладалися на компонент і давали подвійні лінії, обведені
-   іконки та злиплі чипи. Тут лишились лише класи пресетів гардероба. */
 
-/* Пресет гардероба у результатах: 2D голова скіна + картка плаща. */
 .gs-wardrobe {
   display: flex; align-items: center; gap: 10px;
   flex-shrink: 0;
@@ -4165,11 +3410,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
 }
 .gs-head:empty, .gs-cape:empty { display: none; }
 
-/* Підсвітка рядка налаштувань після переходу з глобального пошуку.
-   БЛИМАННЯ 3 секунди (як просив юзер: «відкрилась сторінка — скрол до
-   налаштування + підсвітка на 3 сек»): три цикли згасання-спалаху по 1с.
-   Висвітлення ЗБЕРІГАЄТЬСЯ між циклами (animation-fill-mode: both), щоб
-   рядок не миготів «у порожнечу» між повторами. */
 .setting-row-flash {
   animation: srf-flash 3s ease both;
 }
@@ -4183,7 +3423,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
   100%  { box-shadow: 0 0 0 0 rgba(var(--orange-rgb), 0); }
 }
 
-/* Хлібна крихта-повернення (аналітика → «Мої збірки»). */
 .crumb-back {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 3px 10px;
@@ -4196,8 +3435,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .crumb-back:active { transform: scale(.95); }
 .crumb-back i { font-size: 12px; }
 
-/* ── Sidebar лого: пуффи (цятки) при кліку та «поп» іконки ──────────────
-   Переїхало сюди з scoped-стилів App.svelte разом з Sidebar.svelte. */
 .logo-icon-img {
   background:transparent !important;
   box-shadow:none !important;
@@ -4205,9 +3442,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
   padding:0;
 }
 .logo-icon-img img { width:100%; height:100%; object-fit:contain; display:block; }
-/* Лого в sidebar: пуффи (цятки) мають ВИЛІТАТИ за межі іконки, тож для
-   хостера overflow:visible. Прозорий фон блоку (див. .logo-icon-img вище)
-   означає, що квадратні кути img нічого не «відрізають» візуально. */
 .sb-puff-host { overflow:visible; cursor:pointer; }
 .sb-puff {
   position:absolute; top:50%; left:50%; width:9px; height:9px;
@@ -4222,8 +3456,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
   14%  { opacity:1; }
   100% { transform:translate(calc(var(--dx, 0) * 1px), calc(var(--dy, 0) * 1px)) scale(0) rotate(540deg); opacity:0; }
 }
-/* «Поп» самої іконки: масштаб-стрибок з хитанням + короткий спалах
-   яскравості/насиченості. cubic-bezier з overshoot → пружний вигляд. */
 .sb-logo-pop { animation:sb-logo-pop .7s cubic-bezier(.34, 1.56, .64, 1); }
 @keyframes sb-logo-pop {
   0%   { transform:scale(1) rotate(0deg); filter:none; }
@@ -4234,12 +3466,6 @@ button.sw { appearance:none; -webkit-appearance:none; }
   100% { transform:scale(1) rotate(0deg); filter:none; }
 }
 
-/* ── Пасхалка «Бешанга»: 10 швидких кліків по логотипу ───────────────────
-   html.beshanga (ставиться Sidebar.svelte на 3 секунди) перетворює весь
-   лаунчер на шалену вечірку: вікно повільно крутиться навколо центру,
-   все веселково блимає (hue-rotate по всьому циклу + пульс яскравості/
-   насиченості) і пульсує масштабом. Після 3 с клас знімається і все
-   повертається в норму. */
 html.beshanga .launcher-window {
   animation: beshanga-window 3s cubic-bezier(.34, 1.1, .36, 1);
   transform-origin: 50% 50%;
@@ -4268,7 +3494,6 @@ html.beshanga .launcher-window {
   100% { transform: rotate(0deg) scale(1); filter: hue-rotate(360deg) saturate(1); }
 }
 
-/* Сам логотип під час бешанги: додаткове шалене обертання іконки. */
 .beshanga-logo {
   animation: beshanga-logo 3s linear infinite;
 }
@@ -4280,7 +3505,6 @@ html.beshanga .launcher-window {
   100% { transform: rotate(360deg) scale(1); filter: hue-rotate(360deg) saturate(2) brightness(1.15); }
 }
 
-/* ── Перенесено з App.svelte <style> (Фаза 4: SettingsPage.svelte): ── */
   .launcher-window {
     width:100%; height:100vh; max-width:100%; max-height:100vh;
     background:var(--bg-window);
@@ -4315,28 +3539,18 @@ html.beshanga .launcher-window {
     border:1px solid var(--border-hi); flex-shrink:0; margin-right:2px;
   }
   .acc-row-av img { width:100%; height:100%; object-fit:cover; display:block; }
-  /* Drag&drop акаунтів: значок «захвату» + підсвітка джерела/цілі.
-     Перетягування починається ЛИШЕ з цього значка (pointer-drag з
-     setPointerCapture) — кліки по кнопках/рядку не чіпаються. */
   .acc-grip {
     display: inline-flex; align-items: center; justify-content: center;
     width: 18px; height: 30px; flex-shrink: 0;
     color: var(--text-dim); cursor: grab; border-radius: 6px;
     transition: color .15s, background .15s;
-    /* Не даємо браузеру перехоплювати pointermove для скролу/жестів —
-       інакше pointer-drag акаунтів переривається на тач-пристроях. */
     touch-action: none;
   }
   .acc-grip i { font-size: 13px; pointer-events: none; }
   .acc-grip:hover { color: var(--orange); background: var(--hover); }
   .acc-grip:active { cursor: grabbing; }
   .row.dragging { opacity: .45; outline: 1px dashed rgba(var(--orange-rgb), .6); outline-offset: -2px; }
-  /* ── Розсувний drop-індикатор (той самий патерн, що в sidebar/wardrobe):
-     цільовий рядок отримує margin, що «розсовує» сусідів, + яскрава лінія
-     з боку вставки. Плавний зсув решти рядків забезпечує animate:flip на
-     .acc-row (переставляється в DOM щойно moveAccountTo міняє масив). ── */
   .acc-row { position: relative; overflow: visible; transition: border-color .15s, background .15s, box-shadow .15s, transform .15s; }
-  /* Ціль-рядок підсвічується (Modrinth-style): ободок, без розсування. */
   .acc-row.drop-before, .acc-row.drop-after {
     box-shadow: 0 0 0 2px rgba(var(--orange-rgb), .9), 0 6px 20px rgba(var(--orange-rgb), .22);
     transform: translateY(-1px);
@@ -4361,8 +3575,6 @@ html.beshanga .launcher-window {
 
   .storage-bar { display:flex; height:14px; border-radius:8px; overflow:hidden; gap:2px; background:var(--bg-input); }
   .storage-bar .sb-seg { height:100%; background:linear-gradient(180deg, var(--orange), var(--orange-2)); border-radius:3px; min-width:4px; }
-  /* Прев'ю консолі на вкладці «Консоль» налаштувань: живий рядок за рядком,
-     як у реальному логу (час/рівень/текст), висота рядка = --cp-h. */
   .console-preview {
     background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
     border: 1px solid var(--border); border-radius: var(--r-md);
@@ -4390,8 +3602,6 @@ html.beshanga .launcher-window {
   .sl-name { flex:1; }
   .sl-size { font-family:var(--font-mono); color:var(--text); }
 
-  /* Список встановлених збірок у «Пам'ять і кеш»: рядок = назва + розмір
-     + кнопка швидкого видалення (збірка лишається в каталозі Shaurma). */
   .storage-packs { display:flex; flex-direction:column; gap:6px; max-height:280px; overflow-y:auto; }
   .storage-packs .sp-row {
     display:flex; align-items:center; gap:10px; padding:8px 10px;
@@ -4404,8 +3614,6 @@ html.beshanga .launcher-window {
   .sp-row .sp-badge { flex-shrink:0; font-size:var(--fs-min); color:var(--violet); background:rgba(139,92,246,.12); border:1px solid rgba(139,92,246,.3); padding:2px 7px; border-radius:99px; white-space:nowrap; }
   .sp-row .icon-btn { width:26px; height:26px; flex-shrink:0; }
   .sp-row .icon-btn.danger:hover { color:var(--red); border-color:rgba(239,68,68,.4); background:rgba(239,68,68,.1); }
-  /* Іконка збірки в рядку «Пам'ять і кеш» — як картка sidebar: кольоровий
-     квадрат на --pcol (колір збірки) + PNG-іконка поверх (якщо є). */
   .storage-packs .sp-row .sp-ic {
     width:30px; height:30px; min-width:30px; border-radius:8px;
     background:color-mix(in srgb, var(--pcol, var(--orange)) 16%, var(--bg-input-hi));
@@ -4414,19 +3622,13 @@ html.beshanga .launcher-window {
   }
   .storage-packs .sp-row .sp-ic img { width:100%; height:100%; object-fit:cover; }
   .storage-packs .sp-row .sp-ic.has-icon { background:transparent; }
-  /* ── Аналіз Java: інлайн-анімація на вкладці ── */
   .java-analyzing { display:flex; flex-direction:column; gap:8px; padding:8px 0; }
   .java-analyzing .ja-title { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--text); }
   .java-analyzing .ja-title i { color:var(--orange); font-size:15px; }
-  /* Прогрес-бар аналізу Java (інлайн + модалка): живий прогрес від бекенду
-     (storage:java-scan) — який мажор сканується, скільки лишилось. */
   .ja-bar { height:8px; border-radius:6px; background:var(--bg-input); overflow:hidden; }
   .ja-bar div { height:100%; border-radius:6px; background:linear-gradient(90deg, var(--orange), var(--orange-2)); transition:width .2s ease; }
   .ja-sub { font-size:11px; color:var(--text-mute); font-family:var(--font-mono); }
 
-  /* ── Скелетон сканування «Пам'ять і кеш» ──
-     Поки бекенд рахує розміри великих тек, розділ показує прогрес-бар
-     (storage:usage-scan) замість порожньої картки, яка «потім заповнюється». */
   .storage-loading { display:flex; flex-direction:column; gap:8px; padding:6px 2px; }
   .storage-loading .sl-title { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--text); }
   .storage-loading .sl-title i { color:var(--orange); font-size:15px; }
@@ -4434,7 +3636,6 @@ html.beshanga .launcher-window {
   .storage-loading .sl-bar div { height:100%; border-radius:6px; background:linear-gradient(90deg, var(--orange), var(--orange-2)); transition:width .2s ease; }
   .storage-loading .sl-sub { font-size:11px; color:var(--text-mute); font-family:var(--font-mono); }
 
-  /* ── Модалка аналізу Java ── */
   .java-modal-analyzing { display:flex; flex-direction:column; align-items:center; gap:10px; padding:26px 10px; text-align:center; }
   .jma-ring {
     width:44px; height:44px; border-radius:50%;
@@ -4477,10 +3678,8 @@ html.beshanga .launcher-window {
     font-size:12px; color:var(--text-mute);
   }  .storage-total b { color: var(--text); font-family: var(--font-mono); }
 
-  /* ══ «Пам'ять і кеш»: преміум-редизайн (hero-кільце + сітка дій) ══ */
   .card-head .ci.red { background:rgba(239,68,68,.13); color:var(--red); }
 
-  /* Hero-картка: кільцева діаграма зліва + плитки статистик справа. */
   .sh-top { display:flex; align-items:center; gap:28px; flex-wrap:wrap; }
   .sh-ring-wrap { flex-shrink:0; }
   .sh-ring {
@@ -4519,7 +3718,6 @@ html.beshanga .launcher-window {
   .ss-label { font-size:var(--fs-min); color:var(--text-mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:130px; }
   .ss-value { font-size:13px; font-weight:700; font-family:var(--font-mono); color:var(--text); }
 
-  /* Сітка карток-дій для очищення (версії, Java, сироти, теки). */
   .cleanup-grid {
     display:grid; grid-template-columns:repeat(auto-fill, minmax(160px, 1fr));
     gap:10px; padding:14px 20px 18px;
@@ -4561,7 +3759,6 @@ html.beshanga .launcher-window {
     max-width: 480px;
   }
 
-  /* ── Діалог «Оновити з джерела» (інтернет-збірка) ── */
   .upsrc-modal { width: 520px; max-width: 100%; max-height: 80vh; display: flex; flex-direction: column; }
   .upsrc-loading, .upsrc-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px 10px; color: var(--text-mute); font-size: 12.5px; }
   .upsrc-loading i, .upsrc-empty i { font-size: 26px; color: var(--border-hi); }
@@ -4587,12 +3784,10 @@ html.beshanga .launcher-window {
   .upsrc-radio.on { border-color: var(--orange); background: var(--orange); color: #fff; }
   .upsrc-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 14px; }
 
-  /* ── Повзунок ширини сайдбара (Налаштування → Вигляд) ── */
   .sb-width-ctl { display: flex; align-items: center; gap: 10px; }
   .sb-width-ctl input[type=range] { width: 170px; }
   .sb-width-val { min-width: 44px; text-align: right; font-size: 11.5px; font-weight: 700; color: var(--text-mute); }
 
-  /* ── Віджет-тост встановлення (помилки/завершення) ─────────────────────── */
   .install-toast {
     position: fixed; right: 20px; bottom: 20px; z-index: 9999;
     display: flex; align-items: flex-start; gap: 12px;
@@ -4630,9 +3825,6 @@ html.beshanga .launcher-window {
   }
   .install-toast .it-close:hover { background: var(--bg-input-hi); color: var(--text); }
 
-  /* ═══ Редактор ПАПОК (створення/перейменування, «Мої збірки») ═══
-     Раніше для fe-* класів не було жодного CSS — модалка виглядала
-     «голою» і кривою. Повний стиль нижче. */
   .fe-modal { width: 440px; max-width: 100%; }
   .fe-modal-create { width: 480px; }
   .fe-head-icon {
@@ -4719,10 +3911,6 @@ html.beshanga .launcher-window {
     font-family: var(--font-mono);
   }
 
-/* ── Вкладка «Друзі» в налаштуваннях (SettingsPage) ──
-   Аналог секцій FriendsDrawer.svelte, але inline в картці розділу, а не
-   у висувній шухляді (щоб відповідати запиту «окремий розділ у
-   налаштуваннях, як у інших лаунчерах»). */
 .fs-card .card-head { gap:8px; }
 .fs-count {
   font-size: var(--fs-min); font-weight: 800; color: var(--orange);
@@ -4801,9 +3989,6 @@ html.beshanga .launcher-window {
 
 .fs-privacy-card .row { border-top:none; }
 
-/* ── Модалка «Додати друга» (спільна для FriendsDrawer і вкладки Friends
-   у налаштуваннях; тут — глобальні класи, бо SettingsPage не має власного
-   <style>, а FriendsDrawer дублює ці самі правила у себе scoped). ── */
 .fd-add-overlay {
   position: fixed; inset: 0; z-index: 960;
   background: rgba(5, 5, 8, .55);
@@ -4854,14 +4039,6 @@ html.beshanga .launcher-window {
 }
 .fd-close:hover { background: var(--hover-strong); color: var(--text); }
 .fd-close:active { transform: scale(.92); }
-/* ── Підсвітка синтаксису (highlight.ts) — глобальні кольори токенів ──
-   Спільні для всіх місць, де рендериться {@html highlightCode(...)}:
-   FileBrowserPanel (перегляд/редагування файлів збірки/сервера),
-   ModListExportDialog (прев'ю експорту списку модів) тощо. Винесено сюди
-   з локального <style> компонента, бо {@html}-вміст НЕ отримує
-   Svelte-скоуп-атрибут — локальні правила діяли б лише в тому файлі, де
-   написані, і кожен новий споживач highlightCode() мусив би копіювати
-   всі .hl-* кольори наново. */
 .hl-k { color:#c792ea; }
 .hl-s { color:#9ece6a; }
 .hl-n { color:#ff9e64; }
@@ -4872,10 +4049,6 @@ html.beshanga .launcher-window {
 .hl-b { color:#ff9e64; font-weight:600; }
 .hl-t { color:#c792ea; }
 
-/* Світла тема: data-theme="light" на <html> (той самий механізм, що решта
-   теми — див. коментар вище у файлі), а НЕ prefers-color-scheme — інакше
-   ці кольори не перемикались би разом з рештою UI при ручному виборі
-   теми в налаштуваннях лаунчера. */
 html[data-theme="light"] .hl-k, html[data-theme="light"] .hl-t { color:#8b3fbf; }
 html[data-theme="light"] .hl-s { color:#3d7a1f; }
 html[data-theme="light"] .hl-n, html[data-theme="light"] .hl-b { color:#b45309; }
@@ -4884,10 +4057,6 @@ html[data-theme="light"] .hl-c { color:#7a7f8f; }
 html[data-theme="light"] .hl-a { color:#b4660f; }
 html[data-theme="light"] .hl-f { color:#b91c1c; }
 
-/* ── Віджет акаунта в сайдбарі (редизайн) ───────────────────────────────
-   Назва — крупніше; тип акаунта — «таблетка» з тінтом замість моно-тексту;
-   статус — звичайний текст кольору статусу (без другої крапки: вона
-   дублювала крапку на аватарі). Рядок «тип + статус» переноситься, якщо тісно. */
 .sidebar-footer { padding:12px 12px 14px; gap:11px; }
 .sidebar-footer .user-avatar { width:40px; height:40px; border-radius:12px; }
 .sidebar-footer .user-avatar.ua-v2 .ua-face { border-radius:12px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.08); }
@@ -4903,8 +4072,6 @@ html[data-theme="light"] .hl-f { color:#b91c1c; }
 .user-meta .ue .ue-k i { font-size:12px; }
 .user-meta .ue .ue-k.licensed { color:var(--green); background:rgba(16,185,129,.12); }
 .user-meta .ue .ue-k.shaurma  { color:var(--blue);  background:rgba(59,130,246,.12); }
-/* Підпис під ніком — одне значення (тип або статус, за вибором у «Вигляд» акаунта);
-   при наведенні нічого не підміняється. */
 .user-meta .ue-status { margin-top:0; font-weight:500; color:var(--text-mute); }
 .user-meta .ue-status.online, .user-meta .ue-status.on { color:var(--green); }
 .user-meta .ue-status.away { color:var(--st-away); }
@@ -4913,17 +4080,6 @@ html[data-theme="light"] .hl-f { color:#b91c1c; }
 .sidebar-footer .dot-btn { width:30px; height:30px; border-radius:10px; background:rgba(255,255,255,.04); }
 .sidebar-footer:hover .dot-btn { background:var(--hover-strong); color:var(--text); }
 
-/* ═══ Ноутбуки та шкала Windows 100% / 125% ═══════════════════════════════
-   Спільні брейкпоінти лаунчера (у компонентах використовуйте ті самі числа,
-   а не власні):
-     • низьке вікно   — @media (max-height: 760px): 1366×768 і 1280×720 при
-       100%, 1536×864 при 125% з панеллю задач; вікно лаунчера ≈ 640–720px.
-     • вузьке вікно   — @media (max-width: 1280px): ноутбук 1366/1280 px або
-       1536 px при 125% з відкритим sidebar.
-   На низькому вікні ущільнюємо «хром» (topbar, банери, таббари, відступи
-   модалок), щоб під ним лишалось місце для вмісту вкладки. Горизонтальні
-   відступи .content НЕ змінюємо: від них залежать від'ємні margin
-   повноширинних банерів і прилиплих панелей. */
 @media (max-height: 760px) {
   :root { --modal-gap: 16px; }
   .modal-head { padding:14px 20px 10px; }
@@ -4940,28 +4096,19 @@ html[data-theme="light"] .hl-f { color:#b91c1c; }
   .tabbar.tb-slide .tab-btn { padding-top:7px; padding-bottom:7px; }
   .console-tab-wrap { min-height:300px; }
 }
-/* Вузьке вікно: довгі ряди вкладок (8+ — сторінка сервера) більше не ховають
-   останні вкладки за межею без прокрутки. Спершу щільніші вкладки, а на
-   ~1100px — лише підписи без іконок. */
 @media (max-width: 1280px) {
   .tabbar.tb-slide:has(> .tab-btn:nth-of-type(8)) > .tab-btn { padding-left:10px; padding-right:10px; }
 }
 @media (max-width: 1180px) {
-  /* Таббари зі стисканням (.sv-tabs, .tbf — дія tabsFit) самі переходять до іконок — їм іконки потрібні. */
   .tabbar.tb-slide:not(.sv-tabs):not(.tbf):has(> .tab-btn:nth-of-type(8)) > .tab-btn > i { display:none; }
 }
 
-/* Interactive feedback uses compositor-only scale; low-motion modes stay still. */
 @media (prefers-reduced-motion: no-preference) and (hover: hover) {
   html:not([data-animations="off"]):not([data-performance-mode="on"]):not([data-window-active="off"]) .btn:not(:disabled):hover { scale:1.025; }
   html:not([data-animations="off"]):not([data-performance-mode="on"]):not([data-window-active="off"]) .btn:not(:disabled):active { scale:.96; }
 }
 html[data-performance-mode="on"] .btn { scale:1 !important; }
 
-/* ═══ Відгук на кліки та перемикання розділів ══════════════════════════
-   Хвиля від точки кліку (створює lib/pressFx.ts лише коли анімації
-   увімкнено; у режимі продуктивності елемента взагалі немає). Анімуються
-   тільки transform/opacity — композитор GPU, без перерахунку верстки. */
 .ui-ripple {
   position:absolute; inset:0; z-index:0; pointer-events:none;
   border-radius:inherit; overflow:hidden; contain:strict;
@@ -4974,15 +4121,12 @@ html[data-performance-mode="on"] .btn { scale:1 !important; }
 .btn-primary .ui-ripple > i { background:radial-gradient(circle, #fff 0%, rgba(255,255,255,.35) 45%, transparent 70%); }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Ковзна пігулка вкладок — з легким пружним перескоком. */
   html:not([data-animations="off"]):not([data-performance-mode="on"]) .tabbar.tb-slide::before {
     transition:left .42s cubic-bezier(.34,1.32,.64,1), width .42s cubic-bezier(.34,1.32,.64,1);
   }
-  /* Іконка щойно обраної вкладки «підстрибує». */
   html:not([data-animations="off"]):not([data-performance-mode="on"]) .tab-btn.active > i:first-child {
     animation:ui-tab-icon-pop .46s cubic-bezier(.34,1.56,.64,1);
   }
-  /* Перемикачі: повзунок пружинить, а при вмиканні коротко «розтягується». */
   html:not([data-animations="off"]):not([data-performance-mode="on"]) :is(.st-switch, .toggle)::after {
     transition:transform .34s cubic-bezier(.34,1.56,.64,1), background .2s, width .2s;
   }
@@ -5000,51 +4144,37 @@ html[data-performance-mode="on"] .btn { scale:1 !important; }
   to   { opacity:1; }
 }
 
-/* ═══ Єдиний повзунок лаунчера (усі input[type=range]) ═══════════════════
-   Тонка доріжка із заповненням акцентом (--range-fill ставить
-   lib/rangeFx.ts) і круглий «перлинний» бігунок, що пружно росте під
-   курсором і світиться при перетягуванні. Раніше кожен екран мав свій
-   варіант (accent-color, .snd-slider, .sb-width-ctl…) — тепер один. */
+/* Повзунки: тонкий трек 8px, заливка акцентом (--slider-c; у майстрах створення — колір збірки),
+   біла ручка без обвідки з м'якою тінню; ореол акценту лише при наведенні/перетягуванні. Один стиль для всього лаунчера. */
+:root { --slider-c: var(--orange); }
 input[type=range] {
   -webkit-appearance:none; appearance:none;
   height:22px; margin:0; padding:0; min-width:80px;
   background:transparent; cursor:pointer; outline:none;
-  accent-color:var(--orange);
+  accent-color:var(--slider-c);
 }
 input[type=range]::-webkit-slider-runnable-track {
-  height:6px; border-radius:999px;
+  height:8px; border-radius:999px;
   background:linear-gradient(90deg,
-    var(--orange) 0, color-mix(in srgb, var(--orange) 80%, #fff) var(--range-fill, 0%),
+    var(--slider-c) 0, var(--slider-c) var(--range-fill, 0%),
     var(--hover-strong) var(--range-fill, 0%), var(--hover-strong) 100%);
-  box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--border) 70%, transparent);
 }
 input[type=range]::-webkit-slider-thumb {
   -webkit-appearance:none; appearance:none;
-  width:18px; height:18px; margin-top:-6px; border-radius:50%;
-  background:radial-gradient(circle at 35% 30%, #fff 0 40%, #f2f2f2 100%);
-  border:4px solid var(--orange);
-  box-shadow:0 2px 8px rgba(0,0,0,.4), 0 0 0 0 rgba(var(--orange-rgb), .28);
-  transition:transform .22s cubic-bezier(.34,1.56,.64,1), box-shadow .2s;
+  width:20px; height:20px; margin-top:-6px; border-radius:50%; border:0;
+  background:#fff;
+  box-shadow:0 1px 3px rgba(0,0,0,.35), 0 0 0 0 color-mix(in srgb, var(--slider-c) 25%, transparent);
+  transition:box-shadow .18s ease, transform .18s ease;
 }
-input[type=range]:hover::-webkit-slider-thumb { transform:scale(1.12); }
-input[type=range]:active::-webkit-slider-thumb { transform:scale(1.22); box-shadow:0 2px 10px rgba(0,0,0,.45), 0 0 0 7px rgba(var(--orange-rgb), .2); }
-input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow:0 2px 8px rgba(0,0,0,.4), 0 0 0 4px rgba(var(--orange-rgb), .45); }
-input[type=range]::-moz-range-track { height:6px; border-radius:999px; background:var(--hover-strong); }
-input[type=range]::-moz-range-progress { height:6px; border-radius:999px; background:var(--orange); }
-input[type=range]::-moz-range-thumb {
-  width:10px; height:10px; border-radius:50%; background:#fff; border:4px solid var(--orange);
-  box-shadow:0 2px 8px rgba(0,0,0,.4); transition:transform .22s cubic-bezier(.34,1.56,.64,1);
-}
-input[type=range]:active::-moz-range-thumb { transform:scale(1.22); }
+input[type=range]:hover::-webkit-slider-thumb { box-shadow:0 1px 3px rgba(0,0,0,.35), 0 0 0 6px color-mix(in srgb, var(--slider-c) 22%, transparent); }
+input[type=range]:active::-webkit-slider-thumb { transform:scale(1.06); box-shadow:0 1px 3px rgba(0,0,0,.35), 0 0 0 8px color-mix(in srgb, var(--slider-c) 28%, transparent); }
+input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow:0 1px 3px rgba(0,0,0,.35), 0 0 0 4px color-mix(in srgb, var(--slider-c) 55%, transparent); }
+input[type=range]::-moz-range-track { height:8px; border-radius:999px; background:var(--hover-strong); }
+input[type=range]::-moz-range-progress { height:8px; border-radius:999px; background:var(--slider-c); }
+input[type=range]::-moz-range-thumb { width:20px; height:20px; border-radius:50%; background:#fff; border:0; box-shadow:0 1px 3px rgba(0,0,0,.35); }
 input[type=range]:disabled { opacity:.45; cursor:default; }
-input[type=range]:disabled::-webkit-slider-thumb { transform:none; }
+input[type=range]:disabled::-webkit-slider-thumb { transform:none; box-shadow:0 1px 3px rgba(0,0,0,.35); }
 
-/* ═══ Бібліотека збірок («Мої збірки»): вирівнювання й дрібна полірування ══
-   • таббар Shaurma/Кастомні — ковзний, як на інших сторінках;
-   • картки збірок і папок однакової висоти (без часу гри картка була
-     нижчою і рядок сітки «гуляв»), вміст по центру по вертикалі;
-   • іконка злегка «підстрибує» при наведенні, кольорова смужка збірки
-     зліва підказує її колір; час гри — акуратною міткою. */
 .lib-tabs.tabbar { margin-bottom:16px; }
 .tile-grid { gap:12px; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); }
 .tile-grid > .inst-tile { min-height:68px; align-items:center; align-content:center; box-sizing:border-box; }
@@ -5073,9 +4203,6 @@ input[type=range]:disabled::-webkit-slider-thumb { transform:none; }
 html[data-animations="off"] .inst-tile:hover .it-ic,
 html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
 
-/* Кнопка «Зупинити» під час встановлення: стадія — дрібним підписом з
-   обрізанням, щоб кнопка не роздувалась і не виштовхувала тулбар на
-   окремий рядок («Зупинити · Встановлення лоадера…»). */
 .launch-stop-btn { flex:0 1 auto; min-width:0; max-width:260px; white-space:nowrap; }
 .launch-stop-btn .lsb-stage {
   min-width:0; overflow:hidden; text-overflow:ellipsis;
@@ -5083,8 +4210,6 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
   font-size:11.5px; font-weight:500; opacity:.85;
 }
 
-/* Банер збірки: пресет-іконка в повноцінній рамці (як картинка), а не
-   крихітний гліф збоку, і опис збірки під назвою (раніше не показувався). */
 .inst-banner .ib-title .ib-ic.ib-ic-preset,
 .pack-hero-full .ib-title .ib-ic.ib-ic-preset {
   color:var(--pcol, var(--orange));
@@ -5098,13 +4223,8 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
   display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
 }
 
-/* ═══ Створення збірки — оновлений вигляд ═══════════════════════════════
-   Сторінка фарбується в ОБРАНИЙ колір збірки (--pc, виставляє CreatePackPage),
-   а не в акцент лаунчера: активні вкладки, вибраний лоадер, повзунок RAM,
-   перемикачі, крок-бейджі й дропзона підхоплюють колір збірки. */
 .create-page { --pc:#7b4dff; --pc-soft:color-mix(in srgb, var(--pc) 14%, transparent); --pc-line:color-mix(in srgb, var(--pc) 45%, transparent); }
 
-/* Вкладки «Вручну / Імпортувати» */
 .create-page .tabbar { padding:5px; border-radius:14px; margin-bottom:22px; }
 .create-page .tab-btn { padding:9px 18px; border-radius:10px; }
 .create-page .tab-btn.active {
@@ -5113,7 +4233,6 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
 }
 .create-page .tab-btn:focus-visible:not(.active) { outline-color:var(--pc-line); }
 
-/* Картки секцій */
 .create-page .card { border-radius:18px; overflow:hidden; box-shadow:0 1px 0 rgba(255,255,255,.03) inset, 0 8px 24px rgba(0,0,0,.14); }
 .create-page .card-head { padding:16px 22px 14px; border-bottom:1px solid var(--border); background:linear-gradient(180deg, color-mix(in srgb, var(--pc) 6%, transparent), transparent); }
 .create-page .card-head .ci,
@@ -5127,14 +4246,11 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
 .create-page .row { padding:15px 22px; }
 .create-page .row:last-child { border-bottom:none; }
 
-/* Крок-бейджі: заповнені, а не лише при наведенні */
 .create-page .step-num { width:24px; height:24px; min-width:24px; border-radius:50%; background:var(--pc-soft); border-color:var(--pc-line); color:var(--pc); }
 .create-page .card-head:hover .step-num { color:#fff; border-color:var(--pc); background:var(--pc); }
 
-/* Поля вводу */
 .create-page .input:focus { border-color:var(--pc); box-shadow:0 0 0 3px var(--pc-soft); outline:none; }
 
-/* Вибір завантажувача */
 .create-page .loader-grid { grid-template-columns:repeat(auto-fill, minmax(118px, 1fr)); gap:10px; }
 .create-page .loader-opt { padding:16px 8px 14px; border-radius:14px; border-width:1.5px; position:relative; transition:border-color .15s, background .15s, transform .2s cubic-bezier(.34,1.56,.64,1), box-shadow .2s; }
 .create-page .loader-opt:hover { transform:translateY(-2px); border-color:var(--border-hi); }
@@ -5142,42 +4258,22 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
 .create-page .loader-opt.sel::after { content:''; position:absolute; top:8px; right:8px; width:10px; height:10px; border-radius:50%; background:var(--pc); box-shadow:0 0 0 3px color-mix(in srgb, var(--pc) 28%, transparent); }
 .create-page .loader-opt .loader-ic { width:34px; height:34px; }
 
-/* Чіпи, перемикачі, повзунок RAM */
 .create-page .chip.on { background:var(--pc-soft); border-color:var(--pc-line); color:var(--pc); }
 .create-page .toggle.on { background:var(--pc-soft); border-color:var(--pc-line); }
 .create-page .toggle.on::after { background:var(--pc); box-shadow:0 2px 8px color-mix(in srgb, var(--pc) 50%, transparent); }
-.create-page .ram-track { height:8px; border-radius:8px; }
-.create-page .ram-fill { border-radius:8px; background:linear-gradient(90deg, color-mix(in srgb, var(--pc) 60%, #fff), var(--pc)); }
-.create-page .ram-knob { width:18px; height:18px; border:3px solid var(--pc); box-sizing:border-box; }
 
-/* Дропзона імпорту */
 .create-page .dropzone { border-radius:16px; border-color:var(--border-hi); }
 .create-page .dropzone:hover, .create-page .dropzone.drag-over { border-color:var(--pc); background:var(--pc-soft); }
 .create-page .dropzone i { color:var(--pc); }
 
-/* Права колонка: прев'ю і стани */
 .create-page .preview-col { gap:18px; }
 .create-page .status-pills { border-radius:14px; }
 .create-page .status-pills .pill.sel { background:var(--pc-soft); border-color:var(--pc-line); color:var(--pc); }
 .create-page .pv-tile { box-shadow:0 10px 28px rgba(0,0,0,.22); }
 .create-page .inst-banner { border-radius:16px; box-shadow:0 10px 28px rgba(0,0,0,.22); }
 
-/* Нижня панель дій: кнопка «Створити» теж у кольорі збірки */
 .create-footer .btn-primary { background:linear-gradient(135deg, var(--pc, #7b4dff), color-mix(in srgb, var(--pc, #7b4dff) 70%, #000)); border-color:transparent; box-shadow:0 6px 18px color-mix(in srgb, var(--pc, #7b4dff) 35%, transparent); }
 
-/* ══════════════════════════════════════════════════════════════════════
-   СТИСНЕНИЙ SIDEBAR (68px) — єдине місце всіх правил стисненого режиму
-   для колонки збірок/папок/перемикача/кнопки «+».
-   • Усе в колонці має ОДНУ ширину --sbc-tile (48px при масштабі 1×) і
-     центрується через margin:auto — спільна вісь без зсувів.
-   • Рамки карток симетричні (раніше border-left:3px проти 1px зсувало
-     іконку вправо); колір рамки (running/active) не чіпаємо.
-   • Стек іконок папки (до 3) відцентровано за кількістю картинок:
-     1 — по центру, 2 — діагональ, 3 — габарит рівно 36×36.
-   • Фон несе лише картка; .sp-ic — прозорий контейнер під картинку
-     (виняток — збірка без картинки, іконка-пазл: легкий тон на картці).
-   • Масштаб sidebar (--sb-scale) враховано в усіх розмірах.
-   ══════════════════════════════════════════════════════════════════════ */
 .sidebar.collapsed {
   --sbc-ic: calc(36px * var(--sb-scale, 1));
   --sbc-tile: calc(var(--sbc-ic) + 12px);
@@ -5186,7 +4282,6 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
   --sbc-r: calc(12px * var(--sb-scale, 1));
 }
 
-/* Перемикач Шаурма/Кастомні + кнопка «+» */
 .sidebar.collapsed .pack-switch {
   box-sizing:border-box; width:var(--sbc-tile); margin:6px auto 8px; padding:3px;
   flex-direction:column; align-items:stretch; gap:4px; border-radius:14px;
@@ -5194,32 +4289,26 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
 .sidebar.collapsed .pack-switch button { flex:0 0 auto; justify-content:center; height:calc(34px * var(--sb-scale, 1)); padding:0; gap:0; border-radius:11px; }
 .sidebar.collapsed .pack-switch button i { font-size:calc(16px * var(--sb-scale, 1)); }
 .sidebar.collapsed .pack-switch button span { opacity:0; max-width:0; }
-/* Кнопка «+» — компактна (менша за плитку збірки), по центру тієї ж осі */
 .sidebar.collapsed .sb-create {
   box-sizing:border-box; width:calc(var(--sbc-tile) - 8px); height:calc(30px * var(--sb-scale, 1));
   margin:2px auto 6px; padding:0; gap:0; justify-content:center; border-radius:calc(10px * var(--sb-scale, 1));
 }
 .sidebar.collapsed .sb-create i { font-size:calc(14px * var(--sb-scale, 1)); }
 
-/* Колонка збірок (прокручується без видимого скролбара) */
 .sidebar.collapsed .sb-packs {
   padding:4px 0 8px; gap:6px; align-items:center;
   overflow-y:auto; scrollbar-width:none;
 }
 .sidebar.collapsed .sb-packs::-webkit-scrollbar { display:none; }
 
-/* Картка збірки: рівний квадрат, іконка рівно по центру */
 .sidebar.collapsed .sb-pack {
   box-sizing:border-box; display:flex; align-items:center; justify-content:center;
   flex-wrap:nowrap; flex-shrink:0; gap:0; padding:0; margin:0 auto;
   width:var(--sbc-tile); height:var(--sbc-tile); min-height:var(--sbc-tile);
   border-width:1px; border-left-width:1px; border-radius:var(--sbc-r);
 }
-.sidebar.collapsed .sb-pack.active { border-left-color:transparent; } /* лінія активної тут зайва */
+.sidebar.collapsed .sb-pack.active { border-left-color:transparent; }
 .sidebar.collapsed .sf-packs { --sbc-ic:calc(30px * var(--sb-scale, 1)); --sbc-tile:calc(var(--sbc-ic) + 10px); --sbc-r:calc(10px * var(--sb-scale, 1)); }
-/* Збірки всередині папки трохи менші за плитку папки: лишається повітря з боків,
-   тож наведення (scale іконки, рамка, сяйво) не вилазить за межі папки.
-   .sf-packs-inner має overflow:hidden (потрібен для анімації 0fr→1fr). */
 .sidebar.collapsed .sf-packs .sb-pack { padding:0; }
 .sidebar.collapsed .sf-packs-inner { padding-left:0; padding-right:0; }
 .sidebar.collapsed .sb-pack:hover .sp-ic { transform:scale(1.04); }
@@ -5229,7 +4318,6 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
 }
 .sidebar.collapsed .sb-pack .sp-ic img { display:block; }
 .sidebar.collapsed .sb-pack .sp-ic i { font-size:18px; }
-/* Збірка без картинки (іконка-пазл): тон несе картка */
 .sidebar.collapsed .sb-pack .sp-ic:not(.has-icon) { background:transparent; border-radius:0; }
 .sidebar.collapsed .sb-pack:has(.sp-ic:not(.has-icon)) {
   background:color-mix(in srgb, var(--pcol, var(--orange)) 14%, transparent);
@@ -5238,7 +4326,6 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
   background:color-mix(in srgb, var(--pcol, var(--orange)) 22%, var(--bg-card));
   border-color:color-mix(in srgb, var(--pcol, var(--orange)) 45%, var(--border-hi));
 }
-/* Стадійний значок Java/лоадера в куті картки */
 .sidebar.collapsed .sb-pack .sp-st {
   position:absolute; bottom:-3px; right:-3px; z-index:2;
   width:20px; height:20px; min-width:20px; border-radius:6px;
@@ -5247,9 +4334,6 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
 .sidebar.collapsed .sb-pack .sp-st img { padding:2px; }
 .sidebar.collapsed .sb-pack .sp-st i { font-size:11px; }
 
-/* Папка: та сама плитка; клік розкриває колонку збірок усередині 68px.
-   Розкриття анімує grid-template-rows 0fr→1fr на .sf-packs (як в
-   розгорнутому режимі) — display не перемикаємо. */
 .sidebar.collapsed .sb-folder {
   box-sizing:border-box; width:var(--sbc-tile); margin:0 auto; border-width:1px;
   transition:width .22s cubic-bezier(.4,0,.2,1), border-color .18s, background .18s, box-shadow .2s;
@@ -5267,7 +4351,6 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
 }
 .sidebar.collapsed .sf-packs-inner { align-items:center; gap:6px; padding:6px 0 4px; margin:0; border-left:none; }
 
-/* Стек іконок папки */
 .sidebar.collapsed .sf-stack {
   position:relative; flex:0 0 var(--sbc-ic); width:var(--sbc-ic); height:var(--sbc-ic);
   margin:0; overflow:visible; border-radius:0;
@@ -5276,10 +4359,10 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
 .sidebar.collapsed .sf-stack > .sf-stack-fallback {
   position:absolute; box-sizing:border-box; border-radius:calc(6px * var(--sb-scale, 1));
   width:var(--sbc-it); height:var(--sbc-it);
-  left:calc((var(--sbc-ic) - var(--sbc-it)) / 2); top:calc((var(--sbc-ic) - var(--sbc-it)) / 2); /* 1 іконка */
+  left:calc((var(--sbc-ic) - var(--sbc-it)) / 2); top:calc((var(--sbc-ic) - var(--sbc-it)) / 2);
 }
 .sidebar.collapsed .sf-stack > .sf-stack-fallback { display:flex; align-items:center; justify-content:center; }
-.sidebar.collapsed .sf-stack > :first-child:nth-last-child(2) {            /* 2 іконки */
+.sidebar.collapsed .sf-stack > :first-child:nth-last-child(2) {
   left:calc((var(--sbc-ic) - var(--sbc-it) - var(--sbc-st) * 1.2) / 2);
   top:calc((var(--sbc-ic) - var(--sbc-it) - var(--sbc-st) * 1.2) / 2);
 }
@@ -5287,24 +4370,16 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
   left:calc((var(--sbc-ic) - var(--sbc-it) - var(--sbc-st) * 1.2) / 2 + var(--sbc-st) * 1.2);
   top:calc((var(--sbc-ic) - var(--sbc-it) - var(--sbc-st) * 1.2) / 2 + var(--sbc-st) * 1.2);
 }
-.sidebar.collapsed .sf-stack > :first-child:nth-last-child(3) { left:0; top:0; }               /* 3 іконки */
+.sidebar.collapsed .sf-stack > :first-child:nth-last-child(3) { left:0; top:0; }
 .sidebar.collapsed .sf-stack > :nth-child(2):nth-last-child(2) { left:var(--sbc-st); top:var(--sbc-st); }
 .sidebar.collapsed .sf-stack > :nth-child(3):nth-last-child(1) { left:calc(var(--sbc-st) * 2); top:calc(var(--sbc-st) * 2); }
 .sidebar.collapsed .sf-stack > :nth-child(n+4) { display:none; }
-.sidebar.collapsed .sf-stack > .sf-stack-empty {                            /* порожня папка */
+.sidebar.collapsed .sf-stack > .sf-stack-empty {
   left:calc((var(--sbc-ic) - var(--sbc-it)) / 2); top:calc((var(--sbc-ic) - var(--sbc-it)) / 2);
 }
 
-/* Футер (аватар) на тій самій осі */
 .sidebar.collapsed .sidebar-footer { padding:10px 0 14px; justify-content:center; gap:0; }
 
-/* ══════════════════════════════════════════════════════════════════════
-   Поступове стискання таббара (дія lib/tabsFit.ts: сторінки збірки й сервера)
-   1) .tbf-fit   — відступи вкладок зменшуються плавно (--tbf-px ставить дія);
-   2) .tbf-tight — відступи мінімальні: щільніші шрифт, іконки, проміжки;
-   3) .tbf-ico   — на кнопці: лише іконка (підпис, лічильник і ↗ сховано).
-   Підпис кнопки має бути в <span>, а не голим текстом.
-   ══════════════════════════════════════════════════════════════════════ */
 .tabbar.tb-slide.tbf.tbf-fit > .tab-btn:not(.tbf-ico) { padding-left:var(--tbf-px); padding-right:var(--tbf-px); }
 .tabbar.tb-slide.tbf.tbf-tight { gap:1px; }
 .tabbar.tb-slide.tbf.tbf-tight > .tab-btn:not(.tbf-ico) { gap:5px; font-size:11.5px; }
@@ -5314,7 +4389,6 @@ html[data-performance-mode="on"] .inst-tile:hover .it-ic { transform:none; }
 .tabbar.tb-slide.tbf > .tab-btn.tbf-ico > .sv-tab-out { display:none; }
 .tabbar.tb-slide.tbf > .tab-btn.tbf-ico > i { font-size:16px; }
 
-/* Стан «збіркою керує ШІ» у сайдбарі та «Моїх збірках» (AIAgent): іконка + остання дія. */
 .ai-state-ic { color: var(--orange); animation: ai-state-pulse 1.4s ease-in-out infinite; }
 .ai-state-txt { color: var(--orange); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 @keyframes ai-state-pulse { 50% { opacity: .35; } }

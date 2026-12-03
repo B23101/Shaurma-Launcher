@@ -151,7 +151,7 @@ func TestAIAgentRejectsBrokenEncoding(t *testing.T) {
 func TestAIEditGuardBlocksUIWhileAgentEdits(t *testing.T) {
 	aiEdit.mu.Lock()
 	aiEdit.m = map[string]*AIEditSession{}
-	aiEdit.started = true // не запускати тикер у тесті
+	aiEdit.started = true
 	aiEdit.mu.Unlock()
 	a := &App{}
 	id := json.RawMessage(`"zombie"`)
@@ -219,18 +219,16 @@ func TestAIAgentPerCategoryGating(t *testing.T) {
 		body := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"` + tool + `","arguments":{}}}`
 		return aiAgentPost(t, a, "127.0.0.1:47615", "", "Bearer secret", body).Body.String()
 	}
-	// launch не дозволено → відмова з назвою категорії
 	if out := call("launch_build"); !strings.Contains(out, "не дозволив") || !strings.Contains(out, "Запуск") {
 		t.Fatalf("launch має бути заборонений: %s", out)
 	}
-	// mods дозволено → доходить до перевірки аргументів, а не до відмови за правами
 	if out := call("toggle_mod"); strings.Contains(out, "не дозволив") {
 		t.Fatalf("mods дозволено, але відмовлено: %s", out)
 	}
 }
 
 func TestAIAgentLegacyAllowWriteAndPresets(t *testing.T) {
-	legacy := aiAgentState{AllowWrite: true} // Perms == nil → діє старий головний вимикач
+	legacy := aiAgentState{AllowWrite: true}
 	for _, c := range aiPermOrder {
 		if !legacy.allows(c) {
 			t.Fatalf("legacy allowWrite має відкривати %s", c)
@@ -311,8 +309,8 @@ func TestAIReadOnlyCommands(t *testing.T) {
 func TestAIEditPolicyProtect(t *testing.T) {
 	a := &App{}
 	args := map[string]any{"pack_id": "my-build"}
-	ask := aiAgentState{}                       // за замовчуванням — питати
-	copyPol := aiAgentState{EditPolicy: "copy"} // завжди копія
+	ask := aiAgentState{}
+	copyPol := aiAgentState{EditPolicy: "copy"}
 	orig := aiAgentState{EditPolicy: "original"}
 	legacy := aiAgentState{AllowEditUserData: true}
 
@@ -331,14 +329,12 @@ func TestAIEditPolicyProtect(t *testing.T) {
 	if a.aiProtectCheck("toggle_mod", args, orig) != "" || a.aiProtectCheck("toggle_mod", args, legacy) != "" {
 		t.Fatal("original / legacy allowEditUserData: захисту немає")
 	}
-	// сервер
 	if msg := a.aiProtectCheck("set_server_properties", map[string]any{"server_id": "s1"}, ask); !strings.Contains(msg, "duplicate_server") {
 		t.Fatalf("server: %q", msg)
 	}
 	if msg := a.aiProtectCheck("toggle_mod", map[string]any{"pack_id": "srvp:s1"}, ask); !strings.Contains(msg, "duplicate_server") {
 		t.Fatalf("srvp: має трактуватись як сервер: %q", msg)
 	}
-	// винятки
 	for _, tool := range []string{"start_server", "stop_server", "create_server_for_build", "duplicate_server", "create_build", "set_build_style", "create_world_snapshot"} {
 		if a.aiProtectCheck(tool, args, ask) != "" {
 			t.Fatalf("%s не має потрапляти під захист", tool)
@@ -377,7 +373,6 @@ func TestAIAskPolicy(t *testing.T) {
 	if a.aiAskCheck("migrate_mods", map[string]any{"source_id": "a", "target_id": "b", "dry_run": false}, def) == "" {
 		t.Fatal("справжня міграція питає")
 	}
-	// усі ключі відомі UI
 	known := map[string]bool{}
 	for _, k := range aiAskOrder {
 		known[k] = true

@@ -1,15 +1,11 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // Налаштування групи. Адмін змінює все (назву, колір аватарки, видимість історії для новачків,
-  // хто закріплює/відкріплює, дозвіл на моди й збірки), керує складом (додати, запросити, виключити,
-  // передати адмінку, видалити групу). Учасник бачить склад і може вийти. Права — лише підказка UI:
-  // кожну дію перевіряє сервер.
   import '../settings/settings.css'
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import { t } from '../i18n.svelte'
   import { App } from '../wails'
-  import { toast, confirmDialog } from '../toast.svelte'
+  import { toast, confirmDialog } from '../ui/toast.svelte'
   import { clean } from '../friends/FriendsStore.svelte'
   import { useGroupsStore } from './GroupsStore.svelte'
   import { GROUP_ICONS, GROUP_MAX_TITLE, safeGroupColor, safeGroupIcon, type Group, type GroupWho } from './groupTypes'
@@ -22,7 +18,6 @@
   const icon = $derived(safeGroupIcon(s.icon))
   const color = $derived(safeGroupColor(s.color))
 
-  // Чернетка назви: застосовується кнопкою (не на кожен символ).
   // svelte-ignore state_referenced_locally
   let title = $state(group.title)
   const letter = $derived(((clean(title) || group.title).trim().charAt(0) || '?').toUpperCase())

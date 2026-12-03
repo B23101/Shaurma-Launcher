@@ -1,31 +1,17 @@
 <script lang="ts">
-  import NumberInput from '../../NumberInput.svelte'
+  import NumberInput from '../../ui/NumberInput.svelte'
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Налаштування сервера ────────────────────────────────────────────
-  //
-  // МАКЕТ (як просив користувач): шапка розділу зі станом сервера → картка
-  // «Базові параметри» (ядро/версія/Java/RAM/порт/аргументи в сітці) →
-  // server.properties окремою карткою з пошуком і вкладками груп →
-  // небезпечна зона останньою. Кольори — ЛАУНЧЕРА (--bg-card/--border/--pcol),
-  // жодних Tailwind-класів із макета: у проєкті своя тема.
-  //
-  // АРГУМЕНТИ — БЛОКАМИ, а не рядком (JvmArgsEditor: один блок = один
-  // аргумент), як у налаштуваннях збірки. У макеті під них було текстове
-  // поле — тут свідомо НЕ так: «налаштування аргументів» має бути однакове
-  // і для збірки, і для сервера.
-  //
-  // ЗБЕРЕЖЕННЯ: одна панель знизу з'являється, лише коли щось змінено, і пише
-  // в конфіг ТІЛЬКИ змінені поля (незачеплені не перезаписуються).
   import { App } from '../../wails'
-  import { toast, confirmDialog } from '../../toast.svelte'
+  import { toast, confirmDialog } from '../../ui/toast.svelte'
   import { t } from '../../i18n.svelte'
   import type { ServerView, ServerConfigPatch } from '../../types'
-  import JvmArgsEditor from '../../JvmArgsEditor.svelte'
-  import StSelect from '../../StSelect.svelte'
+  import JvmArgsEditor from '../../packs/JvmArgsEditor.svelte'
+  import StSelect from '../../ui/StSelect.svelte'
   import SCard from '../../settings/SCard.svelte'
   import ServerCoreChangeModal from '../components/ServerCoreChangeModal.svelte'
   import PackServerLinkCard from '../components/PackServerLinkCard.svelte'
+  import ServerPowerCard from '../components/ServerPowerCard.svelte'
   import { CORE_META } from '../constants'
 
   let {
@@ -44,7 +30,6 @@
     onOpenProperties?: () => void
   } = $props()
 
-  // Проксі не тримає світів — свої межі RAM (Velocity: 512 МБ–1 ГБ типово).
   const ramMin = $derived(isVelocity ? 256 : 512)
   const ramMax = $derived(isVelocity ? 4096 : 32768)
   const ramStep = $derived(isVelocity ? 128 : 256)
@@ -63,7 +48,6 @@
   let editPort = $state(srv.port || 25565)
   let coreModalOpen = $state(false)
 
-  // ── Жива перевірка порту (вільний/зайнятий) ─────────────────────────
   let portCheck = $state<{ free: boolean; holder?: string } | null>(null)
   let portChecking = $state(false)
   let portSeq = 0
@@ -82,7 +66,6 @@
     return () => clearTimeout(timer)
   })
 
-  // Синхронізація з srv (коли він оновлюється зовні)
   let loadedId = ''
   $effect(() => {
     if (srv && loadedId !== srv.id) {
@@ -94,13 +77,11 @@
     }
   })
 
-  // ── Брудні поля ──
   const dirtyRAM = $derived(editRAM !== srv.ramMB)
   const dirtyJvm = $derived(editJvmArgs !== (srv.jvmArgs || ''))
   const dirtyProgram = $derived(editProgramArgs !== (srv.programArgs || ''))
   const dirtyJava = $derived(editJavaMajor !== srv.javaMajor)
   const dirtyPort = $derived(Number(editPort) !== Number(srv.port || (isVelocity ? 25577 : 25565)))
-  // Скільки полів змінено — для пігулки в шапці.
   const dirtyCount = $derived([dirtyRAM, dirtyJvm, dirtyProgram, dirtyJava, dirtyPort].filter(Boolean).length)
 
   let saving = $state(false)
@@ -127,8 +108,6 @@
       if (portCheck && !portCheck.free) { toast(t('servers.settings.portBusy', { holder: portCheck.holder || '—' }), 'error'); return }
       if (isRunning) { toast(t('servers.settings.portStopFirst'), 'error'); return }
       if (isVelocity) {
-        // Порт проксі живе у velocity.toml й налаштуваннях мережі, а не в server.properties:
-        // зберігаємо тим самим викликом, що й вкладка «Мережа» (він перевіряє конфлікти з учасниками).
         saving = true
         try {
           const v = await App.NetworkGetView(srv.id)
@@ -148,15 +127,10 @@
     saving = true
     try {
       const updated = await App.SaveServerConfig(srv.id, patch)
-      // ПОРТ: джерело правди — server.properties. Якщо не дописати
-      // server-port туди, StartServer прочитає СТАРЕ значення з файлу і
-      // зміна в UI «зникне» при наступному старті.
       if (patch.port !== undefined) {
         try {
           await App.SaveServerProperties(srv.id, [{ key: 'server-port', value: String(patch.port) }])
         } catch {
-          // У Velocity свого server.properties немає (порт живе у
-          // velocity.toml) — тоді лише кеш у сторі.
         }
       }
       onUpdated(updated)
@@ -191,10 +165,7 @@
 </script>
 
 <div class="sst" style="--pcol:{srv.color || '#ff8a00'}">
-  <!-- Заголовок розділу й стан сервера показує сама сторінка сервера (шапка розділу + банер).
-       Розмітка — як у налаштуваннях лаунчера: SCard + .st-row (settings.css). -->
   <SCard icon="ti-cpu" title={t('servers.settings.basic')}>
-    <!-- ЯДРО -->
     <div class="st-row" data-skey="core">
       <div class="st-row-text">
         <div class="st-row-name">{t('servers.settings.core')}</div>
@@ -217,7 +188,6 @@
       </div>
     </div>
 
-    <!-- JAVA -->
     <div class="st-row" class:sst-dirty={dirtyJava} data-skey="java">
       <div class="st-row-text">
         <div class="st-row-name">Java</div>
@@ -232,7 +202,6 @@
       </div>
     </div>
 
-    <!-- ПОРТ -->
     <div class="st-row" class:sst-dirty={dirtyPort} data-skey="port">
       <div class="st-row-text">
         <div class="st-row-name">{t('servers.settings.port')}</div>
@@ -253,7 +222,6 @@
       </div>
     </div>
 
-    <!-- RAM -->
     <div class="st-row stack" class:sst-dirty={dirtyRAM} data-skey="ram">
       <div class="st-row-text">
         <div class="st-row-name">{t('servers.settings.ram')}</div>
@@ -268,7 +236,8 @@
     </div>
   </SCard>
 
-  <!-- АРГУМЕНТИ ЗАПУСКУ (блоками, як у налаштуваннях збірки) -->
+  <ServerPowerCard {srv} />
+
   <SCard icon="ti-terminal-2" title={t('servers.settings.args')} >
     <div class="st-row stack" class:sst-dirty={dirtyJvm} data-skey="args">
       <div class="st-row-text">
@@ -286,7 +255,6 @@
     </div>
   </SCard>
 
-  <!-- server.properties — окрема сторінка -->
   {#if !isVelocity}
     <SCard icon="ti-adjustments-horizontal" title={t('servers.settings.propsCta.title')} >
       {#snippet actions()}
@@ -295,17 +263,14 @@
     </SCard>
   {/if}
 
-  <!-- Запуск разом зі збіркою (та сама картка, що й на сторінці збірки) -->
   {#if !isVelocity}<PackServerLinkCard serverId={srv.id} />{/if}
 
-  <!-- Небезпечна зона -->
   <SCard icon="ti-trash" tone="red" title={t('servers.settings.delete')} desc={t('servers.settings.deleteDesc')} id="delete">
     {#snippet actions()}
       <button class="btn btn-danger btn-sm" onclick={del} data-testid="server-delete-btn"><i class="ti ti-trash"></i> {t('delete')}</button>
     {/snippet}
   </SCard>
 
-  <!-- Одна панель збереження: зберігає ЛИШЕ змінені поля. -->
   {#if dirtyCount > 0}
     <div class="sst-save">
       <span class="sst-save-t"><i class="ti ti-pencil"></i> {t('servers.settings.unsaved', { n: dirtyCount })}</span>
@@ -331,7 +296,6 @@
   .sst { display: flex; flex-direction: column; padding-bottom: 24px; min-width: 0; }
   .sst > :global(*) { min-width: 0; }
 
-  /* Змінене, ще не збережене поле — тонка смужка зліва (як у властивостях сервера). */
   .sst :global(.st-row) { position: relative; }
   .sst-dirty::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--orange); }
 

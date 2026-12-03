@@ -10,10 +10,8 @@ import (
 )
 
 func getSystemRAM() (totalMB int, availMB int) {
-	// Читаємо /proc/meminfo (Linux).
 	f, err := os.Open("/proc/meminfo")
 	if err != nil {
-		// macOS або інше — повертаємо дефолт.
 		return 8192, 4096
 	}
 	defer f.Close()

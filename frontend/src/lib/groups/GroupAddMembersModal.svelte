@@ -1,13 +1,9 @@
 <script lang="ts">
-  // Окреме вікно «Додати учасників»: мультивибір друзів, яких ще немає в групі.
-  //  • «Додати» — сервер сам додасть тих, хто дозволив, а решті надішле запрошення (як у Telegram).
-  //  • «Запросити» — завжди запрошення-картка в приватний чат: людина сама вирішує, приєднуватись.
-  //  • «Копіювати» — текст запрошення, щоб надіслати де завгодно.
   import FriendAvatar from '../friends/FriendAvatar.svelte'
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import { App } from '../wails'
   import { t } from '../i18n.svelte'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { clean } from '../friends/FriendsStore.svelte'
   import { useGroupsStore } from './GroupsStore.svelte'
   import { GROUP_MAX_MEMBERS, type Group } from './groupTypes'

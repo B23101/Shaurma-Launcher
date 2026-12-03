@@ -1,9 +1,4 @@
 // modsources.go — «єдине джерело» модів/плагінів для сервера.
-//
-// Дзеркало логіки збірок (internal/modsource): джерело — окремий .jar з
-// довільного місця або ціла тека модів; перед запуском сервера лаунчер
-// звіряє хеші й копіює змінене у mods/ (або plugins/). Конфіг лежить у
-// <serverDir>/.shaurma/, не в самих mods/plugins.
 package servers
 
 import (
@@ -31,8 +26,7 @@ func contentDirOf(srv *Server, name string) string {
 	return filepath.Join(srv.Dir, name)
 }
 
-// serverContentLockedErr — чи заборонена ручна зміна fileName у mods/plugins
-// сервера джерелом. fileName=="" — дії без конкретного файлу.
+// serverContentLockedErr — чи заборонена ручна зміна fileName у mods/plugins сервера джерелом.
 func serverContentLockedErr(srv *Server, name, fileName string) error {
 	return sourceStoreFor(srv, name).LockedErr(fileName)
 }
@@ -50,8 +44,7 @@ func (a *API) GetServerModSources(serverID, name string) (modsource.View, error)
 	return sourceStoreFor(srv, name).View()
 }
 
-// AddServerModSource прикріплює джерело (kind: file|folder) і одразу
-// синхронізує файли, якщо сервер зупинений.
+// AddServerModSource прикріплює джерело (kind: file|folder) і одразу синхронізує файли, якщо сервер зупинений.
 func (a *API) AddServerModSource(serverID, name, kind, path string) (modsource.View, error) {
 	name, err := contentName(name)
 	if err != nil {
@@ -80,7 +73,7 @@ func (a *API) AddServerModSource(serverID, name, kind, path string) (modsource.V
 	return st.View()
 }
 
-// RemoveServerModSource відкріплює джерело; вже скопійовані файли лишаються.
+// RemoveServerModSource відкріплює джерело: копія файлового джерела видаляється, файли теки-джерела лишаються.
 func (a *API) RemoveServerModSource(serverID, name, sourceID string) (modsource.View, error) {
 	name, err := contentName(name)
 	if err != nil {
@@ -91,14 +84,20 @@ func (a *API) RemoveServerModSource(serverID, name, sourceID string) (modsource.
 		return modsource.View{}, err
 	}
 	st := sourceStoreFor(srv, name)
-	if err := st.Remove(sourceID); err != nil {
+	if cfg, err := st.Load(); err == nil {
+		for _, x := range cfg.Sources {
+			if x.ID == sourceID && x.Kind == modsource.KindFile && a.manager.IsRunning(serverID) {
+				return modsource.View{}, fmt.Errorf("зупиніть сервер, щоб відкріпити джерело")
+			}
+		}
+	}
+	if err := st.Remove(sourceID, contentDirOf(srv, name)); err != nil {
 		return modsource.View{}, err
 	}
 	return st.View()
 }
 
-// ServerContentLocked — для браузера контенту: чи можна ставити новий
-// контент у mods/plugins цього сервера (false, якщо там тека-джерело).
+// ServerContentLocked — для браузера контенту.
 func (a *API) ServerContentLocked(serverID, name string) error {
 	name, err := contentName(name)
 	if err != nil {
@@ -123,9 +122,7 @@ func (a *API) notifySourceProgress(serverID string, p modsource.Progress) {
 	})
 }
 
-// SyncServerSources синхронізує джерела mods/ і plugins/ сервера ПЕРЕД
-// стартом. Помилки не блокують запуск: сервер стартує з тим, що є, а
-// причина йде в лог/повідомлення (відсутнє джерело — просто попередження).
+// SyncServerSources синхронізує джерела mods/ і plugins/ сервера перед стартом.
 func (a *API) SyncServerSources(srv *Server) []string {
 	var warnings []string
 	for _, name := range []string{modsource.NameMods, modsource.NamePlugins} {

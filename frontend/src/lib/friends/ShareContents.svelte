@@ -1,13 +1,10 @@
 <script lang="ts">
+  import { formatBytes } from '../ui/format'
   import { tip as launcherTip } from './tooltip'
 
-  // «Що всередині» передачі: підсумок за категоріями (моди, ресурспаки, конфіги, світи…),
-  // скільки прийде напряму з Modrinth, і список модів/паків з іконками. Мод із Modrinth
-  // відкривається в браузері контенту. Дані — SharePreview (маніфест відправника через P2P,
-  // назви й іконки — напряму з Modrinth); кеш і завантаження — у shareStore.
   import { t } from '../i18n.svelte'
   import { sharePreview, loadPreview, openModFromShare } from './shareStore.svelte'
-  import { fmtBytes, type SharePreviewItem } from './shareMsg'
+  import { type SharePreviewItem } from './shareMsg'
 
   let { sid, maxHeight = '300px' }: { sid: string; maxHeight?: string } = $props()
 
@@ -44,11 +41,11 @@
   {:else if data}
     <div class="sc-groups">
       {#each data.groups as g (g.key)}
-        <span class="sc-chip" use:launcherTip={fmtBytes(g.bytes)}><i class="ti {CAT_ICON[g.key] ?? 'ti-files'}"></i> {t('share.contents.cat.' + g.key)} · {g.files}</span>
+        <span class="sc-chip" use:launcherTip={formatBytes(g.bytes)}><i class="ti {CAT_ICON[g.key] ?? 'ti-files'}"></i> {t('share.contents.cat.' + g.key)} · {g.files}</span>
       {/each}
     </div>
     {#if data.cdnFiles > 0}
-      <div class="sc-cdn"><i class="ti ti-bolt"></i> {t('share.contents.cdn', { n: data.cdnFiles, size: fmtBytes(data.cdnBytes) })}</div>
+      <div class="sc-cdn"><i class="ti ti-bolt"></i> {t('share.contents.cdn', { n: data.cdnFiles, size: formatBytes(data.cdnBytes) })}</div>
     {/if}
     {#if tabs.length > 0}
       <div class="sc-bar">
@@ -72,7 +69,7 @@
             </div>
             <div class="sc-main">
               <b use:launcherTip={it.title || it.name}>{it.title || it.name}</b>
-              <span use:launcherTip={it.name}>{it.title ? it.name : ''}{it.title ? ' · ' : ''}{fmtBytes(it.size)}{it.disabled ? ' · ' + t('share.contents.disabled') : ''}</span>
+              <span use:launcherTip={it.name}>{it.title ? it.name : ''}{it.title ? ' · ' : ''}{formatBytes(it.size)}{it.disabled ? ' · ' + t('share.contents.disabled') : ''}</span>
             </div>
             {#if canOpen}
               <span class="sc-badge" use:launcherTip={t('share.contents.cdnTip')}><i class="ti ti-bolt"></i> Modrinth</span>

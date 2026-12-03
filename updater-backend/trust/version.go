@@ -11,8 +11,7 @@ var versionRe = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,6}){1,3}$`)
 // ValidVersion — версія лаунчера у формі X.Y[.Z[.W]] без префікса й суфіксів.
 func ValidVersion(v string) bool { return versionRe.MatchString(v) }
 
-// CompareVersions — семверне порівняння всіх сегментів (той самий контракт, що
-// manifest.CompareVersions в оновлювачі): «2.1.5.0» == «2.1.5».
+// CompareVersions — семверне порівняння всіх сегментів.
 func CompareVersions(v1, v2 string) int {
 	p1, p2 := splitVersion(v1), splitVersion(v2)
 	n := len(p1)

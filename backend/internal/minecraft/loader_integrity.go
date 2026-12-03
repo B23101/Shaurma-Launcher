@@ -7,48 +7,36 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
+	"shaurma-launcher-backend/internal/fsutil"
 	"strings"
 	"time"
 )
 
-// Цілісність Forge/NeoForge та «база підказок» (hints) з VPS.
-//
-// Проблема, яку це закриває: binpatch (data/client.lzma) кешувався за ключем
-// «версія MC», тому NeoForge 26.3 підсовував свій патч Forge 26.3 → патчений
-// client.jar виходив чужий, а гра падала у FieldToMethodTransformer
-// («Field ...LiquidBlock.fluid is not private and an instance field»).
-// Далі checkForgeInstalled вважав такий jar «встановленим» (перевіряв лише zip).
-//
-// Тепер: (1) кеш ключується інсталером, (2) готовий patched jar звіряється
-// з sha1 з install_profile.json (або з бази VPS) і при розбіжності
-// перебудовується автоматично, (3) VPS може підказати правильні URL/хеші.
-
 // LoaderHintsURL — адреса бази підказок на VPS/API (публікується з Pack Manager).
-// Порожній рядок вимикає запит. Формат — loaderHintsFile.
 var LoaderHintsURL = "https://api.shaurma-launcher.org/v1/loaders/hints.json"
 
 // loaderHint — відомі-добрі дані для однієї версії лоадера.
 type loaderHint struct {
-	InstallerURLs []string `json:"installer_urls,omitempty"` // додаткові дзеркала installer.jar
-	InstallerSHA1 string   `json:"installer_sha1,omitempty"` // sha1 правильного installer.jar
-	PatchedSHA1   string   `json:"patched_sha1,omitempty"`   // sha1 правильного forge-*-client.jar
+	InstallerURLs []string `json:"installer_urls,omitempty"`
+	InstallerSHA1 string   `json:"installer_sha1,omitempty"`
+	PatchedSHA1   string   `json:"patched_sha1,omitempty"`
 }
 
-// loaderHintsFile: {"version":1,"loaders":{"forge":{"26.3-66.1.9":{...}},"neoforge":{...}}}
+// loaderHintsFile: {"version":1,"loaders":{"forge":{"26.3-66.1.9":{...}},"neoforge":{...}}}.
 type loaderHintsFile struct {
 	Version int                              `json:"version"`
 	Loaders map[string]map[string]loaderHint `json:"loaders"`
 }
 
-// loaderHintFor повертає підказку для лоадера ("forge"/"neoforge") і повної
-// версії (mc-loader). Мережа — з коротким таймаутом і дисковим кешем; будь-яка
-// помилка = немає підказки (лаунчер працює як і раніше).
+// loaderHintFor повертає підказку для лоадера ("forge"/"neoforge") і повної версії (mc-loader).
 func (inst *Installer) loaderHintFor(name, fullVer string) (loaderHint, bool) {
 	cachePath := filepath.Join(inst.baseDir, "cache", "loader-hints.json")
 	var data []byte
 	if LoaderHintsURL != "" {
 		done := make(chan []byte, 1)
 		go func() {
+			defer crashguard.Recover("loaderHintFor")
 			b, err := inst.fetchURL(LoaderHintsURL)
 			if err != nil {
 				done <- nil
@@ -92,9 +80,7 @@ func (inst *Installer) forgeInstallerPath(mcVersion, loaderVersion string, neofo
 	return filepath.Join(inst.baseDir, "installers", name+"-"+mcVersion+"-"+loaderVersion+".jar")
 }
 
-// expectedPatchedSHA1 повертає очікуваний sha1 patched client.jar: спершу з
-// самого installer.jar (install_profile.json → data.PATCHED_SHA), інакше з
-// бази VPS. "" — перевірити нічим.
+// expectedPatchedSHA1 повертає очікуваний sha1 patched client.jar.
 func (inst *Installer) expectedPatchedSHA1(mcVersion, loaderVersion string, neoforge bool) string {
 	if zr, err := zip.OpenReader(inst.forgeInstallerPath(mcVersion, loaderVersion, neoforge)); err == nil {
 		defer zr.Close()
@@ -133,8 +119,7 @@ func (inst *Installer) expectedPatchedSHA1(mcVersion, loaderVersion string, neof
 	return ""
 }
 
-// loaderOKMarker — запис про успішну перевірку patched jar (щоб не хешувати
-// 80+ МБ при кожному запуску).
+// loaderOKMarker — запис про успішну перевірку patched jar (щоб не хешувати 80+ МБ при кожному запуску).
 type loaderOKMarker struct {
 	SHA1    string `json:"sha1"`
 	Size    int64  `json:"size"`
@@ -152,9 +137,7 @@ func writeLoaderMarker(jar, sha string) {
 	_ = os.WriteFile(loaderMarkerPath(jar), b, 0644)
 }
 
-// verifyPatchedLoaderJar — true, якщо patched jar відповідає очікуваному sha1
-// (або перевірити нічим). При розбіжності видаляє зіпсований jar і кеш binpatch,
-// щоб install перебудував його з нуля.
+// verifyPatchedLoaderJar — true, якщо patched jar відповідає очікуваному sha1 (або перевірити нічим).
 func (inst *Installer) verifyPatchedLoaderJar(jar, mcVersion, loaderVersion string, neoforge bool) bool {
 	fi, err := os.Stat(jar)
 	if err != nil {
@@ -170,7 +153,7 @@ func (inst *Installer) verifyPatchedLoaderJar(jar, mcVersion, loaderVersion stri
 	if want == "" {
 		return true
 	}
-	got, err := sha1OfFile(jar)
+	got, err := fsutil.SHA1File(jar)
 	if err != nil {
 		return false
 	}
@@ -185,8 +168,7 @@ func (inst *Installer) verifyPatchedLoaderJar(jar, mcVersion, loaderVersion stri
 	return false
 }
 
-// purgeBadProcessorOutputs видаляє outputs, чий sha1 не збігається, та кеш
-// binpatch — щоб зіпсований файл не прийняли за готовий при наступному запуску.
+// purgeBadProcessorOutputs видаляє outputs, чий sha1 не збігається, та кеш binpatch.
 func (inst *Installer) purgeBadProcessorOutputs(outputs map[string]string, vars map[string]string) {
 	for out, want := range outputs {
 		p := inst.resolveProcValue(out, vars, nil)
@@ -194,7 +176,7 @@ func (inst *Installer) purgeBadProcessorOutputs(outputs map[string]string, vars 
 		if len(w) != 40 || !isHex(w) {
 			continue
 		}
-		if got, err := sha1OfFile(p); err == nil && !strings.EqualFold(got, w) {
+		if got, err := fsutil.SHA1File(p); err == nil && !strings.EqualFold(got, w) {
 			inst.log(fmt.Sprintf("Видаляю зіпсований результат processor'а: %s", p))
 			_ = os.Remove(p)
 		}
@@ -202,8 +184,7 @@ func (inst *Installer) purgeBadProcessorOutputs(outputs map[string]string, vars 
 	_ = os.RemoveAll(inst.forgeCacheDir)
 }
 
-// recordProcessorOutputs ставить маркер «перевірено» на patched jar після
-// успішного проходу processors.
+// recordProcessorOutputs ставить маркер «перевірено» на patched jar після успішного проходу processors.
 func recordProcessorOutputs(outputsList []map[string]string, inst *Installer, vars map[string]string) {
 	for _, outputs := range outputsList {
 		for out, want := range outputs {

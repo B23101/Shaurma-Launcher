@@ -1,32 +1,8 @@
 package custompack
 
-// ── Живі інтеграційні тести проти РЕАЛЬНОГО CurseForge API ───────────────
-// Перевіряють те, що юніт-тести на локальному сервері не можуть покрити:
-//   - «шукаємо версії мода/ресурса під (mcVersion, loader) збірки» — кожен
-//     повернутий файл має реально містити і версію гри, і лоадер;
-//   - порядок «новіші перші» (versions[0] = найсвіжіший);
-//   - канал релізу (releaseType): коли під збірку є і стабільний реліз, і
-//     новіші beta/alpha, «остання сумісна версія» — це реліз, а не beta;
-//   - «фільтруємо збірки згідно мода»: для лоадера, якого мод не має,
-//     файлів немає (жодного «несумісного» файлу у видачі).
-//
-// Ці тести живуть ОКРЕМО від офлайн-тестів: без мережі вони пропускаються.
-// Ключ CurseForge задається env CF_API_KEY (той самий, що build.bat вшиває
-// у backend через -ldflags):
-//
-//	CF_API_KEY='$2a$10$...' go test ./internal/custompack/ -run TestCFLive -v
-//
-// Очікування зафіксовані на реальних проєктах CurseForge (перевірено 2026-09):
-//   - JEI            (238222): forge+fabric, 186 файлів під 1.20.1/forge (пагінація);
-//     для 1.19.2/1.21.1 найсвіжіші файли — beta, стабільний release нижче;
-//   - Sodium         (394468): лише fabric (forge-фільтр = 0 файлів);
-//   - Fabric API     (306612): лише fabric (forge-фільтр = 0 файлів);
-//   - Create         (328085): forge;
-//   - Quark          (243121): forge;
-//   - AppleSkin      (248787): fabric, 1.20.1 — ЛИШЕ beta/alpha (без release).
-
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -45,29 +21,20 @@ func cfLiveKey(t *testing.T) string {
 
 // cfLiveCase — один рядок матриці «проєкт × (mc, loader) → очікування».
 type cfLiveCase struct {
-	name      string
-	projectID int
-	mc        string
-	loader    string // "" = без фільтра лоадера (ресурспаки/датапаки)
-	// wantEmpty — для НЕсумісного лоадера файлів не має бути зовсім.
-	wantEmpty bool
-	// wantMin — мінімум файлів під (mc, loader) (0 = не перевіряємо).
-	wantMin int
-	// wantRelease — під цією парою має бути ХОЧ ОДИН стабільний release
-	// (і авто-вибір «останньої сумісної» має впасти саме на нього).
-	wantRelease bool
-	// mustNotLoaders — лоадери, яких НЕ має бути в жодному файлі видачі
-	// (перевірка, що серверний + локальний фільтр не пускають «чужих»).
+	name           string
+	projectID      int
+	mc             string
+	loader         string
+	wantEmpty      bool
+	wantMin        int
+	wantRelease    bool
 	mustNotLoaders []string
 }
 
 func cfLiveMatrix() []cfLiveCase {
 	return []cfLiveCase{
-		// JEI forge 1.20.1 — 186 файлів: доводить багатосторінкову вибірку
-		// (GetModFiles ходить сторінками по 50, а не ріже перші 50).
 		{name: "JEI forge 1.20.1 (multi-page)", projectID: 238222, mc: "1.20.1", loader: "forge",
 			wantMin: 150, wantRelease: true, mustNotLoaders: []string{"fabric", "quilt"}},
-		// JEI forge 1.19.2 / 1.21.1 — найсвіжіші файли beta, release нижче.
 		{name: "JEI forge 1.19.2 (beta above release)", projectID: 238222, mc: "1.19.2", loader: "forge",
 			wantMin: 20, wantRelease: true, mustNotLoaders: []string{"fabric", "quilt"}},
 		{name: "JEI forge 1.21.1 (beta above release)", projectID: 238222, mc: "1.21.1", loader: "forge",
@@ -82,20 +49,14 @@ func cfLiveMatrix() []cfLiveCase {
 			wantMin: 5, wantRelease: true, mustNotLoaders: []string{"fabric"}},
 		{name: "Quark forge 1.20.1", projectID: 243121, mc: "1.20.1", loader: "forge",
 			wantMin: 5, wantRelease: true, mustNotLoaders: []string{"fabric"}},
-		// AppleSkin fabric 1.20.1 — ВСІ файли beta/alpha: авто-вибір має
-		// коректно впасти на найсвіжіший (release немає взагалі).
 		{name: "AppleSkin fabric 1.20.1 (only beta/alpha)", projectID: 248787, mc: "1.20.1", loader: "fabric",
 			wantMin: 1, wantRelease: false, mustNotLoaders: []string{"forge"}},
-		// Несумісні лоадери: файлів не має бути зовсім.
 		{name: "Sodium forge 1.20.1 (incompatible loader)", projectID: 394468, mc: "1.20.1", loader: "forge", wantEmpty: true},
 		{name: "Fabric API forge 1.20.1 (incompatible loader)", projectID: 306612, mc: "1.20.1", loader: "forge", wantEmpty: true},
 	}
 }
 
-// TestCFLiveFilesMatrix — «версії мода під (mc, loader) збірки» на живих
-// проєктах: кожен повернутий файл має містити і версію гри, і потрібний
-// лоадер (без чужих лоадерів), кількість файлів відповідає очікуваній, а
-// список відсортований «новіші перші».
+// TestCFLiveFilesMatrix — «версії мода під (mc, loader) збірки» на живих проєктах.
 func TestCFLiveFilesMatrix(t *testing.T) {
 	cfLiveKey(t)
 	c := NewCurseForgeClient()
@@ -117,7 +78,7 @@ func TestCFLiveFilesMatrix(t *testing.T) {
 				t.Fatalf("файлів %d, хотіли >= %d", len(files), tc.wantMin)
 			}
 			for i, f := range files {
-				if !containsStr(f.GameVersions, tc.mc) {
+				if !slices.Contains(f.GameVersions, tc.mc) {
 					t.Fatalf("файл %d %q не містить версії %q (gameVersions=%v)", i, f.FileName, tc.mc, f.GameVersions)
 				}
 				if tc.loader != "" && !containsLoader(f.GameVersions, tc.loader) {
@@ -129,7 +90,6 @@ func TestCFLiveFilesMatrix(t *testing.T) {
 					}
 				}
 			}
-			// Порядок «новіші перші» по всьому списку.
 			for i := 1; i < len(files); i++ {
 				if cfParseFileDate(files[i].FileDate).After(cfParseFileDate(files[i-1].FileDate)) {
 					t.Fatalf("порядок порушено: файл %d (%s, %s) новіший за %d (%s, %s)",
@@ -140,12 +100,6 @@ func TestCFLiveFilesMatrix(t *testing.T) {
 	}
 }
 
-// TestCFLiveRecommendedPrefersStableRelease — «остання сумісна версія під
-// збірку» має бути останнім СТАБІЛЬНИМ release, а не найсвіжішою beta:
-// реальні JEI 1.19.2/1.21.1 (свіжі файли — beta, release нижче за датою).
-// Той самий вибір, що робить pickBestBrowserVersion через
-// CFReleaseTypeName: перший файл каналу "release", інакше "beta", інакше
-// "alpha", інакше найсвіжіший.
 func TestCFLiveRecommendedPrefersStableRelease(t *testing.T) {
 	cfLiveKey(t)
 	c := NewCurseForgeClient()
@@ -163,9 +117,7 @@ func TestCFLiveRecommendedPrefersStableRelease(t *testing.T) {
 			if len(files) == 0 {
 				t.Fatalf("порожній список — тест безглуздий")
 			}
-			// Наївний вибір (як БУЛО ДО фіксу): найсвіжіший файл versions[0].
 			naive := files[0]
-			// Правило release → beta → alpha.
 			chosen := pickLatestStable(files)
 			if chosen == nil {
 				t.Fatalf("не вдалось обрати файл")
@@ -182,10 +134,7 @@ func TestCFLiveRecommendedPrefersStableRelease(t *testing.T) {
 	}
 }
 
-// pickLatestStable — вибір «найкращої версії» з уже відсортованого
-// (новіші-перші) списку: перший release, інакше перша beta, інакше перша
-// alpha, інакше найсвіжіший файл. Дзеркало pickBestBrowserVersion
-// (backend/browser_api.go), яке працює через CFReleaseTypeName.
+// pickLatestStable — вибір «найкращої версії» з уже відсортованого (новіші-перші) списку.
 func pickLatestStable(files []CFFileHit) *CFFileHit {
 	var beta, alpha *CFFileHit
 	for i := range files {

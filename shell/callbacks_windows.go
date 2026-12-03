@@ -2,24 +2,6 @@
 
 package main
 
-// callbacks_windows.go — 16 колбеків DLL -> shell (BridgeCallbacks у
-// bridge.h). Кожен отримує сирі uintptr-аргументи (C ABI через
-// syscall.NewCallback), перетворює їх у Go-рядки і виконує generic-команду.
-//
-// Лінуксовий еквівалент — bridge_callbacks_linux.go (той самий контракт,
-// реалізований через cgo "//export" замість syscall.NewCallback, бо
-// останній є лише на Windows).
-//
-// ПРАВИЛО БЕЗПЕКИ ВІД ДЕДЛОКІВ: колбек, викликаний із UI-потоку (через
-// backend_invoke усередині хука вікна), НЕ повинен блокувати UI-потік
-// (InvokeSync). Тому всі «запустив і забув» команди (window_create/op,
-// tray, quit, phase transitions) виконуються через safeInvokeAsync (application.InvokeAsync з бар'єром
-// готовності головного потоку, main_thread_ready.go) —
-// FIFO-черга зберігає порядок, але жоден виклик не чекає сам на себе.
-// Синхронними (з поверненням значення) можуть бути ЛИШЕ window_get_size /
-// window_is_visible / діалоги — вони викликаються тільки з потоків, що НЕ є
-// UI-потоком (диспетчер Bridge.Invoke або горутини DLL).
-
 import (
 	"encoding/json"
 	"strconv"
@@ -28,21 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ---- Події на фронтенд ---------------------------------------------------
-
-// cbEmit — a.emit() backend'а: надсилає подію у Wails EventManager
-// (frontend слухає через Events.On). АСИНХРОННИЙ: дані копіюються в замикання
-// і передаються через InvokeAsync, щоб НЕ блокувати горутин DLL при великому
-// потоці логів (prints на game console — сотні рядків/сек). Без цього
-// app.Event.Emit синхронно чекав на доставку WebView2, блокуючи readOutput
-// goroutine і зависаючи backend.
-//
-// FIX (launched-before-app.Run): до app.Run() dispatcher = nil,
-// InvokeAsync падає з nil pointer dereference. Recover ловить
-// паніку і повертає 0 — подія тихо пропускається (вона все одно
-// не дійшла б до frontend, бо WebView2 ще не завантажив JS).
-// Критична подія backend:ready перевидана shell'ом після створення
-// головного вікна (loadBackendAndShowMain).
+// cbEmit — a.emit() backend'а: надсилає подію у Wails EventManager (frontend слухає через Events.On).
 func cbEmit(eventPtr, dataPtr uintptr) uintptr {
 	defer recoverCb("cbEmit")
 	event := goStr(eventPtr)
@@ -50,8 +18,6 @@ func cbEmit(eventPtr, dataPtr uintptr) uintptr {
 	if app := application.Get(); app != nil {
 		d := make([]byte, len(data))
 		copy(d, data)
-		// Захист: до app.Run() InvokeAsync падає (nil dispatcher).
-		// Після app.Run() — працює нормально.
 		func() {
 			dropped := false
 			defer func() {
@@ -68,8 +34,6 @@ func cbEmit(eventPtr, dataPtr uintptr) uintptr {
 	}
 	return 0
 }
-
-// ---- Вікна ---------------------------------------------------------------
 
 func cbWindowCreate(idPtr, optsPtr uintptr) uintptr {
 	defer recoverCb("cbWindowCreate")
@@ -101,8 +65,7 @@ func cbWindowSetMinSize(idPtr, w, h uintptr) uintptr {
 	return 0
 }
 
-// cbWindowGetSize — синхронний запит розміру вікна. Викликається лише з
-// не-UI потоків (диспетчер/горутини DLL) — InvokeSync тут безпечний.
+// cbWindowGetSize — синхронний запит розміру вікна.
 func cbWindowGetSize(idPtr uintptr) uintptr {
 	defer recoverCb("cbWindowGetSize")
 	id := goStr(idPtr)
@@ -130,8 +93,6 @@ func cbWindowIsVisible(idPtr uintptr) uintptr {
 	return 0
 }
 
-// ---- Трей ----------------------------------------------------------------
-
 func cbTraySet(iconPtr, tipPtr, menuPtr uintptr) uintptr {
 	defer recoverCb("cbTraySet")
 	iconB64 := goStr(iconPtr)
@@ -146,8 +107,6 @@ func cbTrayDestroy() uintptr {
 	safeInvokeAsync(func() { trayDestroy() })
 	return 0
 }
-
-// ---- Діалоги (синхронні, повертають char*) -------------------------------
 
 func cbDialogOpenFile(optsPtr uintptr) uintptr {
 	defer recoverCb("cbDialogOpenFile")
@@ -164,18 +123,7 @@ func cbDialogSaveFile(optsPtr uintptr) uintptr {
 	return allocCString(dialogSaveFile(goStr(optsPtr)))
 }
 
-// ---- Браузер / вихід / фази ----------------------------------------------
-
 // openExternalURL відкриває URL у системному браузері користувача.
-//
-// ВАЖЛИВО (фікс «відкриває Провідник на диску C»): Wails app.Browser.OpenURL
-// на Windows викликає rundll32 url.dll,FileProtocolHandler <url> — цей
-// механізм сумнозвісний крихкістю: на URL з '&' (Microsoft login має повно
-// параметрів з &) він може обрізати або спотворити аргумент, а на порожньому
-// аргументі Windows відкриває ПРОВІДНИК на диску C замість браузера. Тому
-// відкриваємо напряму через ShellExecuteW (той самий виклик, що робить
-// Windows для асоціацій .http/.html), з явною перевіркою порожнього URL —
-// порожній аргумент ніколи не доходить до ShellExecute.
 func openExternalURL(url string) {
 	if url == "" {
 		return
@@ -208,23 +156,21 @@ func cbAppQuit() uintptr {
 	return 0
 }
 
-// cbFreeString — DLL звільняє рядок, виділений ШЕЛЛОМ (allocCString).
+// cbFreeString — DLL звільняє рядок, виділений шеллом (allocCString).
 func cbFreeString(p uintptr) uintptr {
 	defer recoverCb("cbFreeString")
 	freeCString(p)
 	return 0
 }
 
-// cbPhaseComplete — updater.dll завершив роботу: перемикаємось на backend.dll
-// (вивантаження updater + завантаження backend + головне вікно замість splash).
+// cbPhaseComplete — updater.dll завершив роботу.
 func cbPhaseComplete() uintptr {
 	defer recoverCb("cbPhaseComplete")
 	safeInvokeAsync(transitionToBackend)
 	return 0
 }
 
-// cbRunUpdater — backend.dll просить перейти у фазу оновлення (кнопка
-// «Оновити»/автооновлення): вивантажуємо backend, завантажуємо updater.
+// cbRunUpdater — backend.dll просить перейти у фазу оновлення (кнопка «Оновити»/автооновлення).
 func cbRunUpdater() uintptr {
 	defer recoverCb("cbRunUpdater")
 	safeInvokeAsync(transitionToUpdater)

@@ -1,14 +1,7 @@
-// ══════════════════════════════════════════════════════════════════════════
-// FriendsStore — уся логіка розділу «Друзі Shaurma» без жодної розмітки.
-//
-// БЕЗПЕКА ВІДОБРАЖЕННЯ (як і було): усе, що показується (нік, назва збірки,
-// колір), бекенд уже санітизував, але UI не довіряє йому наосліп — жодного
-// {@html}, колір перевіряється регуляркою, помилки показуються ПЕРЕКЛАДОМ
-// за кодом, а не сирим текстом сервера.
-// ══════════════════════════════════════════════════════════════════════════
+import { errorText } from '../ui/errors'
 import { getContext, setContext, untrack } from 'svelte'
 import { App, on } from '../wails'
-import { toast, confirmDialog } from '../toast.svelte'
+import { toast, confirmDialog } from '../ui/toast.svelte'
 import { t } from '../i18n.svelte'
 import { buildFriendLink, parseFriendLink } from './friendLink'
 import { parseFriendInput } from './handle'
@@ -49,37 +42,28 @@ export interface FriendGroup { key: GroupKey; icon: string; list: SocialFriend[]
 
 const COMPACT_KEY = 'shaurma.friends.compact'
 const WIDTH_KEY = 'shaurma.friends.listWidth'
-/** Межі ширини списку — як у головного sidebar (220–400px). */
 export const LIST_W_MIN = 220
 export const LIST_W_MAX = 400
-/** Ширина згорнутого списку (рейка) — рівно як у головного sidebar. */
 export const LIST_W_RAIL = 68
 
-// Останній знімок і голови переживають перемонтування розділу «Друзі»: повернення в розділ
-// малює список одразу (без спінера й «вискакування» аватарів), а свіжі дані підміняють його тихо.
 let lastState: SocialState | null = null
 const headsCache: Record<string, string> = {}
 
 export class FriendsStore {
-  // ── Стан ──────────────────────────────────────────────────────────────
   st = $state<SocialState>(lastState ? structuredClone(lastState) : structuredClone(EMPTY))
   loading = $state(!lastState)
-  /** Перший знімок уже показано — далі рядки, що з'являються, анімуються. */
   ready = $state(false)
   busy = $state('')
-  /** Мої ВИХІДНІ запити в друзі: видно, кому надіслано, і можна скасувати. */
   sent = $state<SocialInvite[]>([])
   heads = $state<Record<string, string>>({ ...headsCache })
   search = $state('')
-  /** Швидкий фільтр за статусом (чіпи над списком). */
   statusFilter = $state<'all' | 'online' | 'in_game'>('all')
   listTab = $state<'chats' | 'requests'>('chats')
   compact = $state((() => { try { return localStorage.getItem(COMPACT_KEY) === '1' } catch { return false } })())
-  /** Ширина розгорнутого списку (перетягується правим краєм, зберігається). */
   listW = $state((() => { try { const v = Number(localStorage.getItem(WIDTH_KEY)); return v >= LIST_W_MIN && v <= LIST_W_MAX ? v : 264 } catch { return 264 } })())
   listResizing = $state(false)
   nowTick = $state(Date.now())
-  /** Вікно вузьке (<=720px): панелі показуються по одній, режим «рейка» вимкнено. */
+  shaurmaPacks = $state<Record<string, string>>({})
   narrow = $state(false)
 
   keys = $state<ChatKeyStatus>({ state: 'ready', managed: false, versions: 0, offline: false })
@@ -97,12 +81,9 @@ export class FriendsStore {
   former = $state<SocialFriend[]>([])
   formerOpen = $state(false)
   peerProfiles = $state<Record<string, SocialPeerProfile>>({})
-  /** accountId співрозмовника → час (мс) останнього повідомлення. Живе в кеші по акаунту (activityCache). */
   activity = $state<Record<string, number>>({})
-  /** Порядок чатів достовірний (кеш або перша звірка) — до цього список не показуємо, щоб він не «стрибав» на очах. */
   activityReady = $state(false)
   #activityPending = new Set<string>()
-  /** Чати, активність яких уже звірена з сервером у ЦІЙ сесії (кеш показуємо одразу, звіряємо тихо). */
   #activityVerified = new Set<string>()
   #activityFor = ''
   #activityReadyTimer: ReturnType<typeof setTimeout> | undefined
@@ -110,9 +91,7 @@ export class FriendsStore {
 
   myHandle = $state('')
 
-  /** Хто натиснув «Профіль» / «Запросити» — модалки живуть у шеллі. */
   profileId = $state('')
-  /** Стек профілів, з яких перейшли у «спільного друга»: кнопка «Назад» у вікні профілю. */
   profileBack = $state<{ id: string; nickname: string; handle?: string }[]>([])
   tempInviteFor = $state('')
 
@@ -127,8 +106,22 @@ export class FriendsStore {
     this.#setActive = setActive
   }
 
+  shaurmaPackColor(name?: string): string | undefined {
+    const k = 'p:' + clean(name).toLowerCase()
+    return k in this.shaurmaPacks ? this.shaurmaPacks[k] : undefined
+  }
+
+  #loadShaurmaPacks = () => {
+    App.GetBuilds().then((list) => {
+      const m: Record<string, string> = {}
+      for (const v of list ?? []) {
+        if (v?.build?.kind === 'shaurma') m['p:' + clean(v.build.name).toLowerCase()] = safeColor(v.build.color)
+      }
+      this.shaurmaPacks = m
+    }).catch(() => {})
+  }
+
   #actKey = () => `sf.activity.${this.me}`
-  /** Підхоплює збережений порядок чатів цього акаунта — список одразу впорядкований, без «стрибка». */
   restoreActivity() {
     untrack(() => {
       const me = this.me
@@ -138,7 +131,6 @@ export class FriendsStore {
       this.activityReady = false
       clearTimeout(this.#activityReadyTimer)
       const had = mergeActivity(this.activity, readActivity(this.#actKey()))
-      // Є збережений порядок — показуємо одразу; ні — чекаємо першу звірку (але не довше 2.5 с).
       if (had) this.activityReady = true
       else this.#activityReadyTimer = setTimeout(() => { this.activityReady = true }, 2500)
     })
@@ -150,7 +142,6 @@ export class FriendsStore {
     saveActivity(this.#actKey(), () => ({ ...this.activity }))
   }
 
-  /** Своє повідомлення піднімає чат нагору ОДРАЗУ, не чекаючи підтвердження сервера (chat:ack). */
   touchActivity(id: string) { this.#bump(id, Date.now()) }
 
   syncActivity(ids: string[]) {
@@ -163,14 +154,13 @@ export class FriendsStore {
       return
     }
     pending.forEach(id => this.#activityPending.add(id))
-    // Відповіді збираємо й застосовуємо ОДНИМ махом.
     const found: Record<string, number> = {}
     const worker = async () => {
       for (let id = pending.shift(); id; id = pending.shift()) {
         try {
           const page = await App.GetChatHistory(id, 0, 1)
           if (this.me === me) found[id] = Math.max(0, ...page.messages.map(m => m.createdAt))
-        } catch { /* Retry on reconnect. */ }
+        } catch { }
         finally { this.#activityPending.delete(id) }
       }
     }
@@ -181,7 +171,6 @@ export class FriendsStore {
       this.activityReady = true
     })
   }
-  /** Сервер сам віддає час останнього повідомлення кожного діалогу: беремо його одразу, без запитів історії. */
   #applyServerActivity(st: SocialState) {
     if (!st.loggedIn || !st.me) return
     this.restoreActivity()
@@ -197,9 +186,7 @@ export class FriendsStore {
     if (id && e.ts) this.#bump(id, e.ts)
   }
 
-  // ── Похідні ───────────────────────────────────────────────────────────
   get me() { return this.st.me ?? '' }
-  /** Рейка з іконками справді активна: збережена перевага + достатньо місця. */
   get rail() { return this.compact && !this.narrow }
   unreadOf = (id: string) => this.st.unread?.[id] ?? 0
   isMuted = (id: string) => this.mutedIds.has(id.toLowerCase())
@@ -221,8 +208,6 @@ export class FriendsStore {
     })
   })
 
-  // Сортування стабільне: спершу з непрочитаним, далі за ніком. Друзі НЕ
-  // «стрибають» між позиціями від кожного оновлення присутності.
   #sorted(list: SocialFriend[]): SocialFriend[] {
     const u = this.st.unread ?? {}
     return [...list].sort((a, b) => {
@@ -258,7 +243,6 @@ export class FriendsStore {
     this.st.conn === 'online' ? t('social.conn.online') :
     this.st.conn === 'connecting' ? t('social.conn.connecting') : t('social.conn.off'))
 
-  /** Профіль не-друга (учасник групи, адресат вихідного запиту): друзів із таким id немає. */
   profileStub = $state<SocialFriend | null>(null)
   profilePeer = $derived(
     this.st.friends.find((x) => x.accountId === this.profileId)
@@ -269,8 +253,6 @@ export class FriendsStore {
     return this.st.friends.find((f) => f.accountId === id) ?? this.otherChats.find((f) => f.accountId === id) ?? null
   }
 
-  // ── Життєвий цикл ─────────────────────────────────────────────────────
-  /** Підписки на події бекенда. Викликати з onMount; повертає відписку. */
   start(): () => void {
     void this.load()
     App.GetChatMuteState().then((m) => {
@@ -278,16 +260,16 @@ export class FriendsStore {
       this.mutedIds = listToSet(m?.muted)
     }).catch(() => {})
     App.GetChatKeyStatus().then((k) => { if (k) this.keys = k }).catch(() => {})
+    this.#loadShaurmaPacks()
+    let packsTimer: ReturnType<typeof setTimeout> | undefined
 
-    // «Був у мережі N хв тому» мусить «тікати» без нових подій від сервера.
     const tick = setInterval(() => { this.nowTick = Date.now() }, 30_000)
 
     const offs = [
       on('friends:update', (s: SocialState) => { this.st = normalize(s); lastState = structuredClone($state.snapshot(this.st)); this.#applyServerActivity(this.st); this.loading = false; this.#markReady() }),
-      // Після підключення сервер одразу шле знімок із часом активності; історію питаємо лише для діалогів, яких він не знає
-      // (це робить syncActivity у списку чатів після friends:update).
       on('friends:conn', (c: SocialConn) => { this.st.conn = c; if (c === 'online') this.#activityVerified.clear() }),
       on('chat:keys', (k: ChatKeyStatus) => { if (k) this.keys = k }),
+      on('builds:changed', () => { clearTimeout(packsTimer); packsTimer = setTimeout(this.#loadShaurmaPacks, 500) }),
       on('friends:presence', (e: SocialPresenceEvent) => {
         const f = this.st.friends.find((x) => x.accountId === e?.accountId)
         if (f && e.presence) f.presence = e.presence
@@ -307,14 +289,13 @@ export class FriendsStore {
       clearInterval(tick)
       clearTimeout(this.#readyTimer)
       clearTimeout(this.#activityReadyTimer)
+      clearTimeout(packsTimer)
       offs.forEach((off) => off())
       Object.values(this.#typingTimers).forEach(clearTimeout)
       App.SetSocialView(false, '').catch(() => {})
     }
   }
 
-  // Рядки, що з'являються ПІСЛЯ першого показу, анімуються; початковий
-  // список — ні (інакше 100 друзів одночасно «в'їжджають» і лагають).
   #markReady() {
     if (this.ready || this.#readyTimer) return
     this.#readyTimer = setTimeout(() => { this.ready = true }, 450)
@@ -333,9 +314,8 @@ export class FriendsStore {
     }
   }
 
-  // ── Помилки: КОД → переклад ───────────────────────────────────────────
   errText(e: unknown): string {
-    const msg = String((e as any)?.message ?? e ?? '')
+    const msg = errorText(e)
     const m = /social:([A-Za-z_ ]+)/.exec(msg)
     const code = m ? m[1].trim().replace(/ /g, '_') : ''
     return code ? this.codeText(code) : t('social.err.unknown')
@@ -346,8 +326,6 @@ export class FriendsStore {
     return txt !== key ? txt : t('social.err.unknown')
   }
 
-  // ── Ефекти, які шелл запускає у своєму контексті ──────────────────────
-  /** Читає список «колишніх» для поточного акаунта. */
   syncFormer() {
     this.former = this.#readFormer()
   }
@@ -362,10 +340,9 @@ export class FriendsStore {
     const next = [{ accountId: f.accountId, nickname: f.nickname, handle: f.handle, color: f.color, since: f.since, presence: { status: 'offline' } } as SocialFriend,
       ...this.former.filter((x) => x.accountId !== f.accountId)].slice(0, 50)
     this.former = next
-    try { localStorage.setItem(this.#formerKey(), JSON.stringify(next)) } catch { /* не критично */ }
+    try { localStorage.setItem(this.#formerKey(), JSON.stringify(next)) } catch { }
   }
 
-  /** Нік не-друга, який написав першим, — підтягуємо з сервера й кешуємо. */
   syncStrangers() {
     for (const id of this.strangerIds) {
       if (this.peerProfiles[id]) continue
@@ -374,8 +351,6 @@ export class FriendsStore {
     }
   }
 
-  // ── Голови: черга з обмеженою паралельністю (3), щоб список зі 100 друзів
-  // не відкрив 100 одночасних запитів до Mojang.
   wantHead(name: string) {
     if (!name || this.#headSeen.has(name)) return
     this.#headSeen.add(name)
@@ -397,29 +372,25 @@ export class FriendsStore {
     for (const i of this.st.invites) this.wantHead(i.fromNickname)
   }
 
-  // ── UI-перемикачі ─────────────────────────────────────────────────────
   setCompact(v: boolean) {
     this.compact = v
     if (v) this.search = ''
-    try { localStorage.setItem(COMPACT_KEY, v ? '1' : '0') } catch { /* не критично */ }
+    try { localStorage.setItem(COMPACT_KEY, v ? '1' : '0') } catch { }
   }
   setListW(w: number, persist = false) {
     this.listW = Math.min(LIST_W_MAX, Math.max(LIST_W_MIN, Math.round(w)))
-    if (persist) { try { localStorage.setItem(WIDTH_KEY, String(this.listW)) } catch { /* не критично */ } }
+    if (persist) { try { localStorage.setItem(WIDTH_KEY, String(this.listW)) } catch { } }
   }
   openChat(f: SocialFriend) {
     if (!f?.accountId) return
-    // Не друг: запам'ятовуємо діалог, щоб він лишився в списку після прочитання.
     if (!this.isFriend(f.accountId)) this.rememberFormer(f)
     this.#setActive(f.accountId)
   }
   openProfile(f: SocialFriend) {
     if (!f?.accountId) return
-    // Не друг: друга в st.friends немає, тож тримаємо «заглушку», інакше вікно не відкриється.
     this.profileStub = this.isFriend(f.accountId) ? null : f
     this.profileId = f.accountId
   }
-  /** Перехід з відкритого профілю в інший (спільний друг): запам'ятовує поточний, щоб можна було повернутись. */
   openProfileFromProfile(id: string, nickname = '') {
     const cur = this.profilePeer
     if (cur && this.profileId && id !== this.profileId) {
@@ -427,14 +398,12 @@ export class FriendsStore {
     }
     this.openProfileById(id, nickname)
   }
-  /** Повернення до попереднього профілю зі стеку. */
   profileGoBack() {
     const prev = this.profileBack[this.profileBack.length - 1]
     if (!prev) return
     this.profileBack = this.profileBack.slice(0, -1)
     this.openProfileById(prev.id, prev.nickname, prev.handle ?? '')
   }
-  /** Профіль за id: для учасників груп і вихідних запитів, де є лише id / нік. */
   openProfileById(id: string, nickname = '', handle = '') {
     if (!id) return
     const known = this.st.friends.find((x) => x.accountId === id)
@@ -454,8 +423,6 @@ export class FriendsStore {
     }
   }
 
-  // ── Додавання друзів ──────────────────────────────────────────────────
-  /** Що саме ввів користувач: посилання-запрошення, UUID або @handle. */
   parseTarget(input: string) {
     const l = parseFriendLink(input)
     if (l) return l.handle ? ({ kind: 'handle', handle: l.handle } as const) : ({ kind: 'id', id: l.accountId.toLowerCase() } as const)
@@ -472,7 +439,6 @@ export class FriendsStore {
     toast(t('social.inviteSent', { name: clean(h.nickname) }), 'success')
     void this.loadSent()
   }
-  /** Запит у друзі з вікна профілю. true — надіслано (помилку вже показано тостом). */
   async inviteFromProfile(f: SocialFriend): Promise<boolean> {
     try {
       await App.SendFriendInvite(f.accountId)
@@ -485,14 +451,14 @@ export class FriendsStore {
     }
   }
   async loadSent() {
-    try { this.sent = (await App.ListSentFriendInvites()) ?? [] } catch { /* старий сервер — просто без списку */ }
+    try { this.sent = (await App.ListSentFriendInvites()) ?? [] } catch { }
     for (const i of this.sent) this.wantHead(i.fromNickname)
   }
   async cancelSent(inv: SocialInvite) {
     if (this.busy) return
     this.busy = inv.id
     try {
-      await App.RespondFriendInvite(inv.id, false)   // відправник «відхиляє» = скасовує
+      await App.RespondFriendInvite(inv.id, false)
       this.sent = this.sent.filter((x) => x.id !== inv.id)
       toast(t('social.sentCanceled', { name: clean(inv.fromNickname) }), 'info')
     } catch (e) {
@@ -502,13 +468,13 @@ export class FriendsStore {
   }
   async loadMyHandle() {
     if (this.myHandle) return
-    try { this.myHandle = (await App.GetShaurmaProfile())?.handle ?? '' } catch { /* без handle лишається UUID */ }
+    try { this.myHandle = (await App.GetShaurmaProfile())?.handle ?? '' } catch { }
   }
   get myIdLabel() { return this.myHandle ? '@' + this.myHandle : this.me }
 
   async #copy(text: string, okMsg: string, failMsg: string) {
     try { await App.CopyToClipboard(text); toast(okMsg, 'success'); return }
-    catch { /* пробуємо браузерний буфер */ }
+    catch { }
     try { await navigator.clipboard.writeText(text); toast(okMsg, 'success') }
     catch { toast(failMsg, 'error') }
   }
@@ -516,20 +482,19 @@ export class FriendsStore {
   async copyInviteLink() {
     if (!this.me) return
     let nickname = ''
-    try { nickname = (await App.GetShaurmaAccount())?.nickname ?? '' } catch { /* без ніка — теж ок */ }
+    try { nickname = (await App.GetShaurmaAccount())?.nickname ?? '' } catch { }
     let handle = this.myHandle
-    if (!handle) { try { handle = (await App.GetShaurmaProfile())?.handle ?? '' } catch { /* старе посилання з UUID теж працює */ } }
+    if (!handle) { try { handle = (await App.GetShaurmaProfile())?.handle ?? '' } catch { } }
     return this.#copy(buildFriendLink(this.me, nickname, handle), t('friends.linkCopied'), t('friends.linkCopyFail'))
   }
 
-  // ── Дії над запитами / друзями ────────────────────────────────────────
   async respond(id: string, accept: boolean) {
     if (this.busy) return
     this.busy = id
     try {
       await App.RespondFriendInvite(id, accept)
       if (accept) toast(t('social.accepted'), 'success')
-      await this.load()   // не покладаємось лише на подію friends:update
+      await this.load()
     } catch (e) {
       toast(this.errText(e), 'error')
       void this.load(true)
@@ -554,7 +519,6 @@ export class FriendsStore {
     finally { this.busy = '' }
   }
 
-  // ── Блокування ────────────────────────────────────────────────────────
   async loadBlocked() {
     try { this.blocked = (await App.GetBlockedAccounts()) ?? []; this.blockedLoaded = true }
     catch (e) { toast(this.errText(e), 'error') }
@@ -569,7 +533,7 @@ export class FriendsStore {
     this.busy = p.accountId
     try {
       await App.BlockAccount(p.accountId)
-      this.rememberFormer(p)  // історія лишається доступною для читання
+      this.rememberFormer(p)
       if (this.profileId === p.accountId) this.profileId = ''
       this.#setActive('')
       toast(t('social.block.done', { name: clean(p.nickname) }), 'info')
@@ -587,7 +551,6 @@ export class FriendsStore {
     } catch (e) { toast(this.errText(e), 'error') }
   }
 
-  // ── Мут ───────────────────────────────────────────────────────────────
   async toggleMutePeer(f: SocialFriend) {
     const was = this.isMuted(f.accountId)
     try {
@@ -610,7 +573,6 @@ export class FriendsStore {
     finally { this.muteAllBusy = false }
   }
 
-  // ── Приватність ───────────────────────────────────────────────────────
   async savePrivacy(patch: Partial<SocialPrivacy>) {
     if (this.savingPrivacy) return
     const next: SocialPrivacy = { ...this.st.privacy, ...patch }
@@ -620,11 +582,10 @@ export class FriendsStore {
       this.st.privacy = next
       this.st.privacyLoaded = true
     } catch (e) {
-      toast(this.errText(e), 'error')   // значення в UI лишається попереднім
+      toast(this.errText(e), 'error')
     } finally { this.savingPrivacy = false }
   }
 
-  // ── Ключі чату ────────────────────────────────────────────────────────
   async resetKeys() {
     if (this.keysBusy) return
     if (!(await confirmDialog(t('social.keys.resetConfirmTitle'), t('social.keys.resetConfirm'),
@@ -636,7 +597,6 @@ export class FriendsStore {
   }
 }
 
-// ── Контекст: щоб дочірні компоненти не тягнули store пропсами крізь усе ──
 const KEY = Symbol('friends-store')
 export function provideFriendsStore(s: FriendsStore) { setContext(KEY, s); return s }
 export function useFriendsStore(): FriendsStore { return getContext<FriendsStore>(KEY) }

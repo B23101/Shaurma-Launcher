@@ -1,15 +1,13 @@
 <script lang="ts">
+  import { formatBytes } from '../ui/format'
   import { tip as launcherTip } from './tooltip'
 
-  // Після краху / закриття лаунчера посеред прийому: що лишилось на диску і що з ним робити.
-  // Повністю прийняте встановлюється й без відправника; недокачане продовжується з місця
-  // обриву (якщо відправник ще роздає) або видаляється. Нічого не стається без кліку.
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
   import { shareRecoverable, shareUi, removeRecoverable, openTransfer, errText } from './shareStore.svelte'
-  import { fmtBytes, inReasonText } from './shareMsg'
+  import { inReasonText } from './shareMsg'
 
   const Z = '2120000'
   let busy = $state('')
@@ -43,7 +41,7 @@
           <div class="rc-ic"><i class="ti {r.kind === 'server' ? 'ti-server-2' : 'ti-package'}"></i></div>
           <div class="rc-main">
             <b use:launcherTip={r.name}>{r.name}</b>
-            <span>{t('share.recover.from', { name: r.from || t('share.friend') })} · {fmtBytes(r.bytes)}</span>
+            <span>{t('share.recover.from', { name: r.from || t('share.friend') })} · {formatBytes(r.bytes)}</span>
             <span class="rc-state">
               {#if r.complete}<i class="ti ti-circle-check ok"></i> {t('share.recover.complete')}
               {:else}<i class="ti ti-progress"></i> {t('share.recover.partial', { done: r.filesDone, total: r.files || '?' })}{/if}

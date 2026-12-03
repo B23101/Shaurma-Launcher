@@ -1,10 +1,5 @@
 package main
 
-// ai_agent_provenance.go — реєстр «що створив ШІ-агент»: знімки світів збірок,
-// бекапи світів серверів, збірки. Лежить окремим файлом (ai-provenance.json у
-// теці даних), тож формат самих бекапів/збірок не змінюється. UI показує
-// позначку «ШІ» біля копій, створених агентом.
-
 import (
 	"path/filepath"
 	"sync"
@@ -16,7 +11,7 @@ import (
 )
 
 type aiProvEntry struct {
-	By string `json:"by"` // "ai-agent" або назва MCP-клієнта
+	By string `json:"by"`
 	At string `json:"at"`
 }
 

@@ -31,8 +31,6 @@ func TestActivityToPayload(t *testing.T) {
 	if !ok || ts["start"] != int64(12345) {
 		t.Fatalf("timestamps = %#v", p["timestamps"])
 	}
-	// порожні поля і нульовий StartTS не потрапляють у payload,
-	// але type:0 (PLAYING) присутній завжди
 	empty := (&activity{}).toPayload()
 	if len(empty) != 1 || empty["type"] != 0 {
 		t.Fatalf("empty toPayload = %v", empty)
@@ -55,19 +53,16 @@ func TestRebuildSingleAndMulti(t *testing.T) {
 		t.Fatalf("running = %d", len(running))
 	}
 
-	// додаємо другу збірку → множина
 	m.AddBuild(BuildInfo{ID: "b", Name: "Beta", Loader: "forge", MCVersion: "1.19"})
 	if m.lastActivity.Details != "2 збірки" {
 		t.Fatalf("multi details = %q", m.lastActivity.Details)
 	}
 
-	// прибираємо одну → знову поодинока
 	m.RemoveBuild("b")
 	if m.lastActivity.Details != "Alpha" {
 		t.Fatalf("after remove details = %q", m.lastActivity.Details)
 	}
 
-	// прибираємо останню → активності НЕМАЄ (Discord прибирає статус)
 	m.RemoveBuild("a")
 	if m.lastActivity != nil {
 		t.Fatalf("0 збірок: очікувалось очищення активності, отримано %+v", m.lastActivity)
@@ -80,15 +75,13 @@ func TestRebuildDisabledClears(t *testing.T) {
 	if m.lastActivity == nil {
 		t.Fatal("очікувалась активність при запущеній збірці")
 	}
-	// Вимкнення Discord-присутності теж має очистити активність.
 	m.SetConfig(false, "", "")
 	if m.lastActivity != nil {
 		t.Fatalf("вимкнено: очікувалось очищення активності, отримано %+v", m.lastActivity)
 	}
 }
 
-// Discord відхиляє всю активність через невалідну кнопку — тож перевіряємо
-// ліміти тут, а не дізнаємось про них зі зламаного статусу в гравців.
+// Discord відхиляє всю активність через невалідну кнопку.
 func TestSiteButtonWithinDiscordLimits(t *testing.T) {
 	if n := len([]rune(siteButtonLabel)); n < 1 || n > 32 {
 		t.Fatalf("button label length %d, Discord allows 1..32", n)

@@ -1,9 +1,6 @@
 <script lang="ts">
   import { tip as launcherTip } from './tooltip'
 
-  // Картка мода в чаті (див. modShare.ts). Дані тягнемо з браузера лаунчера
-  // (GetBrowserProjectDetail) — у повідомленні лише посилання. Поки вантажиться
-  // — «скелетон» з блиском; не вдалось — компактна картка з посиланням.
   import { onMount } from 'svelte'
   import { App } from '../wails'
   import { t } from '../i18n.svelte'
@@ -36,7 +33,6 @@
   const srcName = $derived(ref.source === 'curseforge' ? 'CurseForge' : 'Modrinth')
   const loaders = $derived((detail?.loaders ?? []).slice(0, 3))
 
-  // Обкладинка: «featured»/перше зображення галереї; інакше — розмита іконка.
   const cover = $derived(
     detail?.gallery?.find(g => g.featured)?.url || detail?.gallery?.[0]?.url || ''
   )
@@ -60,7 +56,6 @@
     return rel.length === 1 || rel[0] === rel[rel.length - 1] ? rel[0] : `${rel[0]}–${rel[rel.length - 1]}`
   })
 
-  // «3 дні тому» — локаль береться з мови інтерфейсу.
   const updatedAgo = $derived.by(() => {
     const ts = detail?.updated ? Date.parse(detail.updated) : NaN
     if (!isFinite(ts)) return ''

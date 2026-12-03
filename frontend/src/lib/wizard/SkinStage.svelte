@@ -1,8 +1,6 @@
 <script lang="ts">
-  // Жива 3D-модель гравця в лівій панелі майстра (той самий переглядач, що в
-  // гардеробі). three.js вантажиться лише тут, динамічно.
   import { onDestroy, onMount } from 'svelte'
-  import type { WardrobeViewerHandle } from '../wardrobe3d'
+  import type { WardrobeViewerHandle } from '../wardrobe/wardrobe3d'
 
   let { texture = '', slim = false, name = '' }: { texture?: string; slim?: boolean; name?: string } = $props()
 
@@ -13,7 +11,7 @@
 
   onMount(async () => {
     try {
-      const mod = await import('../wardrobe3d')
+      const mod = await import('../wardrobe/wardrobe3d')
       if (!alive || !box) return
       viewer = await mod.createWardrobeViewer(box)
       if (!alive) { viewer.dispose(); viewer = null; return }

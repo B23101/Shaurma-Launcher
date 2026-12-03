@@ -7,21 +7,6 @@ import (
 	"unicode/utf8"
 )
 
-// Службові повідомлення про стан передачі — фінальні події, які мусять дійти до іншої
-// сторони навіть тоді, коли P2P-тунелю вже/ще немає (відправник закрив лаунчер, друг
-// відмовився, не відкриваючи тунель). Їдуть ЗВИЧАЙНИМ зашифрованим повідомленням чату з
-// останнім рядком
-//
-//	shaurma-share-ctl:v1:<base64url(json Control)>
-//
-// тож VPS нічого не треба знати, а старі версії лаунчера просто бачать читабельний
-// текст над рядком. Нові — ховають рядок і застосовують подію до своєї передачі.
-//
-// Події:
-//
-//	одержувач → відправник: declined | cancelled | failed (+ r: код причини)
-//	відправник → одержувач: cancelled (+ r: cancelled_sender | timeout)
-
 const ControlPrefix = "shaurma-share-ctl:v1:"
 
 // Події службових повідомлень.
@@ -37,8 +22,7 @@ type Control struct {
 	SID    string `json:"sid"`
 	Event  string `json:"e"`
 	Reason string `json:"r,omitempty"`
-	// Name — назва збірки/сервера (щоб одержувач, який ще не відкривав картку, мав що показати).
-	Name string `json:"n,omitempty"`
+	Name   string `json:"n,omitempty"`
 }
 
 func isHex32(s string) bool { return len(s) == 32 && isHexLower(s) }

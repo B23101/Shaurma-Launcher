@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Службові повідомлення над списком: ключі чату, офлайн, помилка синхронізації.
   import { useFriendsStore } from './FriendsStore.svelte'
   import { t } from '../i18n.svelte'
 

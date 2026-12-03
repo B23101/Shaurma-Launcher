@@ -1,7 +1,6 @@
 package main
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
+	"shaurma-launcher-backend/internal/ttlcache"
 	"sort"
 	"strings"
 	"sync"
@@ -19,23 +20,9 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// Так список завжди відповідає конкретній версії гри (нові мови з'являються
-// автоматично), а не фіксованому набору.
+// gameLangsCache — мови гри за версією Minecraft.
+var gameLangsCache = ttlcache.New[string, []model.GameLanguage](30*time.Minute, 200)
 
-var (
-	gameLangsMu    sync.Mutex
-	gameLangsCache = map[string]gameLangsEntry{}
-)
-
-type gameLangsEntry struct {
-	at   time.Time
-	list []model.GameLanguage
-}
-
-const gameLangsTTL = 30 * time.Minute
-
-// GetGameLanguagesForPack — мови гри для версії КОНКРЕТНОЇ збірки
-// (сторінка збірки → «Налаштування гри (options.txt)» → Мова).
 func (a *App) GetGameLanguagesForPack(packID string) ([]model.GameLanguage, error) {
 	cp, ok := a.customPacks.Get(packID)
 	if !ok {
@@ -44,52 +31,39 @@ func (a *App) GetGameLanguagesForPack(packID string) ([]model.GameLanguage, erro
 	return a.GetGameLanguages(cp.MCVersion)
 }
 
-// GetGameLanguages — мови гри за версією Minecraft. Версія без аргументу
-// («Гра за умовч.» у налаштуваннях): беремо версію останньої створеної
-// збірки, інакше — будь-яку встановлену версію на диску.
+// GetGameLanguages — мови гри за версією Minecraft.
 func (a *App) GetGameLanguages(mcVersion string) ([]model.GameLanguage, error) {
 	if strings.TrimSpace(mcVersion) == "" {
 		baseDir := a.cfg.GetSettings().InstanceDir
 		mcVersion = findLatestKnownVersion(a.customPacks, baseDir)
 	}
 	if mcVersion == "" {
-		// Немає локально встановлених версій — беремо останню стабільну
-		// версію прямо з маніфесту Mojang (version_manifest_v2): так мови
-		// вантажаться завжди, навіть на свіжому лаунчері без жодної збірки.
 		latest, err := latestReleaseMCVersion()
 		if err != nil {
-			return nil, nil // офлайн/маніфест недоступний — фронт лишає fallback
+			return nil, nil
 		}
 		mcVersion = latest
 	}
 
-	gameLangsMu.Lock()
-	if e, ok := gameLangsCache[mcVersion]; ok && time.Since(e.at) < gameLangsTTL {
-		gameLangsMu.Unlock()
-		return e.list, nil
+	if list, ok := gameLangsCache.Get(mcVersion); ok {
+		return list, nil
 	}
-	gameLangsMu.Unlock()
 
 	list, err := loadGameLanguages(a.cfg.GetSettings().InstanceDir, mcVersion)
 	if err != nil {
 		return nil, err
 	}
 
-	gameLangsMu.Lock()
-	gameLangsCache[mcVersion] = gameLangsEntry{at: time.Now(), list: list}
-	gameLangsMu.Unlock()
+	gameLangsCache.Set(mcVersion, list)
 	return list, nil
 }
 
-// latestReleaseMCVersion — остання стабільна версія Minecraft з маніфесту
-// Mojang (version_manifest_v2). Використовується, коли локально ще немає
-// жодної встановленої версії — список мов все одно має вантажитися.
+// latestReleaseMCVersion — остання стабільна версія Minecraft з маніфесту Mojang (version_manifest_v2).
 func latestReleaseMCVersion() (string, error) {
 	return custompack.NewVersionsProvider().LatestReleaseMCVersion()
 }
 
-// findLatestKnownVersion — версія останньої створеної кастомної збірки;
-// якщо збірок немає — перша встановлена версія (перебір теки versions/).
+// findLatestKnownVersion — версія останньої створеної кастомної збірки.
 func findLatestKnownVersion(store *custompack.Store, baseDir string) string {
 	if store != nil {
 		if packs := store.List(); len(packs) > 0 {
@@ -104,7 +78,6 @@ func findLatestKnownVersion(store *custompack.Store, baseDir string) string {
 			}
 		}
 	}
-	// Фолбек: будь-яка тека versions/<id>/ з <id>.json, що має assetIndex.
 	entries, err := os.ReadDir(filepath.Join(baseDir, "versions"))
 	if err != nil {
 		return ""
@@ -128,9 +101,6 @@ func loadGameLanguages(baseDir, mcVersion string) ([]model.GameLanguage, error) 
 	vjsonPath := filepath.Join(baseDir, "versions", mcVersion, mcVersion+".json")
 	data, err := os.ReadFile(vjsonPath)
 	if err != nil {
-		// Версія ще НЕ встановлена (збірка не завантажена) — це не помилка, а
-		// просто «мов поки немає». Фронтенд і так лишає fallback-список мов
-		// при порожньому результаті.
 		if os.IsNotExist(err) {
 			return []model.GameLanguage{}, nil
 		}
@@ -165,7 +135,6 @@ func loadGameLanguages(baseDir, mcVersion string) ([]model.GameLanguage, error) 
 		return nil, err
 	}
 
-	// Коди мов: ключі "minecraft/lang/<code>.json".
 	codes := make([]string, 0)
 	for k := range idx.Objects {
 		if strings.HasPrefix(k, "minecraft/lang/") && strings.HasSuffix(k, ".json") {
@@ -176,8 +145,6 @@ func loadGameLanguages(baseDir, mcVersion string) ([]model.GameLanguage, error) 
 		return []model.GameLanguage{}, nil
 	}
 
-	// Назви — з самих файлів мов. Паралельно (ліміт 8), локальний кеш
-	// assets/objects використовується, якщо гра вже качалася.
 	out := make([]model.GameLanguage, 0, len(codes))
 	var (
 		wg  sync.WaitGroup
@@ -187,7 +154,7 @@ func loadGameLanguages(baseDir, mcVersion string) ([]model.GameLanguage, error) 
 	for _, code := range codes {
 		wg.Add(1)
 		go func(code string) {
-			defer crashguard.Recover("game_langs.go:198")
+			defer crashguard.Recover("loadGameLanguages")
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -213,9 +180,7 @@ func loadGameLanguages(baseDir, mcVersion string) ([]model.GameLanguage, error) 
 	return out, nil
 }
 
-// langNameFromObject читає language.name/language.region з файлу мови
-// (assets/objects/<hh>/<hash>); при відсутності локально — качає з CDN
-// Mojang і кладе в той самий кеш (щоб наступного разу було локально).
+// langNameFromObject читає language.name/language.region з файлу мови (assets/objects/<hh>/<hash>).
 func langNameFromObject(baseDir, hash string) string {
 	if hash == "" {
 		return ""
@@ -249,8 +214,7 @@ func langNameFromObject(baseDir, hash string) string {
 	}
 }
 
-// readOrFetch читає файл з диску, при відсутності — качає і зберігає
-// (з перевіркою sha1, якщо задано).
+// readOrFetch читає файл з диску, при відсутності — качає і зберігає (з перевіркою sha1, якщо задано).
 func readOrFetch(path, url, wantSha1 string) ([]byte, error) {
 	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
 		return data, nil

@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// TestExportProgressFirstAndLastEvent — експорт .shaurmpack мусить шляти
-// ПЕРШУ подію прогресу (0/total) ще ДО першого файлу (резолв джерел іде по
-// мережі — без цього модалка експорту весь цей час показує статичні 0%) і
-// ФІНАЛЬНУ (total/total) після останнього файлу.
 func TestExportProgressFirstAndLastEvent(t *testing.T) {
 	gameDir := t.TempDir()
 	modsDir := filepath.Join(gameDir, "mods")
@@ -45,9 +41,7 @@ func TestExportProgressFirstAndLastEvent(t *testing.T) {
 	}
 }
 
-// TestBundleExportProgressBoundaries — те саме для експорту папки у
-// .shaurmbundle: події 0/total на старті та total/total у кінці, а total —
-// це кількість РЕАЛЬНО експортованих збірок (порожні пропускаються).
+// TestBundleExportProgressBoundaries — те саме для експорту папки у .shaurmbundle.
 func TestBundleExportProgressBoundaries(t *testing.T) {
 	dir := t.TempDir()
 	mk := func(id string) (string, []byte) {
@@ -63,7 +57,6 @@ func TestBundleExportProgressBoundaries(t *testing.T) {
 	}
 	g1, p1 := mk("one")
 	g2, p2 := mk("two")
-	// «Порожня» збірка без PackData — має бути пропущена і не входити в total.
 	outPath := filepath.Join(t.TempDir(), "b.shaurmbundle")
 	var events []struct{ d, total int }
 	if _, err := ExportBundle(BundleExportOptions{

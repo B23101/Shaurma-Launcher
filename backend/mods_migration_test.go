@@ -1,15 +1,12 @@
 package main
 
 import (
+	"shaurma-launcher-backend/internal/modmatch"
 	"testing"
 
 	"shaurma-launcher-backend/internal/api"
 	"shaurma-launcher-backend/internal/custompack"
 )
-
-// ── Баг 4: іконка/знахідка CurseForge у міграції модів ────────────────
-// bestCurseForgeMatch — чиста функція відбору найкращого збігу пошуку CF
-// (викликається findModOnCurseForge → resolveMigrationByName).
 
 func TestBestCurseForgeMatchExactAndPrefix(t *testing.T) {
 	hits := []custompack.CFSearchHit{
@@ -17,20 +14,16 @@ func TestBestCurseForgeMatchExactAndPrefix(t *testing.T) {
 		{ID: 2, Slug: "create", Name: "Create"},
 		{ID: 3, Slug: "jei-integration-terms", Name: "JEI Integration"},
 	}
-	// Точний збіг за slug.
-	if got := bestCurseForgeMatch(hits, "JEI"); got == nil || got.ID != 1 {
+	if got := modmatch.BestCurseForgeMatch(hits, "JEI"); got == nil || got.ID != 1 {
 		t.Fatalf("очікували точний збіг за slug (id=1), отримали: %+v", got)
 	}
-	// Точний збіг за нормалізованою назвою.
-	if got := bestCurseForgeMatch(hits, "Just Enough Items"); got == nil || got.ID != 1 {
+	if got := modmatch.BestCurseForgeMatch(hits, "Just Enough Items"); got == nil || got.ID != 1 {
 		t.Fatalf("очікували збіг за назвою (id=1), отримали: %+v", got)
 	}
-	// Префіксний збіг (неточна назва з джерела).
-	if got := bestCurseForgeMatch(hits, "Just En"); got == nil || got.ID != 1 {
+	if got := modmatch.BestCurseForgeMatch(hits, "Just En"); got == nil || got.ID != 1 {
 		t.Fatalf("очікували префіксний збіг (id=1), отримали: %+v", got)
 	}
-	// Немає збігу взагалі.
-	if got := bestCurseForgeMatch(hits, "Totally Unknown Mod"); got != nil {
+	if got := modmatch.BestCurseForgeMatch(hits, "Totally Unknown Mod"); got != nil {
 		t.Fatalf("очікували nil для невідомого мода, отримали: %+v", got)
 	}
 }
@@ -41,12 +34,10 @@ func TestBestCurseForgeMatchKeepsNestedLogo(t *testing.T) {
 			URL string `json:"url"`
 		}{URL: "https://media.forgecdn.net/avatars/42.png"}},
 	}
-	got := bestCurseForgeMatch(hits, "create-frontier")
+	got := modmatch.BestCurseForgeMatch(hits, "create-frontier")
 	if got == nil {
 		t.Fatal("очікували збіг, отримали nil")
 	}
-	// resolveMigrationByName читає Logo.URL у item.IconURL — іконка має
-	// прийти з вкладеного лого, а не бути порожньою.
 	if got.Logo.URL == "" {
 		t.Fatal("Logo.URL порожній — CF-мод у міграції лишиться без іконки")
 	}
@@ -55,9 +46,7 @@ func TestBestCurseForgeMatchKeepsNestedLogo(t *testing.T) {
 	}
 }
 
-// TestMigrationStatusOrder перевіряє порядок сортування рядків звіту
-// міграції: знайдені зверху, потім оновлення, потім вже встановлені,
-// потім не знайдені — як ModMigrationScreen у старому лаунчері.
+// TestMigrationStatusOrder перевіряє порядок сортування рядків звіту міграції.
 func TestMigrationStatusOrder(t *testing.T) {
 	cases := []struct {
 		status string
@@ -77,9 +66,7 @@ func TestMigrationStatusOrder(t *testing.T) {
 	}
 }
 
-// TestFullVersionCompatible перевіряє сумісність версії з цільовою MC і
-// лоадером: точний MC-збіг, перетин лоадерів, порожні списки (невідомо),
-// несумісний лоадер.
+// TestFullVersionCompatible перевіряє сумісність версії з цільовою MC і лоадером.
 func TestFullVersionCompatible(t *testing.T) {
 	cases := []struct {
 		name       string

@@ -1,9 +1,4 @@
 // Package remotepipe — net.Conn поверх тунелю через VPS (кадри rs_pipe / rs_pipe_in).
-//
-// VPS пересилає лише шматки байтів між двома сторонами заздалегідь зареєстрованого тунелю й
-// нічого в них не розуміє. Поверх такого «труби» remotechan робить рукостискання й шифрує кадри,
-// тому вмісту (консолі) не бачить навіть VPS. Пакет не знає ні про VPS, ні про remotechan:
-// відправлення шматка передається функцією send, вхідні шматки — методом Push.
 package remotepipe
 
 import (
@@ -14,8 +9,7 @@ import (
 	"time"
 )
 
-// inQueue — скільки вхідних шматків можна тримати непрочитаними. Переповнення = розрив
-// (мовчки губити шматок не можна: AEAD-лічильник remotechan однаково розсиплеться).
+// inQueue — скільки вхідних шматків можна тримати непрочитаними.
 const inQueue = 512
 
 type addr string
@@ -23,7 +17,7 @@ type addr string
 func (a addr) Network() string { return "shaurma-pipe" }
 func (a addr) String() string  { return string(a) }
 
-// Conn — одна сторона тунелю. Безпечний для одного читача й кількох письменників.
+// Conn — одна сторона тунелю.
 type Conn struct {
 	tunnel, peer string
 	send         func(tunnel, to string, data []byte) error
@@ -34,7 +28,7 @@ type Conn struct {
 	done chan struct{}
 	once sync.Once
 
-	rmu  sync.Mutex // серіалізує Read
+	rmu  sync.Mutex
 	rbuf []byte
 
 	dmu  sync.Mutex
@@ -43,8 +37,7 @@ type Conn struct {
 	wake chan struct{}
 }
 
-// New створює Conn. send відправляє один шматок (≤ chunk байтів) співрозмовнику peer;
-// onClose (необов'язково) викликається рівно один раз при закритті.
+// New створює Conn.
 func New(tunnel, peer string, chunk int, send func(tunnel, to string, data []byte) error, onClose func(*Conn)) *Conn {
 	if chunk <= 0 {
 		chunk = 16 * 1024
@@ -58,7 +51,7 @@ func New(tunnel, peer string, chunk int, send func(tunnel, to string, data []byt
 func (c *Conn) Tunnel() string { return c.tunnel }
 func (c *Conn) Peer() string   { return c.peer }
 
-// Push віддає читачеві вхідний шматок. false — Conn закрито (або переповнено й тому закрито).
+// Push віддає читачеві вхідний шматок.
 func (c *Conn) Push(data []byte) bool {
 	select {
 	case <-c.done:
@@ -115,7 +108,7 @@ func (c *Conn) Read(p []byte) (int, error) {
 			c.rbuf = b
 		case <-c.done:
 			stop()
-			select { // що встигло прийти до закриття — віддаємо
+			select {
 			case b := <-c.in:
 				c.rbuf = b
 			default:
@@ -124,7 +117,7 @@ func (c *Conn) Read(p []byte) (int, error) {
 		case <-tc:
 			return 0, os.ErrDeadlineExceeded
 		case <-c.wake:
-			stop() // змінився дедлайн — перерахувати
+			stop()
 		}
 	}
 }

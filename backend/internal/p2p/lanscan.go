@@ -1,9 +1,4 @@
-// lanscan.go — пошук справжніх Minecraft-серверів на ЦЬОМУ ПК для тимчасових запрошень:
-//   - LAN-світи: слухаємо офіційну LAN-розсилку Minecraft (224.0.2.60:4445,
-//     «[MOTD]…[/MOTD][AD]порт[/AD]») — так гра сама оголошує «Відкрити для мережі»;
-//   - локальні сервери: Server List Ping на типових портах 127.0.0.1;
-//   - для кожного знайденого — реальні ознаки зі статусу сервера: версія, онлайн/макс,
-//     MOTD, чи є мод-лоадер (forgeData/modinfo). Нічого не вигадуємо: що не відповіло — не показуємо.
+// lanscan.go — пошук справжніх Minecraft-серверів на цьому ПК для тимчасових запрошень.
 package p2p
 
 import (
@@ -17,6 +12,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,26 +22,17 @@ import (
 
 type LocalServer struct {
 	Port    int    `json:"port"`
-	Kind    string `json:"kind"` // lan | server | modded
+	Kind    string `json:"kind"`
 	Motd    string `json:"motd"`
 	Version string `json:"version"`
 	Players int    `json:"players"`
 	Max     int    `json:"max"`
-	LAN     bool   `json:"lan"` // знайдено через LAN-розсилку гри
+	LAN     bool   `json:"lan"`
 }
 
 var reLAN = regexp.MustCompile(`\[MOTD\](.{0,200}?)\[/MOTD\]\[AD\](\d{1,5})\[/AD\]`)
 
-// ScanLocalServers — ~4 с. Три незалежні джерела, результат — їх об'єднання:
-//  1. LAN-розсилка гри (224.0.2.60:4445) — слухаємо на КОЖНОМУ мережевому інтерфейсі;
-//  2. SLP типових портів 25565–25575;
-//  3. усі TCP-порти, які слухає java на цьому ПК (listeningJavaPorts) — саме так знаходиться
-//     світ «Відкрити для мережі» з випадковим портом, навіть якщо розсилка не дійшла.
-//
-// ЧОМУ РАНІШЕ «не знаходило, а з точним портом знаходило»: LAN-світ слухає ВИПАДКОВИЙ порт
-// (50000+), SLP-скан бачив лише 25565–25575, а multicast слухався на одному «типовому»
-// інтерфейсі — на ПК з WSL/VPN/кількома адаптерами це не той, куди гра шле розсилку.
-// Ручне введення порту йшло прямо в ProbeLocalServer, тож усе знаходилось.
+// ScanLocalServers — ~4 с.
 func ScanLocalServers(ctx context.Context) []LocalServer {
 	found := map[int]LocalServer{}
 	var mu sync.Mutex
@@ -53,6 +40,7 @@ func ScanLocalServers(ctx context.Context) []LocalServer {
 
 	wg.Add(1)
 	go func() {
+		defer crashguard.Recover("ScanLocalServers")
 		defer wg.Done()
 		for port, motd := range listenLAN(ctx, 4*time.Second) {
 			mu.Lock()
@@ -61,7 +49,6 @@ func ScanLocalServers(ctx context.Context) []LocalServer {
 		}
 	}()
 
-	// Кандидати для SLP: типові порти + порти, які слухає java.
 	cand := map[int]bool{}
 	for p := 25565; p <= 25575; p++ {
 		cand[p] = true
@@ -73,6 +60,7 @@ func ScanLocalServers(ctx context.Context) []LocalServer {
 	for p := range cand {
 		wg.Add(1)
 		go func(p int) {
+			defer crashguard.Recover("ScanLocalServers")
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -92,7 +80,7 @@ func ScanLocalServers(ctx context.Context) []LocalServer {
 
 	var out []LocalServer
 	for p, s := range found {
-		if s.LAN { // доповнюємо LAN-світ реальними даними статусу
+		if s.LAN {
 			if st, err := ProbeLocalServer(p); err == nil {
 				st.Kind, st.LAN = "lan", true
 				if st.Motd == "" {
@@ -110,9 +98,7 @@ func ScanLocalServers(ctx context.Context) []LocalServer {
 // lanMulticastGroup — адреса офіційної LAN-розсилки Minecraft.
 var lanMulticastGroup = &net.UDPAddr{IP: net.IPv4(224, 0, 2, 60), Port: 4445}
 
-// listenLAN слухає LAN-розсилку на КОЖНОМУ придатному інтерфейсі (up, multicast, має IPv4,
-// не loopback) паралельно, плюс один сокет на «типовому» інтерфейсі як страховка. Повертає
-// порт → MOTD для світів ЦЬОГО ПК.
+// listenLAN слухає LAN-розсилку на кожному придатному інтерфейсі.
 func listenLAN(ctx context.Context, d time.Duration) map[int]string {
 	out := map[int]string{}
 	var mu sync.Mutex
@@ -130,7 +116,7 @@ func listenLAN(ctx context.Context, d time.Duration) map[int]string {
 				return
 			}
 			if src == nil || !isLocalIP(src.IP) {
-				continue // лише світи цього ПК: запросити можна тільки свій світ
+				continue
 			}
 			if m := reLAN.FindSubmatch(buf[:n]); m != nil {
 				if p, err := strconv.Atoi(string(m[2])); err == nil && p > 0 && p < 65536 {
@@ -192,7 +178,7 @@ func isLocalIP(ip net.IP) bool {
 	return false
 }
 
-// ProbeLocalServer — Server List Ping на 127.0.0.1:port. Помилка = там не Minecraft.
+// ProbeLocalServer — Server List Ping на 127.0.0.1:port.
 func ProbeLocalServer(port int) (LocalServer, error) {
 	if port < 1 || port > 65535 {
 		return LocalServer{}, errors.New("порт 1–65535")
@@ -213,7 +199,7 @@ func ProbeLocalServer(port int) (LocalServer, error) {
 	var pkt bytes.Buffer
 	writeVarint(&pkt, hs.Len())
 	pkt.Write(hs.Bytes())
-	pkt.Write([]byte{0x01, 0x00}) // status request
+	pkt.Write([]byte{0x01, 0x00})
 	if _, err := c.Write(pkt.Bytes()); err != nil {
 		return LocalServer{}, err
 	}

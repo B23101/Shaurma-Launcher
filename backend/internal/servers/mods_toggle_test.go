@@ -6,14 +6,7 @@ import (
 	"testing"
 )
 
-// Регресія: toggle ВИМКНЕНОГО мода додавав ще один суфікс ".disabled".
-//
-// Бекенд віддає FileName вимкненого файлу ЯК Є ("X.jar.disabled" — реальне
-// ім'я на диску), фронтенд передає його ж назад у ToggleServerMod. Стара
-// реалізація статила цей шлях, бачила існуючий файл, вважала його
-// увімкненим і перейменовувала у "X.jar.disabled.disabled" — після чого мод
-// неможливо було ні увімкнути, ні вимкнути, і UI показував його як
-// "X.jar.disabled".
+// Регресія: toggle вимкненого мода додавав ще один суфікс ".disabled".
 func TestToggleServerMod_DisabledFileNameDoesNotDoubleSuffix(t *testing.T) {
 	dir := t.TempDir()
 	mustWrite(t, filepath.Join(dir, "mods", "example.jar.disabled"))
@@ -28,7 +21,6 @@ func TestToggleServerMod_DisabledFileNameDoesNotDoubleSuffix(t *testing.T) {
 		t.Fatal("з'явився подвійний суфікс .disabled — це і був баг")
 	}
 
-	// І назад — вимкнути (тепер фронтенд передає "example.jar").
 	if err := ToggleServerMod(dir, "example.jar"); err != nil {
 		t.Fatalf("toggle back: %v", err)
 	}
@@ -40,8 +32,7 @@ func TestToggleServerMod_DisabledFileNameDoesNotDoubleSuffix(t *testing.T) {
 	}
 }
 
-// Toggle має бути ідемпотентним щодо реального стану: якщо передати ім'я
-// увімкненого файлу двічі — другий виклик нічого не змінює.
+// Toggle має бути ідемпотентним щодо реального стану.
 func TestToggleServerMod_IsIdempotentPerFileName(t *testing.T) {
 	dir := t.TempDir()
 	mustWrite(t, filepath.Join(dir, "mods", "a.jar"))
@@ -52,15 +43,12 @@ func TestToggleServerMod_IsIdempotentPerFileName(t *testing.T) {
 	if !testFileExists(filepath.Join(dir, "mods", "a.jar.disabled")) {
 		t.Fatal("має стати вимкненим")
 	}
-	// Другий виклик із тим самим іменем "a.jar" (файлу a.jar уже немає) —
-	// тепер це означає «увімкнути» (стан на диску), тому файл повернеться.
 	if err := ToggleServerMod(dir, "a.jar"); err != nil {
 		t.Fatalf("2: %v", err)
 	}
 	if testFileExists(filepath.Join(dir, "mods", "a.jar.disabled")) {
 		t.Fatal("після другого toggle файл має бути увімкнений")
 	}
-	// Плагіни мають ту саму логіку — той самий спільний хелпер.
 	mustWrite(t, filepath.Join(dir, "plugins", "a.jar"))
 	if err := ToggleServerPlugin(dir, "a.jar"); err != nil {
 		t.Fatalf("plugins toggle: %v", err)
@@ -70,8 +58,7 @@ func TestToggleServerMod_IsIdempotentPerFileName(t *testing.T) {
 	}
 }
 
-// Файли, уже зіпсовані старою версією ("X.jar.disabled.disabled"), мають
-// лікуватись при першому ж перемиканні.
+// Файли, уже зіпсовані старою версією ("X.jar.disabled.disabled"), мають лікуватись при першому ж перемиканні.
 func TestToggleServerMod_HealsDoubleDisabled(t *testing.T) {
 	dir := t.TempDir()
 	broken := filepath.Join(dir, "mods", "broken.jar.disabled.disabled")
@@ -101,7 +88,6 @@ func TestDeleteServerMod_RemovesAllNameVariants(t *testing.T) {
 		t.Fatal("мають зникнути обидва варіанти імені")
 	}
 
-	// Неіснуючий файл — ос.ErrNotExist, а не тихий успіх.
 	if err := DeleteServerMod(dir, "nope.jar"); !os.IsNotExist(err) {
 		t.Fatalf("очікували ErrNotExist, отримали %v", err)
 	}
@@ -136,8 +122,7 @@ func mustWrite(t *testing.T, path string) {
 	}
 }
 
-// testFileExists — локальний хелпер тесту (detect.go має власну fileExists,
-// тому ім'я інше, щоб не конфліктувало в одному пакеті).
+// testFileExists — локальний хелпер тесту.
 func testFileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil

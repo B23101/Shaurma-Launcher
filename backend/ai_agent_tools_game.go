@@ -1,7 +1,5 @@
 package main
 
-// ai_agent_tools_game.go — інструменти керування грою (game_*), оновлення агента та «джерела модів».
-
 import (
 	"encoding/base64"
 	"errors"
@@ -169,7 +167,6 @@ func init() {
 		},
 	})
 
-	// ── Джерела модів: прив'язати jar/теку (напр. збірку з IDE) до збірки; лаунчер сам оновлює мод перед запуском ──
 	regTool(aiTool{
 		name: "list_mod_sources", desc: "Джерела модів, прикріплені до збірки: файл або тека, звідки лаунчер копіює мод у mods/ ПЕРЕД кожним запуском.",
 		props: map[string]string{"pack_id": "id збірки"}, required: []string{"pack_id"},
@@ -201,7 +198,7 @@ func init() {
 		},
 	})
 	regTool(aiTool{
-		name: "detach_mod_source", desc: "Відкріпити джерело мода від збірки (source_id з list_mod_sources). Сам мод у збірці лаунчер повертає до стану до джерела за своїми правилами.",
+		name: "detach_mod_source", desc: "Відкріпити джерело мода від збірки (source_id з list_mod_sources). Копія файлового джерела видаляється з mods/; моди теки-джерела лишаються.",
 		props: map[string]string{"pack_id": "id збірки", "source_id": "id джерела"}, required: []string{"pack_id", "source_id"}, write: true,
 		run: func(a *App, g argMap) (any, error) {
 			if err := g.require("pack_id", "source_id"); err != nil {

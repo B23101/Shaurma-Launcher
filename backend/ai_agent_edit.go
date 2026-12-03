@@ -1,19 +1,10 @@
 package main
 
-// ai_agent_edit.go — «сесія редагування» збірки ШІ-агентом.
-//
-// Поки агент змінює збірку, вона заблокована для гравця: у UI з'являється вікно
-// «ШІ-агент редагує збірку» зі стрічкою змін (мод, налаштування, оформлення…),
-// а виклики лаунчера з інтерфейсу, що змінюють/запускають цю збірку, відхиляються
-// (див. aiEditGuard у dispatch). Так гравець і ШІ не правлять одну збірку одночасно.
-//
-// Сесія тримається, поки агент активний, і сама закінчується через aiEditIdle
-// без нових змін, або по finish_editing / відключенню агента.
-
 import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
 	"strings"
 	"sync"
 	"time"
@@ -26,9 +17,9 @@ const (
 // AIEditChange — один запис стрічки змін.
 type AIEditChange struct {
 	Time    int64  `json:"time"`
-	Kind    string `json:"kind"` // mod | setting | style | create | test | other
+	Kind    string `json:"kind"`
 	Summary string `json:"summary"`
-	File    string `json:"file,omitempty"` // для іконки мода (GetModIcons)
+	File    string `json:"file,omitempty"`
 	OK      bool   `json:"ok"`
 }
 
@@ -65,21 +56,17 @@ func (a *App) aiEditName(id string) string {
 	return id
 }
 
-func (a *App) aiEditEmit(s *AIEditSession) {
-	a.emit("aiagent:edit", aiEditCopy(s))
-}
-
 func (a *App) aiEditStartTicker() {
 	if aiEdit.started {
 		return
 	}
 	aiEdit.started = true
 	go func() {
+		defer crashguard.Recover("aiEditStartTicker")
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		for range t.C {
 			now := time.Now().UnixMilli()
-			// 1) кандидати на завершення за бездіяльністю (мережі/сесій під мʼютексом не чіпаємо)
 			var idle []string
 			aiEdit.mu.Lock()
 			for id, s := range aiEdit.m {
@@ -88,7 +75,6 @@ func (a *App) aiEditStartTicker() {
 				}
 			}
 			aiEdit.mu.Unlock()
-			// 2) поки гра ШІ на цій збірці ще йде, збірка лишається «під керуванням ШІ»
 			playing := map[string]bool{}
 			for _, id := range idle {
 				if a.aiPackHasAIClient(id) {
@@ -107,7 +93,6 @@ func (a *App) aiEditStartTicker() {
 					s.Active, s.Current = false, ""
 					changed = append(changed, aiEditCopy(s))
 				}
-				// Старі завершені сесії, які користувач не закрив, прибираємо.
 				if !s.Active && now-s.Last > (30*time.Minute).Milliseconds() {
 					delete(aiEdit.m, id)
 				}
@@ -182,7 +167,6 @@ func (a *App) aiEditBegin(packID, current string) {
 	}
 	s := aiEdit.m[packID]
 	if s == nil || !s.Active {
-		// нова сесія (стару завершену історію замінюємо)
 		s = &AIEditSession{PackID: packID, Started: now}
 		aiEdit.m[packID] = s
 	}
@@ -273,12 +257,11 @@ func (a *App) DismissAIAgentEdit(packID string) {
 	aiEdit.mu.Unlock()
 }
 
-// aiEditGuardedMethods — виклики з UI, що змінюють/запускають збірку; перший
-// аргумент — id збірки. Виклики самого агента йдуть повз dispatch і не блокуються.
+// aiEditGuardedMethods — виклики з UI, що змінюють/запускають збірку; перший аргумент — id збірки.
 var aiEditGuardedMethods = map[string]bool{
 	"LaunchInstance": true, "LaunchInstanceOnServer": true, "LaunchInstanceShortcut": true,
 	"InstallModVersion": true, "DeleteMod": true, "ToggleMod": true, "UpdateAllMods": true,
-	"UpdateOneModBackup": true, "RestoreModBackup": true, "InstallSuggestedMod": true,
+	"RestoreModBackup": true, "InstallSuggestedMod": true,
 	"InstallBrowserContent": true, "InstallBrowserContentVersion": true,
 	"ToggleContentFile": true, "DeleteContentFile": true, "ImportContentFiles": true, "InstallContentVersion": true,
 	"UpdateCustomPack": true, "SetPackRAM": true, "SetConsoleRAM": true, "ApplyPerformancePreset": true,

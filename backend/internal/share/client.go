@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,7 +29,7 @@ import (
 // Стани одержувача (Progress.State).
 const (
 	ProgConnecting  = "connecting"
-	ProgVerifying   = "verifying" // перевірка вже прийнятого після перезапуску
+	ProgVerifying   = "verifying"
 	ProgDownloading = "downloading"
 	ProgPaused      = "paused"
 	ProgDone        = "done"
@@ -37,56 +38,39 @@ const (
 
 // Progress — прогрес для UI одержувача.
 type Progress struct {
-	State      string `json:"state"`
-	PausedBy   string `json:"pausedBy,omitempty"` // "receiver" | "sender"
-	BytesDone  int64  `json:"bytesDone"`
-	BytesTotal int64  `json:"bytesTotal"`
-	FilesDone  int    `json:"filesDone"`
-	FilesTotal int    `json:"filesTotal"`
-	SpeedBPS   int64  `json:"speedBps"`
-	Current    string `json:"current,omitempty"`
-	Error      string `json:"error,omitempty"`
-	// Reason — код причини для State=error (див. Reason*).
-	Reason string `json:"reason,omitempty"`
-	// Reconnecting — зв'язок із відправником обірвався, пробуємо знову (ще не помилка).
-	Reconnecting bool `json:"reconnecting,omitempty"`
-	// CDNFiles / CDNBytes — скільки файлів уже взято напряму з Modrinth (а не від друга).
-	CDNFiles int   `json:"cdnFiles,omitempty"`
-	CDNBytes int64 `json:"cdnBytes,omitempty"`
+	State        string `json:"state"`
+	PausedBy     string `json:"pausedBy,omitempty"`
+	BytesDone    int64  `json:"bytesDone"`
+	BytesTotal   int64  `json:"bytesTotal"`
+	FilesDone    int    `json:"filesDone"`
+	FilesTotal   int    `json:"filesTotal"`
+	SpeedBPS     int64  `json:"speedBps"`
+	Current      string `json:"current,omitempty"`
+	Error        string `json:"error,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	Reconnecting bool   `json:"reconnecting,omitempty"`
+	CDNFiles     int    `json:"cdnFiles,omitempty"`
+	CDNBytes     int64  `json:"cdnBytes,omitempty"`
 }
 
 // Options — параметри завантаження.
 type Options struct {
-	// Dial відкриває нове з'єднання до відправника (зазвичай DialMC через P2P-вхід).
-	Dial func(ctx context.Context) (net.Conn, error)
-	// Key — ключ одержувача з картки в чаті.
-	Key string
-	// StageDir — тека передачі (журнал + files/). Має бути ОКРЕМОЮ для кожного відправника/збірки.
-	StageDir string
-	// ExpectManifestID — ID вмісту з картки: якщо відправник підсуне інший — відмова.
+	Dial             func(ctx context.Context) (net.Conn, error)
+	Key              string
+	StageDir         string
 	ExpectManifestID string
-	// Parallel — одночасні потоки (за замовчуванням 3).
-	Parallel   int
-	OnProgress func(Progress)
-	// StallTimeout — скільки без жодного прогресу повторювати спроби, перш ніж здатись
-	// (за замовчуванням 10 хв). Прийняте лишається на диску — «продовжити» можливе.
-	StallTimeout time.Duration
-	// RetryBase — початкова затримка між спробами (за замовчуванням 1 с).
-	RetryBase time.Duration
-	// ExpectBytes / ExpectFiles — розмір і кількість файлів, які одержувач бачив, коли
-	// погоджувався (з картки). Якщо маніфест інший — відмова (0 = не перевіряти).
-	ExpectBytes int64
-	ExpectFiles int
-	// FreeSpace — вільне місце (байти) для теки; <0 = невідомо. nil = не перевіряти.
-	FreeSpace func(dir string) int64
-	// SenderGone — чи відправник точно офлайн (присутність друзів). Якщо так, після
-	// SenderGoneGrace без зв'язку здаємося одразу, не чекаючи StallTimeout.
-	SenderGone      func() bool
-	SenderGoneGrace time.Duration
-	// CDN — клієнт для файлів із src (Modrinth); nil = типовий. NoCDN — усе лише через P2P.
-	CDN         *http.Client
-	NoCDN       bool
-	CDNParallel int
+	Parallel         int
+	OnProgress       func(Progress)
+	StallTimeout     time.Duration
+	RetryBase        time.Duration
+	ExpectBytes      int64
+	ExpectFiles      int
+	FreeSpace        func(dir string) int64
+	SenderGone       func() bool
+	SenderGoneGrace  time.Duration
+	CDN              *http.Client
+	NoCDN            bool
+	CDNParallel      int
 }
 
 // Помилки, після яких повторювати марно.
@@ -143,8 +127,8 @@ type Downloader struct {
 
 	mu       sync.Mutex
 	m        *Manifest
-	done     []bool  // за індексом файлу
-	counted  []int64 // скільки байтів файлу вже враховано в bytesDone
+	done     []bool
+	counted  []int64
 	bytesDon int64
 	filesDon int
 	dirty    bool
@@ -152,21 +136,21 @@ type Downloader struct {
 
 	pauseMu    sync.Mutex
 	paused     bool
-	pauseCh    chan struct{} // закривається, коли одержувач ставить паузу
+	pauseCh    chan struct{}
 	senderHold atomic.Bool
-	lastProg   atomic.Int64 // UnixNano останнього реального прогресу
+	lastProg   atomic.Int64
 	speedBps   atomic.Int64
 	declined   atomic.Bool
 
 	failMu    sync.Mutex
 	hashFails map[int]int
 
-	cdnFiles int   // під d.mu
-	cdnBytes int64 // під d.mu
+	cdnFiles int
+	cdnBytes int64
 	cdn      *http.Client
 
-	stalled atomic.Bool  // зараз немає зв'язку з відправником (повторюємо)
-	fatal   atomic.Value // error: фатальна помилка, що вже зупинила Run (для звіту)
+	stalled atomic.Bool
+	fatal   atomic.Value
 }
 
 // NewDownloader створює завантажувач.
@@ -193,7 +177,7 @@ func NewDownloader(opt Options) *Downloader {
 	d.client = &http.Client{Transport: &http.Transport{
 		DialContext:         func(ctx context.Context, _, _ string) (net.Conn, error) { return opt.Dial(ctx) },
 		MaxIdleConnsPerHost: opt.Parallel,
-		DisableCompression:  true, // самі просимо gzip лише для маніфесту
+		DisableCompression:  true,
 		IdleConnTimeout:     90 * time.Second,
 	}}
 	return d
@@ -232,6 +216,7 @@ func (d *Downloader) reqCtx(parent context.Context) (context.Context, context.Ca
 	_, ch := d.isPaused()
 	ctx, cancel := context.WithCancel(parent)
 	go func() {
+		defer crashguard.Recover("reqCtx")
 		select {
 		case <-ch:
 			cancel()
@@ -311,8 +296,7 @@ func (d *Downloader) Manifest(ctx context.Context) (*Manifest, error) {
 // ErrPreviewUnsupported — відправник зі старішою версією лаунчера не вміє показувати вміст.
 var ErrPreviewUnsupported = errors.New("відправник має старішу версію лаунчера — перегляд вмісту недоступний")
 
-// Preview — маніфест для перегляду вмісту ДО прийняття (одна спроба, без повторів):
-// відправник при цьому не вважає одержувача підключеним. Ті самі перевірки, що й у Manifest.
+// Preview — маніфест для перегляду вмісту ДО прийняття (одна спроба, без повторів).
 func (d *Downloader) Preview(ctx context.Context) (*Manifest, error) {
 	m, err := d.getManifest(ctx, "/v1/preview")
 	var fe fatalErr
@@ -354,7 +338,6 @@ func (d *Downloader) getManifest(ctx context.Context, path string) (*Manifest, e
 		if d.opt.ExpectManifestID != "" && mm.ID() != d.opt.ExpectManifestID {
 			return nil, fatalErr{ErrManifestMismatch}
 		}
-		// Погоджувались на конкретний розмір: маніфест не може бути більшим/іншим за картку.
 		if (d.opt.ExpectBytes > 0 && mm.TotalBytes != d.opt.ExpectBytes) || (d.opt.ExpectFiles > 0 && len(mm.Files) != d.opt.ExpectFiles) {
 			return nil, fatalErr{ErrManifestMismatch}
 		}
@@ -363,8 +346,7 @@ func (d *Downloader) getManifest(ctx context.Context, path string) (*Manifest, e
 	return m, err
 }
 
-// retry повторює op з експоненційною паузою, доки є прогрес (або не вичерпано
-// StallTimeout), і поважає паузу/скасування/фатальні помилки.
+// retry повторює op з експоненційною паузою.
 func (d *Downloader) retry(ctx context.Context, op func() error) error {
 	delay := d.opt.RetryBase
 	last := time.Now()
@@ -389,7 +371,7 @@ func (d *Downloader) retry(ctx context.Context, op func() error) error {
 			return ctx.Err()
 		}
 		if p, _ := d.isPaused(); p || errors.Is(err, errPausedLocal) {
-			continue // пауза — не збій
+			continue
 		}
 		if d.lastProg.Load() != before {
 			last = time.Now()
@@ -400,7 +382,7 @@ func (d *Downloader) retry(ctx context.Context, op func() error) error {
 			if serr := sleepCtx(ctx, 2*time.Second); serr != nil {
 				return serr
 			}
-			last = time.Now() // пауза відправника не «зависання»
+			last = time.Now()
 			continue
 		}
 		if !errors.Is(err, errBusy) && time.Since(last) > 2*d.opt.RetryBase {
@@ -443,8 +425,6 @@ func (d *Downloader) waitIfPaused(ctx context.Context) error {
 		}
 	}
 }
-
-// ── стан і прогрес ───────────────────────────────────────────────────────
 
 func (d *Downloader) setCounted(i int, n int64) {
 	d.mu.Lock()
@@ -530,8 +510,7 @@ func (d *Downloader) report(ctx context.Context, state, errText string) {
 	d.reportReason(ctx, state, errText, "")
 }
 
-// ReportCancelled — сказати відправнику, що одержувач сам зупинив прийом (best-effort,
-// коротко: тунель міг уже зникнути — тоді про це скаже повідомлення в чаті).
+// ReportCancelled — сказати відправнику, що одержувач сам зупинив прийом.
 func (d *Downloader) ReportCancelled(ctx context.Context) {
 	cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -573,15 +552,12 @@ func (d *Downloader) Decline(ctx context.Context) error {
 	return nil
 }
 
-// ── головний цикл ────────────────────────────────────────────────────────
-
 type job struct {
-	big  int   // індекс великого файлу, або -1
-	many []int // партія дрібних
+	big  int
+	many []int
 }
 
-// Run качає все, що ще не прийнято. Повертає nil, коли УСІ файли прийняті й звірені
-// (лежать у FilesDir(StageDir)). Помилка/скасування лишають недокачане на диску.
+// Run качає все, що ще не прийнято.
 func (d *Downloader) Run(ctx context.Context) error {
 	d.emit(ProgConnecting)
 	m, err := d.Manifest(ctx)
@@ -594,7 +570,6 @@ func (d *Downloader) Run(ctx context.Context) error {
 	if raw, jerr := json.Marshal(m); jerr == nil {
 		_ = os.WriteFile(filepath.Join(d.opt.StageDir, "manifest.json"), raw, 0o644)
 	}
-	// Місце на диску — до першого байта: «закінчилось місце на 90 %» гірше за чесне «ні» одразу.
 	if d.opt.FreeSpace != nil {
 		need := m.TotalBytes - d.confirmedBytes()
 		if free := d.opt.FreeSpace(d.opt.StageDir); free >= 0 && free < need+diskMargin {
@@ -607,9 +582,9 @@ func (d *Downloader) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// Прогрес-тікер: швидкість, подія в UI, журнал, звіт відправнику.
 	tickDone := make(chan struct{})
 	go func() {
+		defer crashguard.Recover("Run")
 		defer close(tickDone)
 		t := time.NewTicker(500 * time.Millisecond)
 		defer t.Stop()
@@ -643,7 +618,6 @@ func (d *Downloader) Run(ctx context.Context) error {
 	}()
 
 	jobs, cdnIdx := d.plan(m)
-	// Черга P2P має вмістити й файли, що повернуться з CDN (відкат на P2P).
 	queue := make(chan job, len(jobs)+len(cdnIdx))
 	for _, j := range jobs {
 		queue <- j
@@ -661,8 +635,6 @@ func (d *Downloader) Run(ctx context.Context) error {
 	}
 	var pending atomic.Int64
 	pending.Store(int64(len(jobs) + len(cdnIdx)))
-	// Файли, що є на Modrinth, — паралельно з P2P напряму з CDN. Невдача → той самий файл
-	// іде в чергу P2P (лічильник pending при цьому не зменшується: завдання переходить).
 	if len(cdnIdx) > 0 {
 		cdnQueue := make(chan int, len(cdnIdx))
 		for _, i := range cdnIdx {
@@ -676,6 +648,7 @@ func (d *Downloader) Run(ctx context.Context) error {
 		for w := 0; w < workers; w++ {
 			wg.Add(1)
 			go func() {
+				defer crashguard.Recover("Run")
 				defer wg.Done()
 				for i := range cdnQueue {
 					if ctx.Err() != nil {
@@ -698,6 +671,7 @@ func (d *Downloader) Run(ctx context.Context) error {
 	for w := 0; w < d.opt.Parallel; w++ {
 		wg.Add(1)
 		go func() {
+			defer crashguard.Recover("Run")
 			defer wg.Done()
 			for {
 				if pending.Load() == 0 || ctx.Err() != nil {
@@ -728,7 +702,7 @@ func (d *Downloader) Run(ctx context.Context) error {
 	err = firstErr
 	errMu.Unlock()
 	if err == nil && parent.Err() != nil {
-		err = parent.Err() // скасування ззовні — не «успіх» і не «не завершено»
+		err = parent.Err()
 	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -760,8 +734,7 @@ func (d *Downloader) confirmedBytes() int64 {
 	return d.bytesDon
 }
 
-// failRun — фатальне завершення Run: стан error з кодом причини в UI і (якщо зв'язок
-// ще є) звіт відправнику. Закритий доступ відправник і так знає — йому не звітуємо.
+// failRun — фатальне завершення Run: стан error з кодом причини в UI і (якщо зв'язок ще є) звіт відправнику.
 func (d *Downloader) failRun(err error) error {
 	d.fatal.Store(err)
 	d.emit(ProgError)
@@ -778,7 +751,6 @@ func (d *Downloader) prepare(ctx context.Context, m *Manifest) error {
 	stage := d.opt.StageDir
 	files := FilesDir(stage)
 	if j, ok := loadJournal(stage); ok && j.ManifestID != m.ID() {
-		// Інший вміст — старі шматки не змішуємо.
 		if err := safedel.RemoveAll(files); err != nil {
 			return err
 		}
@@ -792,8 +764,6 @@ func (d *Downloader) prepare(ctx context.Context, m *Manifest) error {
 	d.counted = make([]int64, len(m.Files))
 	d.mu.Unlock()
 	if j, ok := loadJournal(stage); ok && len(j.Done) > 0 {
-		// Після краху/вимкнення живлення файл із правильним розміром ще не означає правильний
-		// вміст (кеш ФС міг не дописатись).
 		d.emit(ProgVerifying)
 		for _, i := range j.Done {
 			if err := ctx.Err(); err != nil {
@@ -865,7 +835,6 @@ func (d *Downloader) plan(m *Manifest) ([]job, []int) {
 			small = append(small, i)
 		}
 	}
-	// Великі — від найбільших, щоб хвіст не був одним довгим файлом.
 	sort.Slice(big, func(a, b int) bool { return m.Files[big[a]].Size > m.Files[big[b]].Size })
 	var jobs []job
 	for _, i := range big {
@@ -982,7 +951,7 @@ func (d *Downloader) fetchBig(parent context.Context, m *Manifest, i int) error 
 		switch {
 		case resp.StatusCode == http.StatusPartialContent && off > 0:
 		case resp.StatusCode == http.StatusOK:
-			if off > 0 { // сервер проігнорував Range — починаємо спочатку
+			if off > 0 {
 				off = 0
 				h.Reset()
 				if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -1042,8 +1011,7 @@ func (d *Downloader) dropBad(f *os.File, part string, i int, err error) error {
 	return err
 }
 
-// maxHashFails — скільки разів поспіль файл може не пройти перевірку, перш ніж
-// передачу буде визнано зіпсованою (інакше вічний цикл «качаємо те саме»).
+// maxHashFails — скільки разів поспіль файл може не пройти перевірку.
 const maxHashFails = 3
 
 func (d *Downloader) noteHashFail(i int) bool {
@@ -1117,7 +1085,7 @@ func (d *Downloader) fetchBundle(parent context.Context, m *Manifest, idxs []int
 		if cerr != nil || !allowed[i] || hdr.Typeflag != tar.TypeReg || hdr.Size != m.Files[i].Size {
 			return fatalErr{errors.New("відправник надіслав некоректну партію файлів")}
 		}
-		delete(allowed, i) // кожен індекс рівно раз
+		delete(allowed, i)
 		fe := m.Files[i]
 		final, perr := d.safePath(fe.Path)
 		if perr != nil {
@@ -1160,7 +1128,7 @@ func (d *Downloader) fetchBundle(parent context.Context, m *Manifest, idxs []int
 		got++
 	}
 	if got != len(want) {
-		return io.ErrUnexpectedEOF // решту дотягне наступна спроба (готові вже в журналі)
+		return io.ErrUnexpectedEOF
 	}
 	return nil
 }

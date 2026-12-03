@@ -208,7 +208,6 @@ func TestLoaderOutdatedAndBroken(t *testing.T) {
 		t.Fatalf("kinds=%v", kinds(r))
 	}
 	fixOf(t, r, "loader_broken", "repair_version")
-	// без права міняти лоадер — лише repair
 	r = e.run([]string{"Could not find or load main class net.fabricmc.loader.impl.launch.knot.KnotClient"}, nil)
 	for _, fx := range r.Issues[0].Fixes {
 		if fx.Action == "update_loader" {
@@ -267,7 +266,6 @@ func TestFallbacksAndMuting(t *testing.T) {
 	if len(r.Issues) != 0 || !reflect.DeepEqual(r.MutedIssues, []string{"unknown_crash"}) {
 		t.Fatalf("%+v", r)
 	}
-	// успішний запуск без помилок — тиша
 	zero := 0
 	r = Diagnose(Input{Lines: []string{"ok"}, ExitCode: &zero, GameDir: e.game, Loader: "fabric", CrashReport: new(string)})
 	if len(r.Issues) != 0 {
@@ -275,9 +273,7 @@ func TestFallbacksAndMuting(t *testing.T) {
 	}
 }
 
-// Крах 26.x, коли графічного бекенду немає: гра не знаходить адаптерів,
-// LWJGL абортить JVM (код 1, без crash-report). Лаунчер має показати
-// «графіка» з порадами про драйвер, а не «винна Java» чи «невідома причина».
+// Крах 26.x, коли графічного бекенду немає.
 func TestGraphicsNoAdapter(t *testing.T) {
 	e := newEnv(t)
 	lines := []string{
@@ -294,11 +290,9 @@ func TestGraphicsNoAdapter(t *testing.T) {
 	if !strings.Contains(iss.Detail, "адаптера") || !strings.Contains(iss.Manual, "драйвер") {
 		t.Fatalf("detail/manual=%+v", iss)
 	}
-	// Перемикач дискретної GPU увімкнено — перша ж дія має його вимкнути.
 	if len(iss.Fixes) == 0 || iss.Fixes[0].Action != "set_dedicated_gpu" || iss.Fixes[0].Params["enabled"] != false {
 		t.Fatalf("fixes=%+v", iss.Fixes)
 	}
-	// Старі GLFW-помилки й далі розпізнаються (інша, загальна підказка).
 	r = e.run([]string{"[main/ERROR]: GLFW error 65542: WGL: The driver does not appear to support OpenGL"}, nil)
 	if got := kinds(r); !reflect.DeepEqual(got, []string{"graphics"}) {
 		t.Fatalf("glfw kinds=%v", got)
@@ -389,8 +383,7 @@ func TestApplyValidatesAndOrders(t *testing.T) {
 	}
 }
 
-// ApplyProgress: інтерфейс має бачити КОЖЕН крок (done/total/label), інакше
-// модалка «Авто-починка» виглядає завислою на довгих завантаженнях.
+// ApplyProgress: інтерфейс має бачити кожен крок (done/total/label).
 func TestApplyProgressReportsEveryStep(t *testing.T) {
 	ex := &fakeExec{total: 8192}
 	var steps []string
@@ -404,7 +397,6 @@ func TestApplyProgressReportsEveryStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// repair_version завжди останній (порядок у Apply), тому кроки саме такі.
 	want := []string{"0/3:Вимкнути мод", "1/3:Пам'ять", "2/3:Переставити версію"}
 	if !reflect.DeepEqual(steps, want) {
 		t.Fatalf("steps=%v", steps)
@@ -459,8 +451,7 @@ func TestPickLoaderVersion(t *testing.T) {
 	}
 }
 
-// Невідповідна версія залежності: першим (рекомендованим) варіантом має бути
-// оновлення модів, вимкнення — другим.
+// Невідповідна версія залежності.
 func TestWrongDependencyVersionOffersUpdateFirst(t *testing.T) {
 	e := newEnv(t)
 	makeMod(t, e.mods, "alpha-1.0.jar", fab(map[string]any{"schemaVersion": 1, "id": "alpha", "version": "1.0", "depends": map[string]any{"beta": ">=2.0"}}))

@@ -8,33 +8,39 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 )
 
-// Requester виконує авторизований запит до Worker. У лаунчері це обгортка над
-// skinAuthedRequest (вона сама оновлює access-JWT і додає X-Shaurma-Token), а
-// у тестах — httptest. Шлях — завжди «/friends/...» без хоста: хост задає
-// реалізація, тож цей пакет фізично не може відправити токен на чужий домен.
+// Requester виконує авторизований запит до Worker.
 type Requester func(method, path string, body []byte) (*http.Response, error)
 
-// Помилки рівня користувача. UI показує переклад за кодом, а НЕ сирий текст
-// сервера — так нічого, що прислав Worker/проксі, не потрапляє на екран.
+// Помилки рівня користувача.
 var (
 	ErrBadInput        = errors.New("social:bad_input")
 	ErrNotLoggedIn     = errors.New("social:not_logged_in")
 	ErrNotSupported    = errors.New("social:not_supported")
 	ErrBudgetExhausted = errors.New("social:budget_exhausted")
+	// ErrServerRejected — акаунт Шаурми є на цьому ПК, а сервер його не впізнав (401 на свіжий вхід): збій сервера, а не відсутність акаунта.
+	ErrServerRejected error = &sessionErr{code: "server_rejected"}
+	// ErrWrongDevice — сервер каже, що акаунт прив'язаний до іншого ПК.
+	ErrWrongDevice error = &sessionErr{code: "wrong_device"}
 )
+
+// sessionErr — сесії немає з відомої причини: для логіки це ErrNotLoggedIn, для UI — свій код.
+type sessionErr struct{ code string }
+
+func (e *sessionErr) Error() string        { return "social:" + e.code }
+func (e *sessionErr) Is(target error) bool { return target == ErrNotLoggedIn }
 
 // APIError — відмова Worker із відомим кодом.
 type APIError struct {
 	Status int
-	Code   string // з білого списку knownCodes або "unknown"
+	Code   string
 }
 
 func (e *APIError) Error() string { return "social:" + e.Code }
 
-// knownCodes — коди з worker/friends.js, які UI вміє показати. Усе інше →
-// "unknown" (щоб довільний текст із відповіді не став повідомленням).
+// knownCodes — коди з worker/friends.js, які UI вміє показати.
 var knownCodes = map[string]bool{
 	"gone": true, "not_invited": true, "too_many_guests": true, "invalid_account": true,
 	"account_not_found": true, "invalid_nickname": true, "invalid_recipient": true,
@@ -44,11 +50,9 @@ var knownCodes = map[string]bool{
 	"invite_not_found": true, "invite_not_pending": true, "forbidden": true, "not_friends": true,
 	"Unauthorized": true, "Bad Request": true,
 	"friends_internal_error": true,
-	// ключі чату / пристрої
-	"key_managed": true, "device_revoked": true, "key_exists": true, "key_unavailable": true,
+	"key_managed":            true, "device_revoked": true, "key_exists": true, "key_unavailable": true,
 	"blocked": true, "block_limit_reached": true,
 	"no_chat_key": true, "chat_key_disabled": true, "device_limit": true,
-	// коментарі в профілі
 	"text_too_long": true, "empty_text": true, "comment_limit": true, "duplicate_comment": true,
 	"comment_not_found": true, "bad_emoji": true,
 }
@@ -57,12 +61,13 @@ var knownCodes = map[string]bool{
 type Client struct {
 	do     Requester
 	budget *Budget
+	// batchOffUntil — до цього моменту (unix ms) мікс-запит не пробуємо: вузол його не знає.
+	batchOffUntil atomic.Int64
 }
 
 func NewClient(do Requester) *Client { return &Client{do: do} }
 
-// WithBudget задає запобіжник денних запитів до Worker. nil → без обмеження
-// (використовується в тестах і там, де ліміт не потрібен).
+// WithBudget задає запобіжник денних запитів до Worker.
 func (c *Client) WithBudget(b *Budget) *Client {
 	if c != nil {
 		c.budget = b
@@ -70,14 +75,11 @@ func (c *Client) WithBudget(b *Budget) *Client {
 	return c
 }
 
-// call виконує запит і розбирає JSON у out (може бути nil). Тіло читається
-// з жорстким обмеженням — Worker, що віддав гігабайт, не з'їсть пам'ять.
+// call виконує запит і розбирає JSON у out (може бути nil).
 func (c *Client) call(method, path string, in any, out any) error {
 	if c == nil || c.do == nil {
 		return ErrNotLoggedIn
 	}
-	// Запобіжник денної квоти Worker (100k). Рахуємо КОЖЕН вихідний HTTP-запит
-	// (навіть той, що впаде): саме запити, а не успіхи, з'їдають квоту.
 	if c.budget != nil && !c.budget.Allow() {
 		return ErrBudgetExhausted
 	}
@@ -91,7 +93,6 @@ func (c *Client) call(method, path string, in any, out any) error {
 	}
 	resp, err := c.do(method, path, body)
 	if err != nil {
-		// Тексти помилок авторизації походять із нашого ж коду (не з мережі).
 		return err
 	}
 	defer resp.Body.Close()
@@ -124,7 +125,7 @@ func parseAPIError(status int, data []byte) error {
 	}
 	if status == http.StatusUnauthorized {
 		if code == "device_revoked" {
-			return ErrDeviceRevoked // окрема причина: «цей пристрій вилучено», а не просто «потрібен вхід»
+			return ErrDeviceRevoked
 		}
 		return ErrNotLoggedIn
 	}
@@ -134,7 +135,7 @@ func parseAPIError(status int, data []byte) error {
 	return &APIError{Status: status, Code: code}
 }
 
-// ListFriends повертає друзів (БЕЗ presence — його накладає Presence-клієнт).
+// ListFriends повертає друзів (без presence — його накладає Presence-клієнт).
 func (c *Client) ListFriends() ([]Friend, error) {
 	var r struct {
 		Friends []struct {
@@ -152,7 +153,7 @@ func (c *Client) ListFriends() ([]Friend, error) {
 	out := make([]Friend, 0, len(r.Friends))
 	for _, f := range r.Friends {
 		if !ValidAccountID(f.AccountID) {
-			continue // сміття від сервера не показуємо
+			continue
 		}
 		if len(out) >= MaxFriends {
 			break
@@ -166,7 +167,7 @@ func (c *Client) ListFriends() ([]Friend, error) {
 	return out, nil
 }
 
-// ListInvites повертає ВХІДНІ запити в друзі.
+// ListInvites повертає вхідні запити в друзі.
 func (c *Client) ListInvites() ([]Invite, error) {
 	var r struct {
 		Invites []struct {
@@ -197,8 +198,7 @@ func (c *Client) ListInvites() ([]Invite, error) {
 	return out, nil
 }
 
-// ListSentInvites повертає ВИХІДНІ запити в друзі, що чекають відповіді. У Invite
-// поля FromAccountID/FromNickname/FromHandle описують АДРЕСАТА (кому надіслано).
+// ListSentInvites повертає вихідні запити в друзі, що чекають відповіді.
 func (c *Client) ListSentInvites() ([]Invite, error) {
 	var r struct {
 		Invites []struct {
@@ -229,12 +229,8 @@ func (c *Client) ListSentInvites() ([]Invite, error) {
 	return out, nil
 }
 
-// SendInvite надсилає запит у друзі за ніком. Нік валідується тут і ще раз на
-// Worker; ми НЕ приймаємо accountId від користувача — лише нік, тож ввести
-// «чужий id» вручну неможливо.
+// SendInvite надсилає запит у друзі за ніком.
 func (c *Client) SendInvite(accountID string) error {
-	// Друга додають лише за ID акаунта Шаурми: він унікальний, а нік — тільки відображення
-	// і може збігатися в різних акаунтів. Пробіли/регістр, що лишились після копіювання, прибираємо.
 	id := strings.ToLower(strings.TrimSpace(accountID))
 	if !ValidAccountID(id) {
 		return ErrBadInput
@@ -242,8 +238,7 @@ func (c *Client) SendInvite(accountID string) error {
 	return c.call(http.MethodPost, "/friends/invite", map[string]string{"toAccountId": id}, nil)
 }
 
-// SendInviteByHandle надсилає запит у друзі за @handle (унікальний, лише точний збіг). Сервер не
-// розрізняє «немає такого» і «не приймає запити» — в обох випадках user_not_found.
+// SendInviteByHandle надсилає запит у друзі за @handle (унікальний, лише точний збіг).
 func (c *Client) SendInviteByHandle(handle string) error {
 	h, ok := NormalizeHandle(handle)
 	if !ok {
@@ -268,9 +263,7 @@ func (c *Client) RemoveFriend(accountID string) error {
 	return c.call(http.MethodPost, "/friends/remove", map[string]string{"friendId": accountID}, nil)
 }
 
-// GetPrivacy читає налаштування приватності з Worker. Старий Worker без
-// GET /friends/presence-pref відповідає 404 → ErrNotSupported (UI тоді бере
-// локальну копію й чесно про це каже).
+// GetPrivacy читає налаштування приватності з Worker.
 func (c *Client) GetPrivacy() (Privacy, error) {
 	var r struct {
 		ShowStatusTo   string `json:"showStatusTo"`
@@ -289,8 +282,7 @@ func (c *Client) GetPrivacy() (Privacy, error) {
 	return NormalizePrivacy(Privacy{ShowStatusTo: r.ShowStatusTo, ShowServerTo: r.ShowServerTo, FriendRequest: r.FriendRequests, WhoCanMessage: r.WhoCanMessage}), nil
 }
 
-// SetPrivacy зберігає приватність. Шлемо ТІЛЬКИ три «друзівські» поля —
-// решту (чат/сповіщення) Worker лишає як є (часткове оновлення).
+// SetPrivacy зберігає приватність.
 func (c *Client) SetPrivacy(p Privacy) error {
 	if err := ValidatePrivacy(p); err != nil {
 		return err
@@ -307,7 +299,6 @@ func (c *Client) SetPrivacy(p Privacy) error {
 }
 
 // SetWhoCanAddToGroup — хто може додавати мене в групи: friends (типово) | everyone | nobody.
-// Окремий частковий запит: решту налаштувань приватності Worker/VPS лишає як є.
 func (c *Client) SetWhoCanAddToGroup(v string) error {
 	if v != "friends" && v != "everyone" && v != "nobody" {
 		return ErrBadInput
@@ -315,9 +306,7 @@ func (c *Client) SetWhoCanAddToGroup(v string) error {
 	return c.call(http.MethodPost, "/friends/presence-pref", map[string]string{"whoCanAddToGroup": v}, nil)
 }
 
-// AccountIDFromJWT дістає `sub` з access-JWT БЕЗ перевірки підпису. Це лише
-// для локального відображення («це я»); жодне рішення про права ним не
-// приймається — підпис перевіряє Worker. Повертає "" для будь-якого сміття.
+// AccountIDFromJWT дістає `sub` з access-JWT без перевірки підпису.
 func AccountIDFromJWT(token string) string {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {

@@ -2,7 +2,5 @@
 
 package main
 
-// Production-збірка ЗАВЖДИ вимагає підпис маніфесту (план «Єдиний лаунчер», §0 п.1):
-// без вшитих ключів непідписаний маніфест відхиляється, а не приймається мовчки.
-// Узгоджено з launcherbuild.RequireSignedManifests=true у pack-manager.
+// Production-збірка завжди вимагає підпис маніфесту (план «Єдиний лаунчер», §0 п.1).
 const requireManifestSignature = true

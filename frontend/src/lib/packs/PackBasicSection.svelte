@@ -1,0 +1,545 @@
+<script lang="ts">
+  import { tip as launcherTip } from '../friends/tooltip'
+
+  import { t } from '../i18n.svelte'
+  import { App } from '../wails'
+  import { toast } from '../ui/toast.svelte'
+  import { packAsset, forgetLocalAssets } from './packAssets.svelte'
+  import AppearanceEditor from './AppearanceEditor.svelte'
+  import WhitelistPanel from './WhitelistPanel.svelte'
+  import VersionPickerModal from './VersionPickerModal.svelte'
+  import { sortVersionsDesc } from './flexver'
+  import type { BuildKind, CustomLoader, CustomPack, MCVersionEntry, LoaderVersionEntry, PackIndexEntry } from '../types'
+  import vanillaIcon from '../../assets/images/vanilla_icon.png'
+  import fabricIcon from '../../assets/images/fabric_icon.png'
+  import forgeIcon from '../../assets/images/forge_icon.png'
+  import neoforgeIcon from '../../assets/images/neoforge_icon.png'
+  import quiltIcon from '../../assets/images/quilt_icon.png'
+
+  let {
+    pack,
+    kind = null,
+    onUpdated = () => {},
+    onPackRenamed = () => {}
+  } = $props<{
+    pack: PackIndexEntry
+    kind: BuildKind | null
+    onUpdated?: () => void
+    onPackRenamed?: (oldId: string, newId: string) => void
+  }>()
+
+  const loaders: { id: CustomLoader; icon: string; color: string }[] = [
+    { id: 'vanilla', icon: vanillaIcon, color: '#8b8b8b' },
+    { id: 'fabric', icon: fabricIcon, color: '#ff8a00' },
+    { id: 'forge', icon: forgeIcon, color: '#d08b5b' },
+    { id: 'neoforge', icon: neoforgeIcon, color: '#ff6b35' },
+    { id: 'quilt', icon: quiltIcon, color: '#9d7cff' },
+  ]
+
+
+  let saving = $state(false)
+  let loadingCfg = $state(false)
+  let cp = $state<CustomPack | null>(null)
+
+  let name = $state('')
+  let description = $state('')
+  let mcVersion = $state('')
+  let loader = $state<CustomLoader>('vanilla')
+  let loaderVersion = $state('')
+  let color = $state('#ff8a00')
+  let iconName = $state('')
+  let iconSrcPath = $state('')
+  let backgroundSrcPath = $state('')
+  let backgroundRemovePending = $state(false)
+  let showSnapshots = $state(false)
+
+  let isAutoPack = $state(false)
+  async function checkAutoPack() {
+    try {
+      const list = await App.GetAutoPacks()
+      isAutoPack = (list ?? []).some(p => p.id === pack.id)
+    } catch { isAutoPack = false }
+  }
+
+  let editPackId = $state('')
+  let packIdCheck = $state<{ id: string; exists: boolean; suggested: string } | null>(null)
+  const dirtyPackId = $derived(editPackId !== pack.id && editPackId.trim() !== '')
+
+  async function onPackIdInput() {
+    packIdCheck = null
+    if (!editPackId || editPackId === pack.id) return
+    packIdCheck = await App.CheckCustomPackIDChange(pack.id, editPackId).catch(() => null)
+  }
+
+  let showOld = $state(false)
+
+  let mcVersions = $state<MCVersionEntry[]>([])
+  let loaderVersions = $state<LoaderVersionEntry[]>([])
+  let mcVersionsLoading = $state(false)
+  let loaderVersionsLoading = $state(false)
+  let availableLoaders = $state<CustomLoader[]>(['vanilla', 'fabric', 'forge', 'neoforge', 'quilt'])
+  let availabilityChecked = $state(false)
+
+  const filteredMCVersions = $derived(
+    mcVersions.filter(v => {
+      if (v.type === 'release') return true
+      if (v.type === 'snapshot') return showSnapshots
+      return showOld
+    })
+  )
+
+  async function loadMCVersions() {
+    if (mcVersions.length) return
+    mcVersionsLoading = true
+    try { mcVersions = (await App.GetCustomPackMCVersions()) ?? [] }
+    catch (e: any) { toast(t('error.withMessage', { message: e }), 'error') }
+    finally { mcVersionsLoading = false }
+  }
+
+  async function loadLoaderVersions() {
+    if (loader === 'vanilla' || !mcVersion) { loaderVersions = []; loaderVersion = ''; return }
+    loaderVersionsLoading = true
+    try {
+      const raw = await App.GetCustomPackLoaderVersions(loader, mcVersion)
+      loaderVersions = sortVersionsDesc([...(raw ?? [])], v => v.version)
+      if (!loaderVersion || !loaderVersions.some(v => v.version === loaderVersion)) {
+        const recommended = loaderVersions.find(v => v.recommended) ?? loaderVersions[0]
+        loaderVersion = recommended?.version ?? ''
+      }
+    } catch (e: any) {
+      loaderVersions = []
+      toast(t('error.withMessage', { message: e }), 'error')
+    } finally {
+      loaderVersionsLoading = false
+    }
+  }
+
+  // Лоадер без версій для цієї MC зникає з сітки; якщо зник поточний — перемикаємось на вільний (Vanilla, як «None» у Prism CustomPage).
+  async function loadLoaderAvailability() {
+    if (!mcVersion) return
+    try {
+      const list = (await App.GetCustomPackLoaderAvailability(mcVersion)) as CustomLoader[]
+      availabilityChecked = true
+      const next: CustomLoader[] = list.length ? list : ['vanilla']
+      availableLoaders = next.includes('vanilla') ? next : ['vanilla', ...next]
+      if (!availableLoaders.includes(loader)) {
+        loader = 'vanilla'
+        loaderVersion = ''
+        loaderVersions = []
+      }
+    } catch { }
+  }
+
+  let lastLoaderKey = ''
+  $effect(() => {
+    const key = `${loader}:${mcVersion}`
+    if (key !== lastLoaderKey) {
+      lastLoaderKey = key
+      loadLoaderVersions()
+    }
+  })
+
+  let lastAvailKey = ''
+  $effect(() => {
+    if (mcVersion && lastAvailKey !== mcVersion) {
+      lastAvailKey = mcVersion
+      loadLoaderAvailability()
+    }
+  })
+
+  function selectLoader(id: CustomLoader) {
+    if (availableLoaders.includes(id)) loader = id
+  }
+
+  // Відкриття редагування: підтягуємо повний опис збірки і заповнюємо форму поточними значеннями (список версій/лоадерів качається лінькво).
+  async function openEdit() {
+    loadingCfg = true
+    try {
+      const full = await App.GetCustomPack(pack.id)
+      cp = full
+      name = full.name
+      description = full.description ?? ''
+      mcVersion = full.mcVersion
+      loader = (full.loader as CustomLoader) || 'vanilla'
+      loaderVersion = full.loaderVersion ?? ''
+      color = full.color || '#ff8a00'
+      iconName = full.icon ?? ''
+      iconSrcPath = ''
+      backgroundSrcPath = ''
+      origVersions = { mc: full.mcVersion, loader: (full.loader as CustomLoader) || 'vanilla', lv: full.loaderVersion ?? '' }
+      origText = { name: full.name, description: full.description ?? '' }
+      lastSavedAppearance = { color: full.color || '#ff8a00', iconName: full.icon ?? '', iconSrcPath: '', backgroundSrcPath: '' }
+      editPackId = full.id
+      packIdCheck = null
+      await checkAutoPack()
+      await loadMCVersions()
+    } catch (e: any) {
+      toast(t('error.withMessage', { message: e }), 'error')
+      loadFailed = true
+    } finally {
+      loadingCfg = false
+    }
+  }
+
+  let origVersions = $state<{ mc: string; loader: CustomLoader; lv: string }>({ mc: '', loader: 'vanilla', lv: '' })
+  let origText = $state<{ name: string; description: string }>({ name: '', description: '' })
+
+  const dirtyVersions = $derived(
+    mcVersion !== origVersions.mc ||
+    loader !== origVersions.loader ||
+    loaderVersion !== origVersions.lv
+  )
+  const dirtyText = $derived(
+    name !== origText.name ||
+    description !== origText.description
+  )
+  const dirtyAny = $derived(dirtyVersions || dirtyText || dirtyPackId)
+
+  let autoSaveTimer: ReturnType<typeof setTimeout> | undefined
+  let autoSaving = $state(false)
+  let autoSavedTick = $state(0)
+  let lastSavedAppearance = { color: '', iconName: '', iconSrcPath: '', backgroundSrcPath: '' }
+
+  async function saveAppearance() {
+    if (saving || !cp) return
+    saving = true
+    const snap = {
+      color, iconName, iconSrcPath, backgroundSrcPath,
+      bgRemove: backgroundRemovePending,
+    }
+    const iconTouched = snap.iconName !== lastSavedAppearance.iconName || !!snap.iconSrcPath
+    try {
+      await App.UpdateCustomPack(pack.id, {
+        name: origText.name, description: origText.description,
+        iconSrcPath: snap.iconSrcPath, backgroundSrcPath: snap.backgroundSrcPath,
+        backgroundRemove: snap.bgRemove, icon: snap.iconName,
+        iconChanged: iconTouched,
+        color: snap.color,
+        mcVersion: origVersions.mc, loader: origVersions.loader, loaderVersion: origVersions.lv,
+        useCustomRam: cp?.useCustomRam ?? false,
+        minRamMb: cp?.minRamMb ?? 0,
+        maxRamMb: cp?.maxRamMb ?? 0,
+        useSeparateJava: cp?.useSeparateJava ?? false,
+        javaPath: cp?.javaPath ?? '',
+      })
+      forgetLocalAssets()
+      onUpdated()
+      if (cp) {
+        cp = { ...cp, color: snap.color, icon: snap.iconName, backgroundPath: snap.bgRemove ? '' : cp.backgroundPath }
+      }
+      if (snap.iconSrcPath && iconSrcPath === snap.iconSrcPath) iconSrcPath = ''
+      if (snap.backgroundSrcPath && backgroundSrcPath === snap.backgroundSrcPath) backgroundSrcPath = ''
+      if (snap.bgRemove) backgroundRemovePending = false
+      lastSavedAppearance = {
+        color: snap.color, iconName: snap.iconName,
+        iconSrcPath: '', backgroundSrcPath: '',
+      }
+      autoSavedTick++
+    } catch (e: any) {
+      toast(t('error.withMessage', { message: e }), 'error')
+    } finally {
+      saving = false
+    }
+  }
+
+  $effect(() => {
+    void color; void iconName; void iconSrcPath; void backgroundSrcPath; void backgroundRemovePending
+    if (!cp || loadingCfg || saving) { clearTimeout(autoSaveTimer); return }
+    const changed = color !== lastSavedAppearance.color ||
+      iconName !== lastSavedAppearance.iconName ||
+      !!iconSrcPath || !!backgroundSrcPath || backgroundRemovePending
+    if (!changed) { clearTimeout(autoSaveTimer); return }
+    clearTimeout(autoSaveTimer)
+    autoSaveTimer = setTimeout(() => {
+      if (!saving) { autoSaving = true; saveAppearance().finally(() => { autoSaving = false }) }
+    }, 700)
+    return () => clearTimeout(autoSaveTimer)
+  })
+
+  // Зберегти назву/опис/версії/ID — єдина кнопка «Зберегти», активна лише коли є незбережені зміни (dirtyAny).
+  async function saveText() {
+    if (!dirtyAny || saving) return
+    if (!name.trim()) { toast(t('createPack.error.nameRequired'), 'error'); return }
+    if (!mcVersion) { toast(t('createPack.error.mcVersionRequired'), 'error'); return }
+    if (loader !== 'vanilla' && !loaderVersion) {
+      toast(t('createPack.error.loaderVersionRequired'), 'error')
+      return
+    }
+    if (dirtyPackId && packIdCheck?.exists) {
+      toast(t('pack.basic.idTaken', { suggested: packIdCheck.suggested }), 'error')
+      return
+    }
+    saving = true
+    let currentId = pack.id
+    try {
+      if (dirtyPackId) {
+        const renamed = await App.ChangeCustomPackID(pack.id, editPackId)
+        currentId = renamed.id || editPackId
+        onPackRenamed(pack.id, currentId)
+      }
+      await App.UpdateCustomPack(currentId, {
+        name, description, iconSrcPath, backgroundSrcPath, backgroundRemove: backgroundRemovePending, icon: iconName,
+        iconChanged: false,
+        color,
+        mcVersion, loader, loaderVersion,
+        useCustomRam: cp?.useCustomRam ?? false,
+        minRamMb: cp?.minRamMb ?? 0,
+        maxRamMb: cp?.maxRamMb ?? 0,
+        useSeparateJava: cp?.useSeparateJava ?? false,
+        javaPath: cp?.javaPath ?? '',
+      })
+      forgetLocalAssets()
+      backgroundRemovePending = false
+      toast(t('pack.basic.saved'), 'success')
+      onUpdated()
+      try {
+        const full = await App.GetCustomPack(currentId)
+        cp = full
+        origVersions = { mc: full.mcVersion, loader: (full.loader as CustomLoader) || 'vanilla', lv: full.loaderVersion ?? '' }
+        origText = { name: full.name, description: full.description ?? '' }
+        lastSavedAppearance = { color: full.color || '#ff8a00', iconName: full.icon ?? '', iconSrcPath: '', backgroundSrcPath: '' }
+        iconSrcPath = ''
+        backgroundSrcPath = ''
+        editPackId = full.id
+        packIdCheck = null
+      } catch { }
+    } catch (e: any) {
+      toast(t('error.withMessage', { message: e }), 'error')
+    } finally {
+      saving = false
+    }
+  }
+
+  let loadFailed = $state(false)
+  $effect(() => {
+    if (kind === 'custom' && !cp && !loadingCfg && !loadFailed) openEdit()
+  })
+
+  function selectPresetIcon(n: string) { iconName = n; iconSrcPath = '' }
+  async function browseIcon() {
+    try { const p = await App.BrowseImageFile(); if (p) { iconSrcPath = p; iconName = '' } } catch { }
+  }
+  async function browseBackground() {
+    try { const p = await App.BrowseImageFile(); if (p) { backgroundSrcPath = p; backgroundRemovePending = false } } catch { }
+  }
+  // Видалити банер: прапорець backgroundRemovePending змушує авто-збереження (і saveText) передати backgroundRemove=true бекенду.
+  function removeBackground() {
+    backgroundSrcPath = ''
+    backgroundRemovePending = true
+  }
+
+  const iconPreviewUrl = $derived(
+    iconSrcPath
+      ? packAsset('local-file://' + iconSrcPath)
+      : (!iconName && cp?.iconPath ? packAsset('local-file://' + cp.iconPath) : '')
+  )
+  const backgroundPreviewUrl = $derived(
+    backgroundSrcPath
+      ? packAsset('local-file://' + backgroundSrcPath)
+      : (cp?.backgroundPath ? packAsset('local-file://' + cp.backgroundPath) : '')
+  )
+
+</script>
+
+{#if kind === 'custom'}
+  <div class="create-grid basic-edit-grid">
+    <div class="basic-main-col">
+      <div class="card">
+        <div class="card-head">
+          <div class="ci"><i class="ti ti-pencil"></i></div>
+          <div class="ctw"><div class="ct">{t('pack.basic.editTitle')}</div></div>
+        </div>
+
+        {#if loadingCfg}
+          <div class="row"><div class="rl-sub"><i class="ti ti-loader spin"></i> {t('pack.basic.loading')}</div></div>
+        {:else}
+          <div class="row col">
+            <div class="rl-name">{t('createPack.name')}</div>
+            <input class="input" bind:value={name} />
+          </div>
+          <div class="row col">
+            <div class="rl-name">{t('createPack.description')} <span class="muted" style="font-weight:500">{t('createPack.descriptionOptional')}</span></div>
+            <input class="input" bind:value={description} />
+          </div>
+          {#if dirtyText}
+            <div class="field-hint" style="padding:0 4px;color:var(--yellow)"><i class="ti ti-alert-triangle"></i> {t('pack.basic.textChangedHint')}</div>
+          {/if}
+
+          <div class="row col" style="margin-top:4px">
+            <div class="rl-name">{t('pack.basic.idLabel')}</div>
+            <input class="input mono" bind:value={editPackId} oninput={onPackIdInput} spellcheck={false} disabled={isAutoPack} />
+            {#if packIdCheck?.exists}
+              <div class="field-hint" style="color:var(--red)">
+                <i class="ti ti-alert-triangle"></i>
+                {t('pack.basic.idTaken', { suggested: packIdCheck.suggested })}
+              </div>
+            {:else if dirtyPackId && packIdCheck && !packIdCheck.exists}
+              <div class="field-hint" style="color:var(--green)">
+                <i class="ti ti-check"></i> {t('pack.basic.idWillSaveHint')}
+              </div>
+            {/if}
+          </div>
+
+          {#if isAutoPack}
+            <div class="field-hint" style="padding:8px 10px;margin:4px 0;border-radius:8px;background:color-mix(in srgb, var(--yellow) 12%, transparent)">
+              <i class="ti ti-lock"></i> {t('pack.basic.autoPackLocked')}
+            </div>
+          {/if}
+          <div class="row">
+            <div class="row-label"><div class="rl-name">{t('createPack.mcVersion')}</div></div>
+            <div class="flex gap8">
+              <button type="button" aria-pressed={showSnapshots} class="chip" class:on={showSnapshots} onclick={() => !isAutoPack && (showSnapshots = !showSnapshots)}   disabled={isAutoPack}>{t('createPack.mcVersion.snapshot')}</button>
+              <button type="button" aria-pressed={showOld} class="chip" class:on={showOld} onclick={() => !isAutoPack && (showOld = !showOld)}   disabled={isAutoPack}>{t('createPack.mcVersion.old')}</button>
+              <VersionPickerModal
+                value={mcVersion}
+                onselect={(v) => mcVersion = v}
+                disabled={mcVersionsLoading || isAutoPack}
+                placeholder={mcVersionsLoading ? '…' : ''}
+                title={t('createPack.mcVersion')}
+                icon="ti-versions"
+                ariaLabel={t('createPack.mcVersion')}
+                options={filteredMCVersions.map(v => ({ value: v.id, label: v.id, sub: v.type !== 'release' ? v.type : undefined }))}
+              />
+            </div>
+          </div>
+
+
+          <div class="row col" class:disabled-block={isAutoPack}>
+            <div class="rl-name">{t('createPack.loader')}</div>
+            {#if availabilityChecked && availableLoaders.length < loaders.length}
+              <div class="field-hint" style="margin-bottom:6px;color:var(--yellow)"><i class="ti ti-alert-triangle"></i> {t('createPack.loader.unavailableHint')}</div>
+            {/if}
+            <div class="loader-grid">
+              {#each loaders.filter(l => availableLoaders.includes(l.id)) as l (l.id)}
+                <button type="button" aria-pressed={loader === l.id} class="loader-opt" class:sel={loader === l.id} class:disabled={isAutoPack} onclick={() => !isAutoPack && selectLoader(l.id)}   disabled={isAutoPack}>
+                  <img class="loader-ic" src={l.icon} alt="" style="--lcol:{l.color}" />
+                  <span class="ln">{t(`createPack.loader.${l.id}`)}</span>
+
+                </button>
+              {/each}
+            </div>
+            {#if loader !== 'vanilla'}
+              <div class="flex" style="justify-content:space-between;margin-top:4px">
+                <div class="rl-sub">{t('createPack.loaderVersion')}</div>
+                <VersionPickerModal
+                  value={loaderVersion}
+                  onselect={(v) => loaderVersion = v}
+                  disabled={loaderVersionsLoading || loaderVersions.length === 0 || isAutoPack}
+                  placeholder={loaderVersionsLoading ? '…' : loaderVersions.length === 0 ? t('createPack.loaderVersion.none') : ''}
+                  title={t('createPack.loaderVersion')}
+                  icon="ti-versions"
+                  ariaLabel={t('createPack.loaderVersion')}
+                  emptyText={t('createPack.loaderVersion.none')}
+                  options={loaderVersions.map(v => ({
+                    value: v.version,
+                    label: v.version,
+                    badgeIcon: v.recommended ? 'ti-star' : undefined,
+                    badgeTitle: v.recommended ? t('createPack.loaderVersion.recommended') : undefined
+                  }))}
+                />
+              </div>
+            {/if}
+            {#if !isAutoPack && dirtyVersions}
+              <div class="ver-change-bar">
+                <span class="vcb-note"><i class="ti ti-alert-triangle"></i> {t('pack.basic.versionsChangedHint')}</span>
+              </div>
+            {/if}
+          </div>
+
+          <div class="row" style="border-bottom:none;padding-top:6px">
+            <div style="flex:1"></div>
+            <button class="btn btn-ghost" onclick={openEdit} disabled={saving} use:launcherTip={t('pack.basic.reset')}><i class="ti ti-refresh"></i> {t('pack.basic.reset')}</button>
+            <button class="btn btn-primary" onclick={saveText} disabled={saving || !dirtyAny || !!(dirtyPackId && packIdCheck?.exists)}>
+              <i class="ti {saving ? 'ti-loader spin' : 'ti-device-floppy'}"></i>
+              {saving ? t('pack.basic.saving') : t('pack.basic.save')}
+            </button>
+          </div>
+        {/if}
+      </div>
+    </div>
+
+    <div class="preview-col">
+      {#if !loadingCfg}
+        <AppearanceEditor
+          title={t('pack.basic.appearanceTitle')}
+          desc=""
+          ciClass="violet"
+          {iconPreviewUrl}
+          {iconName}
+          {color}
+          onBrowseIcon={browseIcon}
+          onSelectPreset={selectPresetIcon}
+          onColorChange={(c: string) => color = c}
+          {backgroundPreviewUrl}
+          {backgroundRemovePending}
+          onBrowseBackground={browseBackground}
+          onRemoveBackground={removeBackground}
+          autoSaveState={autoSaving ? 'saving' : (autoSavedTick > 0 ? 'saved' : 'idle')}
+        />
+      {/if}
+    </div>
+  </div>
+{:else if kind === 'shaurma'}
+  <div class="card">
+    <div class="card-head">
+      <div class="ci"><i class="ti ti-info-circle"></i></div>
+      <div class="ctw"><div class="ct">{t('pack.tab.basic')}</div></div>
+    </div>
+    <div class="row">
+      <div class="row-label"><div class="rl-name">{t('pack.basic.name')}</div></div>
+      <div class="rl-name">{pack.name}</div>
+    </div>
+    <div class="row">
+      <div class="row-label"><div class="rl-name">{t('pack.basic.version')}</div></div>
+      <div class="select field-locked"><i class="ti ti-versions lf"></i>{pack.mc_version}</div>
+    </div>
+    <div class="row">
+      <div class="row-label"><div class="rl-name">{t('pack.basic.loader')}</div></div>
+      <div class="select field-locked"><i class="ti ti-package lf"></i>{pack.loader_type} {pack.loader_version}</div>
+    </div>
+    {#if pack.description}
+      <div class="row col">
+        <div class="rl-name">{t('pack.basic.description')}</div>
+        <div style="font-size:12.5px;color:var(--text-mute);line-height:1.55">{pack.description}</div>
+      </div>
+    {/if}
+    <div class="row">
+      <div class="row-label"><div class="rl-name">{t('pack.basic.updated')}</div></div>
+      <div class="mono" style="font-size:11.5px;color:var(--text-mute)">{pack.updated_at}</div>
+    </div>
+  </div>
+  {#if kind === 'shaurma'}
+    <div class="field-hint" style="padding:0 4px"><i class="ti ti-lock"></i> {t('pack.locked.hint')}</div>
+  {/if}
+  <WhitelistPanel packId={pack.id} />
+{/if}
+
+<style>
+  :global(.basic-edit-grid) { margin-bottom:18px; }
+  .basic-main-col { min-width:0; }
+
+
+  .ver-change-bar {
+    display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+    margin-top:8px; padding:8px 12px;
+    background:rgba(245,158,11,.08); border:1px solid rgba(245,158,11,.3);
+    border-radius:var(--r-sm);
+  }
+  .vcb-note {
+    flex:1; min-width:0; font-size:11.5px; color:var(--yellow);
+    display:flex; align-items:center; gap:6px;
+  }
+
+  :global(.loader-opt) { padding:9px 6px; }
+  :global(.loader-opt .loader-ic) { width:24px; height:24px; }
+  :global(.loader-opt .ln) { font-size:var(--fs-min); }
+  :global(.loader-opt .lt) { font-size:var(--fs-min); }
+
+  .field-hint {
+    font-size: 12px;
+    padding: 2px 4px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+</style>

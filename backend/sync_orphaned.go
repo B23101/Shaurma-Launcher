@@ -5,15 +5,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"time"
-
-	"shaurma-launcher-backend/internal/builds"
 	"shaurma-launcher-backend/internal/custompack"
+	"time"
 )
 
-// syncOrphanedToCustomPacks сканує buildsRegistry і реєструє в customPacks
-// ВСІ збірки, яких там ще немає. Викликається при старті ПІСЛЯ buildsReg.Load()
-// і ДО будь-яких API-викликів (launch, rename, configure тощо).
+// syncOrphanedToCustomPacks сканує buildsRegistry і реєструє в customPacks всі збірки, яких там ще немає.
 func (a *App) syncOrphanedToCustomPacks() {
 	if a.customPacks == nil || a.buildsReg == nil {
 		return
@@ -26,21 +22,16 @@ func (a *App) syncOrphanedToCustomPacks() {
 
 	registered := 0
 	for _, id := range a.buildsReg.AllIDs() {
-		// Пропускаємо якщо вже є в customPacks
 		if _, exists := a.customPacks.Get(id); exists {
 			continue
 		}
-		// Пропускаємо Shaurma-збірки — вони НІКОЛИ не стають кастомними.
-		if entry, ok := a.buildsReg.Get(id); ok && entry.Kind == builds.KindShaurma {
+		if a.isShaurmaRegistered(id) {
 			continue
 		}
-		// Пропускаємо якщо папка вже є в shaurma_packs/ — це Shaurma-збірка,
-		// яка лишилась в installations/ після невдалої/незавершеної міграції.
 		if _, err := os.Stat(filepath.Join(a.cfg.ShaurmaPacksDir(), id)); err == nil {
 			continue
 		}
 
-		// Читаємо instance.json з дефолтної теки кастомних збірок
 		instDir := filepath.Join(a.cfg.InstancesDir(), id)
 		cfgPath := filepath.Join(instDir, "instance.json")
 		raw, err := os.ReadFile(cfgPath)
@@ -48,8 +39,6 @@ func (a *App) syncOrphanedToCustomPacks() {
 			continue
 		}
 
-		// Читаємо ПОВНІСТЮ як Pack (а НЕ як InstanceConfig) щоб
-		// не втратити унікальні поля (importState, blockedMods тощо).
 		var pack custompack.Pack
 		if json.Unmarshal(raw, &pack) != nil {
 			continue

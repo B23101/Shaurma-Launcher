@@ -1,25 +1,4 @@
-// Пакет prismmeta — клієнт мета-сервера Prism Launcher
-// (https://meta.prismlauncher.org/v1/<uid>/index.json) — ТОГО САМОГО
-// джерела даних, з якого Prism бере версії лоадерів для своєї форми
-// створення інстансу.
-//
-// На відміну від сирих Maven/мета-API, Prism-meta індекс вже містить:
-//   - requires: [{uid: "net.minecraft", equals: "<mc>"}] — сумісність
-//     версії з конкретною версією Minecraft (для Forge/NeoForge це
-//     авторитетний спосіб фільтрації, без хевристик на кшталт
-//     "mcVersion-префікс" чи "короткий префікс 21.1." — саме префіксна
-//     хевристика втрачала NeoForge 1.20.1, де версії нумеруються 47.1.x);
-//   - recommended: true/false — прапорець рекомендованої версії (Prism
-//     RecommendedRole). Якщо для MC-версії прапорець не заданий — Prism
-//     обирає найновішу (VersionProxyModel::getRecommended повертає перший
-//     рядок = найновіший за часом);
-//   - releaseTime — час випуску (Prism сортує списки за ним, SortRole =
-//     rawTime, DescendingOrder).
-//
-// Фільтрація за MC і вибір рекомендованої відтворюють поведінку Prism
-// 1:1: CustomPage::loaderFilterChanged (exact-filter за ParentVersionRole =
-// minecraftVersion) + VersionSelectWidget::selectRecommended →
-// VersionProxyModel::getRecommended.
+// Пакет prismmeta.
 package prismmeta
 
 import (
@@ -34,8 +13,7 @@ import (
 	"shaurma-launcher-backend/internal/versions"
 )
 
-// UID компонентів, які цей клієнт використовує (ті самі, що в Prism:
-// Component.cpp — net.minecraftforge / net.neoforged).
+// UID компонентів, які цей клієнт використовує.
 const (
 	UIDForge    = "net.minecraftforge"
 	UIDNeoForge = "net.neoforged"
@@ -64,8 +42,7 @@ type index struct {
 	Versions      []IndexEntry `json:"versions"`
 }
 
-// Client — клієнт meta.prismlauncher.org з кешем індексів (TTL 30 хв,
-// як кеш VersionsProvider — версії оновлюються рідко).
+// Client — клієнт meta.prismlauncher.org з кешем індексів.
 type Client struct {
 	httpClient *http.Client
 	base       string
@@ -89,14 +66,12 @@ func NewClient() *Client {
 	}
 }
 
-// Index повертає список версій компонента (uid) з meta.prismlauncher.org,
-// ВПОРЯДКОВАНИЙ ЗА СПАДАННЯМ часу випуску (найновіші перші) — так само,
-// як Prism VersionList::setVersions() (sort by rawTime, DescendingOrder).
+// Index повертає список версій компонента (uid) з meta.prismlauncher.org.
 func (c *Client) Index(uid string) ([]IndexEntry, error) {
 	c.mu.Lock()
 	if e, ok := c.cache[uid]; ok && time.Since(e.at) < cacheTTL {
 		entries := make([]IndexEntry, len(e.entries))
-		copy(entries, e.entries) // копія — кеш не можна мутувати ззовні
+		copy(entries, e.entries)
 		c.mu.Unlock()
 		return entries, nil
 	}
@@ -126,16 +101,12 @@ func (c *Client) Index(uid string) ([]IndexEntry, error) {
 	c.cache[uid] = cachedIndex{entries: idx.Versions, at: time.Now()}
 	c.mu.Unlock()
 
-	// Повертаємо копію — кешований зріз залишається приватним для клієнта.
 	out := make([]IndexEntry, len(idx.Versions))
 	copy(out, idx.Versions)
 	return out, nil
 }
 
-// FilterByMinecraft повертає версії, сумісні з вказаною версією Minecraft:
-// requires містить {uid: "net.minecraft", equals: mcVersion}. Це точний
-// аналог exact-фільтра Prism за ParentVersionRole у
-// CustomPage::loaderFilterChanged. Порядок зберігається (час спадання).
+// FilterByMinecraft повертає версії, сумісні з вказаною версією Minecraft.
 func FilterByMinecraft(entries []IndexEntry, mcVersion string) []IndexEntry {
 	var out []IndexEntry
 	for _, e := range entries {
@@ -149,10 +120,7 @@ func FilterByMinecraft(entries []IndexEntry, mcVersion string) []IndexEntry {
 	return out
 }
 
-// RecommendedVersion — порт VersionProxyModel::getRecommended(): серед
-// відсортованого (час спадання) списку повертає ОСТАННІЙ рядок з
-// recommended=true; якщо таких немає — перший рядок (найновіший). Саме
-// так Prism обирає версію, що буде виділена у списку лоадера.
+// RecommendedVersion — порт VersionProxyModel::getRecommended().
 func RecommendedVersion(entries []IndexEntry) string {
 	if len(entries) == 0 {
 		return ""
@@ -169,10 +137,7 @@ func RecommendedVersion(entries []IndexEntry) string {
 	return rec
 }
 
-// SortByReleaseTimeDesc сортує за спаданням часу випуску (найновіші
-// перші), як Prism VersionList::setVersions (SortRole = rawTime).
-// Рівні/невалідні часи долаються FlexVer-порівнянням (новіша версія
-// першою) — той самий алгоритм, що в internal/versions.
+// SortByReleaseTimeDesc сортує за спаданням часу випуску (найновіші перші).
 func SortByReleaseTimeDesc(entries []IndexEntry) {
 	sort.SliceStable(entries, func(i, j int) bool {
 		ti := parseTime(entries[i].ReleaseTime)
@@ -192,9 +157,7 @@ func parseTime(s string) time.Time {
 	return t
 }
 
-// IsStableVersion — чи версія стабільна (не пре-реліз). Prism-meta
-// позначає пре-релізи суфіксами "-beta"/"-alpha"/"-rc" тощо; стабільність
-// використовується фронтендом як підказка (LoaderVersionEntry.Stable).
+// IsStableVersion — чи версія стабільна (не пре-реліз).
 func IsStableVersion(v string) bool {
 	lv := strings.ToLower(v)
 	for _, m := range []string{"-beta", "-alpha", "-rc", "-pre", "-snapshot", "-experiment", " pre-release"} {

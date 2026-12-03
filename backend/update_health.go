@@ -9,16 +9,14 @@ import (
 	"shaurma-launcher-backend/internal/crashguard"
 )
 
-// updateHealthFile — контракт з оновлювачем (updater-backend/internal/newupdate:
-// HealthFileName): {"version": "...", "at": "..."}.
+// updateHealthFile — контракт з оновлювачем.
 const updateHealthFile = "update-health.json"
 
-// updateHealthDelay — скільки backend має пропрацювати без краху, щоб версія
-// вважалась робочою.
+// updateHealthDelay — скільки backend має пропрацювати без краху, щоб версія вважалась робочою.
 const updateHealthDelay = 20 * time.Second
 
 func markUpdateHealthy(installDir, version string) {
-	defer crashguard.Recover("update_health.go:markUpdateHealthy")
+	defer crashguard.Recover("markUpdateHealthy")
 	if installDir == "" || version == "" {
 		return
 	}

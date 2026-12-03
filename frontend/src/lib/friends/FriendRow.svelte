@@ -1,11 +1,6 @@
 <script lang="ts">
   import { tip as launcherTip } from './tooltip'
 
-  // ── Картка друга ────────────────────────────────────────────────────────
-  // Фіксована висота 64px → список не стрибає, а браузер пропускає paint рядків
-  // поза екраном (content-visibility). Дії при наведенні лежать ПОВЕРХ картки
-  // (position:absolute), тож нік ніколи не стискається. У грі — картка
-  // підсвічується кольором збірки гравця.
   import { useFriendsStore, clean, safeColor, initialOf } from './FriendsStore.svelte'
   import { t } from '../i18n.svelte'
   import { tip } from './tooltip'
@@ -18,7 +13,6 @@
     selected?: boolean
     compact?: boolean
     animate?: boolean
-    /** Не друг (колишній / незнайомець): без присутності, запрошень і профілю. */
     readonly?: boolean
     subtitle?: string
   } = $props()
@@ -27,7 +21,9 @@
   const status = $derived(readonly ? 'offline' : (f.presence?.status ?? 'offline'))
   const unread = $derived(s.unreadOf(f.accountId))
   const pack = $derived(status === 'in_game' ? clean(f.presence?.packName) : '')
-  const pc = $derived(safeColor(f.presence?.packColor))
+  const shaurmaColor = $derived(pack ? s.shaurmaPackColor(pack) : undefined)
+  const isShaurma = $derived(shaurmaColor !== undefined)
+  const pc = $derived(safeColor(f.presence?.packColor) || shaurmaColor || '')
   const typing = $derived(!!s.typingNow[f.accountId])
   const muted = $derived(s.isMuted(f.accountId))
   const name = $derived(clean(f.nickname))
@@ -59,7 +55,9 @@
       {:else if subtitle}
         <div class="fr-sub">{subtitle}</div>
       {:else if pack}
-        <div class="fr-pill"><span>{pack}</span></div>
+        <div class="fr-pill" class:shaurma={isShaurma}>
+          {#if isShaurma}<i class="ti ti-flame" use:launcherTip={t('social.pack.shaurma')}></i>{/if}<span>{pack}</span>
+        </div>
       {:else if status === 'in_game'}
         <div class="fr-pill"><span>{t('social.playing')}</span></div>
       {:else if status === 'away'}
@@ -103,9 +101,6 @@
 
   .fr-av { position: relative; flex: 0 0 auto; padding: 0; border: 0; background: none; border-radius: 12px; line-height: 0; cursor: pointer; transition: transform .18s var(--ff-spring); }
   .fr-av:not(:disabled):hover { transform: scale(1.06); }
-  /* disabled-кнопка не віддає клік батьківському рядку: у згорнутому списку аватар — майже вся клікабельна
-     площа, тож чат відкривався лише при кліку повз нього («не з першого разу»). pointer-events:none
-     пропускає клік до .fr, який і відкриває чат. */
   .fr-av:disabled { cursor: inherit; pointer-events: none; }
   .fr-av:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
   .fr-ub { position: absolute; top: -6px; right: -8px; min-width: 16px; height: 16px; padding: 0 4px; font-size: var(--fs-min); border: 2px solid var(--fl-bg, var(--bg-panel)); box-sizing: content-box; }
@@ -122,16 +117,17 @@
   .fr-sub.game i { flex: 0 0 auto; font-size: 13px; color: var(--pc); }
   .fr-sub.game span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* «У грі» — пілюля з назвою збірки (як .game-pill у макеті). */
   .fr-pill { display: inline-flex; align-self: flex-start; max-width: 100%; margin-top: 1px; padding: 1px 6px; border-radius: 6px; overflow: hidden;
     font: 600 10.5px/1.35 var(--font-ui); color: var(--orange); background: rgba(var(--orange-rgb), .14); border: 1px solid rgba(var(--orange-rgb), .28); }
   .fr-pill span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fr-pill.shaurma { align-items: center; gap: 4px; color: color-mix(in srgb, var(--pc) 85%, var(--text));
+    background: color-mix(in srgb, var(--pc) 15%, transparent); border-color: color-mix(in srgb, var(--pc) 38%, transparent); }
+  .fr-pill.shaurma i { flex: 0 0 auto; font-size: 11px; line-height: 1; color: var(--pc); }
 
   .fr-tail { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
   .fr-muted { font-size: 14px; color: var(--text-dim); }
   .fr-unread { min-width: 18px; height: 18px; border-radius: 9px; font-size: var(--fs-min); box-shadow: 0 4px 12px rgba(var(--orange-rgb), .35); }
 
-  /* Швидка дія: накладається на правий край, а не штовхає вміст. */
   .fr-act { position: absolute; right: 5px; top: 0; bottom: 0; display: flex; align-items: center; padding-left: 26px; opacity: 0; pointer-events: none; transition: opacity .14s;
     background: linear-gradient(90deg, transparent, var(--fl-bg, var(--bg-panel)) 24px); border-radius: 0 10px 10px 0; }
   .fr:hover .fr-act, .fr:focus-within .fr-act { opacity: 1; pointer-events: auto; }

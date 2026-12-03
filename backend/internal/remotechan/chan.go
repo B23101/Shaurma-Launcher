@@ -1,22 +1,4 @@
-// Package remotechan — захищений прямий канал між лаунчерами друзів (для консолі/керування
-// сервером поза VPS-релеєм).
-//
-// ЩО ГАРАНТУЄ (і чому «чужий не вставить свої правила»):
-//  1. ДОПУСК ВІД VPS. Власник приймає з'єднання лише з мандатом VPS (підпис Ed25519 закріпленого
-//     ключа) на операцію p2p_open: «VPS щойно перевірив, що цей друг — друг, і має право на
-//     консоль цього сервера». Мандат прив'язаний до ОДНОРАЗОВОГО ключа рукостискання друга
-//     (хеш), тож його не можна перехопити й використати з іншим ключем чи пізніше.
-//  2. ВЗАЄМНА АВТЕНТИФІКАЦІЯ ЧЕРЕЗ VPS. Друга засвідчує сам мандат (VPS підписав «це друг X» і
-//     прив'язав до його одноразового ключа; довести володіння ключем можна лише завершивши
-//     обмін). Власника засвідчує ключ Ed25519, який його лаунчер зареєстрував у VPS і який VPS
-//     вклав у той самий мандат: клієнт перевіряє підпис рукостискання саме цим ключем. Тож
-//     підмінити будь-яку сторону в мережі неможливо, навіть перехопивши чужий мандат.
-//  3. ШИФРУВАННЯ Й ЦІЛІСНІСТЬ. Ключі сесії = X25519 (одноразові ключі, тож forward secrecy),
-//     зв'язані з хешем усього рукостискання. Кожен кадр —
-//     XChaCha20-Poly1305 з лічильником: підробка, повтор, перестановка чи відрізання кадру
-//     рве з'єднання.
-//
-// Пакет не знає про мережу: працює над будь-яким net.Conn (tsnet, TCP, net.Pipe у тестах).
+// Package remotechan.
 package remotechan
 
 import (
@@ -45,16 +27,13 @@ const (
 	magic            = "SHRC1"
 	handshakeTimeout = 10 * time.Second
 	maxHello         = 4096
-	// MaxMessage — межа одного повідомлення каналу.
-	MaxMessage = 32 * 1024
-	// MaxLifetime — жорстка стеля життя каналу; далі треба новий мандат від VPS.
-	MaxLifetime = 30 * time.Minute
+	MaxMessage       = 32 * 1024
+	MaxLifetime      = 30 * time.Minute
 
-	// OpP2POpen — операція мандата VPS на пряме підключення.
 	OpP2POpen = "p2p_open"
 )
 
-// Помилки рукостискання. Назовні (по мережі) нічого не пояснюємо — просто рвемо з'єднання.
+// Помилки рукостискання.
 var (
 	ErrHandshake = errors.New("remotechan: handshake failed")
 	ErrMandate   = errors.New("remotechan: mandate rejected")
@@ -63,7 +42,7 @@ var (
 	ErrFrame     = errors.New("remotechan: bad frame")
 )
 
-// Ephemeral — одноразовий ключ рукостискання друга. Створюється ДО запиту мандата в VPS.
+// Ephemeral — одноразовий ключ рукостискання друга.
 type Ephemeral struct{ priv *ecdh.PrivateKey }
 
 // NewEphemeral генерує одноразовий X25519-ключ.
@@ -92,17 +71,17 @@ type hello struct {
 
 type helloReply struct {
 	Eph []byte `json:"eph"`
-	Sig []byte `json:"sig"` // Ed25519 власника над хешем рукостискання
+	Sig []byte `json:"sig"`
 }
 
 // DialParams — параметри друга (ініціатора).
 type DialParams struct {
-	Self      string               // мій accountId
-	Owner     string               // accountId власника (з ним говоримо)
-	ServerID  string               // сервер власника
-	Mandate   social.RemoteMandate // отриманий від VPS на rs_p2p_open
-	Ephemeral *Ephemeral           // той самий ключ, хеш якого вже в мандаті
-	VPSKey    ed25519.PublicKey    // закріплений ключ VPS: мандат перевіряємо ТАК САМО, як власник
+	Self      string
+	Owner     string
+	ServerID  string
+	Mandate   social.RemoteMandate
+	Ephemeral *Ephemeral
+	VPSKey    ed25519.PublicKey
 	Now       func() time.Time
 }
 
@@ -110,12 +89,12 @@ type DialParams struct {
 type AcceptParams struct {
 	Self     string
 	VPSKey   func() ed25519.PublicKey
-	HostKey  ed25519.PrivateKey         // приватна частина ключа, зареєстрованого у VPS
-	IsFriend func(friendID string) bool // актуальний список друзів лаунчера
+	HostKey  ed25519.PrivateKey
+	IsFriend func(friendID string) bool
 	Now      func() time.Time
 }
 
-// Conn — встановлений захищений канал. Повідомлення (не потік): Send/Recv.
+// Conn — встановлений захищений канал.
 type Conn struct {
 	c        net.Conn
 	sendMu   sync.Mutex
@@ -196,7 +175,7 @@ func checkMandate(pub ed25519.PublicKey, m social.RemoteMandate, now time.Time) 
 
 func hostSigInput(th []byte) []byte { return append([]byte("SHAURMA-P2P-HOST\n"), th...) }
 
-// Dial виконує рукостискання з боку друга. conn — вже встановлене транспортне з'єднання до власника.
+// Dial виконує рукостискання з боку друга.
 func Dial(conn net.Conn, p DialParams) (*Conn, error) {
 	if p.Ephemeral == nil {
 		return nil, ErrHandshake
@@ -212,7 +191,7 @@ func Dial(conn net.Conn, p DialParams) (*Conn, error) {
 	}
 	hostPub, err := base64.StdEncoding.DecodeString(m.PK)
 	if err != nil || len(hostPub) != ed25519.PublicKeySize {
-		return nil, ErrMandate // VPS не вказав ключ власника — власника не можна автентифікувати
+		return nil, ErrMandate
 	}
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 	defer conn.SetDeadline(time.Time{}) //nolint:errcheck
@@ -234,7 +213,7 @@ func Dial(conn net.Conn, p DialParams) (*Conn, error) {
 	}
 	th := sha256.Sum256(append(append([]byte{}, hb...), rep.Eph...))
 	if !ed25519.Verify(ed25519.PublicKey(hostPub), hostSigInput(th[:]), rep.Sig) {
-		return nil, ErrAuth // це не той пристрій власника, якого знає VPS
+		return nil, ErrAuth
 	}
 	peer, err := ecdh.X25519().NewPublicKey(rep.Eph)
 	if err != nil {
@@ -251,8 +230,7 @@ func Dial(conn net.Conn, p DialParams) (*Conn, error) {
 	return newConn(conn, c2h, h2c, now())
 }
 
-// Accept виконує рукостискання з боку власника. Повертає канал і accountId друга.
-// Усі відмови — ErrMandate/ErrAuth/ErrHandshake; викликач просто закриває з'єднання.
+// Accept виконує рукостискання з боку власника.
 func Accept(conn net.Conn, p AcceptParams) (*Conn, string, social.RemoteMandate, error) {
 	now := time.Now
 	if p.Now != nil {
@@ -273,15 +251,12 @@ func Accept(conn net.Conn, p AcceptParams) (*Conn, string, social.RemoteMandate,
 	if json.Unmarshal(hb, &h) != nil || len(h.Eph) != 32 || len(p.HostKey) != ed25519.PrivateKeySize {
 		return nil, "", empty, ErrHandshake
 	}
-	// 1. мандат VPS: той самий друг, цей власник, цей сервер, саме цей одноразовий ключ,
-	//    і VPS вказав САМЕ мій ключ каналу (інакше мандат видано для іншого пристрою).
 	m := h.Mandate
 	ownPub := p.HostKey.Public().(ed25519.PublicKey)
 	if checkMandate(p.VPSKey(), m, now()) != nil || m.Owner != p.Self || m.Friend != h.Friend || m.Srv != h.Srv ||
 		m.CT != pubHash(h.Eph) || m.PK != base64.StdEncoding.EncodeToString(ownPub) {
 		return nil, "", empty, ErrMandate
 	}
-	// 2. друг — ще й за моїм локальним списком
 	if !p.IsFriend(h.Friend) {
 		return nil, "", empty, ErrAuth
 	}
@@ -304,7 +279,6 @@ func Accept(conn net.Conn, p AcceptParams) (*Conn, string, social.RemoteMandate,
 		return nil, "", empty, ErrHandshake
 	}
 	c2h, h2c := derive(dh, th[:])
-	// 3. друг доводить володіння одноразовим ключем з мандата (без нього ключів сесії не вивести).
 	tag, err := readFrame(conn, 64)
 	if err != nil || subtle.ConstantTimeCompare(tag, hm(c2h, []byte("SHAURMA-P2P-CLIENT"), th[:])) != 1 {
 		return nil, "", empty, ErrAuth
@@ -331,8 +305,7 @@ func (c *Conn) Send(msg []byte) error {
 	return writeFrame(c.c, ct)
 }
 
-// Recv читає й розшифровує одне повідомлення. Будь-яка підробка/повтор/пропуск — помилка (з'єднання
-// після цього непридатне й закривається).
+// Recv читає й розшифровує одне повідомлення.
 func (c *Conn) Recv() ([]byte, error) {
 	c.recvMu.Lock()
 	defer c.recvMu.Unlock()

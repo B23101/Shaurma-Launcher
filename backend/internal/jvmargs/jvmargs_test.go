@@ -6,13 +6,12 @@ import (
 )
 
 func TestLevels(t *testing.T) {
-	// arg, blockedForPack (A), userAllowed (B)
 	cases := []struct {
 		arg  string
 		a, b bool
 	}{
 		{"-javaagent:x.jar", true, false},
-		{"-JavaAgent:x.jar", true, false}, // без урахування регістру
+		{"-JavaAgent:x.jar", true, false},
 		{"-agentlib:jdwp=transport=dt_socket", true, false},
 		{"-agentpath:/x.so", true, false},
 		{`-XX:OnError="calc"`, true, false},

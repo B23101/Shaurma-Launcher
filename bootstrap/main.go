@@ -1,30 +1,5 @@
 package main
 
-// bootstrap.go — Shell A: ОДНОРАЗОВИЙ мінімальний завантажувач, вбудований
-// у setup.exe.
-//
-// СХЕМА (за ТЗ користувача «~»):
-//   setup.exe ставить лише цей файл як ShaurmLauncher.exe (або
-//   ShaurmLauncherBase.exe для base-редакції) — легкий, без Wails/WebView2,
-//   без бізнес-логіки. При ПЕРШОМУ запуску він:
-//     1. качає з CDN РЕАЛЬНИЙ shell (той самий файл, але повний Wails-shell,
-//        який вміє завантажувати updater.dll/backend.dll/frontend і показувати
-//        головне вікно) у <self>.new;
-//     2. перейменовує СЕБЕ (активний процес) у <self>~ — Windows дозволяє
-//        rename запущеного exe;
-//     3. ставить .new на оригінальне місце;
-//     4. перезапускає лаунчер з НОВОГО файлу і завершується. Далі — все як
-//        раніше: реальний shell сам качає оновлювач і компоненти.
-//
-// НАВІЩО ТАК: setup.exe завжди маленький і ОДНАКОВИЙ (цей bootstrap не
-// змінюється ніколи — лише якщо зміниться CDN/токен, а це -X ldflags, не
-// код) → хеш setup стабільний → SmartScreen-репутація накопичується і не
-// скидається між релізами. Реальний shell оновлюється через апдейтер
-// (self-update через .new, див. shell/updater_phase.go).
-//
-// Збірка: CGO_ENABLED=0 (чистий syscall-білд), `go build` з -H windowsgui
-// (без консольного вікна). Токен каналу вшивається через -X main.cdnToken.
-
 import (
 	"bytes"
 	"context"
@@ -45,25 +20,17 @@ import (
 	"unsafe"
 )
 
-// cdnBase — базова адреса CDN worker'а. Перевизначається на етапі збірки:
-// -X main.cdnBase=...
+// cdnBase — базова адреса CDN worker'а.
 var cdnBase = "https://shaurma-proxy.shaurmaofficial2210.workers.dev"
 
-// cdnToken — токен каналу (shaurma/base), вшивається на етапі збірки:
-// -X main.cdnToken=$TokenShaurma (або $TokenBase). Без токена worker віддає
-// 401/403, тож bootstrap без нього не працює.
+// cdnToken — токен каналу (shaurma/base), вшивається на етапі збірки.
 var cdnToken = ""
 
-// shellOldSuffix — суфікс, під яким лишається цей (активний) exe після
-// self-swap. Реальний shell при наступному старті прибирає його
-// (той самий механізм, що в shell/updater_phase.go).
+// shellOldSuffix — суфікс, під яким лишається цей (активний) exe після self-swap.
 const shellOldSuffix = "~"
 
-// minExeSize — мінімальний розмір «схожого на exe» файлу (MZ + розмір) —
-// захист від того, що CDN віддав помилку/HTML замість бінарника.
+// minExeSize — мінімальний розмір «схожого на exe» файлу (MZ + розмір) — захист від того.
 const minExeSize = 1024 * 1024
-
-// ── Маніфест (той самий контракт, що в апдейтера) ───────────────────────
 
 type manifestComponent struct {
 	Path   string `json:"path"`
@@ -77,21 +44,13 @@ type remoteManifest struct {
 	Components []manifestComponent `json:"components"`
 }
 
-// fetchManifest качає launcher-version.json з CDN і знаходить компонент,
-// що відповідає імені цього exe (ShaurmLauncher.exe / ShaurmLauncherBase.exe
-// — реальний shell на CDN має ТОЙ САМИЙ шлях, що й ми).
+// fetchManifest качає launcher-version.json з CDN і знаходить компонент.
 func fetchManifest(exeName string) (*manifestComponent, error) {
 	manifestURL := cdnBase + "/launcher/launcher-version.json"
 	data, err := httpGetLimited(manifestURL, 4<<20, 60*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("не вдалося отримати маніфест: %v", err)
 	}
-	// БЕЗПЕКА: bootstrap ЗАПУСКАЄ те, що скачав, а sha256 бере з маніфесту —
-	// тож без перевірки підпису маніфесту хеш нічого не захищає. Ed25519-
-	// підпис перевіряється над ТОЧНИМИ байтами, що прийшли (до BOM-обрізки).
-	// Ключі вшиті при збірці (-X main.trustedKeys); без ключа (dev-збірка)
-	// перевірка пропускається — release-збірка pack-manager без ключа не
-	// створюється.
 	if manifestSigEnabled() {
 		sig, err := httpGetLimited(manifestURL+".sig", 4096, 60*time.Second)
 		if err != nil {
@@ -101,9 +60,6 @@ func fetchManifest(exeName string) (*manifestComponent, error) {
 			return nil, err
 		}
 	}
-	// build.ps1/інсталятор пишуть launcher-version.json з UTF-8 BOM, а
-	// json.Unmarshal на BOM падає («пошкоджений маніфест» при першому
-	// встановленні). Той самий TrimPrefix, що в updater.
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	var m remoteManifest
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -117,17 +73,11 @@ func fetchManifest(exeName string) (*manifestComponent, error) {
 	return nil, fmt.Errorf("маніфест не містить компонент %s (застарілий деплой на CDN?)", exeName)
 }
 
-// cdnHTTPClient — клієнт для CDN з токеном: редиректи лише на https і ТОЙ
-// САМИЙ хост (інакше X-Shaurma-Token пішов би на сторонній сервер). Для
-// loopback (тести/dev) http дозволено.
+// cdnHTTPClient — клієнт для CDN з токеном.
 func cdnHTTPClient(timeout time.Duration) *http.Client {
 	return cdnHTTPClientNet(timeout, false)
 }
 
-// cdnHTTPClientNet — те саме, але з довшим TLS-handshake (типовий 10 с
-// замало на повільних/фільтрованих мережах → «TLS handshake timeout») і
-// опцією лише-IPv4: зламаний IPv6-маршрут до Cloudflare дає саме такий збій,
-// а при форсованому IPv4 з'єднання проходить.
 func cdnHTTPClientNet(timeout time.Duration, ipv4Only bool) *http.Client {
 	dialer := &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}
 	tr := &http.Transport{
@@ -162,9 +112,7 @@ func cdnHTTPClientNet(timeout time.Duration, ipv4Only bool) *http.Client {
 	}
 }
 
-// doCDN виконує запит із повторами при мережевих збоях (TLS handshake
-// timeout, reset, таймаут): спроби 1-2 — звичайно, 3-4 — лише IPv4, з паузою.
-// HTTP-статуси (401/403/404…) не повторюються — це не мережева проблема.
+// doCDN виконує запит із повторами при мережевих збоях (TLS handshake timeout, reset, таймаут).
 func doCDN(newReq func() (*http.Request, error), timeout time.Duration) (*http.Response, error) {
 	var lastErr error
 	for attempt := 0; attempt < 4; attempt++ {
@@ -205,8 +153,7 @@ func httpGetLimited(url string, limit int64, timeout time.Duration) ([]byte, err
 	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
-// downloadStream качає компонент з CDN у dest (через .part + rename),
-// оновлюючи прогрес у вікні. Повертає помилку при збої мережі/HTTP.
+// downloadStream качає компонент з CDN у dest (через .part + rename), оновлюючи прогрес у вікні.
 func downloadStream(comp *manifestComponent, dest string, onProgress func(pct int)) error {
 	if comp == nil || comp.Size <= 0 || len(comp.SHA256) != 64 {
 		return fmt.Errorf("invalid component size or SHA256")
@@ -219,12 +166,9 @@ func downloadStream(comp *manifestComponent, dest string, onProgress func(pct in
 	if !strings.HasPrefix(url, "http") {
 		url = cdnBase + url
 	}
-	// Токен віддаємо лише НАШОМУ CDN: абсолютний URL з маніфесту на
-	// стороннього хоста — відмова.
 	if !strings.HasPrefix(url, cdnBase+"/") {
 		return fmt.Errorf("відхилено адресу поза довіреним CDN")
 	}
-	// БЕЗПЕКА: токен CDN і виконуваний файл — лише через HTTPS.
 	if !strings.HasPrefix(strings.ToLower(url), "https://") {
 		return fmt.Errorf("відхилено небезпечну адресу завантаження (потрібен https)")
 	}
@@ -313,9 +257,6 @@ func downloadStream(comp *manifestComponent, dest string, onProgress func(pct in
 		return err
 	}
 
-	// ЖОРСТКА перевірка цілісності: sha256 і розмір з маніфесту. Файл, що
-	// не збігся (підміна на CDN/MitM/обрив), не лишається на диску і
-	// ніколи не стає виконуваним.
 	if comp.SHA256 == "" {
 		root.Remove(part)
 		return fmt.Errorf("%s: у маніфесті немає sha256 — встановлення відхилено", comp.Path)
@@ -329,8 +270,6 @@ func downloadStream(comp *manifestComponent, dest string, onProgress func(pct in
 		return fmt.Errorf("%s: sha256 не збігається — перевірка цілісності не пройдена", comp.Path)
 	}
 
-	// Атомарна заміна з ретраями: антивірус сканує щойно записаний файл і
-	// тримає його без FILE_SHARE_DELETE — перший rename часто падає.
 	var rerr error
 	for i := 0; i < 20; i++ {
 		_ = root.Remove(dest)
@@ -365,9 +304,7 @@ func looksLikeExecutable(path string) bool {
 	return magic[0] == 'M' && magic[1] == 'Z'
 }
 
-// applySwap — перейменовує АКТИВНИЙ exe вбік (<self>~) і ставить новий
-// (завантажений) на оригінальне місце. Повертає шлях, який тепер вказує на
-// НОВИЙ файл (його і треба запустити через relaunch).
+// applySwap — перейменовує активний exe вбік (<self>~) і ставить новий (завантажений) на оригінальне місце.
 func applySwap() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -379,11 +316,9 @@ func applySwap() (string, error) {
 	oldPath := filepath.Join(dir, base+shellOldSuffix)
 
 	_ = os.Remove(oldPath)
-	// Крок 1: активний exe -> ~ (rename запущеного exe Windows ДОЗВОЛЯЄ).
 	if err := os.Rename(exe, oldPath); err != nil {
 		return "", fmt.Errorf("не вдалося перейменувати активний exe: %v", err)
 	}
-	// Крок 2: новий exe на оригінальне місце. При невдачі — відкат.
 	if err := os.Rename(newPath, exe); err != nil {
 		_ = os.Rename(oldPath, exe)
 		return "", fmt.Errorf("не вдалося поставити новий exe: %v", err)
@@ -392,8 +327,6 @@ func applySwap() (string, error) {
 }
 
 func main() {
-	// Канал (shaurma/base) — за іменем цього exe (той самий евристик, що
-	// в shell: currentChannel). Токен уже вшитий під конкретну редакцію.
 	if cdnToken == "" {
 		showFatal("Токен CDN не вшитий у збірку (build.ps1: -X main.cdnToken=...) — worker віддає 401/403")
 		os.Exit(1)
@@ -407,18 +340,15 @@ func main() {
 	exeName := filepath.Base(exe)
 	dir := filepath.Dir(exe)
 
-	// 1. Маніфест + компонент реального shell (той самий шлях, що й ми).
 	comp, err := fetchManifest(exeName)
 	if err != nil {
 		showFatal("Не вдалося підготувати оновлення: " + err.Error())
 		os.Exit(1)
 	}
 
-	// 2. Вікно прогресу (нативне, мінімальне).
 	win := newProgressWindow("Shaurma Launcher", "Встановлення компонентів лаунчера...")
 	defer win.destroy()
 
-	// 3. Качаємо реальний shell у <self>.new.
 	newPath := filepath.Join(dir, exeName+".new")
 	if err := downloadStream(comp, newPath, func(pct int) { win.setProgress(pct) }); err != nil {
 		os.Remove(newPath)
@@ -431,7 +361,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 4. Swap: себе -> ~, новий -> на місце.
 	selfPath, err := applySwap()
 	if err != nil {
 		os.Remove(newPath)
@@ -439,9 +368,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 5. Перезапуск з НОВОГО файлу (selfPath тепер вказує на новий exe —
-	//    Windows не оновлює шлях запуску при rename, тож на оригінальному
-	//    шляху вже лежить новий файл).
 	cmd := exec.Command(selfPath, os.Args[1:]...)
 	cmd.Dir = dir
 	if err := cmd.Start(); err != nil {
@@ -451,8 +377,6 @@ func main() {
 	_ = cmd.Process.Release()
 	os.Exit(0)
 }
-
-// ── Мінімальне нативне вікно прогресу (WinAPI, без Wails) ────────────────
 
 var (
 	user32   = syscall.NewLazyDLL("user32.dll")
@@ -545,7 +469,6 @@ func wndProc(hwnd uintptr, m uint32, wParam, lParam uintptr) uintptr {
 		procPostQuitMessage.Call(0)
 		return 0
 	case wmCtlColorStatic:
-		// Текст статусу — світлим на темному фоні.
 		procSetTextColor.Call(wParam, 0x00E8E8E8)
 		procSetBkColor.Call(wParam, 0x00141418)
 		if bgBrush != 0 {
@@ -561,10 +484,8 @@ func wndProc(hwnd uintptr, m uint32, wParam, lParam uintptr) uintptr {
 
 type progressWindow struct{ hwnd uintptr }
 
-// newProgressWindow створює і показує маленьке вікно зі статусом і
-// прогрес-баром (темна тема, як у splash апдейтера).
+// newProgressWindow створює і показує маленьке вікно зі статусом і прогрес-баром.
 func newProgressWindow(title, status string) *progressWindow {
-	// InitCommonControlsEx — для msctls_progress32.
 	icc := struct {
 		dwSize uint32
 		dwICC  uint32
@@ -578,7 +499,7 @@ func newProgressWindow(title, status string) *progressWindow {
 	inst, _, _ := hInst.Call(0)
 
 	if !classCreated {
-		bgBrush, _, _ = procCreateSolidBrush.Call(0x00141418) // RGB(24,20,20)
+		bgBrush, _, _ = procCreateSolidBrush.Call(0x00141418)
 		clsName, _ := syscall.UTF16PtrFromString("ShBootstrapWnd")
 		wcex := wndClassEx{
 			cbSize:        uint32(unsafe.Sizeof(wndClassEx{})),
@@ -602,7 +523,6 @@ func newProgressWindow(title, status string) *progressWindow {
 		cwUsedefault, cwUsedefault, 440, 132,
 		0, 0, inst, 0)
 
-	// Статус-текст.
 	statusPtr, _ := syscall.UTF16PtrFromString(status)
 	procCreateWindowExW.Call(0,
 		uintptr(unsafe.Pointer(mustUTF16("STATIC"))),
@@ -611,7 +531,6 @@ func newProgressWindow(title, status string) *progressWindow {
 		16, 14, 408, 24,
 		hwnd, 0, inst, 0)
 
-	// Прогрес-бар.
 	barHWND, _, _ = procCreateWindowExW.Call(0,
 		uintptr(unsafe.Pointer(mustUTF16("msctls_progress32"))),
 		0,
@@ -636,9 +555,6 @@ func (w *progressWindow) setProgress(pct int) {
 	lastProgress = pct
 	progressMu.Unlock()
 	procPostMessageW.Call(w.hwnd, wmAppProgress, uintptr(pct), 0)
-	// Дренуємо наявні повідомлення НЕБЛОКУЮЧЕ (PeekMessage): GetMessageW
-	// БЛОКУВАВ би тут назавжди — після обробки прогресу черга порожня, і
-	// цикл качки (що викликав setProgress) ніколи б не продовжився.
 	pumpMessages()
 }
 
@@ -647,7 +563,6 @@ func (w *progressWindow) destroy() {
 		return
 	}
 	procPostMessageW.Call(w.hwnd, wmAppDone, 0, 0)
-	// Проженемо цикл повідомлень до WM_QUIT, щоб вікно коректно зникло.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if !pumpMessages() {
@@ -658,15 +573,13 @@ func (w *progressWindow) destroy() {
 	w.hwnd = 0
 }
 
-// pumpMessages обробляє НАЯВНІ повідомлення вікна без блокування:
-// PeekMessageW(PM_REMOVE) повертає 0, коли черга порожня — тоді виходимо.
-// Повертає false після WM_QUIT / wmAppDone (вікно закрите).
+// pumpMessages обробляє наявні повідомлення вікна без блокування.
 func pumpMessages() bool {
 	var m msg
 	for {
 		ret, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, pmRemove)
 		if ret == 0 {
-			return true // черга порожня — нічого більше обробляти
+			return true
 		}
 		if m.message == wmQuit {
 			return false
@@ -697,5 +610,5 @@ func showFatal(text string) {
 	procMessageBoxW := user32.NewProc("MessageBoxW")
 	title, _ := syscall.UTF16PtrFromString("Shaurma Launcher")
 	msg, _ := syscall.UTF16PtrFromString(text)
-	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(msg)), uintptr(unsafe.Pointer(title)), 0x10 /* MB_ICONERROR */)
+	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(msg)), uintptr(unsafe.Pointer(title)), 0x10)
 }

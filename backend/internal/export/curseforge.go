@@ -11,14 +11,6 @@ import (
 	"strconv"
 )
 
-// ── .zip (CurseForge) експорт ───────────────────────────────────────────
-// Формат за docs.curseforge.com (minecraftModpack): zip з manifest.json у
-// корені та overrides/ для файлів, яких немає в files[]. Кожен файл у
-// files[] описує мод через (projectID, fileID) — це копія Prism
-// FlamePackExportTask: моди, що резолвнулись на CurseForge за fingerprint,
-// потрапляють в manifest (без тіла в архіві), а решта (конфіги, світи,
-// нерозв'язані моди...) — у overrides/.
-
 // cfManifest — manifest.json формату CurseForge minecraftModpack.
 type cfManifest struct {
 	ManifestType    string           `json:"manifestType"`
@@ -47,8 +39,7 @@ type cfManifestFile struct {
 	Required  bool `json:"required"`
 }
 
-// CFResolvedFile — файл, знайдений на CurseForge за fingerprint (піде в
-// files[] manifest.json). ProjectID/FileID — числові ID CurseForge.
+// CFResolvedFile — файл, знайдений на CurseForge за fingerprint (піде в files[] manifest.json).
 type CFResolvedFile struct {
 	ProjectID int
 	FileID    int
@@ -56,28 +47,17 @@ type CFResolvedFile struct {
 	IconURL   string
 }
 
-// ── Fingerprint (Murmur2, той самий алгоритм, що в Prism) ──────────────
-// CurseForge ідентифікує файли модів за «fingerprint» — 32-бітним Murmur2
-// хешем вмісту з фільтрацією пробілів/табів/переносів. Точна копія
-// реалізації Prism Launcher (libraries/murmur2/src/MurmurHash2.cpp +
-// modplatform/helpers/HashUtils.cpp): константа m=0x5bd1e995, r=24,
-// початковий хеш 1^size (size = розмір після фільтрації), обробка по 4
-// байти, фінальний зсув. Без цього POST /v1/fingerprints не знаходить файл.
-
-// cfFilterOut — символи, що ігноруються при обчисленні fingerprint
-// (Prism: tab, newline, CR, space).
+// cfFilterOut — символи, що ігноруються при обчисленні fingerprint (Prism: tab, newline, CR, space).
 func cfFilterOut(c byte) bool {
 	return c == 9 || c == 10 || c == 13 || c == 32
 }
 
-// Murmur2Fingerprint рахує CurseForge fingerprint файлу (рядок десяткового
-// числа — саме так його очікує POST /v1/fingerprints).
+// Murmur2Fingerprint рахує CurseForge fingerprint файлу.
 func Murmur2Fingerprint(absPath string) (string, error) {
 	data, err := os.ReadFile(absPath)
 	if err != nil {
 		return "", err
 	}
-	// Розмір ПІСЛЯ фільтрації — потрібен для початкового хешу 1^size.
 	size := 0
 	for _, c := range data {
 		if !cfFilterOut(c) {
@@ -92,7 +72,6 @@ func Murmur2Fingerprint(absPath string) (string, error) {
 
 	var quad [4]byte
 	idx := 0
-	// mix обробляє накопичені 4 байти (або фінальний хвіст).
 	mix := func() {
 		if remaining >= 4 {
 			k := binary.LittleEndian.Uint32(quad[:])
@@ -103,7 +82,6 @@ func Murmur2Fingerprint(absPath string) (string, error) {
 			h ^= k
 			remaining -= 4
 		} else {
-			// Фінальний mix: останні 0-3 байти + зсуви.
 			switch remaining {
 			case 3:
 				h ^= uint32(quad[2]) << 16
@@ -131,14 +109,12 @@ func Murmur2Fingerprint(absPath string) (string, error) {
 			mix()
 		}
 	}
-	// Останній mix — як Prism робить після циклу читання.
 	mix()
 
 	return strconv.FormatUint(uint64(h), 10), nil
 }
 
-// resolveModsCF хешує кандидатів (fingerprint) і резолвить їх через
-// CFResolver. Повертає мапу шлях → CFResolvedFile. Прогрес — по файлу.
+// resolveModsCF хешує кандидатів (fingerprint) і резолвить їх через CFResolver.
 func resolveModsCF(gameDir string, allFiles []string, resolver CFResolver, progress ProgressFn) map[string]CFResolvedFile {
 	if resolver == nil {
 		return nil
@@ -176,7 +152,7 @@ func resolveModsCF(gameDir string, allFiles []string, resolver CFResolver, progr
 	}
 	found, err := resolver.ResolveFingerprints(fps)
 	if err != nil {
-		return nil // мережа/API недоступні — все піде в overrides (валідний пак)
+		return nil
 	}
 	out := map[string]CFResolvedFile{}
 	for _, c := range cands {
@@ -190,10 +166,7 @@ func resolveModsCF(gameDir string, allFiles []string, resolver CFResolver, progr
 	return out
 }
 
-// writeCurseForgeZip створює .zip архів CurseForge-формату. resolved — мапа
-// відносний шлях → файл, що резолвнувся на CurseForge (піде в files[]).
-// Усі інші включені файли — в overrides/. deps — {minecraft, fabric-loader,
-// ...} (тільки minecraft + лоадер використовуються у manifest).
+// writeCurseForgeZip створює .zip архів CurseForge-формату.
 func writeCurseForgeZip(outPath, gameDir string, allFiles []string, resolved map[string]CFResolvedFile, deps map[string]string, name, version, summary, author string, progress ProgressFn) error {
 	f, err := os.Create(outPath)
 	if err != nil {
@@ -203,11 +176,10 @@ func writeCurseForgeZip(outPath, gameDir string, allFiles []string, resolved map
 
 	zw := zip.NewWriter(f)
 
-	// 1. overrides/ — всі включені файли, КРІМ резолвнутих в manifest.
 	overrides := make([]string, 0, len(allFiles))
 	for _, p := range allFiles {
 		if _, ok := resolved[p]; ok {
-			continue // файл описаний в manifest, тіло не дублюємо
+			continue
 		}
 		overrides = append(overrides, p)
 	}
@@ -221,7 +193,6 @@ func writeCurseForgeZip(outPath, gameDir string, allFiles []string, resolved map
 		}
 	}
 
-	// 2. manifest.json — LAST (як Prism: manifest останнім).
 	m := cfManifest{
 		ManifestType:    "minecraftModpack",
 		ManifestVersion: 1,
@@ -237,7 +208,6 @@ func writeCurseForgeZip(outPath, gameDir string, allFiles []string, resolved map
 	if id := cfLoaderID(deps); id != "" {
 		m.Minecraft.ModLoaders = []cfModLoader{{ID: id, Primary: true}}
 	}
-	// Сортуємо шляхи для стабільного виводу.
 	keys := make([]string, 0, len(resolved))
 	for p := range resolved {
 		keys = append(keys, p)
@@ -261,8 +231,7 @@ func writeCurseForgeZip(outPath, gameDir string, allFiles []string, resolved map
 	return f.Close()
 }
 
-// cfLoaderID будує id лоадера для manifest.json (формат Prism: "forge-47.2.0",
-// "fabric-0.16.5", "neoforge-21.1.150" тощо).
+// cfLoaderID будує id лоадера для manifest.json.
 func cfLoaderID(deps map[string]string) string {
 	for _, key := range []string{"fabric-loader", "quilt-loader", "forge", "neoforge"} {
 		if v, ok := deps[key]; ok && v != "" {

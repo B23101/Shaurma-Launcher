@@ -10,12 +10,6 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// TestForgeJsonArgs — запуск Forge 1.20.1 вимагає повного набору аргументів
-// з version.json (модульний шлях -p, --add-modules ALL-MODULE-PATH,
-// --add-opens, -DlegacyClassPath.file, --launchTarget/--fml.*). Перевіряємо,
-// що jsonChainArgs їх збирає, підставляє placeholders, а аргументи, які
-// лаунчер передає сам (RAM, нативки, --username), і нерозв'язані
-// placeholders — пропускає.
 func TestForgeJsonArgs(t *testing.T) {
 	vjson := &VersionJSON{ID: "1.20.1-forge-47.4.10"}
 	vjson.Arguments.JVM = []interface{}{
@@ -26,15 +20,15 @@ func TestForgeJsonArgs(t *testing.T) {
 		"--add-modules", "ALL-MODULE-PATH",
 		"--add-opens", "java.base/java.lang.invoke=cpw.mods.securejarhandler",
 		"-Djava.net.preferIPv6Addresses=system",
-		"-Dlog4j.configurationFile=${path_argument}", // нерозв'язаний → пропускаємо
-		"-Djava.library.path=${natives_directory}",   // передає лаунчер → пропускаємо
-		"-Xmx4G",                                     // передає лаунчер → пропускаємо
+		"-Dlog4j.configurationFile=${path_argument}",
+		"-Djava.library.path=${natives_directory}",
+		"-Xmx4G",
 	}
 	vjson.Arguments.Game = []interface{}{
 		"--launchTarget", "forgeclient",
 		"--fml.forgeVersion", "47.4.10",
 		"--fml.mcVersion", "1.20.1",
-		"--username", "${auth_player_name}", // передає лаунчер → пропускаємо
+		"--username", "${auth_player_name}",
 	}
 
 	mcBase := t.TempDir()
@@ -82,17 +76,13 @@ func TestForgeJsonArgs(t *testing.T) {
 		t.Errorf("Game args не мають містити --username/${: %s", gameJoined)
 	}
 
-	// Файл класшляху має бути записаний поруч із версією.
 	cpFile := filepath.Join(mcBase, "versions", "1.20.1-forge-47.4.10", "1.20.1-forge-47.4.10-classpath.txt")
 	if _, err := os.Stat(cpFile); err != nil {
 		t.Errorf("classpath file не записано: %s (%v)", cpFile, err)
 	}
 }
 
-// TestLegacyForgeArgs — Forge 1.16.5 (Java 8, cpw.mods.modlauncher): у json
-// НЕМАЄ -p/--add-modules/--add-opens, тож ланцюг не має вважатись bootstrap,
-// але -DlegacyClassPath.file, -DignoreList і --launchTarget/--fml.* мають
-// збиратись як завжди.
+// TestLegacyForgeArgs — Forge 1.16.5 (Java 8, cpw.mods.modlauncher).
 func TestLegacyForgeArgs(t *testing.T) {
 	vjson := &VersionJSON{ID: "1.16.5-forge-36.2.39"}
 	vjson.Arguments.JVM = []interface{}{
@@ -100,7 +90,7 @@ func TestLegacyForgeArgs(t *testing.T) {
 		"-DlibraryDirectory=${library_directory}",
 		"-Dfml.ignoreInvalidMinecraftCertificates=true",
 		"-DnativesDirectory=${natives_directory}",
-		"-Dlog4j.configurationFile=${path_argument}", // нерозв'язаний → пропускаємо
+		"-Dlog4j.configurationFile=${path_argument}",
 	}
 	vjson.Arguments.Game = []interface{}{
 		"--launchTarget", "forgeclient",
@@ -138,9 +128,6 @@ func TestLegacyForgeArgs(t *testing.T) {
 	}
 }
 
-// TestClientIdXuidPair — пропущені лаунчером флаги (--username тощо) не мають
-// «проковтувати» наступний флаг як значення: --clientId/${clientid} і
-// --xuid/${auth_xuid} прибираються повністю, без сирого "" у потоці.
 func TestClientIdXuidPair(t *testing.T) {
 	vjson := &VersionJSON{ID: "26.2"}
 	vjson.Arguments.Game = []interface{}{
@@ -167,12 +154,7 @@ func TestClientIdXuidPair(t *testing.T) {
 	}
 }
 
-// TestDuplicateFlagPairs — NeoForge має ДВА однакові --add-opens і ДВА
-// --add-exports. Дедуп ЗА ПАРОЮ флаг/значення має зберегти обидві пари
-// (різні значення) з ПРАВИЛЬНОЮ послідовністю, а не прибрати флаг і
-// лишити його значення сиротою — інакше java сприйняв би значення як
-// ім'я головного класу ("Could not find or load main class
-// java.base.java.lang.invoke=cpw.mods.securejarhandler").
+// TestDuplicateFlagPairs — NeoForge має два однакові --add-opens і два --add-exports.
 func TestDuplicateFlagPairs(t *testing.T) {
 	vjson := &VersionJSON{ID: "neoforge-21.1.233"}
 	vjson.Arguments.JVM = []interface{}{
@@ -192,8 +174,6 @@ func TestDuplicateFlagPairs(t *testing.T) {
 	}
 	jvm, _ := jsonChainArgs(cfg, t.TempDir(), "neoforge-21.1.233", t.TempDir(), t.TempDir(), "1.21", 854, 480, "cp1", true)
 
-	// Пари флаг/значення мають йти ПОСЛІДОВНО — інакше java сприйме
-	// значення без флага як ім'я головного класу.
 	want := strings.Join([]string{
 		"--add-modules", "ALL-MODULE-PATH",
 		"--add-opens", "java.base/java.util.jar=cpw.mods.securejarhandler",
@@ -209,10 +189,7 @@ func TestDuplicateFlagPairs(t *testing.T) {
 	}
 }
 
-// TestRulesArgs — правила version.json {rules:[{os:{name:...}}], value:...}
-// мають оцінюватись проти поточної ОС: windows-правило (HeapDumpPath)
-// потрапляє у JVM на Windows, osx/x86-правила — пропускаються, features-
-// правила (--demo тощо) — пропускаються цілком.
+// TestRulesArgs — правила version.json {rules:[{os:{name:...}}], value:...} мають оцінюватись проти поточної ОС.
 func TestRulesArgs(t *testing.T) {
 	vjson := &VersionJSON{ID: "26.2"}
 	vjson.Arguments.JVM = []interface{}{
@@ -259,8 +236,7 @@ func TestRulesArgs(t *testing.T) {
 	}
 }
 
-// TestFabricEmuArg — для Fabric json містить -DFabricMcEmu=..., і цей аргумент
-// МАЄ потрапити у JVM. Файл класшляху для не-forge лоадерів не пишемо.
+// TestFabricEmuArg — для Fabric json містить -DFabricMcEmu=..., і цей аргумент має потрапити у JVM.
 func TestFabricEmuArg(t *testing.T) {
 	vjson := &VersionJSON{ID: "fabric-loader-0.19.1-1.20.1"}
 	vjson.Arguments.JVM = []interface{}{
@@ -281,7 +257,6 @@ func TestFabricEmuArg(t *testing.T) {
 		t.Errorf("JVM args мають містити -DFabricMcEmu: %s", joined)
 	}
 
-	// Файл класшляху не пишемо (не forge).
 	if _, err := os.Stat(filepath.Join(mcBase, "versions", "fabric-loader-0.19.1-1.20.1", "fabric-loader-0.19.1-1.20.1-classpath.txt")); err == nil {
 		t.Error("для fabric не має бути classpath-файла")
 	}

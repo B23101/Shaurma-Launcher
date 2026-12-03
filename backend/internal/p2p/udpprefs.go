@@ -5,18 +5,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/atomicfile"
 	"strings"
 )
-
-// udpprefs.go — ПОСТІЙНЕ збереження UDP-налаштувань P2P (голосовий чат) по серверах.
 
 const udpPrefsFileName = "udp-prefs.json"
 
 // UDPPref — збережені UDP-налаштування одного сервера.
 type UDPPref struct {
 	Enabled bool `json:"enabled"`
-	// Port — UDP-порт голосу. 0 = «як порт сервера» (дефолт, слідує за портом сервера).
-	Port int `json:"port"`
+	Port    int  `json:"port"`
 }
 
 type udpPrefsFile struct {
@@ -56,19 +54,13 @@ func (a *API) writeUDPPrefsLocked(f udpPrefsFile) error {
 		return err
 	}
 	path := filepath.Join(dir, udpPrefsFileName)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
-		return fmt.Errorf("p2p: запис %s: %w", tmp, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("p2p: заміна %s: %w", path, err)
+	if err := atomicfile.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("p2p: запис %s: %w", path, err)
 	}
 	return nil
 }
 
-// GetUDPPref повертає збережені UDP-налаштування сервера. found=false — користувач
-// ще нічого не зберігав (UI може підхопити старе значення з localStorage).
+// GetUDPPref повертає збережені UDP-налаштування сервера.
 func (a *API) GetUDPPref(serverKey string) (UDPPref, bool) {
 	k, err := cleanPrefKey(serverKey)
 	if err != nil {

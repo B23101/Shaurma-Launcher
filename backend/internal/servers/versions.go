@@ -1,9 +1,4 @@
-// versions.go — версії Minecraft і версії ядра/лоадера для UI створення
-// сервера. Для vanilla/fabric/forge/neoforge/quilt перевикористовує ТОЙ
-// САМИЙ custompack.VersionsProvider, яким живиться "Нова збірка → Вручну"
-// (щоб не тримати два незалежні джерела правди й два кеші для однієї й
-// тієї ж інформації) — Paper/Purpur/Velocity додаються тут окремо, бо їх
-// немає серед клієнтських лоадерів збірок.
+// versions.go — версії Minecraft і версії ядра/лоадера для UI створення сервера.
 package servers
 
 import (
@@ -17,19 +12,13 @@ import (
 	"shaurma-launcher-backend/internal/versions"
 )
 
-// ServerCoreVersionEntry — одна версія ядра сервера для селектора (Paper
-// build, Purpur build, версія Forge/Fabric тощо) — дзеркалить
-// custompack.LoaderVersionEntry, щоб фронтенд використовував ту саму форму
-// даних, що й SelectField у створенні збірки.
 type ServerCoreVersionEntry struct {
 	Version     string `json:"version"`
 	Stable      bool   `json:"stable"`
 	Recommended bool   `json:"recommended"`
 }
 
-// GetServerMCVersions повертає версії Minecraft для селектора "Версія
-// гри" у створенні сервера — той самий список і те саме кешування, що й
-// у створенні збірки.
+// GetServerMCVersions повертає версії Minecraft для селектора "Версія гри" у створенні сервера.
 func (a *API) GetServerMCVersions() ([]custompack.MCVersionEntry, error) {
 	if a.versions == nil {
 		return nil, fmt.Errorf("провайдер версій недоступний")
@@ -37,8 +26,6 @@ func (a *API) GetServerMCVersions() ([]custompack.MCVersionEntry, error) {
 	return a.versions.GetMCVersions()
 }
 
-// GetServerDefaultMCVersion — поточна стабільна версія Minecraft (дефолт
-// селектора при відкритті сторінки створення сервера).
 func (a *API) GetServerDefaultMCVersion() (string, error) {
 	if a.versions == nil {
 		return "", fmt.Errorf("провайдер версій недоступний")
@@ -46,20 +33,12 @@ func (a *API) GetServerDefaultMCVersion() (string, error) {
 	return a.versions.LatestReleaseMCVersion()
 }
 
-// GetServerCoreVersions повертає версії конкретного ядра, сумісні з
-// обраною версією Minecraft, найновіші/рекомендовані першими:
-//
-//	vanilla|velocity  — версій немає (порожній список, поле не показується)
-//	fabric|forge|neoforge|quilt — делегується в custompack.VersionsProvider
-//	paper|purpur      — власні API (fill.papermc.io / purpurmc.org)
+// GetServerCoreVersions повертає версії конкретного ядра.
 func (a *API) GetServerCoreVersions(core, mcVersion string) ([]ServerCoreVersionEntry, error) {
 	switch core {
 	case CoreVanilla:
 		return nil, nil
 	case CoreVelocity:
-		// Velocity — це проксі, який НЕ прив'язаний до версії Minecraft:
-		// версії, які показуємо в селекторі, — це версії самого проксі
-		// (з api.papermc.io/v2/projects/velocity), а не "версія гри".
 		return getVelocityVersions()
 	case CorePaper:
 		return getPaperBuilds(mcVersion)
@@ -83,28 +62,11 @@ func (a *API) GetServerCoreVersions(core, mcVersion string) ([]ServerCoreVersion
 	}
 }
 
-// GetServerAvailableCores повертає ядра, доступні для обраної версії
-// Minecraft (Vanilla/Paper/Purpur/Velocity доступні завжди — вони не
-// прив'язані до реєстру лоадерів збірок; Fabric/Forge/NeoForge/Quilt
-// ховаються, якщо під цю MC немає жодної версії — той самий принцип, що
-// GetAvailableLoaders для збірок).
-//
-// СПОЧАТКУ перевіряється статична межа мінімальної підтримуваної версії
-// (minCoreMCVersion) — детермінований факт про сам лоадер, який не
-// залежить від мережі. Це головне джерело правди: мережевий запит
-// (custompack.GetAvailableLoaders) трактує СВОЮ помилку/таймаут як "лоадер
-// лишається доступним" (щоб не ховати опцію через нестабільний інтернет),
-// тому мережа сама по собі не може безпечно ВІДХИЛИТИ лоадер — лише
-// статична межа може. Обидві перевірки застосовуються: лоадер показується,
-// лише якщо він проходить і статичну межу, і (за наявності мережі) реальний
-// список версій.
+// GetServerAvailableCores повертає ядра.
 func (a *API) GetServerAvailableCores(mcVersion string) []string {
 	available := []string{CoreVanilla, CorePaper, CorePurpur, CoreVelocity}
 	candidates := []string{CoreFabric, CoreForge, CoreNeoForge, CoreQuilt}
 
-	// Крок 1: статичний фільтр — межа, яку сам лоадер ніколи не перетне,
-	// незалежно від мережі (Fabric/Quilt: пре-1.14 intermediary-мапінгів не
-	// існує в природі; форк-лоадери мають свої історичні межі).
 	staticOK := make([]string, 0, len(candidates))
 	for _, c := range candidates {
 		if mcVersion == "" || minCoreMCVersionOK(c, mcVersion) {
@@ -115,10 +77,6 @@ func (a *API) GetServerAvailableCores(mcVersion string) []string {
 		return append(available, staticOK...)
 	}
 
-	// Крок 2: мережева звірка — звужує staticOK (не розширює): якщо
-	// GetLoaderVersions дає ПОРОЖНІЙ список (а не помилку), це остаточне
-	// підтвердження несумісності навіть у межах статичного порогу
-	// (наприклад форк випустив підтримку із затримкою після релізу MC).
 	networkAvail := map[string]bool{}
 	for _, l := range a.versions.GetAvailableLoaders(mcVersion) {
 		networkAvail[string(l)] = true
@@ -131,49 +89,34 @@ func (a *API) GetServerAvailableCores(mcVersion string) []string {
 	return available
 }
 
-// minCoreMCVersionOK — статична, offline-детермінована перевірка: чи
-// теоретично МІГ БИ цей лоадер підтримувати вказану версію Minecraft.
-// Це факти про сам лоадер (коли з'явився, з якої версії MC працює), а не
-// мережевий здогад — тому лишається коректним навіть без інтернету і не
-// залежить від того, як конкретний meta-API відповідає на неіснуючу версію.
+// minCoreMCVersionOK — статична, offline-детермінована перевірка.
 func minCoreMCVersionOK(core, mcVersion string) bool {
 	var minVersion string
 	switch core {
 	case CoreFabric, CoreQuilt:
-		minVersion = "1.14" // Fabric/Quilt intermediary-мапінги існують лише з 1.14
+		minVersion = "1.14"
 	case CoreNeoForge:
-		minVersion = "1.20.1" // NeoForge — форк Forge, з'явився після розколу в 1.20.1
+		minVersion = "1.20.1"
 	case CoreForge:
-		minVersion = "1.1" // Forge (Minecraft Forge) існує з дуже ранніх версій
+		minVersion = "1.1"
 	default:
 		return true
 	}
 	return versions.Compare(mcVersion, minVersion) >= 0
 }
 
-// ── Velocity (fill.papermc.io v3) ───────────────────────────────────────
-//
-// PaperMC закрив свій старий v2 API (api.papermc.io/v2 тепер віддає
-// 410 Gone) — увесь новий код ходить у v3 (fill.papermc.io). Velocity тут
-// описується з java-вимогою кожної версії: у v3-відповіді є
-// java.version.minimum (4.x потребує Java 25, 3.5.x — Java 21), і це
-// єдине надійне джерело правди для автовибору Java проксі.
-
-// velocityCandidate — одна версія Velocity з даними, потрібними для
-// селектора UI, install-дефолту та автовибору Java.
 type velocityCandidate struct {
-	Version   string // "4.1.1" або "4.1.1-SNAPSHOT"
-	JavaMajor int    // мінімальна Java з API (25/21)
-	Builds    int    // кількість опублікованих білдів (0 = пусто)
-	Supported bool   // status == "SUPPORTED"
+	Version   string
+	JavaMajor int
+	Builds    int
+	Supported bool
 }
 
 var velocityCandMu sync.Mutex
 var velocityCandCache []velocityCandidate
 var velocityCandAt time.Time
 
-// velocityCandidates повертає версії Velocity з fill.papermc.io v3,
-// найновіші першими (так віддає API). Кешується на cacheTTLServers.
+// velocityCandidates повертає версії Velocity з fill.papermc.io v3, найновіші першими (так віддає API).
 func velocityCandidates() ([]velocityCandidate, error) {
 	velocityCandMu.Lock()
 	defer velocityCandMu.Unlock()
@@ -209,7 +152,7 @@ func velocityCandidates() ([]velocityCandidate, error) {
 		}
 		jm := v.Version.Java.Version.Minimum
 		if jm == 0 {
-			jm = 21 // фолбек: невідомо — консервативний мінімум Velocity 3.x
+			jm = 21
 		}
 		out = append(out, velocityCandidate{
 			Version:   v.Version.ID,
@@ -228,10 +171,7 @@ func (c velocityCandidate) velocityStable() bool {
 	return !strings.HasSuffix(c.Version, "-SNAPSHOT") && c.Builds > 0
 }
 
-// velocityRecommended повертає найкращу версію за замовчуванням:
-// найновіша підтримувана стабільна з білдами (4.1.1), якщо такої немає —
-// найновіша стабільна, далі — просто найновіша. (cands йдуть від нових до
-// старих, тому перший збіг і є найновішим.)
+// velocityRecommended повертає найкращу версію за замовчуванням.
 func velocityRecommended(cands []velocityCandidate) (velocityCandidate, bool) {
 	for _, c := range cands {
 		if c.velocityStable() && c.Supported {
@@ -249,9 +189,7 @@ func velocityRecommended(cands []velocityCandidate) (velocityCandidate, bool) {
 	return velocityCandidate{}, false
 }
 
-// velocityJavaForVersion повертає мінімальну Java для конкретної версії
-// проксі (за кешем), або Java 25 (вимога поточної 4.x) як безпечний
-// дефолт — Java 25 запускає і 3.x (мінімум 21), і 4.x (мінімум 25).
+// velocityJavaForVersion повертає мінімальну Java для конкретної версії проксі (за кешем).
 func velocityJavaForVersion(loaderVer string) int {
 	if loaderVer != "" {
 		if cands, err := velocityCandidates(); err == nil {
@@ -265,9 +203,7 @@ func velocityJavaForVersion(loaderVer string) int {
 	return 25
 }
 
-// getVelocityVersions повертає версії Velocity для селектора "Новий
-// сервер → Проксі": версії САМОГО проксі ("4.1.1" тощо), не версії
-// Minecraft — проксі байдуже, яка версія гри.
+// getVelocityVersions повертає версії Velocity для селектора "Новий сервер → Проксі".
 func getVelocityVersions() ([]ServerCoreVersionEntry, error) {
 	cands, err := velocityCandidates()
 	if err != nil {
@@ -277,7 +213,7 @@ func getVelocityVersions() ([]ServerCoreVersionEntry, error) {
 	out := make([]ServerCoreVersionEntry, 0, len(cands))
 	for _, c := range cands {
 		if c.Builds == 0 {
-			continue // немає жодного білда — не показуємо в селекторі
+			continue
 		}
 		out = append(out, ServerCoreVersionEntry{
 			Version:     c.Version,
@@ -287,8 +223,6 @@ func getVelocityVersions() ([]ServerCoreVersionEntry, error) {
 	}
 	return out, nil
 }
-
-// ── Paper (fill.papermc.io v3) ──────────────────────────────────────────
 
 var paperCache = struct {
 	mu        sync.Mutex
@@ -321,7 +255,6 @@ func getPaperBuilds(mcVersion string) ([]ServerCoreVersionEntry, error) {
 		return nil, err
 	}
 
-	// Найновіший білд першим; STABLE позначається рекомендованим.
 	sort.Slice(builds, func(i, j int) bool { return builds[i].ID > builds[j].ID })
 	out := make([]ServerCoreVersionEntry, 0, len(builds))
 	recommendedSet := false
@@ -341,8 +274,6 @@ func getPaperBuilds(mcVersion string) ([]ServerCoreVersionEntry, error) {
 	paperCache.mu.Unlock()
 	return out, nil
 }
-
-// ── Purpur (api.purpurmc.org v2) ────────────────────────────────────────
 
 var purpurCache = struct {
 	mu        sync.Mutex
@@ -373,8 +304,6 @@ func getPurpurVersions(mcVersion string) ([]ServerCoreVersionEntry, error) {
 	}
 
 	out := make([]ServerCoreVersionEntry, 0, len(info.Builds.All))
-	// All йде від найстарішого до найновішого (Purpur API) — розвертаємо,
-	// щоб найновіший білд був першим, як в решти селекторів.
 	for i := len(info.Builds.All) - 1; i >= 0; i-- {
 		b := info.Builds.All[i]
 		out = append(out, ServerCoreVersionEntry{
@@ -389,9 +318,6 @@ func getPurpurVersions(mcVersion string) ([]ServerCoreVersionEntry, error) {
 	return out, nil
 }
 
-// getPurpurMCVersions — версії Minecraft, для яких Purpur взагалі має
-// білди (використовується лише для GetServerAvailableCores, якщо колись
-// знадобиться фільтрація; наразі Purpur завжди в списку доступних).
 func getPurpurMCVersions() ([]ServerCoreVersionEntry, error) {
 	type purpurProject struct {
 		Versions []string `json:"versions"`

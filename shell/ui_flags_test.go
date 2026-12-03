@@ -1,8 +1,5 @@
 package main
 
-// ui_flags_test.go — безпечний режим мусить вимикати GPU-прискорення WebView2
-// незалежно від ui.json (і від того, чи файл узагалі є).
-
 import (
 	"reflect"
 	"testing"
@@ -12,8 +9,8 @@ import (
 
 func TestSafeModeForcesDisableGpu(t *testing.T) {
 	t.Setenv(supSafeEnv, "1")
-	if got, want := launcherBrowserArgs(), []string{"--disable-gpu"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("launcherBrowserArgs() у безпечному режимі = %v, очікувалось %v", got, want)
+	if got, want := launcherGPUBrowserArgs(), []string{"--disable-gpu"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("launcherGPUBrowserArgs() у безпечному режимі = %v, очікувалось %v", got, want)
 	}
 	if got := launcherWebviewGpuPolicy(); got != application.WebviewGpuPolicyNever {
 		t.Fatalf("launcherWebviewGpuPolicy() у безпечному режимі = %v, очікувалось %v", got, application.WebviewGpuPolicyNever)
@@ -30,12 +27,10 @@ func TestSafeModeRequestedValues(t *testing.T) {
 	}
 }
 
-// TestNormalModeDoesNotForceDisableGpu — поза безпечним режимом прапорець
-// SHAURMA_SAFE_MODE не впливає: launcherBrowserArgs лишає рішення за ui.json
-// (у тестах файлу немає — дефолт «GPU увімкнено» → nil).
+// TestNormalModeDoesNotForceDisableGpu — поза безпечним режимом прапорець SHAURMA_SAFE_MODE не впливає.
 func TestNormalModeDoesNotForceDisableGpu(t *testing.T) {
 	t.Setenv(supSafeEnv, "")
-	if got := launcherBrowserArgs(); got != nil {
-		t.Fatalf("launcherBrowserArgs() без безпечного режиму = %v, очікувався nil (GPU увімкнено)", got)
+	if got := launcherGPUBrowserArgs(); got != nil {
+		t.Fatalf("launcherGPUBrowserArgs() без безпечного режиму = %v, очікувався nil (GPU увімкнено)", got)
 	}
 }

@@ -1,17 +1,12 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Вкладка «Вигляд» на сторінці сервера ────────────────────────────
-  //
-  // Сюди переїхало все, що описує сервер ЯК ОБʼЄКТ У ЛАУНЧЕРІ, а не як
-  // процес: назва, опис (нотатки), ID (тека) і, власне, вигляд — іконка
-  // лаунчера + колір + протокольна іконка гри (server-icon.png).
   import { App } from '../../wails'
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { t } from '../../i18n.svelte'
   import type { ServerView, ServerConfigPatch } from '../../types'
-  import AppearanceEditor from '../../AppearanceEditor.svelte'
-  import { packAsset } from '../../packAssets.svelte'
+  import AppearanceEditor from '../../packs/AppearanceEditor.svelte'
+  import { packAsset } from '../../packs/packAssets.svelte'
 
   let {
     srv,
@@ -31,7 +26,6 @@
   let editColor = $state(srv.color || '#ff8a00')
   let savingKey = $state('')
 
-  // ── ID (тека) сервера ──
   const currentFolder = $derived(srv.dir.split(/[\\/]/).filter(Boolean).pop() ?? '')
   // svelte-ignore state_referenced_locally
   let editFolder = $state(currentFolder)
@@ -39,7 +33,6 @@
   let folderBusy = $state(false)
   const folderChanged = $derived(editFolder.trim() !== '' && editFolder.trim() !== currentFolder)
 
-  // ── Вигляд ──
   // svelte-ignore state_referenced_locally
   let iconName = $state(srv.icon ?? '')
   let launcherSrcPath = $state('')
@@ -80,7 +73,6 @@
     finally { savingKey = '' }
   }
 
-  // Жива перевірка зайнятості нового ID.
   let folderSeq = 0
   $effect(() => {
     const val = editFolder.trim()
@@ -107,7 +99,6 @@
     finally { folderBusy = false }
   }
 
-  // ── Іконка лаунчера + колір — АВТО-збереження (як у збірках) ──
   const launcherIconPreview = $derived(
     launcherSrcPath ? (packAsset('local-file://' + launcherSrcPath) ?? '') : (srv.launcherIconData || '')
   )
@@ -121,7 +112,7 @@
     try {
       const p = await App.BrowseImageFile()
       if (p) { launcherSrcPath = p; iconName = '' }
-    } catch { /* скасовано */ }
+    } catch { }
   }
 
   async function removeLauncherIcon() {
@@ -173,7 +164,7 @@
     return () => clearTimeout(appearanceTimer)
   })
 
-  // ── Протокольна іконка гри (server-icon.png 64×64) ──
+  // Протокольна іконка гри (server-icon.png 64×64).
   async function pickIcon(e: Event) {
     const input = e.target as HTMLInputElement
     const file = input.files?.[0]
@@ -204,7 +195,6 @@
 </script>
 
 <div class="sat" style="--pcol:{editColor}">
-  <!-- ═══ ІДЕНТИЧНІСТЬ: назва · опис · ID ═══ -->
   <div class="card" class:qdirty={dirtyName || dirtyNotes} data-skey="name">
     <div class="card-head">
       <div class="ci"><i class="ti ti-id"></i></div>
@@ -249,7 +239,6 @@
     </div>
   </div>
 
-  <!-- ═══ ВИГЛЯД: іконка лаунчера + колір ═══ -->
   <AppearanceEditor
     title={t('servers.settings.appearanceTitle')}
     desc={t('servers.settings.appearanceDesc')}
@@ -271,7 +260,6 @@
     </div>
   {/if}
 
-  <!-- ═══ ІКОНКА В ГРІ (server-icon.png) ═══ -->
   <div class="card" data-skey="gameicon">
     <div class="card-head">
       <div class="ci"><i class="ti ti-photo"></i></div>

@@ -51,7 +51,6 @@ func TestAuthHeadersSentOnlyWithBearer(t *testing.T) {
 	if seen.hdr.Get("Authorization") != "Bearer jwt.value.x" || seen.hdr.Get("X-Shaurma-HWID") != "hwid-1" {
 		t.Fatalf("JWT/HWID не додано: %v", seen.hdr)
 	}
-	// Порожній bearer (акаунта немає) → запит анонімний, а не «Bearer ».
 	c.WithAuth(func() (string, string) { return "", "hwid-1" })
 	_, _ = c.Shared(context.Background())
 	if seen.hdr.Get("Authorization") != "" {
@@ -94,7 +93,6 @@ func TestHostUpdateLeaseFields(t *testing.T) {
 	if _, has := seen.body["ownerSecret"]; has && seen.body["ownerSecret"] != "" {
 		t.Fatalf("співхост не має слати ownerSecret: %v", seen.body)
 	}
-	// Access=nil → ключа в тілі немає (режим не змінюється).
 	_, _ = c.HostUpdate(context.Background(), HostUpdateRequest{Subdomain: "x-111111", HostIP: "100.64.0.5", HostPort: "25565"})
 	if _, has := seen.body["access"]; has {
 		t.Fatalf("nil Access має не потрапляти в тіло: %v", seen.body)
@@ -143,7 +141,6 @@ func TestTypedErrors(t *testing.T) {
 			}
 		})
 	}
-	// 404 і далі = ErrAddressNotFound, а не типізований код.
 	c, _ := recServer(t, 404, `{"error":"Адресу не знайдено"}`)
 	if _, err := c.JoinAddress(context.Background(), "x-111111"); !errors.Is(err, ErrAddressNotFound) {
 		t.Fatalf("404: %v", err)
@@ -189,12 +186,10 @@ func TestAdmit(t *testing.T) {
 	if seen.body["ownerSecret"] == nil || seen.body["sessionToken"] != nil {
 		t.Fatalf("власник шле ownerSecret, а не токен: %v", seen.body)
 	}
-	// 403 {"ok":false} → false без помилки.
 	c2, _ := recServer(t, 403, `{"ok":false}`)
 	if ok, err := c2.Admit(context.Background(), "x-111111", tk, "s", ""); ok || err != nil {
 		t.Fatalf("відмова: %v %v", ok, err)
 	}
-	// Втрачена оренда хоста — це помилка, а не «гостя не пускати».
 	c3, _ := recServer(t, 403, `{"error":"p2p_lease_lost","errorMessage":"Оренда недійсна."}`)
 	if ok, err := c3.Admit(context.Background(), "x-111111", tk, "", "t"); ok || !errors.Is(err, ErrLeaseLost) {
 		t.Fatalf("lease_lost: %v %v", ok, err)
@@ -252,7 +247,6 @@ func TestSharedAndJoinTicket(t *testing.T) {
 	if err != nil || ri.Ticket != tk || ri.TicketExpiresAt != 1700000000000 || ri.Access != "friends" {
 		t.Fatalf("%v %+v", err, ri)
 	}
-	// Режим all: квитка немає — поля порожні, сумісність зі старим вузлом.
 	c, _ = recServer(t, 200, `{"ip":"100.64.0.9","port":"25565"}`)
 	ri, err = c.JoinAddress(context.Background(), "x-1")
 	if err != nil || ri.Ticket != "" || ri.TicketExpiresAt != 0 {

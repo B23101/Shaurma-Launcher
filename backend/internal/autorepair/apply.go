@@ -8,32 +8,20 @@ import (
 	"strings"
 )
 
-// Executor — дії, які рушій просить виконати над збіркою. Реалізує App.
+// Executor — дії, які рушій просить виконати над збіркою.
 type Executor interface {
-	// DisableMods вимикає jar за іменами файлів; повертає вимкнені та пропущені.
 	DisableMods(files []string) (done, skipped []string)
-	// UpdateMods оновлює jar (імена файлів) до новішої версії, сумісної з
-	// Minecraft і лоадером збірки; повертає оновлені та тих, кого не вдалося
-	// оновити (кожен елемент — «файл: причина»).
 	UpdateMods(files []string) (updated, failed []string)
-	// InstallDependencies ставить залежності з каталогу.
 	InstallDependencies(ids []string) (installed, failed []string)
 	SetMemory(mb int) error
-	// SetJava: "" — автовибір.
 	SetJava(path string) error
-	// InstallJava завантажує Java потрібного мажору (0 — за версією гри збірки).
 	InstallJava(major int) error
 	ResetJVMArguments() error
 	RepairVersion() error
-	// UpdateLoader змінює версію завантажувача (не нижче minimum) і повертає її.
 	UpdateLoader(minimum string) (string, error)
-	// BackupConfigs переносить конфіги (відносні шляхи "config/…") у резервну
-	// теку; повертає перенесені.
 	BackupConfigs(files []string) ([]string, error)
 	SetDedicatedGPU(enabled bool) error
-	// SetAccount робить акаунт активним і повертає його назву.
 	SetAccount(id string) (string, error)
-	// TotalRAMMB — фізична пам'ять (0 — невідомо) для перевірки set_memory.
 	TotalRAMMB() int
 }
 
@@ -51,18 +39,12 @@ var (
 // ErrNoFixes — порожній список лагоджень.
 var ErrNoFixes = errors.New("не вибрано жодного лагодження")
 
-// Apply застосовує вибрані лагодження. Параметри перевіряються заново —
-// інтерфейсу не довіряємо. Довгі (repair_version, update_loader) виконуються
-// останніми: від решти вони не залежать.
+// Apply застосовує вибрані лагодження.
 func Apply(ex Executor, fixes []Fix) ([]FixResult, error) {
 	return ApplyProgress(ex, fixes, nil)
 }
 
-// ApplyProgress — те саме, але перед кожним кроком викликає onStep(done,
-// total, fix). Лаунчер шле з нього подію repair:progress, щоб модалка
-// «Авто-починка» показувала, ЯКИЙ крок зараз триває: repair_version,
-// install_java чи update_loader качають сотні мегабайт і без цього вікно
-// виглядає завислим на «Застосовую…».
+// ApplyProgress — те саме, але перед кожним кроком викликає onStep(done, total, fix).
 func ApplyProgress(ex Executor, fixes []Fix, onStep func(done, total int, f Fix)) ([]FixResult, error) {
 	if len(fixes) == 0 {
 		return nil, ErrNoFixes
@@ -117,7 +99,6 @@ func applyOne(ex Executor, action string, params map[string]any) (res FixResult)
 	case "disable_mods":
 		var files []string
 		for _, name := range head(stringList(params["files"]), maxFilesPerFix) {
-			// лише ім'я файлу прямо в mods, без підтек
 			if name == "" || strings.ContainsAny(name, `/\`) || name == ".." {
 				continue
 			}
@@ -282,7 +263,6 @@ func applyOne(ex Executor, action string, params map[string]any) (res FixResult)
 		return ok("Активний акаунт: " + name)
 
 	case "login_microsoft":
-		// Вхід Microsoft інтерактивний: його відкриває інтерфейс після застосування.
 		return FixResult{OK: true, NeedsLogin: true, Message: "Відкриється вхід Microsoft — підтвердіть його у вікні"}
 	}
 	return fail("Невідоме лагодження: %s", action)

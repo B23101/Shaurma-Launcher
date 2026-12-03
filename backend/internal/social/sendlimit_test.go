@@ -23,11 +23,9 @@ func TestLimiterBurstPerChat(t *testing.T) {
 	if err := l.allowMessage("a_b", "zzz"); !errors.Is(err, ErrChatSpam) {
 		t.Fatalf("burst must be blocked, got %v", err)
 	}
-	// інший діалог не страждає
 	if err := l.allowMessage("a_c", "hi"); err != nil {
 		t.Fatalf("other chat must pass: %v", err)
 	}
-	// після вікна знову можна
 	*now = now.Add(chatBurstWindow + time.Second)
 	if err := l.allowMessage("a_b", "again"); err != nil {
 		t.Fatalf("after window must pass: %v", err)
@@ -40,7 +38,7 @@ func TestLimiterDuplicates(t *testing.T) {
 		if err := l.allowMessage("a_b", "Привіт"); err != nil {
 			t.Fatal(err)
 		}
-		*now = now.Add(chatBurstWindow + time.Second) // щоб не впертись у burst
+		*now = now.Add(chatBurstWindow + time.Second)
 	}
 	if err := l.allowMessage("a_b", "  привіт "); !errors.Is(err, ErrChatSpam) {
 		t.Fatalf("duplicate must be blocked, got %v", err)
@@ -57,7 +55,7 @@ func TestLimiterRejectedNotCounted(t *testing.T) {
 		_ = l.allowMessage("a_b", string(rune('a'+i)))
 	}
 	for i := 0; i < 50; i++ {
-		_ = l.allowMessage("a_b", "x") // усі відхилені
+		_ = l.allowMessage("a_b", "x")
 	}
 	*now = now.Add(chatBurstWindow + time.Second)
 	if err := l.allowMessage("a_b", "ok"); err != nil {
@@ -73,7 +71,6 @@ func TestLimiterGlobal(t *testing.T) {
 			chat += "2"
 		}
 		if err := l.allowMessage(chat, "m"+string(rune('a'+i%26))+string(rune('a'+i/26))); err != nil {
-			// допускаємо burst/dup лише якщо це не наш тест
 			t.Fatalf("msg %d: %v", i, err)
 		}
 		*now = now.Add(10 * time.Millisecond)

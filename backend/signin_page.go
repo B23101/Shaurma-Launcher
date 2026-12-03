@@ -2,11 +2,7 @@ package main
 
 import "shaurma-launcher-backend/internal/auth"
 
-// finishSignInPage повідомляє сторінці в браузері підсумок входу (див. auth.Loopback): «вхід
-// виконано» / «реєстрацію завершено» / «оберіть нік у лаунчері» / помилка.
-// nil-сесія безпечна (base-збірка, вхід без браузера).
-//
-// Реєстрацією вважаємо створення НОВОГО акаунта Шаурми: status=signed_in і !Existing.
+// finishSignInPage повідомляє сторінці в браузері підсумок входу.
 func finishSignInPage(sess *auth.Session, r SignInResult, err error) {
 	if sess == nil {
 		return

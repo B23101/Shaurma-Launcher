@@ -1,13 +1,9 @@
 <script lang="ts">
   import { tip as launcherTip } from './tooltip'
 
-  // ── Вікно «Додати цього друга?» ─────────────────────────────────────────
-  // Відкривається після явного переходу за посиланням-запрошенням.
-  // Показує іконку (голову скіна) та ім'я
-  // акаунта, а кнопка надсилає запит у друзі через наявний SendFriendInvite.
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
   import type { FriendLink } from './friendLink'
 
@@ -27,12 +23,9 @@
   let already = $state(false)
   let self = $state(false)
   let loggedIn = $state(false)
-  // Цей гравець уже надіслав НАМ запит (лишилось прийняти у списку друзів).
   let incoming = $state(false)
-  // Показуємо, ЩО саме додаємо: handle (@bob_1) або початок UUID.
   const label = $derived(link ? (link.handle ? '@' + link.handle : link.accountId.slice(0, 8) + '…') : '')
 
-  // Перевіряємо стан лише коли лінк відкрито (і скидаємо при закритті).
   $effect(() => {
     const l = link
     if (!l) return
@@ -44,9 +37,6 @@
     head = ''
     ;(async () => {
       try {
-        // Знімок одразу після запуску лаунчера порожній (друзі ще не
-        // завантажені) — тому спершу свіже оновлення, з запасним виходом на
-        // кешований стан, якщо мережа повільна.
         let st: any
         try {
           st = await Promise.race([
@@ -59,12 +49,11 @@
         if (cancelled) return
         loggedIn = !!st?.loggedIn
         let prof: any = null
-        try { prof = await App.GetShaurmaProfile() } catch { /* best-effort */ }
+        try { prof = await App.GetShaurmaProfile() } catch { }
         const mineHandle = (prof?.handle ?? '').toLowerCase()
         const mineId = (st?.me || prof?.accountId || '').toLowerCase()
         const lh = l.handle.toLowerCase()
         const lid = l.accountId.toLowerCase()
-        // «Це я»: за handle АБО за accountId — що є в посиланні.
         self = (!!lh && !!mineHandle && mineHandle === lh) || (!!lid && !!mineId && mineId === lid)
         already = !self && !!st?.friends?.some((f: any) =>
           (!!lh && (f.handle ?? '').toLowerCase() === lh) || (!!lid && (f.accountId ?? '').toLowerCase() === lid))
@@ -78,7 +67,7 @@
         try {
           const h = await App.GetAccountHead('', l.nickname, false)
           if (!cancelled) head = h || ''
-        } catch { /* голова не обов'язкова */ }
+        } catch { }
       }
       if (!cancelled) checking = false
     })()

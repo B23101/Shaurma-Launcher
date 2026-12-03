@@ -7,9 +7,7 @@ import (
 	"testing"
 )
 
-// Готова мережа, як її збирають вручну: тека з проксі й серверами в
-// підтеках, velocity.toml від самого Velocity (таби, інлайн forced-hosts,
-// власні ключі, яких лаунчер не знає).
+// Готова мережа, як її збирають вручну.
 const handVelocityToml = `config-version = "2.7"
 bind = "0.0.0.0:25777"
 motd = "<#B908FB>ᴄʏʙᴇʀ \n ᴄʟᴜʙ"
@@ -96,7 +94,6 @@ func TestImportNetworkFolderKeepsHandMadeConfig(t *testing.T) {
 		t.Errorf("сервери вже на 127.0.0.1 — «лише через проксі» має бути увімкнено")
 	}
 
-	// Будь-яка зміна мережі переписує лише ключі лаунчера.
 	if err := api.NetworkRepair(res.ProxyID); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +111,6 @@ func TestImportNetworkFolderKeepsHandMadeConfig(t *testing.T) {
 	if strings.Count(cfg, "forced-hosts") != 1 || strings.Count(cfg, "[servers]") != 1 {
 		t.Errorf("дубль секцій у velocity.toml:\n%s", cfg)
 	}
-	// Paper: online-mode проксі (false), секрет із forwarding.secret.
 	yml, _ := os.ReadFile(filepath.Join(hubDir, "config", "paper-global.yml"))
 	if v, _ := getYAMLScalar(string(yml), []string{"proxies", "velocity", "online-mode"}); v != "false" {
 		t.Errorf("paper online-mode = %q, очікували false (як у проксі)", v)

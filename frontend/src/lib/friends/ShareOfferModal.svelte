@@ -1,22 +1,18 @@
 <script lang="ts">
+  import { formatBytes } from '../ui/format'
   import { tip as launcherTip } from './tooltip'
 
-  // «Друг хоче надіслати вам збірку/сервер» — з'являється, щойно картка передачі приходить у
-  // чат (shareStore → shareUi.offers). Нічого не качається без явного «Прийняти»; «Пізніше»
-  // лише ховає вікно — картка лишається в чаті з тими самими кнопками.
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
   import { shareUi, shareFriends, dropOffer, openTransfer, errText, loadPreview, rememberPreviewSrc } from './shareStore.svelte'
-  import { fmtBytes } from './shareMsg'
   import ShareContents from './ShareContents.svelte'
   import FriendAvatar from './FriendAvatar.svelte'
   import { friendColor } from './friendHead'
 
   const Z = '2200000'
   const offer = $derived(shareUi.offersHidden ? undefined : shareUi.offers[0])
-  // Вміст підтягуємо одразу: друг бачить, що саме отримає, ще до рішення.
   $effect(() => {
     const o = offer
     if (!o) return
@@ -81,7 +77,7 @@
         <FriendAvatar nickname={offer.fromName} color={offerFriend?.color ?? ''} status={offerFriend?.presence?.status ?? 'offline'} size={30} />
         <span class="of-fromt"><span>{t('share.offer.from')}</span><b style="color:{friendColor(offerFriend?.color ?? '', 'var(--text)')}">{offer.fromName}</b></span>
       </div>
-      <div><span>{t('share.offer.size')}</span><b>{fmtBytes(offer.card.b)}</b></div>
+      <div><span>{t('share.offer.size')}</span><b>{formatBytes(offer.card.b)}</b></div>
       <div><span>{t('share.stat.files')}</span><b>{offer.card.f}</b></div>
     </div>
     <div class="of-sec">{t('share.contents.title')}</div>

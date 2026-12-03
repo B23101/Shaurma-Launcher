@@ -6,8 +6,7 @@ import (
 	"path/filepath"
 )
 
-// LoadStageManifest читає маніфест, збережений у stage при початку прийому
-// (щоб завершити встановлення після краху без зв'язку з відправником).
+// LoadStageManifest читає маніфест.
 func LoadStageManifest(stage string) (*Manifest, error) {
 	raw, err := os.ReadFile(filepath.Join(stage, "manifest.json"))
 	if err != nil {

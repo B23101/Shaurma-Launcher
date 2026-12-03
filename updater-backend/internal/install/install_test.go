@@ -15,14 +15,6 @@ import (
 	"shrm-updater-backend/internal/manifest"
 )
 
-// Тести install.Apply — перевіряємо, що:
-//  1. kind=archive (frontend.zip) розпаковується у ExtractTo і НЕ кладеться
-//     на місце компонента (раніше replaceFile перейменовував щойно скачаний
-//     zip з TEMP — точка відмови, коли антивірус тримає файл на скані без
-//     FILE_SHARE_DELETE і rename падає 15 секунд).
-//  2. Звичайні компоненти (backend.dll) ставляться на місце.
-//  3. Маніфест записується з усіма компонентами.
-
 // testZip створює zip-архів з одним файлом у пам'яті і повертає його байти.
 func testZip(t *testing.T, name, content string) []byte {
 	t.Helper()
@@ -43,7 +35,6 @@ func testZip(t *testing.T, name, content string) []byte {
 
 func TestApplyArchiveExtractsWithoutPlacingZip(t *testing.T) {
 	installDir := t.TempDir()
-	// Тимчасовий zip у "TEMP" (окрема тека, як %TEMP%\shrm-update).
 	tmpDir := t.TempDir()
 	zipBytes := testZip(t, "index.html", "<html>hello</html>")
 	zipPath := filepath.Join(tmpDir, "frontend.zip")
@@ -67,7 +58,6 @@ func TestApplyArchiveExtractsWithoutPlacingZip(t *testing.T) {
 		t.Fatalf("Apply archive: %v", err)
 	}
 
-	// 1. Розпакувалось у installDir/frontend/index.html.
 	extracted := filepath.Join(installDir, "frontend", "index.html")
 	data, err := os.ReadFile(extracted)
 	if err != nil {
@@ -77,7 +67,6 @@ func TestApplyArchiveExtractsWithoutPlacingZip(t *testing.T) {
 		t.Errorf("вміст index.html неправильний: %q", data)
 	}
 
-	// 2. Сам zip НЕ має лежати на місці компонента (і .previous теж).
 	if _, err := os.Stat(filepath.Join(installDir, "frontend.zip")); !os.IsNotExist(err) {
 		t.Errorf("installDir/frontend.zip не має існувати (знайдено, err=%v)", err)
 	}
@@ -85,12 +74,10 @@ func TestApplyArchiveExtractsWithoutPlacingZip(t *testing.T) {
 		t.Errorf("installDir/frontend.zip.previous не має існувати (err=%v)", err)
 	}
 
-	// 3. Тимчасовий zip у TEMP прибрано.
 	if _, err := os.Stat(zipPath); !os.IsNotExist(err) {
 		t.Errorf("тимчасовий zip у TEMP не прибрано (err=%v)", err)
 	}
 
-	// 4. Маніфест записаний і містить компонент.
 	m, err := manifest.Load(filepath.Join(installDir, "launcher-version.json"))
 	if err != nil {
 		t.Fatalf("читання маніфесту: %v", err)
@@ -104,13 +91,11 @@ func TestApplyFileComponent(t *testing.T) {
 	installDir := t.TempDir()
 	tmpDir := t.TempDir()
 
-	// Стара версія backend.dll на місці — має замінитись.
 	oldPath := filepath.Join(installDir, "backend.dll")
 	if err := os.WriteFile(oldPath, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Новий файл у TEMP.
 	newPath := filepath.Join(tmpDir, "backend.dll")
 	if err := os.WriteFile(newPath, []byte("new-content"), 0o644); err != nil {
 		t.Fatal(err)
@@ -132,14 +117,12 @@ func TestApplyFileComponent(t *testing.T) {
 	if string(data) != "new-content" {
 		t.Errorf("вміст backend.dll неправильний: %q", data)
 	}
-	// Попередня версія — у .previous.
 	if _, err := os.Stat(filepath.Join(installDir, "backend.dll.previous")); err != nil {
 		t.Errorf("backend.dll.previous відсутній: %v", err)
 	}
 }
 
-// TestReplaceFileCopyFallback перевіряє, що replaceFile коректно працює
-// через звичайний rename (основний шлях), а copyFile — запасний шлях.
+// TestReplaceFileCopyFallback перевіряє.
 func TestReplaceFileCopyFallback(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src.bin")
@@ -148,7 +131,6 @@ func TestReplaceFileCopyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Основний шлях: rename (dst не існує).
 	if err := replaceFile(context.Background(), src, dst); err != nil {
 		t.Fatalf("replaceFile (rename): %v", err)
 	}
@@ -160,7 +142,6 @@ func TestReplaceFileCopyFallback(t *testing.T) {
 		t.Errorf("src має зникнути після rename (err=%v)", err)
 	}
 
-	// Запасний шлях: copyFile копіює, src лишається.
 	src2 := filepath.Join(dir, "src2.bin")
 	dst2 := filepath.Join(dir, "dst2.bin")
 	if err := os.WriteFile(src2, []byte("copy-me"), 0o644); err != nil {
@@ -178,8 +159,7 @@ func TestReplaceFileCopyFallback(t *testing.T) {
 	}
 }
 
-// TestReplaceFileOverExisting перевіряє заміну вже існуючого файлу:
-// старий іде в .previous, новий стає на місце.
+// TestReplaceFileOverExisting перевіряє заміну вже існуючого файлу: старий іде в .previous, новий стає на місце.
 func TestReplaceFileOverExisting(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src.dll")
@@ -210,7 +190,6 @@ func TestReplaceFileOverExisting(t *testing.T) {
 func TestExtractArchiveZipSlip(t *testing.T) {
 	installDir := t.TempDir()
 
-	// Архів зі шляхом ../evil.txt.
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
 	f, _ := w.Create("../evil.txt")

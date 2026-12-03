@@ -2,19 +2,6 @@ package p2p
 
 import "testing"
 
-// Ці тести фіксують контракт вимикача P2P (Налаштування → Основне →
-// «Вимкнути «LAN через інтернет» (P2P)»).
-//
-//  1. Старт лаунчера піднімав слухач НАВІТЬ при вимкненій фічі (виклик ішов
-//     повз обгортку App, яка читає налаштування);
-//  2. після Stop сервіс уже неможливо було підняти назад — стан тримався
-//     на sync.Once, який «згорає» назавжди.
-//
-// Тут перевіряємо саме другу частину (стан і ідемпотентність), НЕ запускаючи
-// мережу: підняття гостьового сервісу створює зовнішній listener на
-// guestExternalAddr (127.0.0.2:25565), тож у юніт-тесті це було б флакі і
-// залежало б від мережі.
-
 func newTestAPI(t *testing.T) *API {
 	t.Helper()
 	return NewAPI(t.TempDir(), func() string { return "token-1234567890abcdef" }, func() string { return "https://example.invalid" })
@@ -22,8 +9,6 @@ func newTestAPI(t *testing.T) *API {
 
 func TestStopGuestServiceIsIdempotent(t *testing.T) {
 	api := newTestAPI(t)
-	// Зупинка того, що не запускалось — не помилка: шлях виконується при
-	// вимкненні фічі, коли слухача могло й не бути.
 	if err := api.StopP2PGuestService(); err != nil {
 		t.Fatalf("StopP2PGuestService на незапущеному сервісі: %v", err)
 	}
@@ -39,13 +24,11 @@ func TestStopGuestServiceIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestStopGuestServiceAllowsRestart — головна регресія: після Stop прапорець
-// має повернутись у «не запущено», щоб наступний Ensure реально створив
-// сервіс заново.
+// TestStopGuestServiceAllowsRestart — головна регресія.
 func TestStopGuestServiceAllowsRestart(t *testing.T) {
 	api := newTestAPI(t)
 	api.mu.Lock()
-	api.guestStarted = true // імітуємо «колись запущений» сервіс
+	api.guestStarted = true
 	api.mu.Unlock()
 
 	if err := api.StopP2PGuestService(); err != nil {

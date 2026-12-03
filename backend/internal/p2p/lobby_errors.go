@@ -9,16 +9,16 @@ import (
 
 // Машинні коди поля error у відповідях вузла.
 const (
-	CodeRoomBusy        = "p2p_room_busy"        // 409: кімнату зараз хостить інший
-	CodeLeaseRequired   = "p2p_lease_required"   // 409: спільна кімната, спершу host-start
-	CodeLeaseLost       = "p2p_lease_lost"       // 403: оренда втрачена
-	CodeHostRevoked     = "p2p_host_revoked"     // 403: власник забрав доступ співхоста
-	CodeOwnerOnly       = "p2p_owner_only"       // 403: лише власник
-	CodeNotAllowed      = "p2p_not_allowed"      // 403: join заборонено режимом/списками
-	CodeTunnelDisabled  = "p2p_tunnel_disabled"  // 403: тунель вимкнено адміном
-	CodeLimitReached    = "p2p_limit_reached"    // 429: ліміт кімнат/оренд (scope account/device/network)
-	CodeAccountRequired = "p2p_account_required" // 401: потрібен акаунт Шаурми
-	CodeBadAccess       = "p2p_bad_access"       // 400: невідомий режим доступу
+	CodeRoomBusy        = "p2p_room_busy"
+	CodeLeaseRequired   = "p2p_lease_required"
+	CodeLeaseLost       = "p2p_lease_lost"
+	CodeHostRevoked     = "p2p_host_revoked"
+	CodeOwnerOnly       = "p2p_owner_only"
+	CodeNotAllowed      = "p2p_not_allowed"
+	CodeTunnelDisabled  = "p2p_tunnel_disabled"
+	CodeLimitReached    = "p2p_limit_reached"
+	CodeAccountRequired = "p2p_account_required"
+	CodeBadAccess       = "p2p_bad_access"
 )
 
 // Сентінели для errors.Is.
@@ -44,26 +44,18 @@ func isTypedCode(code string) bool { _, ok := codeSentinels[code]; return ok }
 
 // LobbyError — помилка відповіді вузла (HTTP ≥ 300).
 type LobbyError struct {
-	Status  int
-	Code    string // поле error (машинний код або англ. текст для старих відповідей)
-	Message string // errorMessage, інакше error
-	Text    string // готовий текст для користувача й логів
-	// Додаткові поля окремих кодів.
-	HostName string // p2p_room_busy: хто хостить
-	Limit    int    // p2p_limit_reached: ліміт
-	Scope    string // p2p_limit_reached: account | device | network
-	// Access — p2p_not_allowed: режим доступу кімнати (friends | list | accounts), якщо VPS його
-	// повідомив. Порожній — режим невідомий або гравця не пустив чорний список: тоді
-	// режим не розкриваємо (reject.go).
-	Access string
-	// Source — звідки, найімовірніше, прийшла помилка (див. classifyFailureSource): гейт шлюзу VPS,
-	// Cloudflare/WAF тощо. Порожній — звичайна відповідь P2P-логіки. Лише для логів і діагностики.
-	Source string
+	Status   int
+	Code     string
+	Message  string
+	Text     string
+	HostName string
+	Limit    int
+	Scope    string
+	Access   string
+	Source   string
 }
 
-// IsGateDenied — 403 БЕЗ пояснення (порожнє тіло або голе {"error":"Forbidden"}): так відповідає
-// гейт шлюзу VPS (чужий/порожній токен каналу, див. gateway.go) або правило Cloudflare ще ДО
-// P2P-логіки. Це НЕ рішення власника кімнати: воно приходить з кодом p2p_not_allowed.
+// IsGateDenied — 403 без пояснення (порожнє тіло або голе {"error":"Forbidden"}).
 func (e *LobbyError) IsGateDenied() bool {
 	if e == nil || e.Status != http.StatusForbidden {
 		return false

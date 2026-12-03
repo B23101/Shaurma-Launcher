@@ -1,6 +1,4 @@
 // Типи групових чатів — дзеркало JSON сервера (vps/internal/groups, hub/protocol_groups.go).
-// Усе, що приходить із сервера, UI показує лише як ТЕКСТ (жодного {@html}); колір і число
-// перевіряються тут, а не береться на віру.
 
 export type GroupPolicy = 'friends' | 'everyone' | 'nobody'
 export type GroupWho = 'admin' | 'all'
@@ -32,7 +30,6 @@ export interface Group {
   members: GroupMember[]
   unread?: number
   lastId?: number
-  /** Час (мс) останнього повідомлення — від сервера, для порядку списку чатів без запитів історії. */
   lastTs?: number
 }
 
@@ -62,7 +59,7 @@ export interface GroupInvite {
   expiresAt: number
 }
 
-/** Вміст повідомлення kind=build_offer (сервер уже очистив поля). */
+// Вміст повідомлення kind=build_offer (сервер уже очистив поля).
 export interface GroupBuildOffer {
   k: 'build' | 'server'
   n: string
@@ -72,7 +69,7 @@ export interface GroupBuildOffer {
   m?: Record<string, string>
 }
 
-/** Вміст повідомлення kind=system. */
+// Вміст повідомлення kind=system.
 export interface GroupSystemEvent {
   e: 'created' | 'join' | 'leave' | 'kick' | 'admin' | 'invite_accepted' | string
   a?: string
@@ -98,7 +95,6 @@ export const GROUP_EMOJI = ['👍', '❤️', '😂', '🔥', '😮', '🎉']
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/
 export const safeGroupColor = (c?: string) => (c && COLOR_RE.test(c) ? c : '')
 
-/** Готові іконки групи (Tabler без «ti-»). Дзеркало groups.GroupIcons на сервері — міняти разом. */
 export const GROUP_ICONS = [
   'users-group', 'swords', 'sword', 'pick', 'axe', 'shield', 'crown', 'trophy',
   'diamond', 'cube', 'tree', 'leaf', 'mushroom', 'flame', 'campfire', 'bolt',
@@ -106,7 +102,7 @@ export const GROUP_ICONS = [
   'skull', 'ghost-2', 'cat', 'paw', 'fish', 'heart', 'music', 'device-gamepad-2',
 ] as const
 const ICON_SET: ReadonlySet<string> = new Set(GROUP_ICONS)
-/** Іконка лише зі списку: значення з сервера йде в class, тож чуже не пропускаємо. */
+// Іконка лише зі списку: значення з сервера йде в class, тож чуже не пропускаємо.
 export const safeGroupIcon = (i?: string) => (i && ICON_SET.has(i) ? i : '')
 
 export function parseOffer(body: string): GroupBuildOffer | null {

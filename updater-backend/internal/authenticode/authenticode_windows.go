@@ -1,10 +1,6 @@
 //go:build windows
 
-// Package authenticode перевіряє підпис Authenticode завантажених exe/dll
-// (§5.4, §5.6): чинність і ланцюжок (WinVerifyTrust), а потім видавця за
-// іменем суб'єкта і, якщо задано, за відбитком із keyset. Відбитки береться
-// з набору ключів, підписаного root, тож перевипуск сертифіката SignPath не
-// ламає оновлення: новий відбиток додається в keyset заздалегідь.
+// Package authenticode перевіряє підпис Authenticode завантажених exe/dll (§5.4, §5.6).
 package authenticode
 
 import (
@@ -31,7 +27,7 @@ var (
 	procCertGetCertCtxProperty     = crypt32.NewProc("CertGetCertificateContextProperty")
 )
 
-// WINTRUST_ACTION_GENERIC_VERIFY_V2 {00AAC56B-CD44-11d0-8CC2-00C04FC295EE}
+// WINTRUST_ACTION_GENERIC_VERIFY_V2 {00AAC56B-CD44-11d0-8CC2-00C04FC295EE}.
 var actionGenericVerifyV2 = syscall.GUID{Data1: 0x00AAC56B, Data2: 0xCD44, Data3: 0x11d0, Data4: [8]byte{0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE}}
 
 type wintrustFileInfo struct {
@@ -63,13 +59,13 @@ const (
 	wtdChoiceFile          = 1
 	wtdStateActionVerify   = 1
 	wtdStateActionClose    = 2
-	wtdCacheOnlyURLRetriev = 0x1000 // мітку часу перевіряємо без мережевих звернень
+	wtdCacheOnlyURLRetriev = 0x1000
 
 	certQueryObjectFile       = 1
-	certQueryContentFlagPKCS7 = 1 << 10 // CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED
+	certQueryContentFlagPKCS7 = 1 << 10
 	certQueryFormatFlagBinary = 1 << 1
 	cmsgSignerInfoParam       = 6
-	encoding                  = 0x00000001 | 0x00010000 // X509_ASN_ENCODING | PKCS_7_ASN_ENCODING
+	encoding                  = 0x00000001 | 0x00010000
 	certFindSubjectCert       = 0x000B0000
 	certNameSimpleDisplayType = 4
 	certSHA1HashPropID        = 3
@@ -117,8 +113,7 @@ type cmsgSignerInfo struct {
 // ErrUnsigned — файл без чинного підпису.
 var ErrUnsigned = errors.New("файл не має чинного підпису Authenticode")
 
-// Verify перевіряє підпис файлу. signers порожній — достатньо чинного
-// підпису з довіреним ланцюжком (до появи видавців у keyset).
+// Verify перевіряє підпис файлу.
 func Verify(path string, signers []trust.AuthenticodeSigner) error {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
@@ -135,7 +130,7 @@ func Verify(path string, signers []trust.AuthenticodeSigner) error {
 		dwProvFlags:         wtdCacheOnlyURLRetriev,
 	}
 	wd.cbStruct = uint32(unsafe.Sizeof(wd))
-	r, _, _ := procWinVerifyTrust.Call(^uintptr(0) /* INVALID_HANDLE_VALUE */, uintptr(unsafe.Pointer(&actionGenericVerifyV2)), uintptr(unsafe.Pointer(&wd)))
+	r, _, _ := procWinVerifyTrust.Call(^uintptr(0), uintptr(unsafe.Pointer(&actionGenericVerifyV2)), uintptr(unsafe.Pointer(&wd)))
 	wd.dwStateAction = wtdStateActionClose
 	procWinVerifyTrust.Call(^uintptr(0), uintptr(unsafe.Pointer(&actionGenericVerifyV2)), uintptr(unsafe.Pointer(&wd)))
 	if r != 0 {

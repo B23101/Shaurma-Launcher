@@ -1,15 +1,4 @@
 // Пакет sessions — менеджер незалежних ігрових процесів по акаунтах.
-//
-// Кожна (акаунт, збірка) пара має власний екземпляр лаунчера
-// (той самодостатній: тримає свій exec.Cmd/стан). Завдяки цьому:
-//   - та сама збірка може бути запущена на кількох акаунтах незалежно;
-//   - на іншому акаунті збірка виглядає «не запущена», але sidebar
-//     показує, на якому акаунті вона реально працює (RunningOn);
-//   - зупинка/стан однієї сесії не зачіпає інші.
-//
-// Сам менеджер — тонкий реєстр; логіку запуску (збірка java-команди,
-// хендлери виводу/виходу) тримає App, який створює Launcher і передає
-// його в Start.
 package sessions
 
 import (
@@ -25,9 +14,7 @@ type Key struct {
 	BuildID   string
 }
 
-// launcherLike — мінімальний контракт, якого потребує менеджер сесій від
-// лаунчера гри. Реалізується *minecraft.Launcher; інтерфейс дозволяє
-// тестувати реєстр легким фейком і не зав'язує sessions на конкретний тип.
+// launcherLike — мінімальний контракт, якого потребує менеджер сесій від лаунчера гри.
 type launcherLike interface {
 	IsRunning() bool
 	Stop() error
@@ -55,16 +42,7 @@ func NewManager() *Manager {
 	return &Manager{sessions: map[Key]*Session{}}
 }
 
-// OnRunningStateChange реєструє callback, який викликається СИНХРОННО, коли
-// змінюється агрегований стан «чи запущена хоч одна гра» (false→true або
-// true→false). Використовується для зниження пріоритету процесу лаунчера
-// під час гри і його відновлення після. Пакет sessions не знає про Windows
-// і пріоритети — це чистий спостережувач, який App наповнює своїм хендлером.
-// OnRunningStateChange реєструє callback, який викликається СИНХРОННО, коли
-// змінюється агрегований стан «чи запущена хоч одна гра» (false→true або
-// true→false). Використовується для зниження пріоритету процесу лаунчера
-// під час гри і його відновлення після. Пакет sessions не знає про Windows
-// і пріоритети — це чистий спостережувач, який App наповнює своїм хендлером.
+// OnRunningStateChange реєструє callback.
 func (m *Manager) OnRunningStateChange(fn func(bool)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -77,21 +55,14 @@ func (m *Manager) OnRunningStateChange(fn func(bool)) {
 	m.onState = append(m.onState, fn)
 }
 
-// Recheck перераховує агрегований стан «чи запущена гра» і, якщо він
-// змінився, сповіщає спостерігачів. Потрібно, бо Start реєструє сесію ДО
-// фактичного старту процесу (Launch викликається після) — на момент Start
-// IsRunning ще false, тож перехід false→true має бути зафіксований пізніше,
-// коли App упевнився, що гра справді запустилась.
+// Recheck перераховує агрегований стан «чи запущена гра» і, якщо він змінився, сповіщає спостерігачів.
 func (m *Manager) Recheck() {
 	m.mu.Lock()
 	m.notifyRunning()
 	m.mu.Unlock()
 }
 
-// notifyRunning перераховує поточний стан AnyRunning і, якщо він змінився,
-// сповіщає всіх спостерігачів. Викликається з мутахісованих методів після
-// кожної мутації реєстру. Нічого не робить, якщо стан не змінився (захист від
-// зайвих викликів обробника під час звичайних Start/Remove).
+// notifyRunning перераховує поточний стан AnyRunning і, якщо він змінився, сповіщає всіх спостерігачів.
 func (m *Manager) notifyRunning() {
 	running := false
 	for _, s := range m.sessions {
@@ -112,8 +83,7 @@ func (m *Manager) notifyRunning() {
 	}
 }
 
-// Start реєструє нову сесію. Помилка, якщо для цієї пари (акаунт, збірка)
-// вже є активна сесія — дублювати запуск не можна.
+// Start реєструє нову сесію.
 func (m *Manager) Start(s *Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -124,9 +94,6 @@ func (m *Manager) Start(s *Session) error {
 	if cur := m.sessions[key]; cur != nil && cur.Launcher.IsRunning() {
 		return fmt.Errorf("build already running")
 	}
-	// StartedAt ставимо ЛИШЕ якщо викликач не задав свій (відновлення
-	// сесії після рестарту лаунчера передає збережений час старту, щоб
-	// таймер «у сесії» не обнулявся).
 	if s.StartedAt.IsZero() {
 		s.StartedAt = time.Now()
 	}
@@ -148,8 +115,7 @@ func (m *Manager) IsRunning(accountID, buildID string) bool {
 	return s != nil && s.Launcher.IsRunning()
 }
 
-// RunningOnBuild повертає сесію, на якій збірка запущена на БУДЬ-ЯКОМУ
-// акаунті (перша знайдена). Використовується для RunningOn у View.
+// RunningOnBuild повертає сесію, на якій збірка запущена на будь-якому акаунті (перша знайдена).
 func (m *Manager) RunningOnBuild(buildID string) *Session {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -161,10 +127,7 @@ func (m *Manager) RunningOnBuild(buildID string) *Session {
 	return nil
 }
 
-// RunningOnBuildAccounts повертає ВСІ активні сесії, на яких збірка запущена
-// (на будь-яких акаунтах). Та сама збірка може працювати на кількох акаунтах
-// одночасно — цей список живить голови акаунтів у sidebar/картці/сторінці
-// збірки. Відсортований за іменем акаунта (детермінований порядок в UI).
+// RunningOnBuildAccounts повертає всі активні сесії, на яких збірка запущена (на будь-яких акаунтах).
 func (m *Manager) RunningOnBuildAccounts(buildID string) []*Session {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -179,7 +142,6 @@ func (m *Manager) RunningOnBuildAccounts(buildID string) []*Session {
 }
 
 // AnyRunning — чи запущена будь-яка сесія (будь-який акаунт/збірка).
-// Використовується для трею («гра запущена») та IsGameRunning.
 func (m *Manager) AnyRunning() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -225,7 +187,7 @@ func (m *Manager) Stop(accountID, buildID string) error {
 	return err
 }
 
-// StopAll зупиняє всі активні сесії. Повертає список зупинених пар.
+// StopAll зупиняє всі активні сесії.
 func (m *Manager) StopAll() []Key {
 	m.mu.Lock()
 	defer m.mu.Unlock()

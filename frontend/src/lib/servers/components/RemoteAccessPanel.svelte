@@ -2,18 +2,14 @@
   import { t } from '../../i18n.svelte'
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Доступ друзів до цього сервера (віддалене керування) ───────────────
-  // Власник тут вирішує, що саме може кожен друг: запуск, зупинка, перегляд консолі, команди.
-  // Перевіряє ВСЕ це VPS (дружба + права) і ще раз сам лаунчер: без підпису VPS команда не виконується.
   import { App, on } from '../../wails'
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   const toastErr = (m: string) => toast(m, 'error')
   const toastInfo = (m: string) => toast(m, 'info')
   import type { RemoteAccessView, RemoteServerAccess, RemoteAuditEntry, SocialFriend } from '../../types'
   import FriendAvatar from '../../friends/FriendAvatar.svelte'
   import { REMOTE_CODES } from '../remoteServers.svelte'
 
-  // isProxy — проксі Velocity: можна дати другу запуск/зупинку й серверів його мережі.
   let { serverId = '', isProxy = false }: { serverId?: string; isProxy?: boolean } = $props()
 
   let view = $state<RemoteAccessView>({ paused: false, servers: [] })
@@ -34,7 +30,7 @@
       view = v
       friends = st.friends ?? []
       if (showAudit) audit = await App.GetRemoteAudit(serverId, 30)
-    } catch (e: any) { /* соціальна служба ще не запущена */ }
+    } catch (e: any) { }
   }
 
   $effect(() => { void serverId; void load() })
@@ -47,8 +43,8 @@
   async function setGrant(friendId: string, patch: Partial<{ start: boolean; stop: boolean; console: boolean; exec: boolean; network: boolean }>) {
     const g = grantOf(friendId)
     const next = { start: !!g?.start, stop: !!g?.stop, console: !!g?.console, exec: !!g?.exec, network: !!g?.network, ...patch }
-    if (!next.console) next.exec = false // команди «наосліп» заборонені
-    if (!next.start && !next.stop) next.network = false // мережа — це запуск/зупинка її серверів
+    if (!next.console) next.exec = false
+    if (!next.start && !next.stop) next.network = false
     busy = true
     try {
       await App.SetRemoteGrant(serverId, friendId, next.start, next.stop, next.console, next.exec, next.network)
@@ -163,8 +159,6 @@
   </button>
   {#if showAudit}
     <div class="rap-audit">
-      <!-- Ключ — індекс: кілька спроб в одну мілісекунду (напр. відмови rate_limited) давали
-           однаковий ключ ts+op+friend, і Svelte падав на дублі ключа. -->
       {#each audit as a, i (i)}
         <div class="rap-a">
           <span class="rap-a-t">{fmt(a.ts)}</span>

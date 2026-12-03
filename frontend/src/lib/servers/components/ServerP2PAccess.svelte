@@ -1,21 +1,9 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Доступ до P2P-кімнати: режим, списки, співхости ──────────────────
-  // Працює з тією ж адресою, що й ServerP2PWidget (книга адрес бекенда, мітка = serverId).
-  // ДОСТУП — ЦЕ ПАРАМЕТРИ АДРЕСИ, А НЕ «ОХОРОНЕЦЬ, ЩО ПРАЦЮЄ ЛИШЕ ПІД ЧАС РОБОТИ»:
-  // його можна редагувати завжди, і коли сервер зупинено, і коли адреси ще немає.
-  // Режим зберігається в самій кімнаті (App.P2PSetAccess), хостинг підніметься вже з ним.
-  // Якщо адреси для цього сервера ще немає, її створюють (ClaimP2PAddress) при ПЕРШІЙ
-  // зміні доступу — без запуску тунелю. Не при відкритті вкладки: на claim є ліміт і
-  // cooldown на акаунт, тож простий перегляд не має витрачати адреси.
-  //
-  // Людей додають за ІДЕНТИФІКАТОРОМ: повним (UUID) або кастомним (@handle). Кастомний сервер зводить до
-  // того самого повного id, тож у списку все одно лежить id. Нік не підходить — він не унікальний.
-  // Друзів можна не вводити руками, а вибрати у спільному вікні друзів (FriendPickerModal).
   import { App, on } from '../../wails'
   import { t } from '../../i18n.svelte'
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { p2pErr } from '../p2pErr'
   import { parsePlayerInput, playerLabel } from '../p2pPlayer'
   import FriendAvatar from '../../friends/FriendAvatar.svelte'
@@ -46,32 +34,26 @@
   let acl = $state<P2PACLList>({ allow: [], deny: [] })
   let cohosts = $state<P2PCohostList>({ cohosts: [], host: null, max: 0 })
   let busy = $state(false)
-  // Режим доступу кімнати, прочитаний З КІМНАТИ (працює і без хостингу).
   let roomAccess = $state<P2PAccess | ''>('')
   let friends = $state<SocialFriend[]>([])
   let idInput = $state('')
   let kindAcl = $state<'allow' | 'deny'>('allow')
-  // Що саме вибирає вікно друзів: для списку доступу чи для співхостів.
   let picker = $state<null | 'acl' | 'cohost'>(null)
 
   const parsed = $derived(parsePlayerInput(idInput))
   const inputBad = $derived(idInput.trim() !== '' && !parsed)
 
-  // Два списки доступу в одному місці, з точними типами (кортеж [kind, items] губить тип елементів).
   const lists = $derived<{ kind: 'allow' | 'deny'; items: P2PACLList['allow'] }[]>([
     { kind: 'allow', items: acl.allow },
     { kind: 'deny', items: acl.deny },
   ])
 
   const hosting = $derived(!!host?.active)
-  // Жива сесія знає режим точно; коли хостингу немає — беремо його з кімнати
-  // (roomAccess), а якщо його ще не прочитали — показуємо «усі» як дефолт.
   const current = $derived(((host?.access || roomAccess || 'all') as P2PAccess))
 
   const friendById = $derived(new Map(friends.map((f) => [f.accountId.toLowerCase(), f])))
   const friendOf = (id: string) => friendById.get(id.toLowerCase())
 
-  // Для вікна друзів: хто вже є в обраному списку / серед співхостів.
   const takenAcl = $derived(new Set((kindAcl === 'allow' ? acl.allow : acl.deny).map((x) => x.id.toLowerCase())))
   const takenCo = $derived(new Set(cohosts.cohosts.map((x) => x.id.toLowerCase())))
 
@@ -85,11 +67,10 @@
       host = sub ? (hs.find((h) => h.subdomain === sub) ?? null) : null
     } catch { host = null }
     if (!sub) { roomAccess = ''; return }
-    // Режим кімнати читаємо НЕЗАЛЕЖНО від хостингу.
     try { roomAccess = ((await App.P2PRoomAccess(sub)) || '') as P2PAccess | '' }
-    catch { /* старий вузол / немає мережі — лишаємо як було */ }
-    try { acl = await App.P2PACL(sub) } catch { /* кімнати може не бути на вузлі */ }
-    try { cohosts = await App.P2PCohosts(sub) } catch { /* ігноруємо */ }
+    catch { }
+    try { acl = await App.P2PACL(sub) } catch { }
+    try { cohosts = await App.P2PCohosts(sub) } catch { }
   }
   async function loadFriends() {
     try { friends = (await App.GetFriendsState())?.friends ?? [] } catch { friends = [] }
@@ -101,7 +82,6 @@
     loadFriends()
   })
   $effect(() => {
-    // Тунель зупинено не користувачем (оренду забрано / співхоста відкликано).
     return on('p2p:host_stopped', (d: { subdomain: string; reason: string }) => {
       toast(t(`servers.p2p.stopped.${d?.reason || 'lease_lost'}`), 'error')
       loadRoom()
@@ -113,8 +93,6 @@
     try { await fn() } catch (e) { toast(p2pErr(e), 'error') } finally { busy = false }
   }
 
-  // Базова назва адреси для ЦЬОГО сервера: унікальна на сервер (інакше claim повернув би
-  // чужу адресу з тією ж базою й перепризначив її). 3–24 символи, a-z 0-9 дефіс.
   const baseName = $derived('s-' + (ownerKey.toLowerCase().replace(/[^a-z0-9]/g, '').slice(-18) || 'server'))
 
   // ensureSub — адреса цього сервера; якщо її ще немає, створює (без запуску тунелю).
@@ -134,8 +112,7 @@
     return !bad
   }
 
-  // Встановлення режиму: бекенд сам вирішує, як його застосувати — через
-  // живу сесію (host-update) чи прямо в запис кімнати, коли хостингу немає.
+  // Встановлення режиму: бекенд сам вирішує, як його застосувати — через живу сесію (host-update) чи прямо в запис кімнати, коли хостингу немає.
   const setMode = (m: P2PAccess) => guard(async () => {
     const wasHosting = hosting
     await App.P2PSetAccess(await ensureSub(), m)
@@ -189,8 +166,6 @@
   </div>
 
   {#if tab === 'access'}
-    <!-- Режим можна міняти ЗАВЖДИ (і до запуску сервера, і до появи адреси): він
-         зберігається в кімнаті й застосується, коли хостинг підніметься. -->
       {#if hosting || !sub}<div class="spa-hint">
         <i class="ti ti-info-circle"></i>
         {#if hosting}{t('servers.p2p.access.liveHint')}{:else}{t('servers.p2p.access.noAddrHint')}{/if}

@@ -27,8 +27,7 @@ func TestIsProcessorOutputLibrary(t *testing.T) {
 	}
 }
 
-// ensureLibraries не має качати forge-*-client.jar (його створюють processors):
-// раніше це давало "library net.minecraftforge:forge:26.3-66.1.9:client: HTTP 404".
+// ensureLibraries не має качати forge-*-client.jar (його створюють processors).
 func TestEnsureLibrariesSkipsProcessorOutput(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,10 +50,7 @@ func TestEnsureLibrariesSkipsProcessorOutput(t *testing.T) {
 	}
 }
 
-// Після обірваної установки на диску лежать universal/shim jar (їх качає
-// ensureLibraries), але client.jar (його створюють processors) немає.
-// checkForgeInstalled НЕ має вважати такий Forge встановленим — інакше
-// processors не запускаються і гра падає з ".forge_patched_minecraft".
+// Після обірваної установки на диску лежать universal/shim jar (їх качає ensureLibraries).
 func TestCheckForgeInstalledRequiresProcessorOutput(t *testing.T) {
 	baseDir := t.TempDir()
 	inst := NewInstaller(baseDir)

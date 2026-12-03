@@ -1,11 +1,11 @@
 package main
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sort"
 	"strings"
 	"sync"
@@ -14,44 +14,21 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// ── Порівнювач модів двох збірок ──────────────────────────────────────────
-// На відміну від AnalyzeModMigration (одностороння міграція: джерело → ціль),
-// CompareModPacks симетричний: обидві збірки скануються одночасно, кожен
-// мод отримує рядок з ОБОМА сторонами, і встановити/оновити можна в БУДЬ-ЯКУ
-// зі сторін окремо (InstallCompareMod з явним targetPackId).
-//
-// Резолвер версій (sha1-batch, назва-пошук Modrinth → CurseForge fallback,
-// локальне копіювання при однаковому loader+MC) перевикористовується з
-// mods_migration.go — та сама мережева інфраструктура. Головна відмінність
-// від міграції: тут явно розрізняються ДВА різних "не можна встановити":
-//   - мода взагалі немає на Modrinth/CurseForge (CanInstall=false, CompatNote="")
-//   - мод є на маркетплейсі, але автор не випустив версію під loader/MC
-//     САМЕ ЦІЄЇ сторони (CanInstall=false, CompatNote="noCompatVersion")
-// Одностороння міграція обидва випадки зводила до "not-found", бо там
-// цілей резолву лише одна (ціль міграції). У порівнювачі кожна зі сторін
-// може мати СВІЙ loader/MC (дві різні збірки), тому "знайдено, але не під
-// цю версію" — окремий, важливий для UI випадок (інша іконка/текст).
-
-// compareModrinthResolve — результат резолву одного мода під конкретну
-// пару (mcVersion, loader) — спільний для лівої і правої сторони.
 type compareModrinthResolve struct {
-	found       bool // мод знайдено на Modrinth/CurseForge (проект існує)
-	compatible  bool // і є версія під саме цю mcVersion/loader
+	found       bool
+	compatible  bool
 	projectID   string
 	projectSlug string
 	name        string
 	iconURL     string
-	source      string // modrinth | curseforge
+	source      string
 	version     string
 	filename    string
 	url         string
 	sha1        string
 }
 
-// CompareModPacks будує двосторонній звіт порівняння модів leftPackID і
-// rightPackID. Матчинг рядків — за modId з jar-метаданих (найнадійніший,
-// не залежить від мережі); коли modId порожній з одного боку — fallback
-// на sha1, а як останній варіант — на нормалізовану назву файлу.
+// CompareModPacks будує двосторонній звіт порівняння модів leftPackID і rightPackID.
 func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareReport, error) {
 	var report model.ModCompareReport
 	report.Rows = []model.ModCompareRow{}
@@ -68,7 +45,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 		leftPack.MCVersion != "" && leftPack.MCVersion == rightPack.MCVersion
 	report.SameLoaderVersion = sameEnv
 
-	// ── Матчинг рядків: modId → sha1 → normalized filename ──────────────
 	type pairKey = string
 	leftByKey := map[pairKey]*model.ModEntry{}
 	rightByKey := map[pairKey]*model.ModEntry{}
@@ -101,9 +77,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 		}
 	}
 
-	// ── Batch sha1-резолв обох сторін одразу (одна мережева хвиля) ──────
-	// Резолвимо кожен унікальний sha1 з обох тек одним batch-запитом, щоб
-	// не робити окремий похід в мережу на кожну сторону кожного рядка.
 	var allHashes []string
 	hashSeen := map[string]bool{}
 	collectHashes := func(mods []model.ModEntry) {
@@ -131,9 +104,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 	}
 	projects, _ := a.modrinth.GetProjectsBatch(projIDs)
 
-	// ── Резолв "чого бракує" для однієї сторони одного рядка ────────────
-	// mFrom — мод, який Є (з протилежної сторони, звідки можна перенести);
-	// targetMC/targetLoader — MC/loader СТОРОНИ, куди намагаємось поставити.
 	var resolveMu sync.Mutex
 	resolveCache := map[string]compareModrinthResolve{}
 	resolve := func(mFrom *model.ModEntry, targetMC, targetLoader string) compareModrinthResolve {
@@ -147,7 +117,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 
 		var res compareModrinthResolve
 
-		// 1) Точний sha1-збіг (з batch, зроблено вище).
 		if mFrom.Sha1 != "" {
 			if v, ok := versionsByHash[strings.ToLower(mFrom.Sha1)]; ok && v.ProjectID != "" {
 				res.found = true
@@ -178,8 +147,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 					res.url = opt.URL
 					res.sha1 = opt.Sha1
 				}
-				// found=true, compatible=false лишається — "знайдено на
-				// маркетплейсі, але немає версії під цю MC/loader".
 				resolveMu.Lock()
 				resolveCache[cacheKey] = res
 				resolveMu.Unlock()
@@ -187,9 +154,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 			}
 		}
 
-		// 2) Пошук за назвою — Modrinth (уже фільтрує mcVersion/loader
-		// цілі під час пошуку, тож знайдений проект гарантовано сумісний),
-		// фолбек CurseForge.
 		if projID, ok := a.findModOnModrinth(mFrom, targetMC, targetLoader); ok {
 			res.found = true
 			res.compatible = true
@@ -206,11 +170,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 				res.url = opt.URL
 				res.sha1 = opt.Sha1
 			} else {
-				// Пошук за назвою знайшов проект, але per-project резолв
-				// сумісної версії не зміг її дістати (нечастий рант-кейс —
-				// напр. видалена версія між пошуком і резолвом) —
-				// чесніше показати "немає сумісної версії", ніж мовчки
-				// пропонувати встановити невідомо що.
 				res.compatible = false
 			}
 			resolveMu.Lock()
@@ -237,7 +196,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 		return res
 	}
 
-	// buildSide — сторона рядка, де мод Є (present/outdated).
 	buildSide := func(m *model.ModEntry) model.ModCompareSide {
 		return model.ModCompareSide{
 			Status:   "present",
@@ -249,10 +207,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 		}
 	}
 
-	// buildMissingSide — сторона рядка, де мода НЕМАЄ: якщо loader+MC
-	// обох збірок однакові — пряме копіювання (без мережі), інакше —
-	// мережевий резолв під loader/MC ЦІЄЇ сторони. sourcePackID — packId
-	// протилежної сторони (звідки береться файл при LocalCopy).
 	buildMissingSide := func(mFrom *model.ModEntry, targetPack model.MigrationPack, targetPackOK bool, sourcePackID string) model.ModCompareSide {
 		side := model.ModCompareSide{Status: "missing"}
 		if mFrom == nil || !targetPackOK {
@@ -290,17 +244,10 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 		return side
 	}
 
-	// ── Крок 1: побудова рядків БЕЗ мережі (миттєво) ────────────────────
-	// Матч є з обох боків (present/outdated) або localCopy-збіг (sameEnv)
-	// не потребують мережевого резолву взагалі — рахуємо їх одразу.
-	// Мережевого резолву (findModOnModrinth/findModOnCurseForge — пошук
-	// за назвою, коли sha1 не збігся) потребують лише рядки "тільки
-	// зліва"/"тільки справа" з РІЗНИМ loader/MC — вони збираються в
-	// окрему чергу pendingResolve і оброблюються паралельно нижче.
 	rows := make([]model.ModCompareRow, 0, len(keyOrder))
 	type pendingResolve struct {
 		rowIdx       int
-		which        string // "left" | "right"
+		which        string
 		mFrom        *model.ModEntry
 		target       model.MigrationPack
 		targetOK     bool
@@ -333,10 +280,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 				report.BothSame++
 			} else {
 				report.Diff++
-				// "Застаріла" сторона — та, чия версія не збігається;
-				// не намагаємось вгадати, яка саме новіша (без семвер-
-				// парсингу це ненадійно) — обидві сторони позначаються
-				// outdated з можливістю "підняти" до версії іншої.
 				row.Left.Status = "outdated"
 				row.Left.ResolvedVersion = rm.Version
 				row.Left.ResolvedFile = rm.FileName
@@ -360,7 +303,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 			row.Left = buildSide(lm)
 			report.OnlyLeft++
 			if sameEnv {
-				// Пряме копіювання — без мережі, рахуємо одразу.
 				row.Right = buildMissingSide(lm, rightPack, rightOK, leftPackID)
 			} else {
 				row.Right = model.ModCompareSide{Status: "missing"}
@@ -388,17 +330,6 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 		rows = append(rows, row)
 	}
 
-	// ── Крок 2: паралельний мережевий резолв відкладених сторін ─────────
-	// Обмежений паралелізм (семафор на 6) — той самий принцип, що й у
-	// AnalyzeModMigration: без нього 100+ модів з розбіжностями означали
-	// б сотні ПОСЛІДОВНИХ мережевих round-trip'ів (кожен пошук за назвою
-	// на Modrinth/CurseForge триває 200-800мс) — порівняння відчутно
-	// "висло" на великих збірках. Тут кожен pending — незалежний резолв
-	// (свій mFrom/target), тож паралелити безпечно; спільні лише
-	// resolveCache (вже під mutex у resolve()) і сам зріз rows (пишемо
-	// в різні rowIdx, але через мьютекс — про всяк випадок, бо append
-	// вище міг реалокувати slice і індекси мають лишатись валідними
-	// лише для читання/запису по фіксованому індексу, не append).
 	if len(pending) > 0 {
 		var rowsMu sync.Mutex
 		sem := make(chan struct{}, 6)
@@ -407,7 +338,7 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 			p := p
 			wg.Add(1)
 			go func() {
-				defer crashguard.Recover("mods_compare.go:408")
+				defer crashguard.Recover("CompareModPacks")
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
@@ -432,8 +363,7 @@ func (a *App) CompareModPacks(leftPackID, rightPackID string) (model.ModCompareR
 	return report, nil
 }
 
-// compareRowOrder — порядок сортування рядків: розбіжності і "тільки з
-// одного боку" зверху (потребують уваги користувача), однакові — внизу.
+// compareRowOrder — порядок сортування рядків.
 func compareRowOrder(r model.ModCompareRow) int {
 	switch {
 	case r.Left.Status == "missing" || r.Right.Status == "missing":
@@ -445,19 +375,13 @@ func compareRowOrder(r model.ModCompareRow) int {
 	}
 }
 
-// baseNameNoExtCompare — ім'я файлу без версійного/розширення хвоста,
-// для фолбек-матчингу рядків, коли й modId, і sha1 порожні з обох боків
-// (мінімальна гарантія — принаймні не показати два окремі рядки для
-// візуально одного й того ж файлу).
 func baseNameNoExtCompare(fileName string) string {
 	name := strings.TrimSuffix(fileName, ".jar")
 	name = strings.TrimSuffix(name, ".disabled")
 	return name
 }
 
-// InstallCompareMod встановлює/оновлює ОДИН мод в ОДНУ конкретну сторону
-// порівняння (кнопка на PackCompareCell). req.Side — те, що резолвнув
-// CompareModPacks для цієї сторони (LocalCopy або Resolved*).
+// InstallCompareMod встановлює/оновлює один мод в одну конкретну сторону порівняння (кнопка на PackCompareCell).
 func (a *App) InstallCompareMod(req model.CompareInstallRequest) error {
 	if req.TargetPackID == "" {
 		return fmt.Errorf("не вказано цільову збірку")
@@ -484,9 +408,6 @@ func (a *App) InstallCompareMod(req model.CompareInstallRequest) error {
 		resolvedFilename = side.FileName
 	}
 
-	// Прибираємо старі версії цього мода в цілі (за modId, fallback
-	// projectId) — та сама логіка, що при міграції: інакше лишились би
-	// дві версії одного мода одночасно.
 	a.removeModFilesForMigration(targetDir, side.ModID, side.ProjectID)
 	if resolvedFilename != "" {
 		if req.Replace && stamp != "" {
@@ -527,7 +448,7 @@ func (a *App) InstallCompareMod(req model.CompareInstallRequest) error {
 			return err
 		}
 	} else {
-		if err := a.downloadModFile(side.ResolvedURL, tmp); err != nil {
+		if err := downloadModFile(side.ResolvedURL, tmp, side.ResolvedSha1); err != nil {
 			os.Remove(tmp)
 			return err
 		}

@@ -32,14 +32,7 @@ func TestGradlePathClassifier(t *testing.T) {
 	}
 }
 
-// TestGradlePathExtensionOverride -- регресійний тест на баг, який ламав
-// встановлення NeoForge: "@zip" у "group:artifact:version@zip" -- це
-// стандартна maven-нотація "override розширення файлу" (Gradle/Maven:
-// group:artifact:version[:classifier][@extension]), а НЕ частина рядка
-// версії. До фіксу "@zip" лишався приліпленим до version і псував і шлях
-// каталогу, і саме розширення файлу (виходило .jar замість .zip), через що
-// installertools отримував "Input does not exist" -- шукав .jar там, де
-// на диску лежав .zip з версією без "@zip" у назві директорії.
+// TestGradlePathExtensionOverride -- регресійний тест на баг, який ламав встановлення NeoForge.
 func TestGradlePathExtensionOverride(t *testing.T) {
 	got := gradlePath("net.neoforged:neoform:25w14craftmine-20250401.222524@zip")
 	want := "net/neoforged/neoform/25w14craftmine-20250401.222524/neoform-25w14craftmine-20250401.222524.zip"
@@ -48,9 +41,7 @@ func TestGradlePathExtensionOverride(t *testing.T) {
 	}
 }
 
-// TestGradlePathExtensionOverrideWithClassifier -- "@ext" разом з
-// класифікатором: класифікатор все ще має йти в назву файлу ПЕРЕД
-// розширенням, а "@ext" не повинен потрапити ані в classifier, ані у version.
+// TestGradlePathExtensionOverrideWithClassifier -- "@ext" разом з класифікатором.
 func TestGradlePathExtensionOverrideWithClassifier(t *testing.T) {
 	got := gradlePath("org.gradle.test.classifiers:service:1.0:jdk15@jar")
 	want := "org/gradle/test/classifiers/service/1.0/service-1.0-jdk15.jar"
@@ -66,11 +57,6 @@ func TestLoaderVersionID(t *testing.T) {
 	}{
 		{"fabric", "1.21.1", "0.16.9", "fabric-loader-0.16.9-1.21.1"},
 		{"quilt", "1.20.4", "0.26.4", "quilt-loader-0.26.4-1.20.4"},
-		// ID профілю дорівнює ID з version.json інсталера:
-		//   Forge           -> "<mc>-forge-<lv>"  (1.20.1-forge-47.2.0)
-		//   NeoForge 1.20.2+ -> "neoforge-<lv>"   (neoforge-21.1.95)
-		//   NeoForge 1.20.1  -> "<mc>-forge-<lv>" (1.20.1-forge-47.1.106 —
-		//                       артефакт "forge")
 		{"forge", "1.20.1", "47.2.0", "1.20.1-forge-47.2.0"},
 		{"neoforge", "1.21.1", "21.1.95", "neoforge-21.1.95"},
 		{"neoforge", "1.20.1", "47.1.106", "1.20.1-forge-47.1.106"},
@@ -83,11 +69,7 @@ func TestLoaderVersionID(t *testing.T) {
 	}
 }
 
-// TestGradlePathHasExtension -- регресійний маркер (замінює попередню
-// протилежну поведінку): gradlePath() ТЕПЕР самостійно повертає повний
-// шлях, включно з розширенням файлу (типово ".jar", якщо у maven-координаті
-// немає "@ext"). "@zip" псував version ще ДО того, як викликач додавав свій
-// хардкоджений ".jar" зверху.
+// TestGradlePathHasExtension -- регресійний маркер (замінює попередню протилежну поведінку).
 func TestGradlePathHasExtension(t *testing.T) {
 	got := gradlePath("net.minecraftforge:installertools:1.4.1")
 	if !strings.HasSuffix(got, ".jar") {
@@ -100,10 +82,6 @@ func TestExtractBundledJarsNonJarExtension(t *testing.T) {
 	tmpDir := t.TempDir()
 	inst := NewInstaller(tmpDir)
 
-	// Будуємо тестовий installer.jar-подібний zip з трьома файлами під
-	// "maven/": звичайний .jar, бандлений .zip (як neoform-архів) і .txt
-	// (як окремо задекларований mappings-файл). Усі три мають опинитись
-	// у libraries/ після extractBundledJars.
 	buf := &bytes.Buffer{}
 	zw := zip.NewWriter(buf)
 	files := map[string]string{
@@ -147,9 +125,7 @@ func TestExtractBundledJarsNonJarExtension(t *testing.T) {
 	}
 }
 
-// TestResolveForgeLibraryPathURLModern -- сучасна форма (1.13+):
-// downloads.artifact.{path,url} задані явно -- беремо їх як є, без спроби
-// побудувати щось через gradlePath.
+// TestResolveForgeLibraryPathURLModern -- сучасна форма (1.13+).
 func TestResolveForgeLibraryPathURLModern(t *testing.T) {
 	lib := forgeLibrary{Name: "net.minecraftforge:forge:1.20.1-47.2.0"}
 	lib.Downloads.Artifact.Path = "custom/path/forge.jar"
@@ -167,9 +143,7 @@ func TestResolveForgeLibraryPathURLModern(t *testing.T) {
 	}
 }
 
-// TestResolveForgeLibraryPathURLLegacyWithRepo -- старіша форма
-// install_profile.json (лише "name" + "url" репозиторію, БЕЗ секції
-// "downloads" узагалі -- напр. старі Forge-профілі 1.7.10-1.12).
+// TestResolveForgeLibraryPathURLLegacyWithRepo -- старіша форма install_profile.json.
 func TestResolveForgeLibraryPathURLLegacyWithRepo(t *testing.T) {
 	lib := forgeLibrary{Name: "com.typesafe:config:1.2.1"}
 	lib.URL = "http://files.minecraftforge.net/maven/"
@@ -188,9 +162,7 @@ func TestResolveForgeLibraryPathURLLegacyWithRepo(t *testing.T) {
 	}
 }
 
-// TestResolveForgeLibraryPathURLLegacyNoRepo -- старіша форма без ЖОДНОГО
-// repo url (лише "name") -- має впасти на дефолтний Maven-репозиторій
-// Forge, а не мовчки пропустити бібліотеку.
+// TestResolveForgeLibraryPathURLLegacyNoRepo -- старіша форма без жодного repo url.
 func TestResolveForgeLibraryPathURLLegacyNoRepo(t *testing.T) {
 	lib := forgeLibrary{Name: "net.sf.jopt-simple:jopt-simple:4.5"}
 
@@ -208,9 +180,7 @@ func TestResolveForgeLibraryPathURLLegacyNoRepo(t *testing.T) {
 	}
 }
 
-// TestResolveForgeLibraryPathURLInvalidName -- "name", що не є валідними
-// maven-координатами (менше 2 двокрапок): пропускаємо без паніки, а не
-// намагаємось побудувати сміттєвий шлях.
+// TestResolveForgeLibraryPathURLInvalidName -- "name", що не є валідними maven-координатами (менше 2 двокрапок).
 func TestResolveForgeLibraryPathURLInvalidName(t *testing.T) {
 	lib := forgeLibrary{Name: "garbage-no-colons"}
 	_, _, ok := resolveForgeLibraryPathURL(lib)
@@ -219,8 +189,7 @@ func TestResolveForgeLibraryPathURLInvalidName(t *testing.T) {
 	}
 }
 
-// TestResolveForgeLibraryPathURLEmptyName -- порожнє ім'я бібліотеки
-// (захисна перевірка від сміттєвих/неповних записів у install_profile.json).
+// TestResolveForgeLibraryPathURLEmptyName -- порожнє ім'я бібліотеки.
 func TestResolveForgeLibraryPathURLEmptyName(t *testing.T) {
 	_, _, ok := resolveForgeLibraryPathURL(forgeLibrary{})
 	if ok {
@@ -228,19 +197,12 @@ func TestResolveForgeLibraryPathURLEmptyName(t *testing.T) {
 	}
 }
 
-// ── РЕГРЕСІЙНІ ТЕСТИ: старий Forge (1.8.9/1.7.10) ────────────────────────
-// Баг: "ensure loader: download forge installer: HTTP 404" — старий Forge
-// публікується під «подвійним» maven-ім'ям (1.8.9-11.15.1.2318-1.8.9),
-// а код будував URL лише у форматі 1.8.9-11.15.1.2318, якого не існує.
-
-// TestOldForgeProfileID — ID профілів старого Forge (без дефіса після
-// "forge", з mc-версією усередині) розпізнаються, сучасні — ні.
 func TestOldForgeProfileID(t *testing.T) {
 	cases := []struct {
-		name     string
-		mc       string
-		loader   string
-		isOld    bool
+		name   string
+		mc     string
+		loader string
+		isOld  bool
 	}{
 		{"1.8.9-forge1.8.9-11.15.1.2318-1.8.9", "1.8.9", "11.15.1.2318", true},
 		{"1.8.9-forge1.8.9-11.15.0.1669", "1.8.9", "11.15.0.1669", true},
@@ -255,11 +217,7 @@ func TestOldForgeProfileID(t *testing.T) {
 	}
 }
 
-// TestNormalizeOldForgeLibraries — version.json старого Forge: бібліотека
-// forge без classifier отримує ":universal" (бо на maven лише
-// -universal.jar), бібліотеки без url — libraries.minecraft.net (бо на
-// repo1 їх немає), а сучасні профілі з явним downloads.artifact.path
-// лишаються недоторканими.
+// TestNormalizeOldForgeLibraries — version.json старого Forge.
 func TestNormalizeOldForgeLibraries(t *testing.T) {
 	in := `{
   "id": "1.8.9-forge1.8.9-11.15.1.2318-1.8.9",
@@ -272,27 +230,22 @@ func TestNormalizeOldForgeLibraries(t *testing.T) {
 	out := normalizeOldForgeLibraries([]byte(in))
 	s := string(out)
 
-	// 1) Старий forge-артефакт без classifier → :universal
 	if !strings.Contains(s, "net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9:universal") {
 		t.Errorf("очікував :universal classifier для старого forge-артефакту:\n%s", s)
 	}
 	if strings.Contains(s, "\"net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9\"") {
 		t.Errorf("безкласифікаторний forge-артефакт має бути замінений:\n%s", s)
 	}
-	// 2) Бібліотека без url → libraries.minecraft.net (Mojang-дзеркало)
 	if !strings.Contains(s, "\"url\":\"https://libraries.minecraft.net\"") &&
 		!strings.Contains(s, "\"url\": \"https://libraries.minecraft.net\"") {
 		t.Errorf("очікував url libraries.minecraft.net для бібліотеки без url:\n%s", s)
 	}
-	// 3) Сучасний профіль з явним downloads.artifact.path — недоторканий
 	if !strings.Contains(s, "forge-1.12.2-14.23.5.2860.jar") {
 		t.Errorf("сучасний профіль із downloads.artifact.path змінюватись не має:\n%s", s)
 	}
 }
 
-// TestNormalizeOldForgeLibrariesModernUntouched — version.json СУЧАСНОГО
-// Forge (1.20.1): forge-бібліотека вже з classifier universal і повним
-// downloads — жодних змін.
+// TestNormalizeOldForgeLibrariesModernUntouched — version.json сучасного Forge (1.20.1).
 func TestNormalizeOldForgeLibrariesModernUntouched(t *testing.T) {
 	in := `{
   "id": "1.20.1-forge-47.4.10",
@@ -301,7 +254,6 @@ func TestNormalizeOldForgeLibrariesModernUntouched(t *testing.T) {
   ]
 }`
 	out := string(normalizeOldForgeLibraries([]byte(in)))
-	// normalizeOldForgeLibraries повертає оригінал, якщо змін не було.
 	if strings.Contains(out, ":universal:universal") {
 		t.Errorf("класифікатор не має подвоюватись:\n%s", out)
 	}
@@ -310,10 +262,7 @@ func TestNormalizeOldForgeLibrariesModernUntouched(t *testing.T) {
 	}
 }
 
-// TestOldForgeInstallerURLCandidates — URL інсталера старого Forge 1.8.9:
-// перший кандидат (без mc-суфікса) 404, другий (з суфіксом -1.8.9) існує.
-// Тест робить реальні HTTP-запити до maven.minecraftforge.net — падає лише
-// якщо мережа недоступна (тоді пропускаємо, як інтеграційні тести нижче).
+// TestOldForgeInstallerURLCandidates — URL інсталера старого Forge 1.8.9.
 func TestOldForgeInstallerURLCandidates(t *testing.T) {
 	mc, ver := "1.8.9", "11.15.1.2318"
 	fullVer := mc + "-" + ver

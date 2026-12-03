@@ -6,23 +6,15 @@ import (
 	"testing"
 )
 
-// ── NormalizeGIFLoopInfinite (баг 3: анімація «грає один раз і зупиняється») ──
-// Функція має обнулити лічильник повторів NETSCAPE2.0-розширення (loop-count),
-// щоб GIF відтворювався нескінченно. Якщо розширення немає — файл не чіпаємо.
-
 // makeTestGIF будує мінімальний валідний GIF89a з NETSCAPE2.0 loop-count=1.
 func makeTestGIF(loopLo, loopHi byte) []byte {
 	gif := []byte("GIF89a")
-	// Logical Screen Descriptor: 1x1, GCT відсутня.
 	gif = append(gif, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00)
-	// NETSCAPE2.0 Application Extension (loop count).
 	gif = append(gif, 0x21, 0xFF, 0x0B)
 	gif = append(gif, []byte("NETSCAPE2.0")...)
 	gif = append(gif, 0x03, 0x01, loopLo, loopHi, 0x00)
-	// Image Descriptor 1x1 + дані.
 	gif = append(gif, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00)
 	gif = append(gif, 0x02, 0x02, 0x44, 0x01, 0x00)
-	// Trailer.
 	gif = append(gif, 0x3B)
 	return gif
 }
@@ -38,7 +30,6 @@ func TestNormalizeGIFLoopInfiniteFixesLoopCountOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Лічильник має стати 0 (нескінченно), решта байтів не змінюється.
 	needle := []byte("NETSCAPE2.0")
 	idx := -1
 	for i := 0; i+len(needle)+4 < len(data); i++ {

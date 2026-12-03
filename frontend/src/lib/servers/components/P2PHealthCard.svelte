@@ -1,19 +1,17 @@
 <script lang="ts">
-  import NumberInput from '../../NumberInput.svelte'
+  import NumberInput from '../../ui/NumberInput.svelte'
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Чесний стан P2P + голосовий чат ─────────────────────────────────────
   import { onMount } from 'svelte'
   import { App } from '../../wails'
   import { t } from '../../i18n.svelte'
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { p2pErr } from '../p2pErr'
   import type { P2PVoiceState, P2PCheck } from '../../types'
 
   let {
     serverId = '',
     refreshKey = 0,
-    // onChanged — тунель запущено/перезапущено звідси: віджет має перечитати свій стан.
     onChanged = null,
   }: {
     serverId?: string
@@ -25,8 +23,6 @@
   let busy = $state(false)
   let customDraft = $state('')
   let customOpen = $state(false)
-  // seq — відкидає запізнілі відповіді опитування, щоб вони не затирали щойно застосоване
-  // користувачем.
   let seq = 0
 
   async function load(force = false) {
@@ -37,7 +33,7 @@
       if (my !== seq) return
       st = next
       if (!customOpen) customDraft = next.customPort > 0 ? String(next.customPort) : ''
-    } catch { /* бекенд тимчасово недоступний — лишаємо попередній стан */ }
+    } catch { }
   }
 
   onMount(() => {
@@ -50,7 +46,7 @@
   async function setVoice(enabled: boolean, custom: number) {
     if (busy || !serverId) return
     busy = true
-    seq++ // скасовуємо відповіді опитування, що вже летять
+    seq++
     try {
       st = await App.P2PSetVoice(serverId, enabled, custom)
       customDraft = st.customPort > 0 ? String(st.customPort) : ''
@@ -99,7 +95,6 @@
 
 {#if st}
   <div class="phc phc-lv-{st.level}">
-    <!-- ── Вирок ── -->
     <div class="phc-head">
       <span class="phc-dot"></span>
       <div class="phc-headtxt">
@@ -116,7 +111,6 @@
       </button>
     </div>
 
-    <!-- ── Чек-лист ── -->
     {#if showChecks.length}
       <ul class="phc-list">
         {#each showChecks as c (c.id)}
@@ -134,7 +128,6 @@
       </ul>
     {/if}
 
-    <!-- ── Голосовий чат ── -->
     <div class="phc-voice">
       <div class="phc-vrow">
         <div class="phc-vtxt">

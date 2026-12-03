@@ -9,10 +9,7 @@ import (
 	"testing"
 )
 
-// buildServersDat збирає GZIP-стиснутий NBT файл servers.dat зі списком
-// серверів (старіший формат гри, використовується у
-// TestReadServersDatGzipStillWorks для перевірки зворотної сумісності;
-// сучасний плаский формат тестує WriteServersDat/TestReadServersDatPlainNoGzip).
+// buildServersDat збирає GZIP-стиснутий NBT файл servers.dat зі списком серверів.
 func buildServersDat(t *testing.T, servers [][2]string) []byte {
 	t.Helper()
 	entries := make([]ServerEntry, len(servers))
@@ -126,24 +123,19 @@ func TestReadServersDatMissing(t *testing.T) {
 	}
 }
 
-// TestReadServersDatPlainNoGzip перевіряє реальний формат, який пишуть
-// сучасні версії гри: Поля у справжньому файлі йдуть у порядку hidden →
-// ip → name → icon → requiredPackSkipped (НЕ name → ip, як у старих
-// прикладах) — парсер має читати за іменами тегів, а не за позицією.
+// TestReadServersDatPlainNoGzip перевіряє реальний формат, який пишуть сучасні версії гри.
 func TestReadServersDatPlainNoGzip(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/servers.dat"
 
 	var b bytes.Buffer
-	b.WriteByte(0x0A) // root compound
+	b.WriteByte(0x0A)
 	writeNBTString(&b, "")
-	b.WriteByte(0x09) // servers list
+	b.WriteByte(0x09)
 	writeNBTString(&b, "servers")
-	b.WriteByte(0x0A) // element type: compound
+	b.WriteByte(0x0A)
 	writeNBTInt32(&b, 1)
 
-	// один сервер, поля у "реальному" порядку: hidden, ip, name,
-	// requiredPackSkipped (без icon — теж валідний випадок)
 	b.WriteByte(0x01)
 	writeNBTString(&b, "hidden")
 	b.WriteByte(0)
@@ -156,16 +148,14 @@ func TestReadServersDatPlainNoGzip(t *testing.T) {
 	b.WriteByte(0x01)
 	writeNBTString(&b, "requiredPackSkipped")
 	b.WriteByte(0)
-	b.WriteByte(0x00) // end server compound
+	b.WriteByte(0x00)
 
-	b.WriteByte(0x00) // end root compound
+	b.WriteByte(0x00)
 
 	if err := os.WriteFile(path, b.Bytes(), 0644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Перевіряємо, що файл дійсно НЕ gzip (magic-байти) — тест сам себе
-	// не обманює фолбеком на стиснутий формат.
 	if b.Bytes()[0] == 0x1F && b.Bytes()[1] == 0x8B {
 		t.Fatal("test fixture is accidentally gzip-compressed")
 	}
@@ -189,8 +179,7 @@ func TestReadServersDatPlainNoGzip(t *testing.T) {
 	}
 }
 
-// TestReadServersDatGzipStillWorks — старіші версії гри пишуть servers.dat
-// gzip-стиснутим; auto-detect не має цього зламати.
+// TestReadServersDatGzipStillWorks — старіші версії гри пишуть servers.dat gzip-стиснутим.
 func TestReadServersDatGzipStillWorks(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/servers.dat"
@@ -242,7 +231,6 @@ func TestEnsureOfficialServerCreatesWhenMissing(t *testing.T) {
 	if len(entries) != 1 || entries[0].IP != "play.example.com" || entries[0].Name != "Shaurma" {
 		t.Fatalf("некоректний вміст після додавання: %+v", entries)
 	}
-	// Повторний виклик — сервер уже є, нічого не міняється.
 	added, err = EnsureOfficialServer(path, "Shaurma", "play.example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -252,8 +240,6 @@ func TestEnsureOfficialServerCreatesWhenMissing(t *testing.T) {
 	}
 }
 
-// EnsureOfficialServer: «порожній» servers.dat (валідний NBT без серверів)
-// — офіційний сервер додається (саме кейс з репорту «пустий servers.dat»).
 func TestEnsureOfficialServerAddsToEmptyList(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/servers.dat"
@@ -313,17 +299,14 @@ func TestSyncOfficialServer(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "servers.dat")
 
-	// 1) файлу нема → створюється з офіційним сервером
 	if ch, _, err := SyncOfficialServer(path, "Збірка", "old.example:25565", ""); err != nil || !ch {
 		t.Fatalf("створення: changed=%v err=%v", ch, err)
 	}
-	// 2) гравець додав власний сервер
 	es, _ := ReadServersDat(path)
 	es = append(es, ServerEntry{Name: "Мій", IP: "mine.example"})
 	if err := WriteServersDat(path, es); err != nil {
 		t.Fatal(err)
 	}
-	// 3) IP на CDN змінився → оновлюється ТОЙ САМИЙ запис (за prevIP), без дубліката
 	ch, old, err := SyncOfficialServer(path, "Збірка", "new.example:25565", "old.example:25565")
 	if err != nil || !ch || old != "old.example:25565" {
 		t.Fatalf("оновлення IP: changed=%v old=%q err=%v", ch, old, err)
@@ -332,11 +315,9 @@ func TestSyncOfficialServer(t *testing.T) {
 	if len(es) != 2 || es[0].IP != "new.example:25565" || es[0].Name != "Збірка" || es[1].IP != "mine.example" {
 		t.Fatalf("неочікуваний список: %+v", es)
 	}
-	// 4) повторний виклик — no-op
 	if ch, _, _ := SyncOfficialServer(path, "Збірка", "new.example:25565", "new.example:25565"); ch {
 		t.Fatal("актуальний запис не має переписуватись")
 	}
-	// 5) гравець видалив офіційний запис → повертається НА ПОЧАТОК, власний лишається
 	if err := WriteServersDat(path, []ServerEntry{{Name: "Мій", IP: "mine.example"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +328,6 @@ func TestSyncOfficialServer(t *testing.T) {
 	if len(es) != 2 || es[0].IP != "new.example:25565" || es[1].IP != "mine.example" {
 		t.Fatalf("після повернення: %+v", es)
 	}
-	// 6) запис за іменем збірки (prevIP невідомий — перше ввімкнення опції)
 	if err := WriteServersDat(path, []ServerEntry{{Name: "Збірка", IP: "ancient.example"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -357,5 +337,34 @@ func TestSyncOfficialServer(t *testing.T) {
 	es, _ = ReadServersDat(path)
 	if len(es) != 1 || es[0].IP != "new.example:25565" {
 		t.Fatalf("дублікат за іменем: %+v", es)
+	}
+}
+
+// TestOfficialServerHiddenByQuickPlay — регресія «сервер є в лаунчері, а в грі немає».
+func TestOfficialServerHiddenByQuickPlay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "servers.dat")
+	const ip = "snipers.example.org"
+	hidden := []ServerEntry{{Name: "Сервер Minecraft", IP: ip, Hidden: true, HiddenSet: true}}
+
+	if err := WriteServersDat(path, hidden); err != nil {
+		t.Fatal(err)
+	}
+	if added, err := EnsureOfficialServer(path, "Снайпера", ip); err != nil || !added {
+		t.Fatalf("EnsureOfficialServer: added=%v err=%v", added, err)
+	}
+	got, _ := ReadServersDat(path)
+	if len(got) != 1 || !got[0].Visible() {
+		t.Fatalf("очікувався один видимий запис, маємо %+v", got)
+	}
+
+	if err := WriteServersDat(path, append([]ServerEntry{{Name: "Мій", IP: "my.example.org"}}, hidden...)); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _, err := SyncOfficialServer(path, "Снайпера", ip, ""); err != nil || !changed {
+		t.Fatalf("SyncOfficialServer: changed=%v err=%v", changed, err)
+	}
+	got, _ = ReadServersDat(path)
+	if len(got) != 2 || !got[1].Visible() || got[1].IP != ip {
+		t.Fatalf("офіційний запис мав стати видимим без дубліката: %+v", got)
 	}
 }

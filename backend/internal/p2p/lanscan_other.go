@@ -2,10 +2,6 @@
 
 package p2p
 
-// lanscan_other.go — на Linux/macOS власника сокета без важкого розбору /proc/<pid>/fd не знаємо,
-// тому беремо усі локальні LISTEN-порти ≥1024 з /proc/net/tcp (Server List Ping далі відсіє
-// не-Minecraft). На macOS файлу немає — повертаємо нічого, лишаються LAN-розсилка й типові порти.
-
 import (
 	"bufio"
 	"os"
@@ -22,10 +18,10 @@ func listeningJavaPorts() []int {
 			continue
 		}
 		sc := bufio.NewScanner(fh)
-		sc.Scan() // заголовок
+		sc.Scan()
 		for sc.Scan() {
 			fields := strings.Fields(sc.Text())
-			if len(fields) < 4 || fields[3] != "0A" { // 0A = TCP_LISTEN
+			if len(fields) < 4 || fields[3] != "0A" {
 				continue
 			}
 			addr := fields[1]

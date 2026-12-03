@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // Вкладка «Групи» в лівій панелі: запрошення, список груп, кнопка «Нова група».
   import { t } from '../i18n.svelte'
   import { useGroupsStore } from './GroupsStore.svelte'
   import { safeGroupColor } from './groupTypes'

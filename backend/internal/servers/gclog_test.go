@@ -9,8 +9,7 @@ import (
 	"time"
 )
 
-// Рядки взяті з РЕАЛЬНИХ прогонів локальної JVM (JDK 25): G1, Serial і ZGC —
-// та з документації формату Java 8 (unified logging -Xlog з'явився лише в 9).
+// Рядки взяті з реальних прогонів локальної JVM (JDK 25).
 var gcLineCases = []struct {
 	name        string
 	line        string
@@ -21,53 +20,53 @@ var gcLineCases = []struct {
 	count       int
 }{
 	{
-		name: "G1 young (JDK 9+ unified logging)",
-		line: "[0.189s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 5M->1M(10M) 2.542ms",
+		name:   "G1 young (JDK 9+ unified logging)",
+		line:   "[0.189s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 5M->1M(10M) 2.542ms",
 		wantOK: true, usedMB: 1, committedMB: 10, pauseMs: 2.542, count: 1,
 	},
 	{
-		name: "G1 mixed, великі числа",
-		line: "[2.393s][info][gc] GC(30) Pause Young (Mixed) (G1 Evacuation Pause) 41M->31M(67M) 6.704ms",
+		name:   "G1 mixed, великі числа",
+		line:   "[2.393s][info][gc] GC(30) Pause Young (Mixed) (G1 Evacuation Pause) 41M->31M(67M) 6.704ms",
 		wantOK: true, usedMB: 31, committedMB: 67, pauseMs: 6.704, count: 31,
 	},
 	{
-		name: "Serial young",
-		line: "[0.105s][info][gc] GC(0) Pause Young (Allocation Failure) 3M->1M(7M) 1.413ms",
+		name:   "Serial young",
+		line:   "[0.105s][info][gc] GC(0) Pause Young (Allocation Failure) 3M->1M(7M) 1.413ms",
 		wantOK: true, usedMB: 1, committedMB: 7, pauseMs: 1.413, count: 1,
 	},
 	{
-		name: "ZGC major (відсотки замість закоміченої купи, пауза в секундах)",
-		line: "[0.327s][info][gc] GC(0) Major Collection (Warmup) 10M(10%)->8M(8%) 0.012s",
+		name:   "ZGC major (відсотки замість закоміченої купи, пауза в секундах)",
+		line:   "[0.327s][info][gc] GC(0) Major Collection (Warmup) 10M(10%)->8M(8%) 0.012s",
 		wantOK: true, usedMB: 8, committedMB: 0, pauseMs: 12, count: 1,
 	},
 	{
-		name: "ZGC minor",
-		line: "[2.474s][info][gc] GC(12) Minor Collection (Allocation Rate) 512M(33%)->128M(8%) 0.055s",
+		name:   "ZGC minor",
+		line:   "[2.474s][info][gc] GC(12) Minor Collection (Allocation Rate) 512M(33%)->128M(8%) 0.055s",
 		wantOK: true, usedMB: 128, committedMB: 0, pauseMs: 55, count: 13,
 	},
 	{
-		name: "Java 8 Parallel (кілька груп — підсумок останній)",
-		line: "2026-09-19T12:00:00.123+0300: 12.345: [GC (Allocation Failure) [PSYoungGen: 524288K->131072K(611840K)] 524288K->131072K(2010112K), 0.0123456 secs] [Times: user=0.05 sys=0.00, real=0.01 secs]",
+		name:   "Java 8 Parallel (кілька груп — підсумок останній)",
+		line:   "2026-09-19T12:00:00.123+0300: 12.345: [GC (Allocation Failure) [PSYoungGen: 524288K->131072K(611840K)] 524288K->131072K(2010112K), 0.0123456 secs] [Times: user=0.05 sys=0.00, real=0.01 secs]",
 		wantOK: true, usedMB: 128, committedMB: 1963, pauseMs: 12.3456, count: 0,
 	},
 	{
-		name: "Java 8 Full GC",
-		line: "2026-09-19T12:01:00.500+0300: 72.501: [Full GC (Ergonomics) [PSYoungGen: 1024K->0K(611840K)] [ParOldGen: 2048000K->1048576K(2097152K)] 2049024K->1048576K(2708992K), 0.8451234 secs] [Times: user=3.10 sys=0.02, real=0.85 secs]",
+		name:   "Java 8 Full GC",
+		line:   "2026-09-19T12:01:00.500+0300: 72.501: [Full GC (Ergonomics) [PSYoungGen: 1024K->0K(611840K)] [ParOldGen: 2048000K->1048576K(2097152K)] 2049024K->1048576K(2708992K), 0.8451234 secs] [Times: user=3.10 sys=0.02, real=0.85 secs]",
 		wantOK: true, usedMB: 1024, committedMB: 2645, pauseMs: 845.1234, count: 0,
 	},
 	{
-		name: "рядок без купи — не помилка парсингу, а «не про купу»",
-		line: "[0.537s][info][gc] GC(4) Concurrent Mark Cycle",
+		name:   "рядок без купи — не помилка парсингу, а «не про купу»",
+		line:   "[0.537s][info][gc] GC(4) Concurrent Mark Cycle",
 		wantOK: false,
 	},
 	{
-		name: "шапка логу (Using G1)",
-		line: "[0.015s][info][gc] Using G1",
+		name:   "шапка логу (Using G1)",
+		line:   "[0.015s][info][gc] Using G1",
 		wantOK: false,
 	},
 	{
-		name: "Java 8 шапка",
-		line: "Java HotSpot(TM) 64-Bit Server VM (25.0.2+10-LTS-69) for windows-amd64 JRE (25.0.2+10-LTS-69), built on 2026-01-20",
+		name:   "Java 8 шапка",
+		line:   "Java HotSpot(TM) 64-Bit Server VM (25.0.2+10-LTS-69) for windows-amd64 JRE (25.0.2+10-LTS-69), built on 2026-01-20",
 		wantOK: false,
 	},
 }
@@ -98,9 +97,7 @@ func TestParseGCLine(t *testing.T) {
 	}
 }
 
-// TestGCLogReaderIncremental — читач має дочитувати ФАЙЛ, а не перечитувати
-// його з нуля: заголовок нирого запуску не має збивати накопичені показники,
-// а недописаний рядок — губитись.
+// TestGCLogReaderIncremental — читач має дочитувати файл, а не перечитувати його з нуля.
 func TestGCLogReaderIncremental(t *testing.T) {
 	dir := t.TempDir()
 	path := GCLogPath(dir)
@@ -112,7 +109,6 @@ func TestGCLogReaderIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	// Перший запис: два повних рядки + недописаний третій.
 	first := "[0.189s][info][gc] GC(0) Pause Young (Normal) 5M->1M(10M) 2.542ms\n" +
 		"[0.392s][info][gc] GC(1) Pause Young (Normal) 4M->2M(10M) 2.219ms\n" +
 		"[0.505s][info][gc] GC(2) Pause Young (Norm"
@@ -136,7 +132,6 @@ func TestGCLogReaderIncremental(t *testing.T) {
 		t.Fatalf("pauseTotal = %.3f, очікували ≈4.761", pauseTotal)
 	}
 
-	// Дописуємо решту третього рядка і ще один: має врахуватись лише нове.
 	if _, err := w.WriteString("al) (G1 Evacuation Pause) 5M->3M(10M) 1.606ms\n" +
 		"[0.542s][info][gc] GC(4) Pause Cleanup 3M->3M(10M) 0.008ms\n"); err != nil {
 		t.Fatalf("write 2: %v", err)
@@ -148,14 +143,13 @@ func TestGCLogReaderIncremental(t *testing.T) {
 	if sample.UsedMB != 3 || sample.CommittedMB != 10 {
 		t.Fatalf("після допису used/committed = %.1f/%.1f, очікували 3/10", sample.UsedMB, sample.CommittedMB)
 	}
-	if count != 5 { // GC(4) → 5 збирань
+	if count != 5 {
 		t.Fatalf("count = %d, очікували 5", count)
 	}
 	if pauseTotal < 6.3 || pauseTotal > 6.5 {
 		t.Fatalf("pauseTotal = %.3f, очікували ≈6.375", pauseTotal)
 	}
 
-	// Новий запуск сервера: файл перезаписано з нуля → читач має скинутись.
 	if err := os.WriteFile(path, []byte("[0.100s][info][gc] GC(0) Pause Young (Normal) 8M->4M(16M) 1.000ms\n"), 0o644); err != nil {
 		t.Fatalf("truncate write: %v", err)
 	}
@@ -169,8 +163,7 @@ func TestGCLogReaderIncremental(t *testing.T) {
 	}
 }
 
-// TestGCLogReaderMissingFile — до першого збирання файлу може не бути:
-// читач має просто не мати зразка (а не панікувати).
+// TestGCLogReaderMissingFile — до першого збирання файлу може не бути.
 func TestGCLogReaderMissingFile(t *testing.T) {
 	r := NewGCLogReader(t.TempDir())
 	r.Poll()
@@ -179,8 +172,7 @@ func TestGCLogReaderMissingFile(t *testing.T) {
 	}
 }
 
-// TestGCLogArgs — прапорці GC-логу додаються лише коли користувач не
-// налаштував логування сам, і різняться для Java 8 та 9+.
+// TestGCLogArgs — прапорці GC-логу додаються лише коли користувач не налаштував логування сам.
 func TestGCLogArgs(t *testing.T) {
 	modern := GCLogArgs(21, nil)
 	if len(modern) != 1 || !containsSubstr(modern[0], "-Xlog:gc:file=.shaurma/gc.log") {
@@ -198,11 +190,7 @@ func TestGCLogArgs(t *testing.T) {
 	}
 }
 
-// TestGCLogEndToEndWithRealJVM — найцінніша перевірка ланцюга
-// «прапорці → JVM → файл → парсер»: запускаємо СПРАВЖНЮ java з ТИМИ
-// САМИМИ прапорцями, які додає лаунчер (GCLogArgs) і з тим самим робочим
-// каталогом (cmd.Dir = тека сервера, шлях логу відносний), а потім читаємо
-// файл нашим GCLogReader. Без java/JDK — skip (не валимо CI).
+// TestGCLogEndToEndWithRealJVM — найцінніша перевірка ланцюга «прапорці → JVM → файл → парсер».
 func TestGCLogEndToEndWithRealJVM(t *testing.T) {
 	javaPath, err := exec.LookPath("java")
 	if err != nil {
@@ -213,8 +201,6 @@ func TestGCLogEndToEndWithRealJVM(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	// Простенька програма: маленький живий набір + багато сміття — саме той
-	// профіль, на якому G1/Serial друкують young-збирання з [used->committed(M)].
 	prog := `public class MemHog {
   public static void main(String[] a) throws Exception {
     byte[] keep = new byte[8 * 1024 * 1024];
@@ -251,8 +237,6 @@ func TestGCLogEndToEndWithRealJVM(t *testing.T) {
 	}
 	sample, count, _, valid := r.Snapshot()
 	if !valid {
-		// Сама java не запустилась (JRE без jdk.compiler — однофайловий
-		// режим недоступний). Перевірити ланцюг нічим — не валимо CI.
 		if runErr != nil {
 			t.Skipf("java не виконав програму (%v): %s", runErr, strings.TrimSpace(string(out)))
 		}

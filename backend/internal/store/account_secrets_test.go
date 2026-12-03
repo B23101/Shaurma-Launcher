@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -39,7 +40,7 @@ func readAll(t *testing.T, dir string) string {
 	return sb.String()
 }
 
-// Старий файл з відкритими токенами: вхід зберігається, на диску й у .bak токенів у відкритому вигляді не лишається.
+// Старий файл з відкритими токенами.
 func TestAccountTokensMigrate(t *testing.T) {
 	useTestSealer(t)
 	dir := t.TempDir()
@@ -70,7 +71,6 @@ func TestAccountTokensMigrate(t *testing.T) {
 	if !strings.Contains(disk, "enc1:") {
 		t.Fatal("очікувались зашифровані токени")
 	}
-	// Повторне відкриття читає зашифроване.
 	s2, err := Open(dir, filepath.Join(dir, "inst"))
 	if err != nil {
 		t.Fatal(err)
@@ -82,14 +82,12 @@ func TestAccountTokensMigrate(t *testing.T) {
 	if raw, _, _ := s2.GetSettingsRaw(); !strings.Contains(raw, "CF-secret") {
 		t.Fatalf("після перезапуску ключ CurseForge втрачено: %q", raw)
 	}
-	// Збереження налаштувань із новим ключем теж шифрується.
 	if err := s2.SaveSettingsRaw(`{"curseForgeApiKey":"CF-new"}`); err != nil {
 		t.Fatal(err)
 	}
 	if d := readAll(t, dir); strings.Contains(d, "CF-new") {
 		t.Fatal("новий ключ CurseForge записано відкрито")
 	}
-	// Зміна токена зберігається зашифрованою.
 	accs[0].AccessToken = "AT-new"
 	if err := s2.SaveAccounts(accs); err != nil {
 		t.Fatal(err)
@@ -106,13 +104,15 @@ func TestAccountTokensMigrate(t *testing.T) {
 
 // Не розшифрувалось (інший ключ) — токен порожній у пам'яті, але зашифрований запис не губиться при збереженні.
 func TestAccountTokensUndecryptableKept(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("на Windows ключ дає DPAPI, файлу .salt немає")
+	}
 	useTestSealer(t)
 	dir := t.TempDir()
 	s, _ := Open(dir, filepath.Join(dir, "inst"))
 	if err := s.SaveAccounts([]model.Account{{ID: "1", Username: "A", RefreshToken: "RT-1"}}); err != nil {
 		t.Fatal(err)
 	}
-	// «Інший ПК»: інша сіль → інший ключ.
 	_ = os.Remove(filepath.Join(dir, ".salt"))
 	s2, _ := Open(dir, filepath.Join(dir, "inst"))
 	accs, _ := s2.LoadAccounts()
@@ -120,7 +120,7 @@ func TestAccountTokensUndecryptableKept(t *testing.T) {
 		t.Fatalf("очікувався порожній токен, є %q", accs[0].RefreshToken)
 	}
 	before := readAll(t, dir)
-	accs[0].Username = "B" // збереження інших змін не повинно стирати шифротекст
+	accs[0].Username = "B"
 	if err := s2.SaveAccounts(accs); err != nil {
 		t.Fatal(err)
 	}

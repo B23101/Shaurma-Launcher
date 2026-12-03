@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// Стан авто-починки живе у службовій теці лаунчера (stateDir), а НЕ в теці
-// гри: експорт/копіювання збірки не повинні підхоплювати службові файли.
-
 var safeName = regexp.MustCompile(`^[\w.\-]{1,120}$`)
 
 type packState struct {
@@ -43,8 +40,7 @@ func LastSuccess(stateDir, packID string) time.Time {
 	return time.Unix(st.LastSuccess, 0)
 }
 
-// RecordLaunchResult запам'ятовує момент успішного запуску: за ним шукаються
-// «нові» моди. Ненульовий код виходу нічого не пише.
+// RecordLaunchResult запам'ятовує момент успішного запуску: за ним шукаються «нові» моди.
 func RecordLaunchResult(stateDir, packID string, exitCode int) {
 	if exitCode != 0 {
 		return
@@ -59,8 +55,6 @@ func RecordLaunchResult(stateDir, packID string, exitCode int) {
 	data, _ := json.Marshal(packState{LastSuccess: time.Now().Unix()})
 	_ = os.WriteFile(p, data, 0o644)
 }
-
-// ── приховані види проблем ─────────────────────────────────────────────────
 
 func mutedPath(stateDir string) string { return filepath.Join(stateDir, "muted.json") }
 
@@ -122,11 +116,7 @@ func SetMuted(stateDir string, kinds []string, muted bool) ([]string, error) {
 	return list, nil
 }
 
-// ── резервні копії конфігів ─────────────────────────────────────────────────
-
-// BackupConfigs переносить конфіги (відносні шляхи "config/…" від gameDir) у
-// backupRoot/<мітка часу>/config/…; повертає перенесені. Шляхи за межами
-// config/ та симлінки ігноруються.
+// BackupConfigs переносить конфіги (відносні шляхи "config/…" від gameDir) у backupRoot/<мітка часу>/config/….
 func BackupConfigs(gameDir, backupRoot string, files []string) ([]string, error) {
 	root := filepath.Join(gameDir, "config")
 	stamp := filepath.Join(backupRoot, time.Now().Format("20060102-150405"))
@@ -145,7 +135,6 @@ func BackupConfigs(gameDir, backupRoot string, files []string) ([]string, error)
 			return moved, err
 		}
 		if err := os.Rename(src, dst); err != nil {
-			// інший том — копіюємо й видаляємо
 			data, rerr := os.ReadFile(src)
 			if rerr != nil {
 				return moved, rerr

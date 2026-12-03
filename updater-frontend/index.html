@@ -544,16 +544,20 @@ import { Call, Events } from '/wails/runtime.js';
     ring.style.strokeDashoffset = String(RING_CIRC * (1 - pct / 100));
   }
 
-  /* ─── Прогрес: реальний + плавний «псевдо» до 90% поки нема байтів ── */
+  /* ─── Прогрес: один наскрізний шлях без стрибків назад ──────────────
+     Перевірка 0→CHECK_MAX (повільно наповзає, поки чекаємо сервер), завантаження
+     DL_FROM→DL_TO (реальні байти), встановлення/запуск → 100. Раніше перевірка за
+     секунду злітала до 90% і стояла там, а завантаження відкочувало кільце на 0%. */
+  const CHECK_MAX = 30, DL_FROM = 32, DL_TO = 92;
   let animTimer = null;
   let currentPct = 0;
 
   function stopAnim() { if (animTimer) { clearInterval(animTimer); animTimer = null; } }
 
-  function animateTo(target, onDone) {
+  function animateTo(target, onDone, speed = 0.12) {
     stopAnim();
     animTimer = setInterval(() => {
-      currentPct += (target - currentPct) * 0.12;
+      currentPct += (target - currentPct) * speed;
       if (Math.abs(target - currentPct) < 0.5) {
         currentPct = target;
         stopAnim();
@@ -567,6 +571,12 @@ import { Call, Events } from '/wails/runtime.js';
     stopAnim();
     currentPct = Math.max(0, Math.min(100, pct));
     applyPct(currentPct);
+  }
+
+  /* Байти завантаження → відрізок DL_FROM..DL_TO; кільце не йде назад. */
+  function setDownloadProgress(pct) {
+    const mapped = DL_FROM + (DL_TO - DL_FROM) * Math.max(0, Math.min(100, pct)) / 100;
+    setRealProgress(Math.max(currentPct, mapped));
   }
 
   function applyPct(pct) {
@@ -656,12 +666,12 @@ import { Call, Events } from '/wails/runtime.js';
     if (status === 'downloading') {
       setStep(2);
       /* Реальні байти прийдуть у updater:progress */
+      animateTo(DL_FROM);
       return;
     }
     if (status === 'installing') {
       setStep(4);
-      setRealProgress(100);
-      markDone();
+      animateTo(100, markDone, 0.2);
       return;
     }
     if (status === 'up_to_date') {
@@ -679,9 +689,14 @@ import { Call, Events } from '/wails/runtime.js';
       animateTo(100, markDone);
       return;
     }
-    /* checking / update_available / інше — плавний рух до 90% */
+    if (status === 'update_available') {
+      setStep(1);
+      animateTo(DL_FROM, null, 0.2);
+      return;
+    }
+    /* checking / інше — повільно наповзаємо до CHECK_MAX, поки сервер відповідає */
     setStep(1);
-    animateTo(90);
+    animateTo(CHECK_MAX, null, 0.03);
   });
 
   Events.On('updater:progress', (event) => {
@@ -689,7 +704,7 @@ import { Call, Events } from '/wails/runtime.js';
     const total = p.totalBytesTotal || p.bytesTotal || 0;
     const done  = p.totalBytesDone  || p.bytesDone  || 0;
     const pct = total > 0 ? (done / total) * 100 : 0;
-    setRealProgress(pct);
+    setDownloadProgress(pct);
     if (pct >= 100) setStep(3);
     const dict = I18N[lang] || I18N.uk;
     const filePart = (p.fileTotal > 1)
@@ -762,7 +777,9 @@ import { Call, Events } from '/wails/runtime.js';
     $('metaSep').style.display = 'none';
     $('errorState').classList.add('hidden');
     $('normalState').classList.remove('hidden');
-    animateTo(90);
+    currentPct = 0;
+    applyPct(0);
+    animateTo(CHECK_MAX, null, 0.03);
     call('Retry').catch(()=>{});
   });
   /* ─── Копіювання точної помилки ──────────────────────────────────── */
@@ -790,9 +807,9 @@ import { Call, Events } from '/wails/runtime.js';
   });
   $('closeBtn').addEventListener('click', () => { call('CloseUpdater').catch(()=>{}); });
 
-  /* Стартовий рух — щоб splash одразу «жив». */
+  /* Стартовий рух — щоб splash одразу «жив»: повільно, як перевірка, не стрибком до кінця. */
   applyPct(0);
-  animateTo(85);
+  animateTo(CHECK_MAX, null, 0.03);
 </script>
 </body>
 </html>

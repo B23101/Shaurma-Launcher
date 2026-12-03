@@ -17,14 +17,14 @@ import (
 // fakeWorker — мінімальний Worker: друзі, інвайти, приватність.
 type fakeWorker struct {
 	mu        sync.Mutex
-	friends   []string // JSON-фрагменти
+	friends   []string
 	invites   string
 	privacy   string
 	privCode  int
 	privPosts []map[string]any
 	calls     []string
 	removeErr int
-	listCode  int // ненульовий → /friends/list віддає цей HTTP-статус
+	listCode  int
 }
 
 func (w *fakeWorker) handler(rw http.ResponseWriter, r *http.Request) {
@@ -112,14 +112,14 @@ func newSvcEnv(t *testing.T) *svcEnv {
 			req, _ := http.NewRequest(method, hs.URL+path, strings.NewReader(string(body)))
 			return http.DefaultClient.Do(req)
 		},
-		Token: func() (string, error) { return jwtWith(idMe), nil }, // sub=idMe → Service знає «хто я» (chatId)
+		Token: func() (string, error) { return jwtWith(idMe), nil },
 		WSURL: e.ws.url(),
 		Emit: func(ev string, _ any) {
 			e.mu.Lock()
 			e.evs = append(e.evs, ev)
 			e.mu.Unlock()
 		},
-		PollEvery:       time.Hour, // тести викликають Refresh вручну
+		PollEvery:       time.Hour,
 		allowInsecureWS: true,
 	})
 	t.Cleanup(e.svc.Stop)
@@ -143,7 +143,7 @@ func TestServiceInitialStateSortedAndPrivacyLoaded(t *testing.T) {
 
 func TestServiceHidesPackUntilPrivacyLoaded(t *testing.T) {
 	e := newSvcEnv(t)
-	e.w.privCode = 503 // приватність не читається
+	e.w.privCode = 503
 	e.svc.GameStarted("b1", "SecretPack", "#ff0000")
 	e.svc.Start()
 	f := e.ws.waitFrame(t, "set_status")
@@ -154,7 +154,6 @@ func TestServiceHidesPackUntilPrivacyLoaded(t *testing.T) {
 		t.Error("PrivacyLoaded має бути false, якщо сервер не відповів")
 	}
 
-	// Сервер ожив — наступний Refresh читає приватність і відкриває збірку.
 	e.w.mu.Lock()
 	e.w.privCode = 0
 	e.w.mu.Unlock()
@@ -207,7 +206,7 @@ func TestServiceInviteEventOnlyWhenNew(t *testing.T) {
 	e.w.invites = `[{"id":"aaaaaaaa-1111","fromAccountId":"` + idStr + `","fromNickname":"Carol","createdAt":1}]`
 	e.w.mu.Unlock()
 	e.svc.Refresh()
-	e.svc.Refresh() // той самий запит удруге — події не буде
+	e.svc.Refresh()
 	if count() != 1 {
 		t.Errorf("подія про новий запит має бути рівно одна, є %d", count())
 	}
@@ -233,7 +232,6 @@ func TestServiceRespondAcceptsAndRefreshes(t *testing.T) {
 	if err := e.svc.Respond("aaaaaaaa-1111", true); err != nil {
 		t.Fatal(err)
 	}
-	// Запит зникає миттєво, а Worker НЕ опитується: нового друга VPS пришле знімком.
 	if len(e.svc.Snapshot().Invites) != 0 {
 		t.Error("прийнятий запит має зникнути одразу")
 	}
@@ -255,8 +253,7 @@ func TestServiceRespondAcceptsAndRefreshes(t *testing.T) {
 	waitFor(t, "новий друг зі знімка", func() bool { return len(e.svc.Snapshot().Friends) == 2 })
 }
 
-// Регресія на дедлок: видалення друга, який зараз онлайн, викликає OnPresence
-// усередині SetFriends — це не має відбуватись під s.mu.
+// Регресія на дедлок.
 func TestServiceRemoveOnlineFriendNoDeadlock(t *testing.T) {
 	e := newSvcEnv(t)
 	e.ws.onAccept = func(ctx context.Context, c *websocket.Conn) {
@@ -326,7 +323,7 @@ func TestServiceStopWipesState(t *testing.T) {
 	e.svc.Start()
 	waitFor(t, "друзі", func() bool { return len(e.svc.Snapshot().Friends) == 2 })
 	e.svc.Stop()
-	e.svc.Stop() // ідемпотентно
+	e.svc.Stop()
 	s := e.svc.Snapshot()
 	if s.LoggedIn || len(s.Friends) != 0 || len(s.Invites) != 0 || s.Me != "" || s.Conn != ConnOff {
 		t.Errorf("після Stop стан має бути порожнім: %+v", s)
@@ -334,7 +331,7 @@ func TestServiceStopWipesState(t *testing.T) {
 	if e.svc.Running() {
 		t.Error("Running після Stop")
 	}
-	if err := e.svc.Start(); err != nil { // можна запустити знову (повторний вхід)
+	if err := e.svc.Start(); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "друзі після рестарту", func() bool { return len(e.svc.Snapshot().Friends) == 2 })
@@ -345,7 +342,7 @@ func TestServiceNetworkErrorKeepsOldFriends(t *testing.T) {
 	var fail atomic.Bool
 	e.svc.client = NewClient(func(method, path string, body []byte) (*http.Response, error) {
 		if fail.Load() {
-			return nil, ErrBadInput // будь-яка помилка
+			return nil, ErrBadInput
 		}
 		hs := httptest.NewRecorder()
 		e.w.handler(hs, httptest.NewRequest(method, path, strings.NewReader(string(body))))
@@ -397,8 +394,7 @@ func TestServiceGameStatusMultipleBuilds(t *testing.T) {
 	})
 }
 
-// Регресія: разова відмова 401 (токен ще оновлювався) скидала LoggedIn у false
-// назавжди — навіть коли наступний Refresh успішний. Тепер сесія «оживає».
+// Регресія.
 func TestServiceLoggedInRecoversAfterTransient401(t *testing.T) {
 	e := newSvcEnv(t)
 	e.w.mu.Lock()

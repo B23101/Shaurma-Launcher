@@ -30,7 +30,6 @@ func TestCreateInCustomLocationAndDelete(t *testing.T) {
 	if _, err := os.Stat(loc); !os.IsNotExist(err) {
 		t.Fatal("вміст теки збірки має бути видалено")
 	}
-	// Непорожня тека відхиляється.
 	os.MkdirAll(filepath.Join(root, "busy"), 0755)
 	os.WriteFile(filepath.Join(root, "busy", "f"), []byte("x"), 0644)
 	if _, err := Create(store, inst, CreateParams{Name: "Busy", MCVersion: "1.20.1", Loader: LoaderVanilla, Location: filepath.Join(root, "busy")}); err == nil {

@@ -1,12 +1,8 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // AutoPacksCard.svelte — «Автоматичні збірки» (auto-vanilla / auto-snapshot):
-  // самі стежать за новою версією Minecraft. Тумблер на ще не створеній збірці
-  // створює її, на створеній — вмикає/вимикає (вимкнена ховається зі списків,
-  // файли лишаються на диску).
   import { t } from '../i18n.svelte'
-  import { packAsset } from '../packAssets.svelte'
+  import { packAsset } from '../packs/packAssets.svelte'
   import SCard from './SCard.svelte'
   import type { AutoPackView } from '../types'
 

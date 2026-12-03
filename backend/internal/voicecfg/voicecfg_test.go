@@ -90,7 +90,6 @@ func TestEvaluate(t *testing.T) {
 	if v := Evaluate(nil, 25565, true, 0, false); !has(v, "udp_no_voice_mod") {
 		t.Fatalf("expected no_mod: %+v", v.Issues)
 	}
-	// два моди на одному порту
 	write(t, d, "mods/plasmovoice-fabric.jar", "x")
 	write(t, d, "config/plasmovoice/config.toml", "[host]\nport = 24454\n")
 	if v := Evaluate(Detect(d, 25565), 25565, true, 0, false); !has(v, "voice_conflict") {

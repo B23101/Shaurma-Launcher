@@ -11,7 +11,6 @@ func TestBuildPlanArchiveNotReplannedWhenTracked(t *testing.T) {
 		WorkerFiles: []WorkerFile{},
 	}
 
-	// Один override-folder архів, розпакований у config/.
 	manifest.WorkerFiles = append(manifest.WorkerFiles, WorkerFile{
 		Kind:        KindOverrideFolder,
 		LocalPath:   "config/",
@@ -26,9 +25,6 @@ func TestBuildPlanArchiveNotReplannedWhenTracked(t *testing.T) {
 		Files:  map[string]FileRecord{},
 	}
 
-	// ВИПРАВЛЕННЯ №1 (регресійний тест): після розпаковки архів записується
-	// в State.Files (markArchiveComplete), тож повторний BuildPlan НЕ має
-	// планувати архів знову, якщо тека існує і updatedAt не змінився.
 	state.Files["configs/my-config.zip"] = FileRecord{
 		Path:      "configs/my-config.zip",
 		SHA:       "aabb",
@@ -36,7 +32,7 @@ func TestBuildPlanArchiveNotReplannedWhenTracked(t *testing.T) {
 	}
 
 	plan := BuildPlan(manifest, state,
-		func(destRelPath string) bool { return destRelPath == "config/" }, // тека існує
+		func(destRelPath string) bool { return destRelPath == "config/" },
 		func(destRelPath, expectedHash string) bool { return false },
 	)
 
@@ -72,9 +68,8 @@ func TestBuildPlanArchiveReplannedWhenFolderMissing(t *testing.T) {
 		},
 	}
 
-	// Гравець видалив розпаковану теку — архів має перекачатись заново.
 	plan := BuildPlan(manifest, state,
-		func(destRelPath string) bool { return false }, // теки НЕМАЄ
+		func(destRelPath string) bool { return false },
 		func(destRelPath, expectedHash string) bool { return false },
 	)
 
@@ -90,11 +85,7 @@ func TestBuildPlanArchiveReplannedWhenFolderMissing(t *testing.T) {
 	}
 }
 
-// TestBuildPlanOnMissingFoldersPlannedWhenMissing — регресія 2026-08-09:
-// лаунчер НЕ читав manifest.OnMissingFolders (папки config/ тощо з правилом
-// on_missing/first_install_only), тож вони ніколи не встановлювались.
-// Тепер: якщо теки немає на диску і вона не трекалась як встановлена —
-// має з'явитись архівна задача (IsArchive=true).
+// TestBuildPlanOnMissingFoldersPlannedWhenMissing — регресія 2026-08-09.
 func TestBuildPlanOnMissingFoldersPlannedWhenMissing(t *testing.T) {
 	manifest := &PackManifest{
 		ID:          "test-pack",
@@ -112,7 +103,7 @@ func TestBuildPlanOnMissingFoldersPlannedWhenMissing(t *testing.T) {
 	}
 
 	plan := BuildPlan(manifest, state,
-		func(destRelPath string) bool { return false }, // теки НЕМАЄ
+		func(destRelPath string) bool { return false },
 		func(destRelPath, expectedHash string) bool { return false },
 	)
 
@@ -134,8 +125,6 @@ func TestBuildPlanOnMissingFoldersPlannedWhenMissing(t *testing.T) {
 	}
 }
 
-// TestBuildPlanOnMissingFoldersSkippedWhenExists — тека вже на диску (гравець
-// сам додав контент, або перше встановлення її принесло) — архів НЕ качається.
 func TestBuildPlanOnMissingFoldersSkippedWhenExists(t *testing.T) {
 	manifest := &PackManifest{
 		ID:          "test-pack",
@@ -153,7 +142,7 @@ func TestBuildPlanOnMissingFoldersSkippedWhenExists(t *testing.T) {
 	}
 
 	plan := BuildPlan(manifest, state,
-		func(destRelPath string) bool { return destRelPath == "config/" }, // тека Є
+		func(destRelPath string) bool { return destRelPath == "config/" },
 		func(destRelPath, expectedHash string) bool { return false },
 	)
 
@@ -162,14 +151,6 @@ func TestBuildPlanOnMissingFoldersSkippedWhenExists(t *testing.T) {
 	}
 }
 
-// TestBuildPlanOnMissingFoldersRestoredWhenFolderLost — гравець уже мав цю
-// теку (InstalledOnMissing=true), але зараз її НЕМАЄ на диску: правило
-// on_missing/першого встановлення вже спрацювало колись, проте тека зникла
-// (видалив гравець, зламалась збірка, переустановка лаунчера) — тому тека
-// МАЄ довстановитись, а не лишити збірку без файлів назавжди.
-//
-// Саме так поводиться код із 2026-08-09 (див. коментар у plan.go): єдина
-// умова пропуску — тека ФІЗИЧНО є на диску зараз.
 func TestBuildPlanOnMissingFoldersRestoredWhenFolderLost(t *testing.T) {
 	manifest := &PackManifest{
 		ID:          "test-pack",
@@ -202,10 +183,7 @@ func TestBuildPlanOnMissingFoldersRestoredWhenFolderLost(t *testing.T) {
 	}
 }
 
-// TestBuildPlanStrictModsRemovesForeignJars — вимога 2026-08-09: у mods/
-// офіційної збірки має бути лише те, що надав R2. Будь-який jar, якого
-// немає в маніфесті (ні hashMod, ні bundled), — має піти в OrphansToRemove
-// (видалитись).
+// TestBuildPlanStrictModsRemovesForeignJars — вимога 2026-08-09.
 func TestBuildPlanStrictModsRemovesForeignJars(t *testing.T) {
 	manifest := &PackManifest{
 		ID:        "test-pack",
@@ -226,7 +204,6 @@ func TestBuildPlanStrictModsRemovesForeignJars(t *testing.T) {
 	plan := buildPlanWithMods(manifest, state,
 		func(destRelPath string) bool { return false },
 		func(destRelPath, expectedHash string) bool { return false },
-		// Локально лежить 3 jar: 2 з маніфесту + 1 чужий (гравець доклав).
 		func() []string { return []string{"from-modrinth.jar", "from-worker.jar", "player-added.jar"} },
 	)
 
@@ -247,12 +224,7 @@ func TestBuildPlanStrictModsRemovesForeignJars(t *testing.T) {
 	}
 }
 
-// TestBuildPlanWhitelistProtectsForeignJars — ТЗ: «лаунчер якщо бачить
-// цей мод... у білому списку — не буде його видаляти». isWhitelisted
-// звіряється за іменем файлу (сам колбек усередині читає mod-id з jar —
-// тут імітуємо результат цієї перевірки напряму, без реального zip).
-// player-added.jar (whitelisted) НЕ має видалятись, another-foreign.jar
-// (НЕ whitelisted) — має, як і раніше (регресія попереднього тесту).
+// TestBuildPlanWhitelistProtectsForeignJars — ТЗ.
 func TestBuildPlanWhitelistProtectsForeignJars(t *testing.T) {
 	manifest := &PackManifest{
 		ID:        "test-pack",
@@ -291,9 +263,7 @@ func TestBuildPlanWhitelistProtectsForeignJars(t *testing.T) {
 	}
 }
 
-// TestBuildPlanHashModDestPath — регресія: шейдерпак/ресурспак з прямим
-// CDN-URL (Modrinth хостить і їх так само, як моди — теж є в hashMods,
-// Черга А) має якатись за HashMod.DestPath, а НЕ жорстко в mods/.
+// TestBuildPlanHashModDestPath — регресія.
 func TestBuildPlanHashModDestPath(t *testing.T) {
 	manifest := &PackManifest{
 		ID:        "test-pack",
@@ -312,8 +282,6 @@ func TestBuildPlanHashModDestPath(t *testing.T) {
 	plan := buildPlanWithMods(manifest, state,
 		func(destRelPath string) bool { return false },
 		func(destRelPath, expectedHash string) bool { return false },
-		// mods/ на диску реально містить ЛИШЕ звичайний мод — шейдер туди
-		// ніколи не якався (сканується окремо, не через localMods).
 		func() []string { return []string{"regular-mod.jar"} },
 	)
 
@@ -339,9 +307,6 @@ func TestBuildPlanHashModDestPath(t *testing.T) {
 		t.Fatalf("звичайний мод (без DestPath) має якатись у mods/, отримали DestRelPath=%q", modTask.DestRelPath)
 	}
 
-	// Строге сканування mods/ не повинно вважати шейдер "легальним" файлом
-	// mods/ — інакше якби він там колись опинився (стара версія лаунчера
-	// до фіксу), він ніколи б не видалився як "чужий".
 	for _, o := range plan.OrphansToRemove {
 		if o == "mods/regular-mod.jar" {
 			t.Fatalf("regular-mod.jar є в маніфесті — не має бути orphan; orphans: %v", plan.OrphansToRemove)
@@ -349,20 +314,16 @@ func TestBuildPlanHashModDestPath(t *testing.T) {
 	}
 }
 
-// TestBuildPlanOrphansUseLocalPath — регресія 2026-08-09: OrphansToRemove
-// має містити ЛОКАЛЬНИЙ шлях ("mods/foo.jar"), а не R2-ключ
-// ("packs/<id>/mods/foo.jar") — бо removeOrphans видаляє саме за ним.
+// TestBuildPlanOrphansUseLocalPath — регресія 2026-08-09.
 func TestBuildPlanOrphansUseLocalPath(t *testing.T) {
 	manifest := &PackManifest{ID: "test-pack", UpdatedAt: "2026-08-01T10:00:00Z"}
 	state := &InstallState{
 		PackID:             "test-pack",
 		InstalledOnMissing: map[string]bool{},
 		Files: map[string]FileRecord{
-			// Запис з LocalPath (новий формат) — має взятись саме він.
 			"packs/test-pack/mods/gone.jar": {
 				Path: "packs/test-pack/mods/gone.jar", LocalPath: "mods/gone.jar", SHA: "x",
 			},
-			// Старий формат без LocalPath: R2-ключ → fallback mods/<base>.
 			"packs/test-pack/mods/old.jar": {
 				Path: "packs/test-pack/mods/old.jar", SHA: "y",
 			},
@@ -403,7 +364,7 @@ func TestBuildPlanArchiveReplannedWhenUpdated(t *testing.T) {
 				Path:        "configs/my-config.zip",
 				SHA256:      "newhash",
 				ArchiveSize: 100,
-				UpdatedAt:   "2026-08-02T10:00:00Z", // новіша за запис стану
+				UpdatedAt:   "2026-08-02T10:00:00Z",
 			},
 		},
 	}
@@ -429,8 +390,7 @@ func TestBuildPlanArchiveReplannedWhenUpdated(t *testing.T) {
 	}
 }
 
-// TestBuildPlanDoesNotRemoveServersDatAsOrphan — регресія: після оновлення
-// збірки servers.dat зникав.
+// TestBuildPlanDoesNotRemoveServersDatAsOrphan — регресія: після оновлення збірки servers.dat зникав.
 func TestBuildPlanDoesNotRemoveServersDatAsOrphan(t *testing.T) {
 	manifest := &PackManifest{
 		ID:        "test-pack",
@@ -442,7 +402,6 @@ func TestBuildPlanDoesNotRemoveServersDatAsOrphan(t *testing.T) {
 	state := &InstallState{
 		PackID: "test-pack",
 		Files: map[string]FileRecord{
-			// Старий запис + запис без LocalPath/з іншим ключем.
 			"packs/test-pack/overrides/servers.dat": {Path: "packs/test-pack/overrides/servers.dat", LocalPath: "servers.dat"},
 			"packs/test-pack/old/servers.dat":       {Path: "packs/test-pack/old/servers.dat", LocalPath: "servers.dat"},
 			"packs/test-pack/old/options.txt":       {Path: "packs/test-pack/old/options.txt", LocalPath: "options.txt"},
@@ -452,7 +411,7 @@ func TestBuildPlanDoesNotRemoveServersDatAsOrphan(t *testing.T) {
 		InstalledOnMissing: map[string]bool{},
 	}
 	plan := BuildPlan(manifest, state,
-		func(string) bool { return true }, // файли гравця вже на диску
+		func(string) bool { return true },
 		func(string, string) bool { return true },
 	)
 	for _, o := range plan.OrphansToRemove {
@@ -461,7 +420,6 @@ func TestBuildPlanDoesNotRemoveServersDatAsOrphan(t *testing.T) {
 			t.Fatalf("файл гравця %q не має видалятись як осиротілий: %v", o, plan.OrphansToRemove)
 		}
 	}
-	// Справжній осиротілий файл керованої збірки — видаляється як і раніше.
 	found := false
 	for _, o := range plan.OrphansToRemove {
 		if o == "kubejs/gone.txt" {
@@ -470,5 +428,28 @@ func TestBuildPlanDoesNotRemoveServersDatAsOrphan(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("звичайний осиротілий файл має лишитись у OrphansToRemove: %v", plan.OrphansToRemove)
+	}
+}
+
+func TestBuildPlanOverrideFileKeepsPlayerEditWhenAuthorUnchanged(t *testing.T) {
+	wf := WorkerFile{
+		Kind: KindOverrideFile, LocalPath: "config/mod.toml", Path: "packs/p/overrides/config/mod.toml",
+		SHA256: "aaaa", UpdatedAt: "2026-11-20T10:00:00Z",
+	}
+	state := &InstallState{Files: map[string]FileRecord{
+		wf.Path: {Path: wf.Path, LocalPath: "config/mod.toml", SHA: "aaaa", UpdatedAt: "2026-11-01T10:00:00Z"},
+	}}
+	exists := func(string) bool { return true }
+	edited := func(string, string) bool { return false }
+
+	plan := BuildPlan(&PackManifest{WorkerFiles: []WorkerFile{wf}}, state, exists, edited)
+	if len(plan.WorkerTasks) != 0 {
+		t.Fatalf("незмінений автором конфіг не мав перекачуватись: %+v", plan.WorkerTasks)
+	}
+
+	wf.SHA256 = "bbbb"
+	plan = BuildPlan(&PackManifest{WorkerFiles: []WorkerFile{wf}}, state, exists, edited)
+	if len(plan.WorkerTasks) != 1 {
+		t.Fatalf("змінений автором конфіг мав оновитись, задач: %d", len(plan.WorkerTasks))
 	}
 }

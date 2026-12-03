@@ -8,8 +8,6 @@ import (
 )
 
 // authReloginError — зрозуміла для гравця помилка «сесію Microsoft відхилено».
-// Зберігає оригінал через Unwrap, тож errors.Is(err, auth.ErrRefreshRejected)
-// і технічні деталі (AADSTS-код у тексті оригіналу) не втрачаються для логів.
 type authReloginError struct{ cause error }
 
 func (e *authReloginError) Error() string {
@@ -21,8 +19,7 @@ func (e *authReloginError) Error() string {
 
 func (e *authReloginError) Unwrap() error { return e.cause }
 
-// wrapRefreshErr перетворює відмову refresh-токена на дружнє повідомлення;
-// будь-яку іншу помилку лишає як є, лише з префіксом ctx.
+// wrapRefreshErr перетворює відмову refresh-токена на дружнє повідомлення.
 func wrapRefreshErr(ctx string, err error) error {
 	if errors.Is(err, auth.ErrRefreshRejected) {
 		return &authReloginError{cause: err}

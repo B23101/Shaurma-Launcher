@@ -13,9 +13,7 @@ func newPackProvider(a *App) PackProvider {
 	return &stubProvider{}
 }
 
-// IsShaurmaEdition повертає false у base-збірці: фронтенд приховує
-// вкладку збірок Шаурма, бо відповідні бекенд-методи тут не
-// скомпільовані взагалі (їх просто немає в цьому бінарнику).
+// IsShaurmaEdition повертає false у base-збірці.
 func (a *App) IsShaurmaEdition() bool { return false }
 
 // launcherEditionName — назва редакції для аналітики.
@@ -33,26 +31,22 @@ func (p *stubProvider) GetPackByID(id string) (*api.PackIndexEntry, error) {
 
 func (p *stubProvider) DownloadPack(packID string, a *App) {}
 
-// PauseDownload — no-op у base-збірці: завантажень Шаурма тут немає,
-// метод доданий лише для реалізації інтерфейсу PackProvider.
+// PauseDownload — no-op у base-збірці.
 func (p *stubProvider) PauseDownload(packID string) {}
 
 func (p *stubProvider) CancelDownload(packID string) {}
 
-// AssetDataURL — у base-збірці Шаурма-асетів (іконки/фони) немає; метод
-// доданий лише для реалізації інтерфейсу PackProvider.
+// AssetDataURL — у base-збірці Шаурма-асетів (іконки/фони) немає.
 func (p *stubProvider) AssetDataURL(assetURL string) (string, error) {
 	return "", fmt.Errorf("shaurma assets not available in base build")
 }
 
-// GetPackWhitelist — у base-збірці білого списку Шаурма-збірок немає;
-// метод доданий лише для реалізації інтерфейсу PackProvider.
+// GetPackWhitelist — у base-збірці білого списку Шаурма-збірок немає.
 func (p *stubProvider) GetPackWhitelist(packID string) ([]sync.WhitelistEntry, error) {
 	return nil, fmt.Errorf("shaurma whitelist not available in base build")
 }
 
-// GetPackWiki — у base-збірці Шаурма-вікі немає; повертаємо nil, nil
-// (нічого не показувати), щоб не кидати помилку у фронтенд.
+// GetPackWiki — у base-збірці Шаурма-вікі немає.
 func (p *stubProvider) GetPackWiki(packID string) (*sync.PackWikiDoc, error) {
 	return nil, nil
 }

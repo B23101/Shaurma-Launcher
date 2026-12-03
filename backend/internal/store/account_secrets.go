@@ -1,21 +1,5 @@
 package store
 
-// account_secrets.go — шифрування токенів акаунтів (Minecraft/Microsoft) у shaurma.json.
-//
-// Токени (AccessToken, MsAccessToken, RefreshToken, XblToken) і ключ CurseForge з налаштувань на диск пишуться у вигляді
-// "enc1:<base64>" (Windows DPAPI / AES-GCM з ключем із HWID, див. shaurmaid.Sealer).
-// У пам'яті (s.data.Accounts) вони завжди відкритим текстом — решта коду нічого не знає про шифрування.
-//
-// МІГРАЦІЯ. Старий shaurma.json має відкриті токени. При відкритті сховища вони
-// читаються як є (гравцю НЕ треба перезаходити), після чого файл одразу
-// перезаписується зашифрованим, а резервна копія .bak оновлюється, щоб відкриті
-// токени не лишились у ній.
-//
-// ПОМИЛКИ. Якщо шифрування недоступне (немає HWID тощо) — токени пишуться як раніше:
-// краще відкритий токен, ніж втрачений вхід. Якщо розшифрувати значення не вдалось
-// (інший користувач Windows, інший ПК) — у пам'яті токен порожній (потрібен новий вхід
-// лише для цього акаунта), а зашифрований запис зберігається й не перезаписується порожнім.
-
 import (
 	"encoding/json"
 	"log"
@@ -34,7 +18,7 @@ var newSealer = func(dir string) *shaurmaid.Sealer {
 	return sl
 }
 
-// keptTokens — зашифровані значення, які не вдалось розшифрувати (див. ПОМИЛКИ).
+// keptTokens — зашифровані значення, які не вдалось розшифрувати.
 type keptTokens struct{ access, msAccess, refresh, xbl string }
 
 // initAccountSecrets розшифровує токени після читання з диска й мігрує відкриті.
@@ -77,7 +61,7 @@ func (s *Store) initAccountSecrets(dir string) {
 			log.Printf("store: не вдалось зашифрувати токени: %v", err)
 			return
 		}
-		s.BackupNow() // перезаписує .bak вже зашифрованим файлом
+		s.BackupNow()
 	}
 }
 
@@ -86,7 +70,7 @@ func (s *Store) sealField(plain string, kept *string) string {
 	if plain == "" {
 		return *kept
 	}
-	*kept = "" // токен оновлено — старий нерозшифрований запис більше не потрібен
+	*kept = ""
 	sealed, err := s.sealer.Seal(plain)
 	if err != nil {
 		log.Printf("store: не вдалось зашифрувати токен: %v", err)
@@ -133,7 +117,7 @@ func settingsMap(raw string) (map[string]json.RawMessage, bool) {
 	return m, true
 }
 
-// openSettingsSecrets розшифровує секретні ключі налаштувань у пам'яті; true — знайдено відкриті (потрібна міграція).
+// openSettingsSecrets розшифровує секретні ключі налаштувань у пам'яті.
 func (s *Store) openSettingsSecrets() (migrate bool) {
 	s.keptSettings = map[string]string{}
 	m, ok := settingsMap(s.data.Settings)

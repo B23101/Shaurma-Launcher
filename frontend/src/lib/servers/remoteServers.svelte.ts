@@ -1,10 +1,5 @@
-// ── Сервери друзів (стан + дії) ─────────────────────────────────────────
-// Друг дав мені доступ до свого сервера → він з'являється в «Серверах» як звичайна картка
-// (ServerCard у режимі remote). Запуск/зупинка/консоль ідуть через VPS (перевіряє дружбу й права)
-// або напряму зашифрованим каналом. Тут лише спільний стан і виклики бекенда; вигляд — у ServerCard
-// та ServerInstancePage (сервер друга — та сама сторінка сервера з дозволеними вкладками).
 import { App, on } from '../wails'
-import { toast } from '../toast.svelte'
+import { toast } from '../ui/toast.svelte'
 import type { RemoteServer, RemoteResultEvent, RemoteConsoleEvent, SocialFriend, ServerView } from '../types'
 
 export const REMOTE_CODES: Record<string, string> = {
@@ -16,7 +11,6 @@ export const REMOTE_CODES: Record<string, string> = {
   already_running: 'Сервер уже працює', already_stopped: 'Сервер уже зупинено',
   not_running: 'Спершу запустіть сервер', p2p_failed: 'Не вдалося змінити P2P-адресу',
   accepted: 'Команду прийнято — чекаємо на сервер',
-  // Лише в журналі власника (у відповідях другові їх не буває):
   ok: 'Виконано', duplicate: 'Повторна сесія', mandate_invalid: 'Не вдалося підтвердити безпеку команди',
   bad_envelope: 'Команду пошкоджено й відхилено', envelope_mismatch: 'Підроблена команда — відхилено',
   no_vps_key: 'Не вдалося підтвердити безпеку з’єднання',
@@ -28,25 +22,20 @@ const REASONS: Record<string, string> = {
 
 export interface RemoteConsoleLine { i: number; t: string; l: string; x: string }
 
-// Один спільний об'єкт: властивості реактивні, самий об'єкт не перепризначаємо.
 export const remote = $state({
   servers: [] as RemoteServer[],
   nicks: {} as Record<string, string>,
-  pending: {} as Record<string, string>, // `${ownerId}|${serverId}` → reqId
+  pending: {} as Record<string, string>,
   consoleFor: null as RemoteServer | null,
   sid: '',
   lines: [] as RemoteConsoleLine[],
   ended: '',
-  secure: null as boolean | null, // null — ще не відомо
-  // Сервери, для яких P2P вмикається/вимикається (key → true), до фінальної відповіді власника.
+  secure: null as boolean | null,
   p2pPending: {} as Record<string, boolean>,
 })
 
 export const remoteKey = (s: Pick<RemoteServer, 'ownerId' | 'id'>) => `${s.ownerId}|${s.id}`
 
-// ── «Команда в дорозі» ─────────────────────────────────────────────────── Власник відповідає на
-// start/stop одразу «accepted» (не фінальна відповідь): справжній результат — це зміна стану
-// сервера, яка приходить зі списком remote:servers.
 const PENDING_TTL = 45_000
 const pendingMeta = new Map<string, { op: 'start' | 'stop'; from: string; timer: ReturnType<typeof setTimeout> }>()
 
@@ -59,7 +48,7 @@ function clearPending(key: string) {
 function setPending(key: string, op: 'start' | 'stop', from: string) {
   const old = pendingMeta.get(key)
   if (old) clearTimeout(old.timer)
-  remote.pending[key] = 'sending' // до отримання reqId; швидка відмова встигне зняти блокування
+  remote.pending[key] = 'sending'
   pendingMeta.set(key, { op, from, timer: setTimeout(() => clearPending(key), PENDING_TTL) })
 }
 
@@ -92,7 +81,7 @@ export async function loadRemote() {
     remote.servers = (await App.GetRemoteServers()) ?? []
     const st = await App.GetFriendsState()
     remote.nicks = Object.fromEntries((st.friends ?? []).map((f: SocialFriend) => [f.accountId, f.nickname]))
-  } catch { /* соціальна служба ще не запущена */ }
+  } catch { }
 }
 
 let users = 0
@@ -150,8 +139,7 @@ export async function remoteAct(s: RemoteServer, what: 'start' | 'stop') {
   }
 }
 
-// remoteP2P — увімкнути/вимкнути публічну P2P-адресу сервера друга. Новий стан приходить
-// у списку серверів (власник перепублікує його, щойно тунель піднявся чи зупинився).
+// remoteP2P — увімкнути/вимкнути публічну P2P-адресу сервера друга.
 export async function remoteP2P(s: RemoteServer, on: boolean) {
   const key = remoteKey(s)
   if (remote.p2pPending[key]) return

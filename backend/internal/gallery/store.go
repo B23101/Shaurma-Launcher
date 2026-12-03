@@ -1,12 +1,4 @@
-// Package gallery — метадані галереї скріншотів (розділ «Галерея» на
-// сторінці збірки). Сама галерея показує реальні файли з
-// <InstanceDir>/<packID>/.minecraft/screenshots — цей пакет лише тримає
-// ДОДАТКОВІ дані, яких файлова система не має: власна назва (якщо
-// користувач перейменував не сам файл, а «підпис» у галереї), опис і
-// час останнього перегляду. Прив'язка — по packID + імені файлу.
-//
-// Зберігається в instance.json кожної збірки (персональний файл),
-// а НЕ в спільному gallery-meta.json.
+// Package gallery — метадані галереї скріншотів (розділ «Галерея» на сторінці збірки).
 package gallery
 
 import (
@@ -20,7 +12,6 @@ type Meta struct {
 }
 
 // Store — персистентний реєстр метаданих скріншотів усіх збірок.
-// Джерело правди — instance.json кожної збірки (custompack.Store).
 type Store struct {
 	cps *custompack.Store
 }
@@ -48,8 +39,7 @@ func (s *Store) GetAll(packID string) map[string]Meta {
 	return out
 }
 
-// Set зберігає (або, якщо і title, і description порожні — видаляє)
-// метадані одного скріншоту.
+// Set зберігає (або, якщо і title, і description порожні — видаляє) метадані одного скріншоту.
 func (s *Store) Set(packID, fileName string, m Meta) error {
 	return s.cps.SetGallery(packID, fileName, custompack.GalleryEntry{
 		Title:       m.Title,

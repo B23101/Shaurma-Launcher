@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
-	"os"
 	"time"
 
 	"shaurma-launcher-backend/internal/builds"
@@ -12,31 +10,14 @@ import (
 	"shaurma-launcher-backend/internal/store"
 )
 
-// ── Міграція збірок з інших лаунчерів (Prism / Modrinth App) ────────────
-// Після входу користувачу показується вікно «мігрувати збірки з інших
-// лаунчерів» (один раз — прапорець MigrationPromptShown у БД). Сканування
-// шукає лаунчери ЛИШЕ у їхніх стандартних теках даних (жодного обходу
-// дисків — антивірусна безпека, див. launchermigrate). Імпорт — чисте
-// копіювання: файли (без кешів), налаштування, ID/назва/іконка; дані
-// інших лаунчерів ніколи не видаляються. Походження збірки зберігається
-// (Pack.MigratedFrom), при колізії ID додається «(2)».
-
 // MigrateScan сканує інші лаунчери у їхніх стандартних теках даних.
-// Повертає обидва лаунчери (Found=true/false) — фронтенд показує
-// перемикачі лише для знайдених. Кожна збірка, що вже перенесена у цей
-// лаунчер (у store є збірка з тим самим MigratedFrom{Kind, ID}), позначається
-// AlreadyImported=true — модалка показує бейдж «Вже завантажено».
 func (a *App) MigrateScan() launchermigrate.ScanResult {
 	res := launchermigrate.Scan()
 	a.markAlreadyImported(&res)
 	return res
 }
 
-// markAlreadyImported позначає збірки, які вже перенесені у цей лаунчер:
-// у store кастомних збірок шукаємо збірку з MigratedFrom.Kind == kind і
-// MigratedFrom.ID == id (саме ці поля записує Import при міграції). Так
-// користувач бачить «ця збірка вже в мене є» і вирішує, чи переносити
-// ще раз (дублікат отримає суфікс «(2)»).
+// markAlreadyImported позначає збірки, які вже перенесені у цей лаунчер.
 func (a *App) markAlreadyImported(res *launchermigrate.ScanResult) {
 	if a.customPacks == nil {
 		return
@@ -59,22 +40,17 @@ func (a *App) markAlreadyImported(res *launchermigrate.ScanResult) {
 	}
 }
 
-// MigrateStatus — стан системи міграції для пост-логін вікна і віджета
-// в Налаштуваннях. ShouldShow=true лише якщо: є акаунти, вікно ще не
-// показувалось і в інших лаунчерах є хоч одна збірка, яку ще не переносили
-// (порожня тека Prism/Modrinth без збірок — приводу для вікна немає).
+// MigrateStatus — стан системи міграції для пост-логін вікна і віджета в Налаштуваннях.
 type MigrateStatus struct {
-	ShouldShow     bool `json:"shouldShow"`
-	PromptShown    bool `json:"promptShown"`
-	HasAccounts    bool `json:"hasAccounts"`
-	FoundLaunchers int  `json:"foundLaunchers"`
-	// PackCount — скільки збірок, ЩО ЩЕ НЕ перенесені, знайдено в усіх
-	// лаунчерах разом (саме від нього залежить ShouldShow).
-	PackCount int                        `json:"packCount"`
-	Launchers []launchermigrate.Launcher `json:"launchers"`
+	ShouldShow     bool                       `json:"shouldShow"`
+	PromptShown    bool                       `json:"promptShown"`
+	HasAccounts    bool                       `json:"hasAccounts"`
+	FoundLaunchers int                        `json:"foundLaunchers"`
+	PackCount      int                        `json:"packCount"`
+	Launchers      []launchermigrate.Launcher `json:"launchers"`
 }
 
-// MigrateStatus повертає стан системи міграції (див. вище).
+// MigrateStatus повертає стан системи міграції.
 func (a *App) MigrateStatus() MigrateStatus {
 	s := a.cfg.GetSettings()
 	scan := launchermigrate.Scan()
@@ -85,7 +61,6 @@ func (a *App) MigrateStatus() MigrateStatus {
 		HasAccounts:    len(a.cfg.GetAccounts()) > 0,
 		Launchers:      []launchermigrate.Launcher{},
 	}
-	// Передаємо лише знайдені лаунчери зі списком збірок (для віджета).
 	for _, l := range scan.Launchers {
 		if l.Found {
 			st.Launchers = append(st.Launchers, l)
@@ -100,9 +75,7 @@ func (a *App) MigrateStatus() MigrateStatus {
 	return st
 }
 
-// MigrateDismiss позначає, що вікно міграції вже показувалось (галочка
-// «ми показали» у БД): після цього воно не спливає автоматично, але
-// віджет у Налаштуваннях лишається доступним.
+// MigrateDismiss позначає, що вікно міграції вже показувалось (галочка «ми показали» у БД).
 func (a *App) MigrateDismiss() error {
 	s := a.cfg.GetSettings()
 	if !s.MigrationPromptShown {
@@ -112,31 +85,25 @@ func (a *App) MigrateDismiss() error {
 	return nil
 }
 
-// MigrateImportRequest — вибір користувача у модалці: збірки одного
-// лаунчера (вкладка), які треба перенести.
+// MigrateImportRequest — вибір користувача у модалці: збірки одного лаунчера (вкладка), які треба перенести.
 type MigrateImportRequest struct {
-	Launcher string   `json:"launcher"` // "prism" | "modrinth"
-	PackIDs  []string `json:"packIds"`  // ID збірок у СТАРОМУ лаунчері
+	Launcher string   `json:"launcher"`
+	PackIDs  []string `json:"packIds"`
 }
 
 // MigrateImportResult — підсумок імпорту вибраних збірок.
 type MigrateImportResult struct {
-	Imported []string          `json:"imported"` // нові packID у цьому лаунчері
-	Failed   []string          `json:"failed"`   // packID (старі), що не вдались
+	Imported []string          `json:"imported"`
+	Failed   []string          `json:"failed"`
 	Errors   map[string]string `json:"errors"`
 }
 
-// MigrateImport переносить вибрані збірки з іншого лаунчера. Прогрес кожної
-// збірки — подією migrate:progress (launchermigrate.ImportProgress); після
-// завершення всіх — migrate:done. Виконується асинхронно на боці фронтенду
-// (модалка показує прогрес), метод повертає підсумок.
+// MigrateImport переносить вибрані збірки з іншого лаунчера.
 func (a *App) MigrateImport(req MigrateImportRequest) (MigrateImportResult, error) {
 	res := MigrateImportResult{Imported: []string{}, Failed: []string{}, Errors: map[string]string{}}
 	if len(req.PackIDs) == 0 {
 		return res, nil
 	}
-	// Свіже сканування: шляхи/налаштування збірок могли змінитись відтоді,
-	// як користувач відкрив модалку (нові збірки, перенесені теки).
 	scan := launchermigrate.Scan()
 	var src *launchermigrate.Launcher
 	for i := range scan.Launchers {
@@ -176,24 +143,18 @@ func (a *App) MigrateImport(req MigrateImportRequest) (MigrateImportResult, erro
 			res.Errors[packID] = err.Error()
 			continue
 		}
-		// Налаштування зі сканера → per-instance конфіг (RAM/Java-аргументи).
 		a.applyMigratedConfig(newPack.ID, pack)
-		// Збірка готова до запуску (файли вже скопійовані на місце).
 		a.buildsReg.SetInstalled(newPack.ID, builds.KindCustom, "")
 		a.emit("builds:changed", newPack.ID)
 		res.Imported = append(res.Imported, newPack.ID)
 	}
 
-	// Вікно показувалось, користувач зробив вибір — більше не спливаємо.
 	_ = a.MigrateDismiss()
 	a.emit("migrate:done", res)
 	return res, nil
 }
 
-// migrateSuggestStyle — призначення пресет-іконки+кольору збірці БЕЗ
-// PNG-іконки через Groq (json-режим; валідація у ai.PackStyle). При
-// недоступності ШІ повертає порожнє — launchermigrate застосовує
-// детермінований фолбек за назвою.
+// migrateSuggestStyle — призначення пресет-іконки+кольору збірці без PNG-іконки через Groq.
 func (a *App) migrateSuggestStyle(name, mcVersion, loader string) (string, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
@@ -201,8 +162,7 @@ func (a *App) migrateSuggestStyle(name, mcVersion, loader string) (string, strin
 	return style.Icon, style.Color
 }
 
-// applyMigratedConfig переносить налаштування збірки (RAM/Java-аргументи)
-// зі сканера іншого лаунчера у per-instance конфіг нової збірки.
+// applyMigratedConfig переносить налаштування збірки.
 func (a *App) applyMigratedConfig(newPackID string, src launchermigrate.Pack) {
 	cfg := a.cfg.GetInstanceConfig(newPackID)
 	changed := false
@@ -220,28 +180,15 @@ func (a *App) applyMigratedConfig(newPackID string, src launchermigrate.Pack) {
 	}
 }
 
-// MigrateIconDataURL читає PNG-іконку збірки іншого лаунчера (абсолютний
-// шлях зі сканування) і повертає data URL для прев'ю в модалці міграції.
-// WebView не має доступу до довільних шляхів ФС — зображення йдуть через
-// бекенд. Порожній рядок при помилці (іконка могла зникнути/бути не PNG).
+// MigrateIconDataURL читає PNG-іконку збірки іншого лаунчера.
 func (a *App) MigrateIconDataURL(path string) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	if a.wardrobe != nil {
-		return a.wardrobe.TextureDataURL(path)
-	}
-	// Фолбек без wardrobe-сервісу (тести/dev): читаємо напряму.
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data), nil
+	return a.wardrobe.TextureDataURL(path)
 }
 
-// GetDBHealth повертає стан здоров'я бази даних (відновлення з резервної
-// копії / навмисне скидання) — фронтенд показує модальне вікно з
-// поясненням, щоб «не мовчати про причину втрати даних користувача».
+// GetDBHealth повертає стан здоров'я бази даних (відновлення з резервної копії / навмисне скидання).
 func (a *App) GetDBHealth() store.DBHealth {
 	if st := a.cfg.Store(); st != nil {
 		return st.Health()
@@ -249,9 +196,7 @@ func (a *App) GetDBHealth() store.DBHealth {
 	return store.DBHealth{}
 }
 
-// emitDBHealth шле подію db:health одразу після старту (ServiceStartup):
-// фронтенд показує модальне вікно з поясненням, коли стан бази відхиляється
-// від норми (відновлено з бекупу / стерто навмисно / працює в пам'яті).
+// emitDBHealth шле подію db:health одразу після старту (ServiceStartup).
 func (a *App) emitDBHealth() {
 	h := a.GetDBHealth()
 	if h.RestoredFromBackup || h.ErasedIntentionally {

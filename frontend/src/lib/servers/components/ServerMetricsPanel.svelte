@@ -1,9 +1,7 @@
 <script lang="ts">
-  // ── Метрики CPU/RAM/гравці/uptime у банері сервера ───────────────────
-  // Живі бари як на сторінці збірки. При перевантаженні (CPU > 85% або
-  // RAM > 95%) бари блимають червоним (.over) — це той самий візуал, що
-  // був у ServerInstancePage, тепер винесено в окремий компонент.
   import type { ServerLiveStats, ServerInstallProgress } from '../../types'
+  import InstallSteps from './InstallSteps.svelte'
+  import ServerErrorBox from './ServerErrorBox.svelte'
   import { formatUptime } from '../utils'
   import { t } from '../../i18n.svelte'
 
@@ -16,6 +14,7 @@
     uptimeSecFallback = 0,
     velocity = false,
     lastError = '',
+    core = '',
   }: {
     running?: boolean
     installing?: boolean
@@ -25,24 +24,11 @@
     uptimeSecFallback?: number
     velocity?: boolean
     lastError?: string
+    core?: string
   } = $props()
 
-  // usedRAM — скільки сервер РЕАЛЬНО використовує. RSS включає резерв JVM,
-  // метадані, off-heap буфери — сервер з легким навантаженням і -Xmx 4 ГБ
-  // показував «3.8/4 ГБ використано» просто тому, що JVM заздалегідь
-  // закомітила пам'ять під -Xms/-Xmx, а не тому, що вона зайнята об'єктами.
-  // Тепер беремо heapUsedMB — реальний розмір живої купи з GC-логу самої
-  // JVM (backend/internal/servers/stats.go, HeapSource="jvm"). Fallback на
-  // RSS лишається ЛИШЕ для перших секунд після старту (heapSource==="rss":
-  // GC-лог ще порожній, жодного збирання не було) — інакше панель була б
-  // порожньою одразу після запуску сервера.
   const usingHeap = $derived(stats?.heapSource === 'jvm')
   const usedRAM = $derived(usingHeap ? (stats?.heapUsedMB ?? 0) : (stats?.ramMB ?? 0))
-  // ramPct має сенс ЛИШЕ коли відома сама КУПА (heapSource==='jvm'). RSS
-  // включає метадані, off-heap буфери, JIT-код і стеки потоків, тож він
-  // майже завжди більший за -Xmx, хоч купа могла бути зайнята на 10 %.
-  // Тепер у цьому стані показуємо чесний RSS і індетерміновану смугу
-  // замість фальшивих «4.0 / 4.0 ГБ, 100 %».
   const ramPct = $derived(usingHeap && allocRAM > 0 ? Math.min(100, Math.round((usedRAM / allocRAM) * 100)) : 0)
   const ramOver = $derived(usingHeap && allocRAM > 0 && usedRAM >= allocRAM * 0.95)
   const cpuPct = $derived(Math.min(100, Math.round(stats?.cpuPercent ?? 0)))
@@ -50,19 +36,7 @@
 
 <div class="smp">
   {#if installing && installProgress}
-    <div class="sm sm-wide">
-      <div class="sm-head">
-        <span class="sm-label"><i class="ti ti-download"></i> {installProgress.stage === 'java' ? 'Java' : t('servers.metrics.core')}</span>
-        <span class="sm-val">{installProgress.message}</span>
-      </div>
-      <div class="sm-bar">
-        {#if installProgress.percent >= 0}
-          <div class="sm-bar-fill" style="width:{installProgress.percent}%"></div>
-        {:else}
-          <div class="sm-bar-fill sm-bar-indet"></div>
-        {/if}
-      </div>
-    </div>
+    <div class="sm sm-wide"><InstallSteps progress={installProgress} {core} /></div>
   {:else if running && stats}
     <div class="sm" class:over={cpuPct > 85}>
       <div class="sm-head">
@@ -111,15 +85,14 @@
         <span class="sm-val sm-uptime-val">{formatUptime(stats?.uptimeSec || uptimeSecFallback || 0)}</span>
       </div>
     </div>
+  {:else if lastError}
+    <div class="sm sm-wide sm-err"><ServerErrorBox text={lastError} maxLines={4} /></div>
   {:else}
-    <div class="sm sm-idle">
-      <i class="ti {velocity ? 'ti-router' : 'ti-info-circle'}"></i>
-      {#if lastError}
-        <span>{lastError}</span>
-      {:else}
-        <span>{velocity ? t('servers.metrics.idleVelocity') : t('servers.metrics.idle')}</span>
-      {/if}
-    </div>
+    <!-- Сервер не працює: та сама сітка метрик, приглушена (банер однаковий за структурою в усіх станах). -->
+    <div class="sm ghost"><div class="sm-head"><span class="sm-label"><i class="ti ti-cpu"></i> CPU</span><span class="sm-val">—</span></div><div class="sm-bar"></div></div>
+    <div class="sm ghost"><div class="sm-head"><span class="sm-label"><i class="ti ti-device-desktop"></i> RAM</span><span class="sm-val">— / {(allocRAM / 1024).toFixed(1)} ГБ</span></div><div class="sm-bar"></div></div>
+    <div class="sm ghost"><div class="sm-head"><span class="sm-label"><i class="ti ti-users"></i> {t('servers.metrics.players')}</span><span class="sm-val">—</span></div><div class="sm-bar"></div></div>
+    <div class="sm sm-uptime ghost"><div class="sm-head"><span class="sm-label"><i class="ti ti-clock"></i> Uptime</span><span class="sm-val sm-uptime-val">—</span></div></div>
   {/if}
 </div>
 
@@ -158,11 +131,7 @@
   @keyframes sm-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(370%); } }
   .sm-uptime { justify-content: center; min-width: 118px; }
   .sm-uptime-val { font-size: 14px; color: var(--pcol, var(--orange)); font-weight: 700; }
-  .sm-idle {
-    flex: 1; flex-direction: row; align-items: center; gap: 8px;
-    min-width: 260px; color: rgba(255, 255, 255, .8); font: 400 11px/1.35 var(--font-ui);
-  }
-  .sm-idle i { font-size: 15px; color: var(--pcol, var(--orange)); }
+
   .sm-warn {
     display: flex; align-items: center; gap: 4px;
     font: 700 var(--fs-min)/1 var(--font-ui); color: #ff8080;
@@ -190,4 +159,6 @@
   @media (prefers-reduced-motion: reduce) {
     .sm.over, .sm.over .sm-bar-fill, .sm-bar-indet { animation: none !important; }
   }
+  .sm.ghost { opacity: .4; }
+  .sm-err { padding: 0; background: none; border: 0; }
 </style>

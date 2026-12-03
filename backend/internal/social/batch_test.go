@@ -37,12 +37,12 @@ func TestRefreshBundle_BatchAndFallback(t *testing.T) {
 		t.Fatalf("друзі з батчу: %+v", f)
 	}
 	batchOK = false
-	batchOffUntil.Store(0)
+	c.batchOffUntil.Store(0)
 	_, _, _, ferr, ierr, _ = c.RefreshBundle(false)
 	if ferr != nil || ierr != nil || calls["/friends/list"] != 1 {
 		t.Fatalf("fallback: %v %v %v", ferr, ierr, calls)
 	}
-	_, _, _, _, _, _ = c.RefreshBundle(false) // 404 запам'ятано — батч не пробуємо 10 хв
+	_, _, _, _, _, _ = c.RefreshBundle(false)
 	if calls["/friends/batch"] != 2 {
 		t.Fatalf("після 404 батч мав вимкнутись: %v", calls)
 	}

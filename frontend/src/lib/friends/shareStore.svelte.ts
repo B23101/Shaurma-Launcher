@@ -1,8 +1,5 @@
-// Спільний стан передач (відправник + одержувач) для картки в чаті, віджета, модалок і тостів.
-// Живе на рівні модуля: бекенд шле події share:in / share:out, а ListShare* дає стан при старті
-// (разом із підсумками минулих передач з історії бекенду).
 import { App, on } from '../wails'
-import { toast } from '../toast.svelte'
+import { toast } from '../ui/toast.svelte'
 import { t } from '../i18n.svelte'
 import type { SocialFriend } from '../types'
 import {
@@ -14,7 +11,7 @@ export const shareIn = $state<Record<string, ShareInView>>({})
 export const shareOut = $state<Record<string, ShareOutView>>({})
 export const shareRecoverable = $state<{ items: ShareRecoverable[] }>({ items: [] })
 
-/** Вхідна пропозиція (картка щойно прийшла в чат) — для модалки «Прийняти?». */
+// Вхідна пропозиція (картка щойно прийшла в чат) — для модалки «Прийняти?».
 export interface ShareOffer {
   card: ShareCardData
   encoded: string
@@ -22,9 +19,6 @@ export interface ShareOffer {
   fromName: string
 }
 
-/** Що відкрито: вікно передачі, черга пропозицій, вікно «недокачане з минулого разу»,
- *  вікно «Що всередині» (sid). offersHidden — пропозицію згорнуто (перейшли в браузер контенту);
- *  віджет показує рядок, щоб повернутись до неї. */
 export const shareUi = $state<{
   view: { dir: 'in' | 'out'; id: string } | null
   offers: ShareOffer[]
@@ -33,9 +27,7 @@ export const shareUi = $state<{
   contents: string | null
 }>({ view: null, offers: [], offersHidden: false, recoverOpen: false, contents: null })
 
-// ── Вміст передачі (моди з іконками) — SharePreview, кеш за sid ──
 export const sharePreview = $state<Record<string, { loading: boolean; data?: SharePreviewView; error?: string }>>({})
-// Звідки брати вміст: картка + відправник (з чату чи пропозиції).
 const previewSrc: Record<string, { encoded: string; from: string }> = {}
 
 export function rememberPreviewSrc(sid: string, encoded: string, from: string) {
@@ -55,7 +47,7 @@ export async function loadPreview(sid: string, force = false): Promise<void> {
     sharePreview[sid] = { loading: false, error: errText(e) }
   }
 }
-/** Показати модалку «Прийняти?» саме для цієї пропозиції (кнопка «Завантажити» у сповіщенні). */
+// Показати модалку «Прийняти?» саме для цієї пропозиції (кнопка «Завантажити» у сповіщенні).
 export function showOffer(sid: string): boolean {
   const i = shareUi.offers.findIndex(o => o.card.sid === sid)
   if (i < 0) return false
@@ -65,7 +57,6 @@ export function showOffer(sid: string): boolean {
 }
 export function openContents(sid: string) { shareUi.contents = sid; loadPreview(sid) }
 
-// Перехід на сторінку мода в браузері контенту (обробник дає App через TransferWidget).
 let openModFn: ((source: string, projectId: string) => void) | null = null
 export function setOpenMod(fn: ((source: string, projectId: string) => void) | null) { openModFn = fn }
 export function openModFromShare(projectId: string) {
@@ -81,10 +72,7 @@ export function closeTransfer() { shareUi.view = null }
 export function dropOffer(sid: string) { shareUi.offers = shareUi.offers.filter(o => o.card.sid !== sid) }
 
 let inited = false
-// Помилки підготовки передачі приходять лише подією (ShareStart повертається одразу) —
-// без тосту відправник їх би не побачив. Кожну показуємо один раз.
 const errShown = new Set<string>()
-// Друзі (нік, колір профілю, присутність) — для аватарок і статусу мережі у вікнах передачі.
 export const shareFriends = $state<Record<string, SocialFriend>>({})
 let devTag = ''
 
@@ -111,10 +99,10 @@ function notifyOutError(v: ShareOutView) {
   toast(v.phase === 'error' ? t('share.toast.startFailed', { name: v.name, error: v.error }) : v.error, 'error', 6000)
 }
 
-// ── Тости результатів: кожен фінал видно обом сторонам ──
+// Тости результатів: кожен фінал видно обом сторонам.
 function onInChange(prev: ShareInView | undefined, v: ShareInView) {
   if (!IN_FINAL.includes(v.phase) || prev?.phase === v.phase) return
-  if (!prev && v.phase !== 'cancelled') return // підсумок з історії при старті — не шумимо
+  if (!prev && v.phase !== 'cancelled') return
   const name = v.name
   if (v.phase === 'done') {
     toast(t(v.kind === 'server' ? 'share.toast.inDoneServer' : 'share.toast.inDone', { name }), 'success', 6000,
@@ -133,7 +121,7 @@ function onOutChange(prev: ShareOutView | undefined, v: ShareOutView) {
   for (const r of v.recipients ?? []) {
     const was = prev.recipients?.find(x => x.id === r.id)
     if (!REC_FINAL.includes(r.state) || was?.state === r.state) continue
-    if (r.state === 'revoked' && r.reason === 'cancelled_sender') continue // сам натиснув
+    if (r.state === 'revoked' && r.reason === 'cancelled_sender') continue
     const who = friendName(r.id, v.names?.[r.id])
     if (r.state === 'done') toast(t('share.toast.outDone', { who, name: v.name }), 'success', 6000)
     else toast(t('share.toast.outEnded', { who, name: v.name, why: outReasonText(r.reason, r.error) }),
@@ -145,18 +133,18 @@ function onOutChange(prev: ShareOutView | undefined, v: ShareOutView) {
   }
 }
 
-// ── Нова картка в чаті → модалка «Прийняти?» ──
+// Нова картка в чаті → модалка «Прийняти?».
 async function onChatMessage(ev: any) {
   if (!ev || ev.mine || ev.decryptFailed || (ev.bodyType && ev.bodyType !== 'text')) return
   const shr = parseShareMessage(ev.plaintext)
   if (!shr) return
   const c = shr.card
   if (shareIn[c.sid] || shareUi.offers.some(o => o.card.sid === c.sid)) return
-  if (ev.ts && Date.now() - ev.ts > 12 * 3600_000) return // стара картка (догнали історію)
+  if (ev.ts && Date.now() - ev.ts > 12 * 3600_000) return
   if (!shareFriends[ev.from]) await refreshFriends()
-  if (!shareFriends[ev.from]) return // лише від друзів
+  if (!shareFriends[ev.from]) return
   if (!devTag) { try { devTag = (await App.ShareDeviceTag()) || '' } catch {} }
-  if (c.d && devTag && c.d === devTag) return // з цього ж лаунчера
+  if (c.d && devTag && c.d === devTag) return
   rememberPreviewSrc(c.sid, shr.encoded, ev.from)
   shareUi.offers = [...shareUi.offers, { card: c, encoded: shr.encoded, fromAccount: ev.from, fromName: shareFriends[ev.from].nickname }]
   shareUi.offersHidden = false
@@ -198,17 +186,17 @@ export function removeRecoverable(mid: string) {
   shareRecoverable.items = shareRecoverable.items.filter(r => r.mid !== mid)
 }
 
-/** Активні (ще не завершені) вхідні передачі. */
+// Активні (ще не завершені) вхідні передачі.
 export function activeIn(): ShareInView[] {
   return Object.values(shareIn).filter(v => !IN_FINAL.includes(v.phase))
 }
 
-/** Активні вихідні передачі. */
+// Активні вихідні передачі.
 export function activeOut(): ShareOutView[] {
   return Object.values(shareOut).filter(v => v.phase === 'preparing' || v.phase === 'ready')
 }
 
-/** Повідомлення помилки з бекенду (Error / рядок). */
+// Повідомлення помилки з бекенду (Error / рядок).
 export function errText(e: any): string {
   return String(e?.message ?? e ?? '')
 }

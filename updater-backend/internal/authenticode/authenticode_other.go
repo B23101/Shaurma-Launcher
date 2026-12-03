@@ -1,7 +1,6 @@
 //go:build !windows
 
-// Package authenticode — поза Windows підпису PE немає: цілісність файлів
-// тримає SHA-256 з підписаного маніфесту.
+// Package authenticode — поза Windows підпису PE немає.
 package authenticode
 
 import "shaurma-trust"

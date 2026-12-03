@@ -1,29 +1,14 @@
 package main
 
 import (
+	"shaurma-launcher-backend/internal/catalog"
 	"testing"
 
 	"shaurma-launcher-backend/internal/custompack"
 )
 
-// TestGetBrowserCompatiblePacksUnconfirmedOnCurseForgeError покриває баг
-// «list версій CurseForge не завантажується → діалог встановлення каже
-// "немає підтримуваної збірки" навіть коли збірка технічно підходить»
-// (напр. мод fabric 1.20.1 + збірка fabric 1.20.1).
-//
-// Причина: GetBrowserCompatiblePacks трактував ПОМИЛКУ ЗАПИТУ
-// (projectHasVersionFor повернув err != nil — тут: немає CurseForge
-// API-ключа, так само повелась би мережева помилка/rate limit) так само,
-// як ПІДТВЕРДЖЕНУ несумісність (ok=false, err=nil) — обидва випадки
-// просто continue, і збірка мовчки зникала зі списку. Користувач бачив
-// порожній діалог і не міг зрозуміти, що причина — не в самому моді.
-//
-// Очікувана поведінка (fail-open, як в browserEntryCompatibility поруч):
-// коли перевірку не вдалось виконати, збірка ЛИШАЄТЬСЯ у списку з
-// прапорцем Unconfirmed=true, а не зникає.
+// TestGetBrowserCompatiblePacksUnconfirmedOnCurseForgeError покриває баг.
 func TestGetBrowserCompatiblePacksUnconfirmedOnCurseForgeError(t *testing.T) {
-	// Гарантуємо відсутність CurseForge API-ключа (детермінована помилка
-	// запиту без потреби мережі/httptest).
 	custompack.SetUserCurseForgeAPIKey("")
 	t.Cleanup(func() { custompack.SetUserCurseForgeAPIKey("") })
 
@@ -42,10 +27,7 @@ func TestGetBrowserCompatiblePacksUnconfirmedOnCurseForgeError(t *testing.T) {
 	}
 }
 
-// TestGetBrowserCompatiblePacksSkipsVanillaForMods перевіряє, що це
-// виправлення не зламало сусідню логіку: ванільна збірка (без лоадера)
-// для типу "mod" і далі виключається одразу, ще до мережевого запиту —
-// сюди Unconfirmed узагалі не повинен потрапити.
+// TestGetBrowserCompatiblePacksSkipsVanillaForMods перевіряє, що це виправлення не зламало сусідню логіку.
 func TestGetBrowserCompatiblePacksSkipsVanillaForMods(t *testing.T) {
 	custompack.SetUserCurseForgeAPIKey("")
 	t.Cleanup(func() { custompack.SetUserCurseForgeAPIKey("") })
@@ -56,5 +38,22 @@ func TestGetBrowserCompatiblePacksSkipsVanillaForMods(t *testing.T) {
 	packs := a.GetBrowserCompatiblePacks("curseforge", "123456", "mod", "mods", "")
 	if len(packs) != 0 {
 		t.Fatalf("GetBrowserCompatiblePacks() для ванільної збірки+мода = %+v, хотіли порожній список", packs)
+	}
+}
+
+func TestBrowserCatalogInstallChannel(t *testing.T) {
+	versions := []catalog.Version{
+		{ID: "alpha", VersionType: "alpha", DatePublished: "2026-11-24T12:00:00Z"},
+		{ID: "stable", VersionType: "release", DatePublished: "2026-11-24T10:00:00Z"},
+		{ID: "beta", VersionType: "beta", DatePublished: "2026-11-24T11:00:00Z"},
+	}
+	for channel, want := range map[string]string{"": "stable", "release": "stable", "beta": "beta", "alpha": "alpha"} {
+		version := catalog.PickInstallVersion(versions, channel)
+		if version == nil || version.ID != want {
+			t.Errorf("channel %q: got %+v, want %q", channel, version, want)
+		}
+	}
+	if version := catalog.PickInstallVersion(versions[:1], "beta"); version != nil {
+		t.Errorf("beta channel selected an alpha version: %+v", version)
 	}
 }

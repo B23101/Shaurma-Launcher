@@ -9,24 +9,18 @@ import (
 	"testing"
 )
 
-// roundTripFunc — мінімальний RoundTripper для тестів: замість реального
-// HTTPS-запиту до generativelanguage.googleapis.com повертає заготовлену
-// відповідь (як HTTP-клієнт з кастомним транспортом).
+// roundTripFunc — мінімальний RoundTripper для тестів.
 type roundTripFunc func(req *http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
-// TestGemini401FriendlyMessage — 401 (недійсний ключ) від Gemini має
-// перетворюватись на зрозуміле повідомлення з підказкою, а не на сирий
-// JSON від Google («Request had invalid authentication credentials...»),
-// який користувач не може розшифрувати.
 func TestGemini401FriendlyMessage(t *testing.T) {
 	c := &Client{
 		apiKey:  "invalid-key",
 		models:  DefaultModels,
-		timeout: 5 * 1000 * 1000 * 1000, // 5s
+		timeout: 5 * 1000 * 1000 * 1000,
 		http: &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				return &http.Response{
@@ -59,8 +53,7 @@ func TestGemini401FriendlyMessage(t *testing.T) {
 	}
 }
 
-// TestGemini500KeepsTechnical — 500 (внутрішня помилка сервісу) НЕ має
-// трактуватись як проблема ключа: лишається технічне повідомлення.
+// TestGemini500KeepsTechnical — 500 (внутрішня помилка сервісу) НЕ має трактуватись як проблема ключа.
 func TestGemini500KeepsTechnical(t *testing.T) {
 	c := &Client{
 		apiKey:  "key",
@@ -86,8 +79,6 @@ func TestGemini500KeepsTechnical(t *testing.T) {
 	}
 }
 
-// TestGroq401FriendlyMessage — той самий френдлі-401 для Groq-клієнта
-// (аналіз крашу йде через той самий chatOnce, що переклад).
 func TestGroq401FriendlyMessage(t *testing.T) {
 	c := &GroqClient{
 		apiKey:  "invalid-key",
@@ -113,13 +104,7 @@ func TestGroq401FriendlyMessage(t *testing.T) {
 	}
 }
 
-// TestGroqDecommissionedModelFallsBackToNext — захист від регресу: коли
-// перша модель у списку знята з обслуговування Groq (model_decommissioned,
-// саме так одного разу llama-3.3-70b-versatile перестав відповідати
-// повністю — див. коментар біля DefaultGroqModels), клієнт має ОДРАЗУ
-// перейти до наступної моделі зі списку, а не витрачати всі 3 спроби
-// ретраю на модель, яка ніколи не відповість успіхом, і НЕ повертати
-// користувачу помилку, якщо наступна модель робоча.
+// TestGroqDecommissionedModelFallsBackToNext — захист від регресу.
 func TestGroqDecommissionedModelFallsBackToNext(t *testing.T) {
 	var calledModels []string
 	c := &GroqClient{

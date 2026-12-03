@@ -1,8 +1,5 @@
 package social
 
-// service_remote.go — доступ віддаленого керування до Service: ключі E2E, дружба, відправка кадрів.
-// Тут лише тонкі обгортки; уся логіка безпеки — у пакетах remotehost / remotectl / remotechan.
-
 // RemoteHooks — обробники подій віддаленого керування (задаються в Deps).
 type RemoteHooks struct {
 	OnSnapshot   func([]RemoteOwnerList)
@@ -37,7 +34,7 @@ func (s *Service) RemoteCrypto() *ChatCrypto { return s.crypto }
 func (s *Service) RemoteSelf() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.st.Me
+	return s.meLocked()
 }
 
 // RemoteFriend — чи id є в моєму списку друзів і відколи (unix ms).

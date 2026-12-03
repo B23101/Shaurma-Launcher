@@ -14,11 +14,6 @@ import (
 
 func pubSlice(k ed25519.PublicKey) []ed25519.PublicKey { return []ed25519.PublicKey{k} }
 
-// ---- компактний підписаний токен ------------------------------------------
-//
-// Формат: base64url(payload) "." base64url(sig) — придатний для заголовка
-// HTTP. Використовується для X-Shaurma-Entitlement і відповіді активації.
-
 // SignCompact підписує JSON-payload і повертає компактний токен.
 func SignCompact(priv ed25519.PrivateKey, context string, payload []byte) string {
 	sig := ed25519.Sign(priv, message(context, payload))
@@ -45,12 +40,11 @@ func VerifyCompact(keys []ed25519.PublicKey, context, token string) ([]byte, err
 }
 
 // Entitlement — короткоживучий токен доступу до приватних збірок (§4).
-// Видає новий worker, перевіряє старий (stateless, за server-ключем).
 type Entitlement struct {
 	V        int    `json:"v"`
 	DeviceID string `json:"device_id"`
 	Epoch    int    `json:"epoch"`
-	Tier     string `json:"tier"` // "shaurma"
+	Tier     string `json:"tier"`
 	IAT      int64  `json:"iat"`
 	EXP      int64  `json:"exp"`
 	KID      string `json:"kid"`
@@ -72,15 +66,13 @@ func ParseEntitlement(keys []ed25519.PublicKey, token string, now time.Time) (*E
 	return &e, nil
 }
 
-// ---- активація (§3.4) --------------------------------------------------------
-
 // ActivationRequest — тіло POST /v1/activate.
 type ActivationRequest struct {
 	V           int    `json:"v"`
-	Cert        string `json:"cert"`       // вміст master.cert як є
-	DevicePub   string `json:"device_pub"` // base64 Ed25519
-	Nonce       string `json:"nonce"`      // від сервера (GET /v1/activate/nonce)
-	NonceSig    string `json:"nonce_sig"`  // підпис nonce ключем пристрою — доказ володіння
+	Cert        string `json:"cert"`
+	DevicePub   string `json:"device_pub"`
+	Nonce       string `json:"nonce"`
+	NonceSig    string `json:"nonce_sig"`
 	Identity    string `json:"identity,omitempty"`
 	LauncherVer string `json:"launcher_ver"`
 	OS          string `json:"os"`
@@ -94,7 +86,7 @@ func ActivationProofMessage(nonce, devicePub string) []byte {
 // ActivationResult — підписаний сервером payload відповіді активації.
 type ActivationResult struct {
 	V         int    `json:"v"`
-	Status    string `json:"status"` // "active" | "pending"
+	Status    string `json:"status"`
 	DeviceID  string `json:"device_id"`
 	DevicePub string `json:"device_pub"`
 	Nonce     string `json:"nonce"`
@@ -102,8 +94,7 @@ type ActivationResult struct {
 	IssuedAt  int64  `json:"iat"`
 }
 
-// ParseActivation перевіряє підпис сервера і прив'язку до запиту: підроблене
-// «200 OK» не повинно змусити лаунчер видалити сертифікат (§3.4а).
+// ParseActivation перевіряє підпис сервера і прив'язку до запиту.
 func ParseActivation(keys []ed25519.PublicKey, token, wantNonce, wantDevicePub string) (*ActivationResult, error) {
 	payload, err := VerifyCompact(keys, ContextActivation, token)
 	if err != nil {
@@ -122,22 +113,17 @@ func ParseActivation(keys []ed25519.PublicKey, token, wantNonce, wantDevicePub s
 	return &r, nil
 }
 
-// ---- підписані запити пристрою (§3.5) ---------------------------------------
-
-// DeviceRequestMessage — канонічний рядок, який підписує пристрій для кожного
-// запиту: метод, шлях, час (unix), випадковий nonce і SHA-256 тіла.
+// DeviceRequestMessage — канонічний рядок, який підписує пристрій для кожного запиту.
 func DeviceRequestMessage(method, path string, ts int64, nonce string, body []byte) []byte {
 	sum := sha256.Sum256(body)
 	return []byte(fmt.Sprintf("%s\n%s\n%d\n%s\n%s", strings.ToUpper(method), path, ts, nonce, hex.EncodeToString(sum[:])))
 }
 
-// ---- сигнал від worker (§5А) -------------------------------------------------
-
-// Signal — відповідь /v1/update/check. Лише ім'я версії й темп, БЕЗ адрес.
+// Signal — відповідь /v1/update/check.
 type Signal struct {
 	Version  string `json:"version"`
 	Tag      string `json:"tag"`
-	Rollout  string `json:"rollout,omitempty"` // now | later | pause
+	Rollout  string `json:"rollout,omitempty"`
 	Required bool   `json:"required,omitempty"`
 }
 
@@ -154,9 +140,7 @@ func (s *Signal) Validate() error {
 	return nil
 }
 
-// SignedSignal — те, що Pack Manager передає новому worker після публікації
-// релізу (компактний токен, підписаний release-ключем, ContextSignal).
-// Worker перевіряє підпис і лише тоді змінює відповідь /v1/update/check.
+// SignedSignal — те.
 type SignedSignal struct {
 	V        int    `json:"v"`
 	Channel  string `json:"channel"`
@@ -166,8 +150,6 @@ type SignedSignal struct {
 	Required bool   `json:"required,omitempty"`
 	IAT      int64  `json:"iat"`
 }
-
-// ---- замовлення збірки (§5.1) -----------------------------------------------
 
 // BuildOrder — що Pack Manager замовляє зібрати на GitHub.
 type BuildOrder struct {

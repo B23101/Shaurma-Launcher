@@ -1,13 +1,4 @@
-// node.go — спільний підйом ефемерної tsnet-ноди для Host і Guest з
-// повторною спробою на ЧИСТОМУ стані.
-//
-// Навіщо повторна спроба: найпоширеніша причина «нода не піднялась» — стара
-// ідентичність ноди, якої Headscale вже не знає (node not found / invalid
-// key / node expired). Перша спроба вже йде з унікальною текою, але якщо
-// навіть вона впала саме з такої причини (напр. Headscale встиг прибрати
-// ноду між реєстрацією й першим handshake), другу спробу робимо з НОВИМ
-// auth key і НОВОЮ текою — цього достатньо, щоб реєстрація пройшла, і
-// гравець не бачив «невідомий вузол» замість робочого тунелю.
+// node.go — спільний підйом ефемерної tsnet-ноди для Host і Guest з повторною спробою на чистому стані.
 package p2p
 
 import (
@@ -21,30 +12,22 @@ import (
 	"tailscale.com/tsnet"
 )
 
-// nodeUpTimeout — скільки чекаємо на реєстрацію ноди в Headscale. Мережа
-// після свіжого auth key зазвичай укладається за 1-3 секунди; 30 с — це
-// вже «щось не так із контрол-сервером», і краще повернути помилку в UI,
-// ніж вішати лаунчер.
+// nodeUpTimeout — скільки чекаємо на реєстрацію ноди в Headscale.
 const nodeUpTimeout = 30 * time.Second
 
 // nodeUpConfig — параметри однієї спроби підйому ноди.
 type nodeUpConfig struct {
-	// Role/Tag — лише для логів: "host"/"guest" і наскрізний ID сесії.
-	Role        string
-	Tag         string
-	Prefix      string // префікс hostname (той самий і для теки стану)
-	StateDir    string // тека стану (унікальна на сесію)
-	AuthKey     string // одноразовий ephemeral ключ
-	AuthKeyFunc func(ctx context.Context) (string, error)
-	ControlURL  string
-	// OnFreshState викликається ПЕРЕД повторною спробою: має підготувати
-	// чисту теку стану (закрити/видалити попередню) і повернути її новий
-	// шлях. Наступна спроба повинна використовувати саме цю теку.
+	Role         string
+	Tag          string
+	Prefix       string
+	StateDir     string
+	AuthKey      string
+	AuthKeyFunc  func(ctx context.Context) (string, error)
+	ControlURL   string
 	OnFreshState func() (string, error)
 }
 
-// upFreshNode піднімає ноду; при невдачі (є джерело свіжих ключів) робить
-// рівно одну повторну спробу з нового auth key і чистої теки стану.
+// upFreshNode піднімає ноду.
 func upFreshNode(ctx context.Context, cfg nodeUpConfig) (*tsnet.Server, error) {
 	role, tag := cfg.Role, cfg.Tag
 	if role == "" {
@@ -56,6 +39,8 @@ func upFreshNode(ctx context.Context, cfg nodeUpConfig) (*tsnet.Server, error) {
 	total := startWatch()
 	authKey := cfg.AuthKey
 	var lastErr error
+	// Адресу Headscale називає сервер (разом із ключем); вбудована — лише запасна.
+	cfg.ControlURL = resolveControlURL(cfg.ControlURL)
 
 	launchlog.Info(compNode, "[%s/%s] підйом ноди: prefix=%s control=%s timeout=%s ключ-на-повтор=%v",
 		role, tag, cfg.Prefix, cfg.ControlURL, nodeUpTimeout, cfg.AuthKeyFunc != nil)
@@ -78,7 +63,7 @@ func upFreshNode(ctx context.Context, cfg nodeUpConfig) (*tsnet.Server, error) {
 			Hostname:   hostname,
 			Dir:        cfg.StateDir,
 			AuthKey:    authKey,
-			Ephemeral:  true, // нода зникає з мережі сама, щойно процес завершиться
+			Ephemeral:  true,
 			ControlURL: cfg.ControlURL,
 			Logf:       logf,
 			UserLogf:   logf,
@@ -126,8 +111,6 @@ func upFreshNode(ctx context.Context, cfg nodeUpConfig) (*tsnet.Server, error) {
 		break
 	}
 
-	// Нода не піднялась — окремо перевіряємо сам Headscale (DNS → TCP → HTTPS),
-	// щоб у лозі було видно, ЧИ це блокування мережі, чи проблема глибше.
 	preflightControl(ctx, cfg.ControlURL, role+"/"+tag)
 	if ctx.Err() == nil {
 		reportNetworkFailure()
@@ -149,10 +132,7 @@ func (cfg *nodeUpConfig) refreshState() error {
 	return nil
 }
 
-// registrationHint додає до помилки підказку про причину, коли Headscale
-// явно сказав, що не знає нашу ноду чи ключ. Текст помилки tsnet/Headscale
-// показується в UI, і без підказки «node not found» нічого не говорить
-// гравцю — а причина майже завжди одна (застаріла ідентичність ноди).
+// registrationHint додає до помилки підказку про причину.
 func registrationHint(err error) string {
 	if err == nil {
 		return ""

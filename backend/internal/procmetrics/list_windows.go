@@ -46,7 +46,7 @@ func listProcs() []procInfo {
 		if h, err := syscall.OpenProcess(processQueryLimitedInformation, false, e.ProcessID); err == nil {
 			var c, x, k, u syscall.Filetime
 			if syscall.GetProcessTimes(h, &c, &x, &k, &u) == nil {
-				p.cpuNs = (ft(k) + ft(u)) * 100 // одиниці по 100 нс
+				p.cpuNs = (ft(k) + ft(u)) * 100
 			}
 			var m processMemoryCounters
 			m.cb = uint32(unsafe.Sizeof(m))

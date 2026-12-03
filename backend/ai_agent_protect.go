@@ -1,15 +1,5 @@
 package main
 
-// ai_agent_protect.go — захист даних користувача та копіювання серверів.
-//
-// За замовчуванням агент НЕ змінює збірки й сервери, які створив не він: інструмент
-// відхиляється з інструкцією спитати користувача «редагуємо поточну збірку чи копію?».
-//  • «копію» → duplicate_build / duplicate_server, далі працювати на копії (вона створена
-//    агентом, тож змінювати її можна);
-//  • «поточну» → повторити виклик із confirm_edit_original=true ТІЛЬКИ після прямої відповіді
-//    користувача.
-// Вимикається в налаштуваннях («Питати перед зміною моїх даних»).
-
 import (
 	"errors"
 	"fmt"
@@ -37,7 +27,7 @@ func aiToolProtected(name string) bool {
 	return aiProtectedCats[aiToolCat[name]] || name == "start_world_test"
 }
 
-// aiProtectTarget — що саме змінює інструмент: ("build"|"server", id). Порожньо — нічого наявного.
+// aiProtectTarget — що саме змінює інструмент: ("build"|"server", id).
 func aiProtectTarget(args map[string]any) (kind, id string) {
 	if v := aiEditPackFor(args); v != "" {
 		switch {
@@ -91,7 +81,7 @@ func (a *App) aiProtectCheck(tool string, args map[string]any, st aiAgentState) 
 	}
 	kind, id := aiProtectTarget(args)
 	if id == "" || a.aiProvenanceOf(kind, id) != "" {
-		return "" // нова збірка/сервер агента — можна
+		return ""
 	}
 	what, dup := "збірку", "duplicate_build"
 	if kind == "server" {
@@ -107,8 +97,6 @@ func (a *App) aiProtectCheck(tool string, args map[string]any, st aiAgentState) 
 		"Якщо ПОТОЧНУ: повторіть цей виклик із confirm_edit_original=true лише після прямої відповіді користувача. "+
 		"(Налаштування → ШІ-агент → «Зміни моїх даних».)", id, what, dup)
 }
-
-// ── «Коли питати користувача» ─────────────────────────────────────────────
 
 // aiAskOrder — порядок перемикачів у UI; aiAskDefault — значення за замовчуванням.
 var aiAskOrder = []string{"bulk", "serverCreate", "delete", "launcherSettings", "launch", "gameControl", "commands", "createBuild"}
@@ -135,7 +123,7 @@ func aiAskKeyFor(tool string, args map[string]any) string {
 			return "bulk"
 		}
 		if args == nil {
-			return "bulk" // для схеми інструмента
+			return "bulk"
 		}
 	case "create_server", "create_server_for_build", "duplicate_server":
 		return "serverCreate"
@@ -175,9 +163,7 @@ func (a *App) aiAskCheck(tool string, args map[string]any, st aiAgentState) stri
 		"(Налаштування → ШІ-агент → «Коли питати».)", tool, aiAskWhat[key])
 }
 
-// ── Копіювання серверів ───────────────────────────────────────────────────
-
-const aiDupServerMaxBytes = 6 << 30 // 6 ГБ
+const aiDupServerMaxBytes = 6 << 30
 
 // aiCopyTree копіює теку, пропускаючи вказані імена й не-звичайні файли (символьні посилання тощо).
 func aiCopyTree(src, dst string, skip func(rel string, d fs.DirEntry) bool) (int64, error) {
@@ -258,7 +244,6 @@ func init() {
 			withWorlds := g.boolean("include_worlds", true)
 			worldDirs := map[string]bool{}
 			if withWorlds {
-				// нічого пропускати зі світів
 			} else if ws, err := a.ListWorlds(id); err == nil {
 				for _, w := range ws {
 					worldDirs[w.Name] = true
@@ -311,7 +296,6 @@ func init() {
 				return nil, err
 			}
 			a.aiProvenanceMark("server", view.ID)
-			// Новий вільний порт, щоб копія не конфліктувала з оригіналом.
 			port := a.ScanServerFreePort(src.Port + 1)
 			note := ""
 			if port > 0 && port != view.Port {
@@ -329,7 +313,6 @@ func init() {
 	})
 }
 
-// aiGameControlAsk: згода на керування грою діє на весь поточний сеанс гри (питати перед кожним натисканням клавіші не можна).
 func (a *App) aiGameControlAsk(tool string, args map[string]any) string {
 	pack, _ := args["pack_id"].(string)
 	client := 0
@@ -338,7 +321,7 @@ func (a *App) aiGameControlAsk(tool string, args map[string]any) string {
 	}
 	s, err := a.aiGameFor(pack, client)
 	if err != nil {
-		return "" // немає сесії: інструмент сам поверне зрозумілу помилку
+		return ""
 	}
 	confirmed, _ := args["user_confirmed"].(bool)
 	aiGames.mu.Lock()

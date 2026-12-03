@@ -1,6 +1,4 @@
 // Package pathlink — посилання на теки (junction на Windows, symlink деінде).
-// Дозволяє тримати збірку в будь-якій теці: installations/<id> лишається
-// «воротами», і весь код, що ходить у installations/<id>, працює без змін.
 package pathlink
 
 import (
@@ -19,7 +17,6 @@ func IsLink(path string) bool {
 
 // Resolve повертає реальну теку, на яку вказує посилання (або сам path).
 func Resolve(path string) string {
-	// EvalSymlinks на Windows не розкриває junction, тож спершу Readlink.
 	if t, err := os.Readlink(path); err == nil && t != "" {
 		if !filepath.IsAbs(t) {
 			t = filepath.Join(filepath.Dir(path), t)

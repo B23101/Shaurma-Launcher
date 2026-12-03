@@ -5,9 +5,6 @@ import (
 	"time"
 )
 
-// Тимчасова адреса запрошення (tmp1..tmp3) — не «збережена»: її не видно у списку для UI, її не можна
-// закріпити за сервером, і вона зникає з книги, коли запрошення закрито.
-
 func TestTempAddress_HiddenFromSavedList(t *testing.T) {
 	srv, _ := claimServer(t)
 	api := NewAPI(t.TempDir(), func() string { return "token-1234567890abcdef" }, func() string { return srv.URL })

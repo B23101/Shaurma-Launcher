@@ -12,8 +12,7 @@ import (
 	"shaurma-launcher-backend/internal/custompack"
 )
 
-// TestCacheExcluded перевіряє, що кеші в теці Minecraft не переносяться,
-// а користувацькі дані (світи, моди, конфіги) — переносяться.
+// TestCacheExcluded перевіряє.
 func TestCacheExcluded(t *testing.T) {
 	excluded := []string{
 		"cache", "cache/pack.png", "webcache2", "logs/latest.log",
@@ -36,8 +35,7 @@ func TestCacheExcluded(t *testing.T) {
 	}
 }
 
-// TestFallbackStyle — детермінований стиль: та сама назва → той самий
-// пресет+колір, і пресет завжди з відомого списку.
+// TestFallbackStyle — детермінований стиль.
 func TestFallbackStyle(t *testing.T) {
 	icon1, color1 := fallbackStyle("Cobblemon")
 	icon2, color2 := fallbackStyle("Cobblemon")
@@ -49,29 +47,21 @@ func TestFallbackStyle(t *testing.T) {
 	}
 }
 
-// TestNormalizePresetIcon — іконка зі ШІ/фолбеку (ключ БЕЗ префікса
-// "ti-", напр. "puzzle") має стати "ti-puzzle" — інакше фронтенд
-// рендерить <i class="ti puzzle"> (порожня іконка). Це був реальний баг:
-// збірка без PNG отримувала невидиму картку.
-//
-// Додатково: іконка, якої НЕМАЄ в presetIconKeys (ШІ вигадав, або ключ з
-// префіксом "ti-", якого немає в Tabler) — нормалізується в "" (фронтенд
-// покаже дефолтну ti-puzzle).
 func TestNormalizePresetIcon(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"puzzle", "ti-puzzle"},
 		{"star", "ti-star"},
 		{"diamond", "ti-diamond"},
 		{"snowflake", "ti-snowflake"},
-		{"dragon", "ti-dragon"}, // нові пресети теж валідні
+		{"dragon", "ti-dragon"},
 		{"device-gamepad", "ti-device-gamepad"},
-		{"ti-puzzle", "ti-puzzle"},      // вже з префіксом — нормалізуємо
+		{"ti-puzzle", "ti-puzzle"},
 		{"ti-device-gamepad", "ti-device-gamepad"},
 		{"", ""},
-		{"not-a-real-icon", ""},         // не зі списку → "" (дефолт фронтенду)
-		{"ti-phoenix", ""},              // з префіксом, але НЕ існує в Tabler
-		{"ti-magic-wand", ""},           // теж не існує
-		{"Puzzle", ""},                  // регістр — не валідний ключ
+		{"not-a-real-icon", ""},
+		{"ti-phoenix", ""},
+		{"ti-magic-wand", ""},
+		{"Puzzle", ""},
 	}
 	for _, c := range cases {
 		if got := normalizePresetIcon(c.in); got != c.want {
@@ -80,8 +70,6 @@ func TestNormalizePresetIcon(t *testing.T) {
 	}
 }
 
-// TestPrismPortableViaShortcut — portable-установка Prism знаходиться через
-// ярлик на PrismLauncher.exe у Робочому столі (біля exe лежить UserData/).
 func TestPrismPortableViaShortcut(t *testing.T) {
 	root := t.TempDir()
 	exeDir := filepath.Join(root, "PrismPortable")
@@ -89,7 +77,6 @@ func TestPrismPortableViaShortcut(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(userData, "instances", "p1"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	// Пакетний скрипт лаунчера (портативна тека).
 	if err := os.WriteFile(filepath.Join(userData, "instances", "p1", "mmc-pack.json"), []byte(`{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.20.1"}]}`), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +86,6 @@ func TestPrismPortableViaShortcut(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(userData, "instances", "p1", ".minecraft"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	// Ярлик на робочому столі: у тілі .lnk зберігається шлях до exe.
 	fakeExe := filepath.Join(exeDir, "PrismLauncher.exe")
 	if err := os.WriteFile(fakeExe, []byte("exe"), 0644); err != nil {
 		t.Fatal(err)
@@ -108,7 +94,7 @@ func TestPrismPortableViaShortcut(t *testing.T) {
 	if err := os.MkdirAll(desktop, 0755); err != nil {
 		t.Fatal(err)
 	}
-	lnkContent := "\x00\x00" + strings.ToUpper(fakeExe) + "\x00" // шлях юнікод-рядком
+	lnkContent := "\x00\x00" + strings.ToUpper(fakeExe) + "\x00"
 	if err := os.WriteFile(filepath.Join(desktop, "Prism.lnk"), []byte(lnkContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -124,15 +110,12 @@ func TestPrismPortableViaShortcut(t *testing.T) {
 		t.Errorf("portable тека = %q, очікували %q", got, userData)
 	}
 
-	// Повне сканування знаходить збірку.
 	scan := scanPrism()
 	if !scan.Found || len(scan.Packs) != 1 {
 		t.Errorf("scanPrism: Found=%v, Packs=%d — очікували 1 збірку", scan.Found, len(scan.Packs))
 	}
 }
 
-// TestImportCopiesGameDir — імпорт копіює файли гри (без кешів), переносить
-// іконку/налаштування і зберігає походження міграції.
 func TestImportCopiesGameDir(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "src-game")
@@ -145,14 +128,12 @@ func TestImportCopiesGameDir(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Кеші — не переносяться.
 	if err := os.MkdirAll(filepath.Join(src, "cache"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(src, "cache", "big.bin"), []byte("cache"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	// Іконка.
 	iconPath := filepath.Join(root, "icon.png")
 	if err := os.WriteFile(iconPath, []byte("png"), 0644); err != nil {
 		t.Fatal(err)
@@ -160,16 +141,16 @@ func TestImportCopiesGameDir(t *testing.T) {
 
 	st := custompack.NewStore(filepath.Join(root, "config"))
 	pack := Pack{
-		Kind:       LauncherPrism,
-		ID:         "my-pack",
-		Name:       "My Pack",
-		MCVersion:  "1.20.1",
-		Loader:     "fabric",
-		GameDir:    src,
-		IconPath:   iconPath,
-		MaxRAMMB:   4096,
-		JvmArgs:    "-Xss4m",
-		HasConfig:  true,
+		Kind:      LauncherPrism,
+		ID:        "my-pack",
+		Name:      "My Pack",
+		MCVersion: "1.20.1",
+		Loader:    "fabric",
+		GameDir:   src,
+		IconPath:  iconPath,
+		MaxRAMMB:  4096,
+		JvmArgs:   "-Xss4m",
+		HasConfig: true,
 	}
 	imported, err := Import(pack, ImportOptions{Store: st, InstanceDir: dst})
 	if err != nil {
@@ -193,11 +174,9 @@ func TestImportCopiesGameDir(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(gameDir, "cache", "big.bin")); err == nil {
 		t.Errorf("кеш cache/big.bin скопійовано — а не мав бути")
 	}
-	// Джерело не чіпається.
 	if _, err := os.Stat(filepath.Join(src, "cache", "big.bin")); err != nil {
 		t.Errorf("джерело було змінено: %v", err)
 	}
-	// Дулікат: імпорт тієї самої збірки ще раз дає «(2)» у назві та новий ID.
 	second, err := Import(pack, ImportOptions{Store: st, InstanceDir: dst})
 	if err != nil {
 		t.Fatalf("Import (2): %v", err)
@@ -210,16 +189,12 @@ func TestImportCopiesGameDir(t *testing.T) {
 	}
 }
 
-// TestModrinthScanNewDirName перевіряє, що Modrinth App знаходиться у НОВІЙ
-// теці даних %APPDATA%/ModrinthApp (версії, де назва змінилась зі старої
-// com.modrinth.theseus). Реальний випадок: у користувача стояв ModrinthApp,
-// а сканер шукав лише стару назву — лаунчер не знаходився.
+// TestModrinthScanNewDirName перевіряє.
 func TestModrinthScanNewDirName(t *testing.T) {
 	appData := t.TempDir()
 	t.Setenv("APPDATA", appData)
 	t.Setenv("THESEUS_CONFIG_DIR", "")
 
-	// Нова тека даних: %APPDATA%/ModrinthApp з app.db та profiles/<inst>.
 	dir := filepath.Join(appData, "ModrinthApp")
 	if err := os.MkdirAll(filepath.Join(dir, "profiles", "my-pack"), 0o755); err != nil {
 		t.Fatal(err)
@@ -231,7 +206,6 @@ func TestModrinthScanNewDirName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Мінімальна поточна схема: instances + instance_content_sets + settings.
 	dbPath := filepath.Join(dir, "app.db")
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -271,8 +245,6 @@ func TestModrinthScanNewDirName(t *testing.T) {
 	}
 }
 
-// TestModrinthScanOldDirName — те саме для старої назви теки
-// com.modrinth.theseus (сумісність зі старими версіями Modrinth App).
 func TestModrinthScanOldDirName(t *testing.T) {
 	appData := t.TempDir()
 	t.Setenv("APPDATA", appData)

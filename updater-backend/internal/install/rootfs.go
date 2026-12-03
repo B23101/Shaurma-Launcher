@@ -9,9 +9,7 @@ import (
 
 var ErrUnsafePath = errors.New("unsafe installation path")
 
-// installFS keeps each operation inside an opened installation root, including
-// when a directory is replaced by a symlink between operations. Paths remain
-// compatible with Runner's existing absolute/relative InstallDir bookkeeping.
+// installFS keeps each operation inside an opened installation root.
 type installFS struct {
 	root *os.Root
 	base string

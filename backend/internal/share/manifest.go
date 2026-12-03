@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sort"
 	"strings"
 	"sync"
@@ -18,25 +19,15 @@ import (
 
 // BuildOptions — параметри побудови маніфесту.
 type BuildOptions struct {
-	// Include — чи брати шлях (rel з '/'). nil = усе. Для теки викликається з isDir=true:
-	// false пропускає її ціле.
-	Include func(rel string, isDir bool) bool
-	// Workers — паралельність хешування (за замовчуванням 4).
-	Workers int
-	// OnProgress — скільки файлів уже захешовано з усіх.
+	Include    func(rel string, isDir bool) bool
+	Workers    int
 	OnProgress func(done, total int)
-	// WantSHA1 — для яких файлів додатково порахувати sha1 (за той самий прохід читання):
-	// за ним лаунчер шукає файл на Modrinth. Результат — у OnSHA1 (з різних горутин).
-	WantSHA1 func(rel string) bool
-	OnSHA1   func(rel, sha1hex string)
-	// Extra — файли ПОЗА root, що теж ідуть у передачу: шлях у маніфесті → шлях на
-	// диску (напр. іконка збірки, що лежить поруч із .minecraft). Хост віддає їх
-	// через Host.SetExtraFiles з тим самим відображенням.
-	Extra map[string]string
+	WantSHA1   func(rel string) bool
+	OnSHA1     func(rel, sha1hex string)
+	Extra      map[string]string
 }
 
 // SharedIconDir — службова тека передачі з іконкою збірки ("<тека>/icon.<ext>").
-// Новий лаунчер переносить її на місце іконки збірки, старий лишає як звичайний файл.
 const SharedIconDir = ".shaurma-share"
 
 // skipNames — службове сміття, якого не передаємо ніколи.
@@ -44,9 +35,7 @@ var skipNames = map[string]bool{
 	".ds_store": true, "thumbs.db": true, "desktop.ini": true, "session.lock": true,
 }
 
-// BuildManifest обходить root і рахує sha256 кожного файлу. Симлінки та файли,
-// заборонені за розширенням, пропускаються; список пропущеного повертається
-// (щоб лаунчер показав, що саме не поїде).
+// BuildManifest обходить root і рахує sha256 кожного файлу.
 func BuildManifest(ctx context.Context, root, kind, name string, meta map[string]string, opt BuildOptions) (*Manifest, []string, error) {
 	if kind != KindBuild && kind != KindServer {
 		return nil, nil, fmt.Errorf("невідомий тип %q", kind)
@@ -141,6 +130,7 @@ func BuildManifest(ctx context.Context, root, kind, name string, meta map[string
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func() {
+			defer crashguard.Recover("BuildManifest")
 			defer wg.Done()
 			for i := range jobs {
 				var extra hash.Hash

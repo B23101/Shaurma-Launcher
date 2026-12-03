@@ -1,32 +1,22 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // ── Окреме вікно консолі сервера (standalone) ────────────────────────
-  // Монтується з console.ts, коли URL містить ?server=<id> (backend:
-  // server_console_window.go → ShowServerConsoleWindowFor). Показує ТУ САМУ
-  // вкладку консолі, що й сторінка сервера (ServerConsoleTab у
-  // standalone-режимі: там кнопки Старт/Стоп/Kill, бо банера тут немає), а
-  // зверху — власна «шапка» вікна з назвою сервера та кнопкою закриття.
-  //
-  // Закриття вікна (X) не вбиває процес і не втрачає лог: shell шле
-  // "window:closing:<id>", а backend (onShellWindowClosing) відповідає
-  // "hide" — рівно як у консолей збірок.
   import { App, on, Window } from '../wails'
   import { t } from '../i18n.svelte'
-  import { syncAppearance } from '../theme.svelte'
+  import { syncAppearance } from '../ui/theme.svelte'
   import { setLanguage } from '../i18n.svelte'
   import type { ServerView } from '../types'
   import { serverVisual } from './serverTargets'
   import ServerConsoleTab from './tabs/ServerConsoleTab.svelte'
   import ServerStatusBadge from './components/ServerStatusBadge.svelte'
+  import Toasts from '../ui/Toasts.svelte'
+  import { toast } from '../ui/toast.svelte'
 
   let { serverID = '' }: { serverID?: string } = $props()
 
   let srv = $state<ServerView | null>(null)
   let status = $state('stopped')
 
-  // ЄДИНИЙ візуал сервера (той самий порядок, що в сторінці сервера та в
-  // списках): PNG лаунчера → пресет → протокольна іконка → іконка ядра.
   const vis = $derived(serverVisual({
     core: srv?.core || '',
     color: srv?.color,
@@ -43,14 +33,11 @@
     const off = on('server:status', (data: any) => {
       if (data?.serverId !== serverID) return
       status = data.status || 'stopped'
+      if (data.lastError) toast(data.lastError, 'error')
     })
     return () => { off?.() }
   })
 
-  // Вигляд вікна = вигляд лаунчера. Це окремий документ (свій <html>), тож
-  // тема/акцент/шрифт з головного вікна сюди не переходять — без цього
-  // консоль сервера завжди була дефолтною темною, а власний стиль
-  // користувача «скидався». syncAppearance ще й слухає зміни наживо.
   $effect(() => {
     let off: (() => void) | undefined
     let dead = false
@@ -62,8 +49,6 @@
     return () => { dead = true; off?.() }
   })
 
-  // ── Контроли вікна (вікно безрамкове — власної рамки ОС немає) ──
-  // Ті самі виклики, що в окремому вікні консолі збірки (GameConsole).
   let maximized = $state(false)
   function winMin() { Window.Minimise() }
   function winMax() {
@@ -108,13 +93,10 @@
       <div class="scw-empty"><i class="ti ti-alert-triangle"></i> {t('scw.noServer')}</div>
     {/if}
   </div>
+  <Toasts />
 </div>
 
 <style>
-  /* flex:1 + width:100% обов'язкові: #app у console.html — сам flex-контейнер
-     (display:flex, рядок за замовчуванням), і без flex:1 .scw як flex-дитина
-     стискається до ширини вмісту замість розтягування на все вікно — вікно
-     консолі сервера виглядало заповненим лише наполовину. */
   .scw { display: flex; flex-direction: column; flex: 1; width: 100%; height: 100vh; overflow: hidden; background: var(--bg-app); }
   .scw-head {
     display: flex; align-items: center; gap: 10px; flex-shrink: 0;

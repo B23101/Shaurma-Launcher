@@ -1,22 +1,11 @@
 <script lang="ts">
-  // ── ServerCoreChangeModal — зміна ядра/версії існуючого сервера ─────────
-  //
-  // Один екран: ядро → версія гри → версія ядра. Ті самі контроли, що в
-  // майстрі створення сервера (CORE_META-іконки + SelectField), тож зміна
-  // ядра виглядає й поводиться так само, як створення — жодного власного
-  // «другого» стилю вибору версії.
-  //
-  // Світи, моди, плагіни, конфіги й server.properties НЕ чіпаються: бекенд
-  // (App.ChangeServerCore) зносить лише core-footprint (server.jar,
-  // libraries/, launch_config.json...) і ставить нове ядро. Сервер мусить
-  // бути зупинений — інакше Java тримає файли відкритими.
   import { App, on } from '../../wails'
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { t } from '../../i18n.svelte'
   import type { MCVersionEntry, ServerView, ServerInstallProgress } from '../../types'
   import { CORE_META } from '../constants'
-  import SelectField from '../../SelectField.svelte'
-  import UiModal from '../../UiModal.svelte'
+  import SelectField from '../../ui/SelectField.svelte'
+  import UiModal from '../../ui/UiModal.svelte'
 
   let {
     srv,
@@ -50,7 +39,6 @@
   let progress = $state<ServerInstallProgress | null>(null)
 
   const isProxy = $derived(core === 'velocity')
-  // Версії ядра є в усіх, крім vanilla (у неї просто «версія гри»).
   const needsCoreVersion = $derived(core !== 'vanilla')
 
   const mcList = $derived(mcVersions.filter(v => v.type === 'release' || (v.type === 'snapshot' && showSnapshots)))
@@ -65,7 +53,6 @@
     (needsCoreVersion && loaderVer !== srv.loaderVer),
   )
 
-  // ── Завантаження списків ────────────────────────────────────────────
   async function loadMC() {
     mcLoading = true
     try {
@@ -106,7 +93,6 @@
     }
   }
 
-  // При відкритті — стартуємо з поточного ядра сервера.
   $effect(() => {
     if (!open) return
     core = srv.core
@@ -119,7 +105,6 @@
     })()
   })
 
-  // Прогрес встановлення нового ядра (ті самі події, що при старті сервера).
   $effect(() => {
     if (!open) return
     const off = on('server:install-progress', (d: any) => {

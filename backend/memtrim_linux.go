@@ -15,34 +15,11 @@ static void shaurma_malloc_trim(void) {}
 import "C"
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"runtime/debug"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sync"
 	"time"
 )
-
-// memtrim_linux.go — примусове повернення пам'яті операційній системі
-// після важких операцій (сканування сотень модів, перевірка оновлень).
-//
-// ЧОМУ ЦЕ ПОТРІБНО САМЕ НА LINUX. backend.so — це cgo-модуль усередині
-// процесу shell, і пам'ять там звільняється двома різними аллокаторами:
-//
-//   - Go-купа: збирач сміття звільняє об'єкти, але віддає сторінки ядру
-//     ліниво (за власним таймером, до кількох хвилин). Поки цього не
-//     сталося, RSS процесу лишається на піку — користувач бачить у
-//     системному моніторі «лаунчер тримає 2 ГБ» ще довго після того, як
-//     сторінка модів закрита;
-//   - glibc malloc: рядки, що перетинають межу C ABI (C.CString із
-//     JSON-відповіддю на кожен backend_invoke), живуть в аренах glibc.
-//     free() повертає блок у арену, але НЕ ядру — арена лишається за
-//     процесом. malloc_trim(0) віддає вільні частини арен назад.
-//
-// На Windows цього файлу нема (memtrim_other.go — порожній no-op): там
-// і поведінка аллокатора інша, і скарг на «процес тримає гігабайти» не
-// було.
-//
-// Виклик дешевий, але не безкоштовний (FreeOSMemory — це повний цикл GC),
-// тому він тротлиться: не частіше ніж раз на memReleaseInterval.
 
 const memReleaseInterval = 30 * time.Second
 
@@ -51,8 +28,7 @@ var (
 	memReleaseLast time.Time
 )
 
-// maybeReleaseMemory повертає пам'ять ОС, але не частіше ніж раз на
-// memReleaseInterval. Безпечно викликати після будь-якої важкої операції.
+// maybeReleaseMemory повертає пам'ять ОС, але не частіше ніж раз на memReleaseInterval.
 func maybeReleaseMemory() {
 	memReleaseMu.Lock()
 	if time.Since(memReleaseLast) < memReleaseInterval {
@@ -68,7 +44,6 @@ func maybeReleaseMemory() {
 }
 
 // releaseMemoryNow — негайне повернення пам'яті (без тротлінгу).
-// Викликається з періодичної очистки кешів (pruneModsCaches).
 func releaseMemoryNow() {
 	debug.FreeOSMemory()
 	C.shaurma_malloc_trim()

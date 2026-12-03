@@ -1,13 +1,11 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // FoldersSection.svelte — «Теки та ярлики»: де лаунчер зберігає файли і які
-  // ярлики збірок створено на робочому столі / в меню «Пуск».
   import { untrack } from 'svelte'
   import { t } from '../i18n.svelte'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
-  import ShortcutDialog from '../ShortcutDialog.svelte'
+  import { toast } from '../ui/toast.svelte'
+  import ShortcutDialog from '../launch/ShortcutDialog.svelte'
   import SCard from './SCard.svelte'
   import type { Account, DesktopShortcut, FolderPaths } from '../types'
 
@@ -33,7 +31,6 @@
     catch (e: any) { shortcuts = null; toast(t('error.withMessage', { message: e }), 'error') }
     finally { loading = false }
   }
-  // untrack: load() читає і пише власний стан — без цього ефект зациклюється
   $effect(() => { untrack(load) })
 
   async function remove(sc: DesktopShortcut) {

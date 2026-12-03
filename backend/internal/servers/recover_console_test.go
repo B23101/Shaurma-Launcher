@@ -40,7 +40,6 @@ func TestReadTailLines(t *testing.T) {
 	if want := int64(len("line0\n") * 10); off != want {
 		t.Fatalf("offset=%d, want %d (недописаний рядок не входить)", off, want)
 	}
-	// Малий maxBytes: перший (обрізаний) рядок відкидається.
 	lines, _, _ = readTailLines(p, 100, 20)
 	for _, l := range lines {
 		if !strings.HasPrefix(l, "line") {
@@ -49,8 +48,7 @@ func TestReadTailLines(t *testing.T) {
 	}
 }
 
-// Консоль усиновленого сервера: історія з latest.log + нові рядки наживо;
-// після завершення процесу статус — «stopped» (не «stopping»).
+// Консоль усиновленого сервера.
 func TestAdoptedConsoleFollowsLatestLog(t *testing.T) {
 	dir := t.TempDir()
 	logPath := latestLogPath(dir)
@@ -108,7 +106,6 @@ func TestAdoptedConsoleFollowsLatestLog(t *testing.T) {
 		t.Fatal("новий рядок latest.log не з'явився в консолі наживо")
 	}
 
-	// «Стоп» на відновленому сервері → фінальний статус має бути stopped.
 	done := make(chan struct{})
 	go func() { _ = m.Stop(srv.ID, true); close(done) }()
 	select {
@@ -123,8 +120,7 @@ func TestAdoptedConsoleFollowsLatestLog(t *testing.T) {
 	}
 }
 
-// Preflight/CheckPortFree: усиновлений сервер — «наш запущений», а не
-// «невідомий процес»; сам для себе він «вільний».
+// Preflight/CheckPortFree.
 func TestAdoptedServerCountsAsOurs(t *testing.T) {
 	dir := t.TempDir()
 	helper := spawnHelper(t)

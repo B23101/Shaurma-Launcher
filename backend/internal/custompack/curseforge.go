@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,25 +21,9 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// curseForgeAPIKey вшивається на етапі збірки через -ldflags
-// (-X shaurma-launcher-backend/internal/custompack.curseForgeAPIKey=...),
-// той самий підхід, що й tokenShaurma в internal/api/shaurma_packs_full.go.
-// Без ключа офіційний CurseForge API (api.curseforge.com) відповідає 403 —
-// це очікувано, доки ключ не додано; ImportCurseForgeZip у цьому випадку
-// повертає зрозумілу помилку замість мовчазного пропуску модів.
-//
-// Ключ задається РОЗРОБНИКОМ при збірці (build.bat → -CFApiKey → -ldflags)
-// і НЕ налаштовується користувачем у UI — як і інші ключі лаунчера.
-// ОКРЕМО (баг 6): у dev/test-режимі без -ldflags ключ береться з env
-// CF_API_KEY — щоб CurseForge працював у локальних збірках (міграція
-// модів, імпорт .zip-модпаків) без перезбірки з вшитими значеннями.
+// curseForgeAPIKey вшивається на етапі збірки через -ldflags.
 var curseForgeAPIKey string
 
-// userCurseForgeAPIKey — ВЛАСНИЙ ключ користувача з налаштувань
-// (Settings.CurseForgeAPIKey), встановлюється через SetUserCurseForgeAPIKey.
-// Має пріоритет над вбудованим ключем розробника: користувач може працювати
-// зі СВОЇМ лімітом запитів CurseForge Core API, не чекаючи, поки загальний
-// ключ розробника впреться в rate limit (50 запитів/10с на ключ).
 var userCurseForgeAPIKey string
 
 func init() {
@@ -46,8 +32,7 @@ func init() {
 	}
 }
 
-// effectiveAPIKey — ключ, який реально використовується: власний ключ
-// користувача, якщо заданий, інакше вбудований/з env.
+// effectiveAPIKey — ключ, який реально використовується.
 func effectiveAPIKey() string {
 	if userCurseForgeAPIKey != "" {
 		return userCurseForgeAPIKey
@@ -56,69 +41,39 @@ func effectiveAPIKey() string {
 }
 
 // SetUserCurseForgeAPIKey оновлює власний ключ користувача з налаштувань.
-// Викликається з app.go (SaveSettings + при старті): порожній рядок =
-// повернутись до вбудованого ключа розробника.
 func SetUserCurseForgeAPIKey(key string) {
 	userCurseForgeAPIKey = strings.TrimSpace(key)
 }
 
-// curseForgeAPIBase — base URL CurseForge Core API. var (не const): тест
-// переписує на локальний сервер, щоб перевірити обрив мовчазних з'єднань.
+// curseForgeAPIBase — base URL CurseForge Core API.
 var curseForgeAPIBase = cfDefaultAPIBase
 
 const (
-	cfDefaultAPIBase = "https://api.curseforge.com/v1"
-	// cfMirrorBase — публічне дзеркало без ключа (так само, як CF_MIRROR у
-	// Millida Launcher).
-	cfMirrorBase = "https://api.curse.tools/v1"
-	// CFUnreachableText — що показати, коли недоступні ОБИДВА шляхи.
+	cfDefaultAPIBase  = "https://api.curseforge.com/v1"
+	cfMirrorBase      = "https://api.curse.tools/v1"
 	CFUnreachableText = "CurseForge не відповідає. Так буває, коли провайдер ріже доступ: увімкніть або вимкніть VPN і повторіть. Моди з Modrinth при цьому встановлюються як зазвичай."
 )
 
-// ── Fallback на Modrinth для ЗАБЛОКОВАНИХ модів (Prism FallbackMRBlockedMods) ─
-// Коли автор CurseForge-мода увімкнув "3rd party download opt-out", прямий
-// URL відсутній (CFFileInfo.Blocked=true). Якщо користувач увімкнув
-// налаштування UseModrinthForBlocked — лаунчер шукає ТОЙ САМИЙ мод на
-// Modrinth за sha1 і качає звідти. Це не „підміна“ мода: sha1 збігається
-// побайтово, тож файл ідентичний (той самий підхід, що Prism Launcher
-// робить у FileResolvingTask::netJobFinished).
-//
-// modrinthResolver — функція пошуку версії на Modrinth за sha1; nil =
-// fallback вимкнено. Реалізація задається з app.go (там уже є ModrinthClient
-// з GetVersionByHash), щоб custompack не залежав від internal/api.
+// Fallback на Modrinth для заблокованих модів.
 var modrinthResolver func(ctx context.Context, sha1hex string) (*ModrinthMirror, error)
 
-// ModrinthMirror — результат fallback-пошуку: прямий URL + ім'я файлу
-// версії Modrinth, що відповідає sha1 заблокованого CurseForge-мода.
+// ModrinthMirror — результат fallback-пошуку.
 type ModrinthMirror struct {
 	URL      string
 	Filename string
 }
 
-// SetModrinthBlockedResolver реєструє fallback-резолвер (викликається з
-// app.go при старті та при зміні налаштування UseModrinthForBlocked).
+// SetModrinthBlockedResolver реєструє fallback-резолвер.
 func SetModrinthBlockedResolver(fn func(ctx context.Context, sha1hex string) (*ModrinthMirror, error)) {
 	modrinthResolver = fn
 }
 
-// CurseForgeClient — тонкий клієнт над офіційним CurseForge API,
-// потрібним лише для одного виклику: резолв (projectID, fileID) → пряме
-// посилання на завантаження файлу мода (той самий підхід, яким
-// користуються MultiMC/Prism/GDLauncher при імпорті .zip-модпаків).
+// CurseForgeClient — тонкий клієнт над офіційним CurseForge API, потрібним лише для одного виклику.
 type CurseForgeClient struct {
 	client *http.Client
 }
 
-// ── Глобальний rate limiter для CurseForge API ──────────────────────────
-// CurseForge Core API має жорсткий ліміт безкоштовного тарифу: 50 запитів
-// на 10 секунд на API-ключ. Паралельний резолв модів (resolveCFFiles,
-// maxConcurrent воркерів) легко виходить за цей ліміт: після ~50 запитів
-// API починає відповідати 429, а короткі фіксовані ретраї лише створюють
-// «thundering herd» — і імпорт CurseForge-модпака «розхешує 2-30 модів і
-// зависає» (реально: майже всі запити упираються в rate limit, а імпорт
-// або валиться, або довго гриндить). Prism Launcher вирішує це глобальним
-// спейсером запитів до API — тут той самий підхід: не більше cfRatePerSec
-// запитів/сек на ВСІ воркери (4 req/s = 40 req/10s, із запасом під 50/10s).
+// CurseForge Core API має жорсткий ліміт безкоштовного тарифу: 50 запитів на 10 секунд на API-ключ.
 const cfRatePerSec = 4
 
 type cfRateLimiter struct {
@@ -131,8 +86,7 @@ func newCFRateLimiter(perSec int) *cfRateLimiter {
 	return &cfRateLimiter{interval: time.Second / time.Duration(perSec)}
 }
 
-// wait блокує до звільнення слота запиту. ctx.Done() розблоковує негайно
-// (скасування імпорту не чекає своєї черги на запит).
+// wait блокує до звільнення слота запиту.
 func (l *cfRateLimiter) wait(ctx context.Context) error {
 	for {
 		l.mu.Lock()
@@ -155,25 +109,12 @@ func (l *cfRateLimiter) wait(ctx context.Context) error {
 
 var cfRateLimiterInst = newCFRateLimiter(cfRatePerSec)
 
-// curseForgeAPIHeaderTimeout — скільки чекати перші ЗАГОЛОВКИ відповіді
-// CurseForge API (резолв (projectID, fileID) → URL на фазі «розхешування
-// модів» імпорту модпаку). Без цього мовчазне API-з'єднання (сервер
-// прийняв TCP і мовчить) тримало б резолв-горутину весь Timeout клієнта
-// (20с на кожен мод — на 200-модному модпаку це виглядало як вічне
-// зависання «0.0 МБ/с», хоча й було обмежене). var (не const): тест може
-// зменшити для швидкої перевірки.
 var curseForgeAPIHeaderTimeout = 15 * time.Second
 
 func NewCurseForgeClient() *CurseForgeClient {
 	return &CurseForgeClient{client: &http.Client{
 		Timeout: 20 * time.Second,
-		// Той самий захист від мовчазних з'єднань, що й у downloadImportTasks
-		// (downloadResponseHeaderTimeout) — на фазі отримання заголовків, а не
-		// лише на тілі відповіді.
 		Transport: &http.Transport{
-			// Proxy — збереження поведінки дефолтного транспорту (явний
-			// Transport його не успадковує; інакше запити йшли б в обхід
-			// системного/корпоративного проксі і ламались би за ним).
 			Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{
 				Timeout:   10 * time.Second,
@@ -183,36 +124,22 @@ func NewCurseForgeClient() *CurseForgeClient {
 			ResponseHeaderTimeout: curseForgeAPIHeaderTimeout,
 			IdleConnTimeout:       90 * time.Second,
 			ForceAttemptHTTP2:     true,
-			// За замовчуванням MaxIdleConnsPerHost=2 — паралельні запити
-			// (пошук + сторінка проєкту + файли) постійно відкривали нові
-			// TLS-з'єднання до api.curseforge.com.
-			MaxIdleConns:        64,
-			MaxIdleConnsPerHost: 32,
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   32,
 		},
 	}}
 }
 
-// HasAPIKey — чи вшито ключ у цю збірку лаунчера. UI показує попередження
-// на вкладці "Імпортувати", якщо ключа немає (моди з CurseForge не
-// зможуть автоматично довантажитись, лише overrides/локальні файли).
+// HasAPIKey — чи вшито ключ у цю збірку лаунчера.
 func (c *CurseForgeClient) HasAPIKey() bool { return effectiveAPIKey() != "" }
 
-// HasCurseForgeAPIKey / CurseForgeAPIKeyValue — пакетні (не метод клієнта)
-// хелпери для коду поза custompack (наприклад, downloadModFile у
-// mods_api.go), якому треба лише перевірити наявність ключа й додати
-// x-api-key на прямому HTTP-запиті до CDN, не створюючи CurseForgeClient.
+// HasCurseForgeAPIKey / CurseForgeAPIKeyValue.
 func HasCurseForgeAPIKey() bool { return effectiveAPIKey() != "" }
 
-// CurseForgeAvailable — CurseForge доступний ЗАВЖДИ: без ключа (власного чи
-// вбудованого) запити йдуть через публічне дзеркало api.curse.tools, як у
-// Millida Launcher. Ключ лише пришвидшує/стабілізує прямий шлях.
+// CurseForgeAvailable — CurseForge доступний завжди.
 func CurseForgeAvailable() bool     { return true }
 func CurseForgeAPIKeyValue() string { return curseForgeAPIKey }
 
-// IsCurseForgeCDNURL — true, якщо посилання веде на CDN CurseForge
-// (edge.forgecdn.net / media.forgecdn.net), а не на Modrinth чи інший
-// хост. Використовується, щоб x-api-key додавався ЛИШЕ до запитів на
-// CurseForge CDN — на інших хостах цей заголовок зайвий і нічого не значить.
 func IsCurseForgeCDNURL(rawURL string) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
@@ -224,17 +151,14 @@ func IsCurseForgeCDNURL(rawURL string) bool {
 
 type cfFileResponse struct {
 	Data struct {
-		ID          int    `json:"id"`
-		FileName    string `json:"fileName"`
-		DownloadURL string `json:"downloadUrl"`
-		FileLength  int64  `json:"fileLength"`
-		// GameVersions — ЗМІШАНИЙ масив: і версії Minecraft, і назва
-		// лоадера (напр. ["Fabric", "1.20", "1.20.1"]) — так реально
-		// відповідає CurseForge API.
+		ID           int      `json:"id"`
+		FileName     string   `json:"fileName"`
+		DownloadURL  string   `json:"downloadUrl"`
+		FileLength   int64    `json:"fileLength"`
 		GameVersions []string `json:"gameVersions"`
 		Hashes       []struct {
 			Value string `json:"value"`
-			Algo  int    `json:"algo"` // 1 = sha1, 2 = md5
+			Algo  int    `json:"algo"`
 		} `json:"hashes"`
 	} `json:"data"`
 }
@@ -247,50 +171,31 @@ type CFFileInfo struct {
 	SHA1         string
 	GameVersions []string
 	ModLoaders   []string
-	// Blocked — файл існує і його метадані (включно з SHA1) відомі, але
-	// прямого посилання на завантаження немає: автор увімкнув
-	// "3rd party download opt-out" і навіть /download-url ендпоінт не
-	// віддає URL. Це НЕ те саме, що «файл не знайдено»: лаунчер може
-	// спробувати знайти цей самий мод на Modrinth за SHA1 (fallback,
-	// налаштування UseModrinthForBlocked — той самий підхід, що
-	// FallbackMRBlockedMods у Prism Launcher).
-	Blocked bool
+	Blocked      bool
 }
 
-// ── Браузер контенту (пошук по типах, деталі проєкту) ─────────────────
-// CurseForge класифікує контент через classId. Ті самі значення, що
-// CurseForge Core API /mods/search?classId=... використовує для фільтра
-// типу контенту:
-//
-//	6    — моди
-//	4471 — модпаки
-//	12   — ресурспаки (texture packs)
-//	6552 — шейдери
-//	6945 — датапаки
-func cfClassID(projectType string) int {
-	switch strings.ToLower(projectType) {
-	case "modpack":
-		return 4471
-	case "resourcepack":
-		return 12
-	case "shader":
-		return 6552
-	case "datapack":
-		return 6945
-	default:
-		return 6 // mod
+// cfClassIDs — відповідність типів проєктів лаунчера classId CurseForge; за замовчуванням — моди.
+var cfClassIDs = map[string]int{"plugin": 5, "modpack": 4471, "resourcepack": 12, "shader": 6552, "datapack": 6945, "mod": 6}
+
+// ClassIDFor повертає classId CurseForge для типу проєкту.
+func ClassIDFor(projectType string) int {
+	if id, ok := cfClassIDs[strings.ToLower(projectType)]; ok {
+		return id
 	}
+	return cfClassIDs["mod"]
 }
 
-// CFSortField — поле сортування /mods/search (ті самі значення, що в
-// офіційному клієнті CurseForge): 1=популярні, 2=завантаження,
-// 3=оновлено, 4=створено.
-// cfSearchSortField — поле сортування для /mods/search з урахуванням тексту
-// запиту. З searchFilter сортування за популярністю (2) ставить у голову
-// видачі найпопулярніші проєкти, що лише ЧАСТКОВО збігаються з ключовим
-// словом, і запит здається проігнорованим. Для «Рекомендованих» та «За
-// релевантністю» з текстом просимо Featured (1) — порядок за збігом, як у
-// пошуку CurseForge. Без тексту й для явних сортувань .
+// ProjectTypeForClass повертає тип проєкту для classId CurseForge.
+func ProjectTypeForClass(classID int) string {
+	for t, id := range cfClassIDs {
+		if id == classID {
+			return t
+		}
+	}
+	return "mod"
+}
+
+// CFSortField — поле сортування /mods/search (ті самі значення, що в офіційному клієнті CurseForge).
 func cfSearchSortField(query, sort string) int {
 	if strings.TrimSpace(query) != "" && (sort == "" || sort == "featured" || sort == "relevance") {
 		return 1
@@ -301,13 +206,13 @@ func cfSearchSortField(query, sort string) int {
 func cfSortField(sort string) int {
 	switch sort {
 	case "downloads":
-		return 2
+		return 6
 	case "updated":
 		return 3
 	case "newest":
-		return 4
+		return 11
 	default:
-		return 2 // як у Millida Launcher: за замовчуванням — за кількістю завантажень
+		return 2
 	}
 }
 
@@ -317,33 +222,21 @@ type CFProjectSummary struct {
 	Slug    string `json:"slug"`
 	Name    string `json:"name"`
 	Summary string `json:"summary"`
-	// Logo — лого проєкту. ВАЖЛИВО: CurseForge API v1 повертає лого у
-	// НЕПРАВИЛЬНОМУ для нас форматі: вкладеного об'єкта logo:{url,...}, а
-	// НЕ рядка logoUrl.
-	Logo struct {
+	Logo    struct {
 		URL          string `json:"url"`
 		ThumbnailURL string `json:"thumbnailUrl"`
 	} `json:"logo"`
-	// LogoURL — deprecated-фолбек: лишається порожнім, але зберігаємо
-	// для сумісності з кодом, який ще читає це поле напряму.
 	LogoURL       string   `json:"-"`
 	DownloadCount int64    `json:"downloadCount"`
 	DateModified  string   `json:"dateModified"`
 	DateCreated   string   `json:"dateCreated"`
 	GameVersions  []string `json:"gameVersions"`
-	// ClassID — клас контенту (6=моди, 4471=модпаки, ...). Для сторінки
-	// автора потрібен, щоб визначити тип кожного проєкту автора
-	// (SearchProjectsByAuthor без classId повертає проєкти всіх типів).
-	ClassID int `json:"classId"`
-	// Authors — автори проєкту (id/name/url) — для сторінки автора
-	// (CurseForge не має окремого endpoint-а профілю, тож ім'я автора
-	// беремо з його проєктів).
-	Authors []struct {
+	ClassID       int      `json:"classId"`
+	Authors       []struct {
 		ID   int    `json:"id"`
 		Name string `json:"name"`
 		URL  string `json:"url"`
 	} `json:"authors"`
-	// Categories — теги проєкту (для фільтра по категоріях і бейджів).
 	Categories []struct {
 		ID   int    `json:"id"`
 		Name string `json:"name"`
@@ -351,22 +244,13 @@ type CFProjectSummary struct {
 	Links struct {
 		WebsiteURL string `json:"websiteUrl"`
 	} `json:"links"`
-	// Screenshots — галерея проєкту; перше зображення — банер картки.
 	Screenshots []struct {
 		URL          string `json:"url"`
 		ThumbnailURL string `json:"thumbnailUrl"`
 	} `json:"screenshots"`
 }
 
-// SearchProjects шукає контент будь-якого типу на CurseForge за назвою.
-// classId фільтрує тип (моди/модпаки/ресурспаки/шейдери/датапаки),
-// gameVersion/modLoaderType — за версією гри та лоадером (ті самі
-// параметри, що в офіційному клієнті). Без API-ключа — зрозуміла помилка.
-// logoURL — URL лого проєкту з вкладеного logo:{url} (реальний формат
-// CurseForge API v1), з фолбеком на старе поле LogoURL.
 func (h CFProjectSummary) logoURL() string {
-	// Мініатюра (~256px) замість оригіналу: іконка картки — десятки
-	// пікселів, а оригінальне лого CF буває 400–1000px.
 	if h.Logo.ThumbnailURL != "" {
 		return h.Logo.ThumbnailURL
 	}
@@ -376,19 +260,15 @@ func (h CFProjectSummary) logoURL() string {
 	return h.LogoURL
 }
 
+// SearchProjects шукає контент будь-якого типу на CurseForge за назвою.
 func (c *CurseForgeClient) SearchProjects(query, projectType, gameVersion, loader string, sort string, limit int, categoryIDs []int) ([]CFProjectSummary, error) {
 	hits, _, err := c.SearchProjectsPage(query, projectType, gameVersion, loader, sort, limit, 0, categoryIDs)
 	return hits, err
 }
 
-// cfSearchMaxIndex — CurseForge /mods/search відмовляє, якщо index+pageSize
-// більше за 10 000 (обмеження API), тож далі цієї межі сторінок немає.
 const cfSearchMaxIndex = 10000
 
-// SearchProjectsPage — те саме, що SearchProjects, але для конкретної
-// сторінки видачі: offset іде в параметр index (зсув у результатах), а
-// другим значенням повертається загальна кількість хітів
-// (pagination.totalCount, обрізана межею API) — для пагінації браузера.
+// SearchProjectsPage — те саме, що SearchProjects, але для конкретної сторінки видачі.
 func (c *CurseForgeClient) SearchProjectsPage(query, projectType, gameVersion, loader string, sort string, limit, offset int, categoryIDs []int) ([]CFProjectSummary, int, error) {
 	if limit <= 0 {
 		limit = 20
@@ -400,18 +280,33 @@ func (c *CurseForgeClient) SearchProjectsPage(query, projectType, gameVersion, l
 		return []CFProjectSummary{}, cfSearchMaxIndex, nil
 	}
 	u := fmt.Sprintf("%s/mods/search?searchFilter=%s&gameId=432&classId=%d&sortField=%d&sortOrder=desc&pageSize=%d&index=%d",
-		curseForgeAPIBase, url.QueryEscape(query), cfClassID(projectType), cfSearchSortField(query, sort), limit, offset)
-	if gameVersion != "" {
-		u += "&gameVersion=" + url.QueryEscape(gameVersion)
+		curseForgeAPIBase, url.QueryEscape(query), ClassIDFor(projectType), cfSearchSortField(query, sort), limit, offset)
+	if versions := strings.FieldsFunc(gameVersion, func(r rune) bool { return r == ',' }); len(versions) > 1 {
+		encoded, _ := json.Marshal(versions)
+		u += "&gameVersions=" + url.QueryEscape(string(encoded))
+	} else if len(versions) == 1 {
+		u += "&gameVersion=" + url.QueryEscape(versions[0])
 	}
-	if loader != "" && strings.EqualFold(projectType, "mod") && cfLoaderTypeID(loader) > 0 {
-		u += fmt.Sprintf("&modLoaderType=%d", cfLoaderTypeID(loader))
+	if strings.EqualFold(projectType, "mod") || strings.EqualFold(projectType, "modpack") {
+		var loaderNames []string
+		for _, name := range strings.Split(loader, ",") {
+			switch cfLoaderTypeID(name) {
+			case 1:
+				loaderNames = append(loaderNames, "Forge")
+			case 4:
+				loaderNames = append(loaderNames, "Fabric")
+			case 5:
+				loaderNames = append(loaderNames, "Quilt")
+			case 6:
+				loaderNames = append(loaderNames, "NeoForge")
+			}
+		}
+		if len(loaderNames) > 1 {
+			u += "&modLoaderTypes=" + url.QueryEscape("["+strings.Join(loaderNames, ",")+"]")
+		} else if len(loaderNames) == 1 {
+			u += fmt.Sprintf("&modLoaderType=%d", cfLoaderTypeID(loaderNames[0]))
+		}
 	}
-	// Категорії фільтруються ПРЯМО в CurseForge Search API (categoryId для
-	// одного тегу, categoryIds=[...] для декількох — офіційний параметр
-	// /mods/search), а НЕ постфактум на клієнті. З categoryId(s) у запиті
-	// CurseForge сам повертає лише проєкти цього тегу, і `limit` обрізає вже
-	// ВІДФІЛЬТРОВАНУ видачу.
 	if len(categoryIDs) == 1 {
 		u += fmt.Sprintf("&categoryId=%d", categoryIDs[0])
 	} else if len(categoryIDs) > 1 {
@@ -421,8 +316,6 @@ func (c *CurseForgeClient) SearchProjectsPage(query, projectType, gameVersion, l
 		}
 		u += "&categoryIds=" + url.QueryEscape("["+strings.Join(parts, ",")+"]")
 	}
-	// Кеш пошуку (5 хв) + дедуп одночасних однакових запитів: повторний
-	// пошук/повернення на вкладку не б'є в rate limiter (4 req/s) і мережу.
 	body, err := cfSearchCacheGet(u, func() ([]byte, error) {
 		req, err := http.NewRequest(http.MethodGet, u, nil)
 		if err != nil {
@@ -434,7 +327,7 @@ func (c *CurseForgeClient) SearchProjectsPage(query, projectType, gameVersion, l
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode == 403 || resp.StatusCode == 401 {
-			return nil, fmt.Errorf("CurseForge API відхилив запит (%d) — перевірте API-ключ", resp.StatusCode)
+			return nil, keyRejected(resp.StatusCode)
 		}
 		if resp.StatusCode != 200 {
 			return nil, fmt.Errorf("CurseForge API: HTTP %d", resp.StatusCode)
@@ -457,12 +350,7 @@ func (c *CurseForgeClient) SearchProjectsPage(query, projectType, gameVersion, l
 	if total > cfSearchMaxIndex {
 		total = cfSearchMaxIndex
 	}
-	// ЗАХИСТ ВІД «ТИХ САМИХ ПРОЄКТІВ ПІД УСІМА ВКЛАДКАМИ»: якщо CurseForge
-	// проігнорував classId (наприклад, разом із categoryId від ІНШОГО
-	// типу контенту), у видачі опиняються проєкти чужого класу — моди під
-	// вкладкою ресурспаків тощо. Відкидаємо все, чий classId відомий і не
-	// збігається з запитаним типом.
-	wantClass := cfClassID(projectType)
+	wantClass := ClassIDFor(projectType)
 	filtered := parsed.Data[:0]
 	for _, h := range parsed.Data {
 		if h.ClassID != 0 && h.ClassID != wantClass {
@@ -479,7 +367,7 @@ type CFProjectDetail struct {
 	Slug          string `json:"slug"`
 	Name          string `json:"name"`
 	Summary       string `json:"summary"`
-	Description   string `json:"description"` // HTML
+	Description   string `json:"description"`
 	DownloadCount int64  `json:"downloadCount"`
 	DateCreated   string `json:"dateCreated"`
 	DateModified  string `json:"dateModified"`
@@ -494,34 +382,24 @@ type CFProjectDetail struct {
 		URL string `json:"url"`
 	} `json:"logo"`
 	Screenshots []struct {
-		URL   string `json:"url"`
-		Title string `json:"title"`
+		URL         string `json:"url"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
 	} `json:"screenshots"`
 	Categories []struct {
 		Name string `json:"name"`
 	} `json:"categories"`
 	GameVersions []string `json:"gameVersions"`
-	// ModLoaders: на рівні ПРОЄКТУ (Mod) офіційний CurseForge API теж не
-	// має такого поля — лоадери видно лише per-файл через
-	// latestFilesIndexes[].modLoader (число) чи latestFiles[].gameVersions
-	// (див. коментар на CFFileHit/cfFileResponse нижче). Це поле лишене
-	// як розрахункове (заповнюється вручну в GetProjectDetail з
-	// latestFiles), а не як пряме дзеркало неіснуючого JSON-ключа.
-	ModLoaders []string `json:"-"`
-	ClassID    int      `json:"classId"`
-	// Authors — автори проєкту (id/name/url). Для секції «Автор» і сторінки
-	// автора: CurseForge не має endpoint-а профілю користувача, тож це
-	// єдине джерело імені автора. Аватар з CurseForge отримати неможливо.
-	Authors []struct {
+	ModLoaders   []string `json:"-"`
+	ClassID      int      `json:"classId"`
+	Authors      []struct {
 		ID   int    `json:"id"`
 		Name string `json:"name"`
 		URL  string `json:"url"`
 	} `json:"authors"`
 }
 
-// GetProjectDetail повертає повний опис проєкту CurseForge
-// (/mods/{id}) з описом, скріншотами та посиланнями — аналог
-// ModrinthClient.GetProjectDetail для сторінки модпаку в браузері.
+// GetProjectDetail повертає повний опис проєкту CurseForge (/mods/{id}) з описом, скріншотами та посиланнями.
 func (c *CurseForgeClient) GetProjectDetail(projectID int) (*CFProjectDetail, error) {
 	url := fmt.Sprintf("%s/mods/%d", curseForgeAPIBase, projectID)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
@@ -547,38 +425,24 @@ func (c *CurseForgeClient) GetProjectDetail(projectID int) (*CFProjectDetail, er
 		return nil, err
 	}
 	d := &parsed.Data
-	// ModLoaders — розрахункове поле (JSON-тег "-", реального ключа
-	// modLoaders у відповіді CurseForge немає): GameVersions на рівні
-	// проєкту так само змішує версії гри й назви лоадерів, як і на
-	// рівні файлу (див. cfExtractLoaderName) — розпізнаємо звідти.
 	d.ModLoaders = cfLoaderNamesFrom(d.GameVersions)
-	// Повний опис проєкту (баг 8): /mods/{id} у полі description часто
-	// віддає ЛИШЕ короткий анонс (2 речення), а канонічне джерело повної
-	// статті — GET /mods/{id}/description ({data: "<html>"}).
 	if desc, derr := c.getProjectDescription(projectID); derr == nil && strings.TrimSpace(desc) != "" {
 		d.Description = desc
 	}
 	return d, nil
 }
 
-// getProjectDescription отримує ПОВНИЙ HTML-опис проєкту з окремого
-// ендпоінта /mods/{id}/description — фолбек, коли /mods/{id} віддав
-// description порожнім (типово для багатьох модпаків CurseForge).
+// getProjectDescription отримує повний HTML-опис проєкту з окремого ендпоінта /mods/{id}/description.
 func (c *CurseForgeClient) getProjectDescription(projectID int) (string, error) {
-	url := fmt.Sprintf("%s/mods/%d/description", curseForgeAPIBase, projectID)
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := c.doRequest(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("CurseForge API: HTTP %d (description %d)", resp.StatusCode, projectID)
-	}
-	body, err := io.ReadAll(resp.Body)
+	return c.getCatalogText(fmt.Sprintf("/mods/%d/description", projectID))
+}
+
+func (c *CurseForgeClient) GetFileChangelog(projectID, fileID int) (string, error) {
+	return c.getCatalogText(fmt.Sprintf("/mods/%d/files/%d/changelog", projectID, fileID))
+}
+
+func (c *CurseForgeClient) getCatalogText(path string) (string, error) {
+	body, err := c.getCatalogJSON(path)
 	if err != nil {
 		return "", err
 	}
@@ -591,9 +455,23 @@ func (c *CurseForgeClient) getProjectDescription(projectID int) (string, error) 
 	return parsed.Data, nil
 }
 
-// CFToBrowserEntry конвертує CFProjectSummary у model.BrowserEntry
-// (спільний контракт браузера: source="curseforge", id=slug, projectId
-// = числовий ID).
+func (c *CurseForgeClient) getCatalogJSON(path string) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, curseForgeAPIBase+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.doRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("CurseForge API: HTTP %d (%s)", resp.StatusCode, path)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+// CFToBrowserEntry конвертує CFProjectSummary у model.BrowserEntry.
 func CFToBrowserEntry(h CFProjectSummary, projectType string) model.BrowserEntry {
 	entry := model.BrowserEntry{
 		ID:           h.Slug,
@@ -614,8 +492,6 @@ func CFToBrowserEntry(h CFProjectSummary, projectType string) model.BrowserEntry
 		entry.Categories = append(entry.Categories, c.Name)
 	}
 	if len(h.Screenshots) > 0 {
-		// Мініатюра замість повного скриншота: картка показує банер ~340px,
-		// а повнорозмірний (до 1920×1080) WebView2 декодує у ~8 МБ bitmap.
 		entry.BannerURL = h.Screenshots[0].URL
 		if h.Screenshots[0].ThumbnailURL != "" {
 			entry.BannerURL = h.Screenshots[0].ThumbnailURL
@@ -624,10 +500,7 @@ func CFToBrowserEntry(h CFProjectSummary, projectType string) model.BrowserEntry
 	return entry
 }
 
-// ── Категорії CurseForge для фільтра браузера ──────────────────────────
-
-// CFCategory — один тег-категорія CurseForge (вкладена категорія з класу
-// контенту, напр. "Performance" у класі "Mods").
+// CFCategory — один тег-категорія CurseForge.
 type CFCategory struct {
 	ID       int    `json:"id"`
 	Name     string `json:"name"`
@@ -638,9 +511,7 @@ type CFCategory struct {
 	IsClass  bool   `json:"isClass"`
 }
 
-// GetCategories повертає категорії-теги CurseForge для гри Minecraft
-// (gameId=432). Класи-контейнери (isClass=true) відсікаються — фільтр
-// браузера показує лише вкладені теги (як у сайдбарі веб-апки Modrinth).
+// GetCategories повертає категорії-теги CurseForge для гри Minecraft (gameId=432).
 func (c *CurseForgeClient) GetCategories() ([]CFCategory, error) {
 	u := curseForgeAPIBase + "/categories?gameId=432"
 	req, err := http.NewRequest(http.MethodGet, u, nil)
@@ -672,17 +543,7 @@ func (c *CurseForgeClient) GetCategories() ([]CFCategory, error) {
 	return out, nil
 }
 
-// ── Сторінка автора (CurseForge) ──────────────────────────────────────
-// ВАЖЛИВО: CurseForge Core API НЕ має endpoint-а для профілю користувача
-// (немає /users/{id} і немає /users/{id}/projects). Профіль автора (аватар,
-// біо, дата реєстрації) з CurseForge отримати НЕ можна. Єдине, що API
-// дозволяє — /mods/search з фільтром authorId / primaryAuthorId: список
-// проєктів конкретного автора. Тому сторінка автора CurseForge показує
-// ім'я (з проєкту) і сітку його проєктів, а аватар — запасний (літера).
-
-// SearchProjectsByAuthor шукає проєкти конкретного автора за authorId
-// (/mods/search?authorId=...) — єдиний спосіб отримати «сторінку автора»
-// з CurseForge. Без classId (автор може мати проєкти різних типів).
+// SearchProjectsByAuthor шукає проєкти конкретного автора за authorId (/mods/search?authorId=...).
 func (c *CurseForgeClient) SearchProjectsByAuthor(authorID int, sort string, limit int) ([]CFProjectSummary, error) {
 	if limit <= 0 {
 		limit = 50
@@ -699,7 +560,7 @@ func (c *CurseForgeClient) SearchProjectsByAuthor(authorID int, sort string, lim
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 403 || resp.StatusCode == 401 {
-		return nil, fmt.Errorf("CurseForge API відхилив запит (%d) — перевірте API-ключ", resp.StatusCode)
+		return nil, keyRejected(resp.StatusCode)
 	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("CurseForge API: HTTP %d", resp.StatusCode)
@@ -717,20 +578,13 @@ func (c *CurseForgeClient) SearchProjectsByAuthor(authorID int, sort string, lim
 	return parsed.Data, nil
 }
 
-// ── Пошук модів / список файлів (менеджер модів, вкладка «Моди») ───────
-// Використовується як fallback, коли мод не знайдено на Modrinth
-// (більшість Forge/NeoForge модів є на обох платформах, але деякі старі
-// живуть лише на CurseForge). Потребує API-ключ (див. curseForgeAPIKey).
-
 // CFSearchHit — знайдений мод.
 type CFSearchHit struct {
 	ID      int    `json:"id"`
 	Slug    string `json:"slug"`
 	Name    string `json:"name"`
 	Summary string `json:"summary"`
-	// Logo — той самий фікс вкладеного об'єкта, що й у CFProjectSummary
-	// (logo:{url}), бо CurseForge API v1 ніколи не віддає logoUrl.
-	Logo struct {
+	Logo    struct {
 		URL string `json:"url"`
 	} `json:"logo"`
 	LogoURL string `json:"-"`
@@ -741,25 +595,68 @@ type CFSearchHit struct {
 
 // CFFileHit — файл (версія) мода CurseForge.
 type CFFileHit struct {
-	ID           int      `json:"id"`
-	FileName     string   `json:"fileName"`
-	DownloadURL  string   `json:"downloadUrl"`
-	FileDate     string   `json:"fileDate"`
-	GameVersions []string `json:"gameVersions"`
-	ModLoaders   []string `json:"modLoaders"`
-	// ReleaseType — канал релізу файлу CurseForge: 1=release, 2=beta,
-	// 3=alpha (офіційне поле releaseType /mods/{id}/files).
-	ReleaseType int `json:"releaseType"`
-	Hashes      []struct {
+	ID           int                `json:"id"`
+	ModID        int                `json:"modId"`
+	DisplayName  string             `json:"displayName"`
+	FileName     string             `json:"fileName"`
+	FileLength   int64              `json:"fileLength"`
+	Downloads    int64              `json:"downloadCount"`
+	DownloadURL  string             `json:"downloadUrl"`
+	FileDate     string             `json:"fileDate"`
+	GameVersions []string           `json:"gameVersions"`
+	ModLoaders   []string           `json:"modLoaders"`
+	Dependencies []CFFileDependency `json:"dependencies"`
+	ReleaseType  int                `json:"releaseType"`
+	Hashes       []struct {
 		Value string `json:"value"`
 		Algo  int    `json:"algo"`
 	} `json:"hashes"`
 }
 
-// CFReleaseTypeName — канал релізу файлу CurseForge як назва, зрозуміла
-// решті бекенду/UI (та сама шкала, що VersionType у Modrinth): 1=release,
-// 2=beta, 3=alpha; усе інше (0/невідоме) = "" — щоб старий код, який не
-// знає про канали, однаково отримував коректний фолбек.
+type CFFileDependency struct {
+	ModID        int `json:"modId"`
+	RelationType int `json:"relationType"`
+}
+
+func (c *CurseForgeClient) GetCatalogFile(projectID, fileID int) (*CFFileHit, error) {
+	body, err := c.getCatalogJSON(fmt.Sprintf("/mods/%d/files/%d", projectID, fileID))
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Data CFFileHit `json:"data"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, err
+	}
+	f := &parsed.Data
+	if f.ID != fileID || (f.ModID != 0 && f.ModID != projectID) {
+		return nil, fmt.Errorf("CurseForge file %d does not belong to project %d", fileID, projectID)
+	}
+	f.ModLoaders = cfLoaderNamesFrom(f.GameVersions)
+	return f, nil
+}
+
+func (c *CurseForgeClient) ResolveCatalogSlug(projectType, slug string) (int, error) {
+	path := fmt.Sprintf("/mods/search?gameId=432&classId=%d&slug=%s", ClassIDFor(projectType), url.QueryEscape(slug))
+	body, err := c.getCatalogJSON(path)
+	if err != nil {
+		return 0, err
+	}
+	var parsed struct {
+		Data []CFProjectSummary `json:"data"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return 0, err
+	}
+	for _, p := range parsed.Data {
+		if p.ID > 0 && strings.EqualFold(p.Slug, slug) && p.ClassID == ClassIDFor(projectType) {
+			return p.ID, nil
+		}
+	}
+	return 0, fmt.Errorf("CurseForge project %q not found", slug)
+}
+
 func CFReleaseTypeName(releaseType int) string {
 	switch releaseType {
 	case 1:
@@ -773,27 +670,8 @@ func CFReleaseTypeName(releaseType int) string {
 	}
 }
 
-// CFLatestFile — «найкращий» файл з відсортованого GetModFiles списку
-// (новіші-перші) за каналом релізу. Семантика — як LatestVersionFor для
-// Modrinth (allowAlphaBeta):
-//   - release — завжди дозволений, обирається найсвіжіший release;
-//   - файли без releaseType (0/невідоме — старі файли до появи каналів)
-//     вважаються стабільними і теж дозволені завжди (інакше для них
-//     оновлення б «мовчазно зникло»);
-//   - beta — лише коли allowBeta (і release/невідомого немає);
-//   - alpha — лише коли allowBeta й allowAlpha;
-//   - якщо дозволеного файлу немає взагалі — nil (викликач вирішує:
-//     «немає новішої версії» замість встановлення небажаного каналу).
+// CFLatestFile — «найкращий» файл з відсортованого GetModFiles списку (новіші-перші) за каналом релізу.
 func CFLatestFile(files []CFFileHit, allowBeta, allowAlpha bool) *CFFileHit {
-	// Правило — «найсвіжіший ДОЗВОЛЕНИЙ»: список уже відсортований
-	// новіші-перші, тож перший файл, чий канал дозволений, і є відповіддю.
-	//   - release (1) і невідомий канал (0, легасі-файли) — завжди;
-	//   - beta (2) — лише з дозволом прев'ю (allowBeta чи allowAlpha);
-	//   - alpha (3) — лише з allowAlpha.
-	// При дозволі прев'ю найсвіжішим може бути beta/alpha, випущена після
-	// останнього стабільного релізу, — це і є «оновлення з прев'ю-каналом».
-	// Без дозволу — найсвіжіший release/невідомий; коли таких немає, а є
-	// лише beta/alpha — nil (немає дозволеної версії, а не помилка мережі).
 	allowed := func(rt int) bool {
 		switch rt {
 		case 1, 0:
@@ -823,10 +701,7 @@ func (h *CFFileHit) SHA1() string {
 	return ""
 }
 
-// cfLoaderTypeID — числовий код лоадера для параметра modLoaderType
-// CurseForge API. 0 = «Any» (офіційне значення CurseForge для «без
-// фільтра за лоадером», те саме, що НЕ передавати modLoaderType
-// узагалі) — повертається для порожнього/невідомого лоадера.
+// cfLoaderTypeID — числовий код лоадера для параметра modLoaderType CurseForge API.
 func cfLoaderTypeID(loader string) int {
 	switch strings.ToLower(strings.TrimSpace(loader)) {
 	case "forge":
@@ -838,27 +713,20 @@ func cfLoaderTypeID(loader string) int {
 	case "neoforge":
 		return 6
 	default:
-		return 0 // Any — не звужувати запит за лоадером
+		return 0
 	}
 }
 
-// doRequest виконує запит до CurseForge API з ретраєм на 429 (rate limit) —
-// той самий підхід, що й у ModrinthClient.fetch: без нього паралельне
-// сканування великої збірки (modUpdateConcurrency воркерів одночасно)
-// губило б моди при першому ж 429 замість того, щоб почекати й повторити.
+// doRequest виконує запит до CurseForge API з ретраєм на 429 (rate limit).
 func (c *CurseForgeClient) doRequest(req *http.Request) (*http.Response, error) {
 	return c.doRequestCtx(context.Background(), req)
 }
 
-// doRequestCtx — той самий doRequest, але з контекстом: ретрай-пауза на 429
-// поважає скасування (користувач натиснув «Скасувати» під час імпорту
-// модпаку) і не тримає резолв-горутину на весь час сну.
+// doRequestCtx — той самий doRequest, але з контекстом.
 func (c *CurseForgeClient) doRequestCtx(ctx context.Context, req *http.Request) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// Дзеркало можливе лише для GET на офіційний API (порт cf_get з Millida
-	// Launcher: основний шлях → публічне дзеркало без ключа).
 	reqURL := req.URL.String()
 	canMirror := (req.Method == http.MethodGet || (req.Method == http.MethodPost && req.GetBody != nil)) &&
 		curseForgeAPIBase == cfDefaultAPIBase &&
@@ -905,21 +773,15 @@ func (c *CurseForgeClient) doRequestCtx(ctx context.Context, req *http.Request) 
 }
 
 // doRequestDirect — один запит із rate limiter-ом і ретраями на 429.
-// withKey=false — без x-api-key (запит на публічне дзеркало).
 func (c *CurseForgeClient) doRequestDirect(ctx context.Context, req *http.Request, withKey bool) (*http.Response, error) {
 	if withKey && effectiveAPIKey() != "" {
 		req.Header.Set("x-api-key", effectiveAPIKey())
 	}
 	req.Header.Set("Accept", "application/json")
-	// CurseForge, як і Modrinth, радить унікальний User-Agent з контактом
-	// замість дефолтного Go http.Client (порожній) — щоб трафік не виглядав
-	// як анонімний бот і не потрапив під блокування без попередження.
 	req.Header.Set("User-Agent", "shaurma-team/shaurma-launcher/2.0 (+https://github.com/B23101/Shaurma-Launcher)")
 	if ctx != nil {
 		req = req.WithContext(ctx)
 	}
-	// Спейсер запитів: навіть 4 паралельні воркери не перевищать
-	// cfRatePerSec запитів/сек — замість лавини 429 (див. cfRateLimiter).
 	for attempt := 0; attempt < 5; attempt++ {
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -932,8 +794,6 @@ func (c *CurseForgeClient) doRequestDirect(ctx context.Context, req *http.Reques
 			return nil, err
 		}
 		if resp.StatusCode == http.StatusTooManyRequests {
-			// Retry-After (якщо сервер дав) має пріоритет над фіксованим
-			// бекофом; капуємо на 10с, щоб імпорт не завис надовго.
 			sleep := time.Duration(attempt+1) * 700 * time.Millisecond
 			if ra := resp.Header.Get("Retry-After"); ra != "" {
 				if secs, perr := strconv.Atoi(ra); perr == nil && secs > 0 {
@@ -960,7 +820,6 @@ func (c *CurseForgeClient) doRequestDirect(ctx context.Context, req *http.Reques
 }
 
 // SearchMods шукає моди на CurseForge за назвою (+ версія гри + лоадер).
-// Без ключа — повертає зрозумілу помилку.
 func (c *CurseForgeClient) SearchMods(query, gameVersion, loader string) ([]CFSearchHit, error) {
 	u := fmt.Sprintf("%s/mods/search?searchFilter=%s&gameId=432&classId=6&sortField=1&sortOrder=desc&pageSize=20",
 		curseForgeAPIBase, url.QueryEscape(query))
@@ -980,7 +839,7 @@ func (c *CurseForgeClient) SearchMods(query, gameVersion, loader string) ([]CFSe
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 403 || resp.StatusCode == 401 {
-		return nil, fmt.Errorf("CurseForge API відхилив запит (%d) — перевірте API-ключ", resp.StatusCode)
+		return nil, keyRejected(resp.StatusCode)
 	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("CurseForge API: HTTP %d", resp.StatusCode)
@@ -998,38 +857,8 @@ func (c *CurseForgeClient) SearchMods(query, gameVersion, loader string) ([]CFSe
 	return parsed.Data, nil
 }
 
-// GetModFiles повертає файли (версії) мода проєкту, опційно відфільтровані
-// за версією гри та лоадером.
-//
-// У проєкта з довгою історією версій (сотні файлів) потрібна версія
-// майже напевно лежала за межами перших 50 — фільтр казав «немає
-// сумісних файлів», хоча підтримка насправді була. Це проявлялось як:
-// (1) пошук показує мод «непідтримується» для версії/лоадера, які
-// CurseForge насправді підтримує; (2) сторінка модпаку не знаходить
-// жодної сумісної версії → кнопка «Встановити» видає «Спершу обери
-// версію»; (3) те саме в модальному вікні встановлення модпаку.
-//
-// Виправлення: gameVersion=/modLoaderType= тепер ідуть ПРЯМО в запиті —
-// CurseForge фільтрує на своєму боці (офіційно документований параметр
-// /v1/mods/{modId}/files), а не лаунчер локально на обрізаному зрізі.
-// Максимальний pageSize у CurseForge API — рівно 50 (документований
-// ліміт, більше сервер не віддасть за раз) — тому для проєктів, де
-// навіть після серверного фільтра файлів більше 50, потрібна
-// пагінація через index: цикл нижче йде сторінками, поки
-// pagination.totalCount не вичерпано, з розумною верхньою межею на
-// кількість сторінок (не гнатись за 10000-лімітом API для одного
-// проєкту — жоден реальний мод не має тисяч сумісних файлів під
-// конкретну (mcVersion, loader) пару; 10 сторінок = 500 файлів більш
-// ніж достатньо і захищає від патологічного проєкту, що поклав би
-// цей виклик на десятки секунд).
+// GetModFiles повертає файли (версії) мода проєкту, опційно відфільтровані за версією гри та лоадером.
 func (c *CurseForgeClient) GetModFiles(projectID int, gameVersion, loader string) ([]CFFileHit, error) {
-	// Порт підбору файлів з Millida Launcher (cf_files_for + cf_file_fits):
-	// 1) просимо API відфільтрувати за gameVersion + modLoaderType;
-	// 2) якщо порожньо — повторюємо БЕЗ modLoaderType: частина файлів
-	//    CurseForge не має loader-тегу (або має нестандартний), і серверний
-	//    фільтр їх відсікає — звідси «версія є, а лаунчер її не бачить»;
-	// 3) клієнтська перевірка: файл без loader-тегу вважається сумісним
-	//    (як у Millida: «без тегів — суддя лише версія гри»).
 	files, err := c.getModFilesPages(projectID, gameVersion, loader, true)
 	if err != nil {
 		return nil, err
@@ -1044,8 +873,8 @@ func (c *CurseForgeClient) GetModFiles(projectID int, gameVersion, loader string
 }
 
 func (c *CurseForgeClient) getModFilesPages(projectID int, gameVersion, loader string, sendLoaderParam bool) ([]CFFileHit, error) {
-	const pageSize = 50 // максимум, який дозволяє CurseForge API
-	const maxPages = 10 // safety net
+	const pageSize = 50
+	const maxPages = 10
 	var out []CFFileHit
 	for page := 0; page < maxPages; page++ {
 		u := fmt.Sprintf("%s/mods/%d/files?pageSize=%d&index=%d", curseForgeAPIBase, projectID, pageSize, page*pageSize)
@@ -1055,9 +884,6 @@ func (c *CurseForgeClient) getModFilesPages(projectID int, gameVersion, loader s
 		if loader != "" && sendLoaderParam && cfLoaderTypeID(loader) > 0 {
 			u += fmt.Sprintf("&modLoaderType=%d", cfLoaderTypeID(loader))
 		}
-		// Кеш (5 хв) + дедуп одночасних запитів: перевірка оновлень, модалка
-		// версій і сторінка проєкту більше не б'ють в rate limiter 4/с по
-		// кілька разів на той самий мод.
 		body, err := cfSearchCacheGet(u, func() ([]byte, error) {
 			req, err := http.NewRequest(http.MethodGet, u, nil)
 			if err != nil {
@@ -1068,6 +894,9 @@ func (c *CurseForgeClient) getModFilesPages(projectID int, gameVersion, loader s
 				return nil, err
 			}
 			defer resp.Body.Close()
+			if resp.StatusCode == 403 || resp.StatusCode == 401 {
+				return nil, keyRejected(resp.StatusCode)
+			}
 			if resp.StatusCode != 200 {
 				return nil, fmt.Errorf("CurseForge API: HTTP %d (project %d)", resp.StatusCode, projectID)
 			}
@@ -1086,19 +915,15 @@ func (c *CurseForgeClient) getModFilesPages(projectID int, gameVersion, loader s
 			return nil, err
 		}
 		for _, f := range parsed.Data {
-			if gameVersion != "" && !containsStr(f.GameVersions, gameVersion) {
+			if gameVersion != "" && !slices.Contains(f.GameVersions, gameVersion) {
 				continue
 			}
-			// Файл без loader-тегу — сумісний (суддя лише версія гри).
 			if loader != "" {
 				if tags := cfLoaderNamesFrom(f.GameVersions); len(tags) > 0 && !containsLoader(f.GameVersions, loader) {
 					continue
 				}
 			}
-			if ln := cfExtractLoaderName(f.GameVersions); ln != "" {
-				f.ModLoaders = []string{ln}
-			}
-			// downloadUrl=null у списку файлів — будуємо CDN-посилання.
+			f.ModLoaders = cfLoaderNamesFrom(f.GameVersions)
 			if f.DownloadURL == "" {
 				f.DownloadURL = cfCDNURL(f.ID, f.FileName)
 			}
@@ -1109,16 +934,12 @@ func (c *CurseForgeClient) getModFilesPages(projectID int, gameVersion, loader s
 			break
 		}
 	}
-	// «Новіші перші» по ВСЬОМУ списку (вибір «останньої версії» на цьому
-	// покладається).
 	sort.SliceStable(out, func(i, j int) bool {
 		return cfParseFileDate(out[i].FileDate).After(cfParseFileDate(out[j].FileDate))
 	})
 	return out, nil
 }
 
-// GetProjectsByIDs — пакетне отримання проєктів (POST /mods) для іконок/slug
-// після fingerprint-розпізнавання (у Millida cf_projects, тут одним запитом).
 func (c *CurseForgeClient) GetProjectsByIDs(ids []int) (map[int]CFProjectSummary, error) {
 	out := map[int]CFProjectSummary{}
 	for start := 0; start < len(ids); start += 100 {
@@ -1156,9 +977,7 @@ func (c *CurseForgeClient) GetProjectsByIDs(ids []int) (map[int]CFProjectSummary
 // CFLogoURL — мініатюра лого проєкту (публічний доступ до logoURL()).
 func (h CFProjectSummary) CFLogoURL() string { return h.logoURL() }
 
-// cfParseFileDate — time.Time з FileDate CurseForge (RFC3339 з частковими
-// секундами, напр. "2026-08-31T13:57:10.67Z"); невідомий формат = нульовий
-// час (такі файли йдуть у кінець сортування).
+// cfParseFileDate — time.Time з FileDate CurseForge.
 func cfParseFileDate(s string) time.Time {
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
@@ -1167,9 +986,7 @@ func cfParseFileDate(s string) time.Time {
 	return t
 }
 
-// cfCDNURL — пряме посилання CurseForge CDN за fileId і назвою файлу
-// (https://edge.forgecdn.net/files/<id/1000>/<id%1000>/<fileName>).
-// Порожній рядок, якщо немає даних для побудови.
+// cfCDNURL — пряме посилання CurseForge CDN за fileId і назвою файлу.
 func cfCDNURL(fileID int, fileName string) string {
 	if fileID <= 0 || fileName == "" {
 		return ""
@@ -1178,8 +995,7 @@ func cfCDNURL(fileID int, fileName string) string {
 		fileID/1000, fileID%1000, url.PathEscape(fileName))
 }
 
-// isForgeCDNURL — лише https і лише *.forgecdn.net (метадані можуть прийти з
-// дзеркала, тож стороннім посиланням не віримо).
+// isForgeCDNURL — лише https і лише *.forgecdn.net.
 func isForgeCDNURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" {
@@ -1188,10 +1004,7 @@ func isForgeCDNURL(raw string) bool {
 	return strings.HasSuffix(strings.ToLower(u.Hostname()), ".forgecdn.net")
 }
 
-// CurseForgeFileURLs — упорядкований список адрес файлу (порт cf_file_urls з
-// Millida): downloadUrl з API (якщо веде на CDN CurseForge), потім
-// edge.forgecdn.net і mediafilez.forgecdn.net — для частини файлів edge
-// віддає 403, а mediafilez той самий шлях.
+// CurseForgeFileURLs — упорядкований список адрес файлу (порт cf_file_urls з Millida).
 func CurseForgeFileURLs(downloadURL string, fileID int, fileName string) []string {
 	var out []string
 	if downloadURL != "" && isForgeCDNURL(downloadURL) {
@@ -1215,9 +1028,7 @@ func CurseForgeFileURLs(downloadURL string, fileID int, fileName string) []strin
 	return out
 }
 
-// ResolveFileDownloadURL повертає посилання на завантаження файлу
-// CurseForge: спершу офіційний /download-url, потім CDN-фолбек за
-// fileId/fileName. Порожній рядок — посилання отримати неможливо.
+// ResolveFileDownloadURL повертає посилання на завантаження файлу CurseForge.
 func (c *CurseForgeClient) ResolveFileDownloadURL(projectID, fileID int, fileName string) string {
 	if u, err := c.resolveDownloadURL(projectID, fileID); err == nil && u != "" {
 		return u
@@ -1225,16 +1036,11 @@ func (c *CurseForgeClient) ResolveFileDownloadURL(projectID, fileID int, fileNam
 	return cfCDNURL(fileID, fileName)
 }
 
-// resolveDownloadURL — фолбек-запит до /mods/{id}/files/{id}/download-url,
-// коли основна відповідь /files/{id} прийшла з порожнім downloadUrl.
-// CurseForge повертає рядок з прямим посиланням у полі data навіть для
-// файлів, для яких основний ендпоінт приховує downloadUrl.
 func (c *CurseForgeClient) resolveDownloadURL(projectID, fileID int) (string, error) {
 	return c.resolveDownloadURLCtx(context.Background(), projectID, fileID)
 }
 
-// resolveDownloadURLCtx — версія resolveDownloadURL з контекстом (скасування
-// імпорту обриває запит, що висить).
+// resolveDownloadURLCtx — версія resolveDownloadURL з контекстом (скасування імпорту обриває запит, що висить).
 func (c *CurseForgeClient) resolveDownloadURLCtx(ctx context.Context, projectID, fileID int) (string, error) {
 	url := fmt.Sprintf("%s/mods/%d/files/%d/download-url", curseForgeAPIBase, projectID, fileID)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
@@ -1265,34 +1071,20 @@ func (c *CurseForgeClient) resolveDownloadURLCtx(ctx context.Context, projectID,
 	return parsed.Data, nil
 }
 
-// ── Fingerprint-резолв (експорт у CurseForge-формат) ────────────────────
-// CurseForge ідентифікує файли модів за «fingerprint» — 32-бітним Murmur2
-// хешем вмісту (алгоритм з Prism Launcher, реалізація в internal/export).
-// Щоб зібрати manifest.json з files[] (projectID/fileID), хешуємо локальні
-// моди, відправляємо список fingerprint-ів на POST /v1/fingerprints і
-// отримуємо назад modId + fileId для кожного точного збігу.
-
 // CFFingerprintMatch — файл мода, знайдений на CurseForge за fingerprint.
 type CFFingerprintMatch struct {
-	Fingerprint string // десятковий рядок fingerprint (ключ мапи)
-	ProjectID   int    // modId (CurseForge project)
-	FileID      int    // id файлу (CurseForge file)
-	FileName    string // displayName з відповіді API
+	Fingerprint string
+	ProjectID   int
+	FileID      int
+	FileName    string
 }
 
-// ResolveFingerprints відправляє список fingerprint-ів на POST
-// /v1/fingerprints і повертає мапу fingerprint → знайдений файл.
-// Точні збіги (exactMatches) — це файли, які CurseForge розпізнав
-// стовідсотково; partialMatches ігноруємо (як Prism FlameCheckUpdate).
-// Якщо ключ не налаштований або API недоступний — повертається помилка
-// (викликач вирішує: curseforge-експорт без резолву все одно валідний,
-// всі файли підуть у overrides/).
+// ResolveFingerprints відправляє список fingerprint-ів на POST /v1/fingerprints і повертає мапу fingerprint → знайдений файл.
 func (c *CurseForgeClient) ResolveFingerprints(fingerprints []string) (map[string]CFFingerprintMatch, error) {
 	if len(fingerprints) == 0 {
 		return map[string]CFFingerprintMatch{}, nil
 	}
 
-	// API очікує числа (uint64), а не рядки.
 	nums := make([]uint64, 0, len(fingerprints))
 	for _, f := range fingerprints {
 		if n, err := strconv.ParseUint(f, 10, 64); err == nil {
@@ -1318,7 +1110,7 @@ func (c *CurseForgeClient) ResolveFingerprints(fingerprints []string) (map[strin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 403 || resp.StatusCode == 401 {
-		return nil, fmt.Errorf("CurseForge API відхилив запит (%d) — перевірте API-ключ", resp.StatusCode)
+		return nil, keyRejected(resp.StatusCode)
 	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("CurseForge API: HTTP %d (fingerprints)", resp.StatusCode)
@@ -1358,10 +1150,6 @@ func (c *CurseForgeClient) ResolveFingerprints(fingerprints []string) (map[strin
 	return out, nil
 }
 
-// cfLoaderNamesFrom — усі розпізнані назви лоадерів серед елементів
-// gameVersions (зазвичай один, але лишаємо можливість кількох про
-// всяк випадок — CurseForge теоретично може позначити файл під
-// декілька лоадерів одразу, хоча на практиці це рідкість).
 func cfLoaderNamesFrom(gameVersions []string) []string {
 	var out []string
 	for _, v := range gameVersions {
@@ -1373,9 +1161,7 @@ func cfLoaderNamesFrom(gameVersions []string) []string {
 	return out
 }
 
-// CFVersionsOnly — публічний хелпер (пакет custompack) для решти
-// бекенду: версії гри з масиву CurseForge gameVersions БЕЗ домішаних
-// туди назв лоадерів ("Fabric"/"Forge"/...) — див. cfKnownLoaderNames.
+// CFVersionsOnly — публічний хелпер (пакет custompack) для решти бекенду.
 func CFVersionsOnly(gameVersions []string) []string {
 	out := make([]string, 0, len(gameVersions))
 	for _, v := range gameVersions {
@@ -1386,29 +1172,11 @@ func CFVersionsOnly(gameVersions []string) []string {
 	return out
 }
 
-// CFLoaderNamesFrom — публічний хелпер (пакет custompack) для решти
-// бекенду: усі розпізнані назви лоадерів у масиві CurseForge
-// gameVersions (див. cfLoaderNamesFrom).
+// CFLoaderNamesFrom — публічний хелпер (пакет custompack) для решти бекенду.
 func CFLoaderNamesFrom(gameVersions []string) []string {
 	return cfLoaderNamesFrom(gameVersions)
 }
 
-func containsStr(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
-// cfKnownLoaderNames — назви модлоадерів, які CurseForge API підмішує
-// прямо в масив gameVersions поруч із версіями Minecraft (підтверджено
-// реальною відповіддю API, напр. файл AppleSkin-Fabric:
-// "gameVersions": ["Fabric", "1.20", "1.20.1"] — окремого поля
-// "modLoaders" у відповіді /mods/{id}/files НЕ ІСНУЄ, хоч яким логічним
-// не виглядало б інше припущення; є лише числове mod_loader у
-// sortableGameVersions/latestFilesIndexes, яке ми тут не запитуємо).
 var cfKnownLoaderNames = map[string]bool{
 	"forge":      true,
 	"fabric":     true,
@@ -1416,15 +1184,11 @@ var cfKnownLoaderNames = map[string]bool{
 	"neoforge":   true,
 	"cauldron":   true,
 	"liteloader": true,
-	"client":     true, // не лоадер, але теж трапляється в gameVersions поруч
-	"server":     true, // з лоадером — фільтруємо як "не версія MC", не як збіг
+	"client":     true,
+	"server":     true,
 }
 
-// containsLoader — чи є серед РЯДКІВ gameVersions назва потрібного
-// лоадера. ВАЖЛИВО: приймає САМЕ gameVersions (не окреме поле
-// "modLoaders" — такого поля в відповіді CurseForge API немає, воно
-// завжди приходить порожнім. Порівняння — точний збіг без урахування
-// регістру (HasPrefix прибрано.
+// containsLoader — чи є серед рядків gameVersions назва потрібного лоадера.
 func containsLoader(gameVersions []string, loader string) bool {
 	l := strings.ToLower(strings.TrimSpace(loader))
 	if l == "" {
@@ -1438,9 +1202,7 @@ func containsLoader(gameVersions []string, loader string) bool {
 	return false
 }
 
-// cfExtractMCVersion — версія Minecraft із масиву gameVersions, що
-// змішує в собі і версії гри, і назву лоадера (див. коментар
-// cfKnownLoaderNames).
+// cfExtractMCVersion — версія Minecraft із масиву gameVersions, що змішує в собі і версії гри, і назву лоадера.
 func cfExtractMCVersion(gameVersions []string) string {
 	for _, v := range gameVersions {
 		if !cfKnownLoaderNames[strings.ToLower(strings.TrimSpace(v))] {
@@ -1450,10 +1212,7 @@ func cfExtractMCVersion(gameVersions []string) string {
 	return ""
 }
 
-// cfExtractLoaderName — назва лоадера (як CurseForge пише її: "Forge",
-// "Fabric", "Quilt", "NeoForge") із масиву gameVersions, або "" якщо
-// жодної відомої назви лоадера серед елементів немає (напр. дуже старі
-// файли до впровадження тегування лоадерів на CurseForge).
+// cfExtractLoaderName — назва лоадера.
 func cfExtractLoaderName(gameVersions []string) string {
 	for _, v := range gameVersions {
 		lv := strings.ToLower(strings.TrimSpace(v))
@@ -1464,11 +1223,7 @@ func cfExtractLoaderName(gameVersions []string) string {
 	return ""
 }
 
-// GetProjectWebsiteURL повертає websiteUrl проєкту (links.websiteUrl,
-// напр. "https://www.curseforge.com/minecraft/mc-mods/jei") — потрібен для
-// формування правильного посилання ручного скачування ЗАБЛОКОВАНОГО файлу
-// у Prism-стилі: {websiteUrl}/download/{fileId}. Порожній рядок, якщо запит
-// не вдався (викликач падає на числовий mc-mods fallback).
+// GetProjectWebsiteURL повертає websiteUrl проєкту.
 func (c *CurseForgeClient) GetProjectWebsiteURL(ctx context.Context, projectID int) string {
 	u := fmt.Sprintf("%s/mods/%d", curseForgeAPIBase, projectID)
 	req, err := http.NewRequest(http.MethodGet, u, nil)
@@ -1500,16 +1255,12 @@ func (c *CurseForgeClient) GetProjectWebsiteURL(ctx context.Context, projectID i
 	return strings.TrimRight(parsed.Data.Links.WebsiteURL, "/")
 }
 
-// GetModFile повертає інформацію про конкретний файл мода за
-// (projectID, fileID) — саме ця пара зберігається в manifest.json
-// CurseForge-модпаків (розділ files[]).
+// GetModFile повертає інформацію про конкретний файл мода за (projectID, fileID).
 func (c *CurseForgeClient) GetModFile(projectID, fileID int) (*CFFileInfo, error) {
 	return c.GetModFileCtx(context.Background(), projectID, fileID)
 }
 
-// GetModFileCtx — версія GetModFile з контекстом: скасування (кнопка
-// «Скасувати» в імпорті модпаку) обриває HTTP-запит, що висить, замість
-// того, щоб чекати повний 20-секундний таймаут клієнта.
+// GetModFileCtx — версія GetModFile з контекстом.
 func (c *CurseForgeClient) GetModFileCtx(ctx context.Context, projectID, fileID int) (*CFFileInfo, error) {
 	url := fmt.Sprintf("%s/mods/%d/files/%d", curseForgeAPIBase, projectID, fileID)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
@@ -1522,7 +1273,7 @@ func (c *CurseForgeClient) GetModFileCtx(ctx context.Context, projectID, fileID 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 403 || resp.StatusCode == 401 {
-		return nil, fmt.Errorf("CurseForge API відхилив запит (%d) — перевірте API-ключ", resp.StatusCode)
+		return nil, keyRejected(resp.StatusCode)
 	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("CurseForge API: HTTP %d (project %d, file %d)", resp.StatusCode, projectID, fileID)
@@ -1537,16 +1288,9 @@ func (c *CurseForgeClient) GetModFileCtx(ctx context.Context, projectID, fileID 
 	}
 	downloadURL := parsed.Data.DownloadURL
 	info := &CFFileInfo{
-		FileName:    parsed.Data.FileName,
-		DownloadURL: downloadURL,
-		FileLength:  parsed.Data.FileLength,
-		// GameVersions/ModLoaders: розрізняємо змішаний масив gameVersions
-		// з реальної відповіді CurseForge (лоадер лежить УСЕРЕДИНІ нього,
-		// напр. ["Fabric", "1.20.1"] — окремого поля "modLoaders" у
-		// /mods/{id}/files/{id} немає, воно завжди приходило порожнім).
-		// GameVersions лишаємо як є (для сумісності з рештою коду, що
-		// звіряється проти нього через containsStr), але для явного
-		// ModLoaders дістаємо розпізнану назву окремо.
+		FileName:     parsed.Data.FileName,
+		DownloadURL:  downloadURL,
+		FileLength:   parsed.Data.FileLength,
 		GameVersions: parsed.Data.GameVersions,
 		ModLoaders:   cfLoaderNamesFrom(parsed.Data.GameVersions),
 	}
@@ -1556,14 +1300,6 @@ func (c *CurseForgeClient) GetModFileCtx(ctx context.Context, projectID, fileID 
 		}
 	}
 	if downloadURL == "" {
-		// CurseForge інколи приховує downloadUrl у відповіді /files/{id}
-		// для модів/модпаків з увімкненим "3rd party download opt-out",
-		// але сам файл усе одно доступний через окремий ендпоінт
-		// /mods/{id}/files/{id}/download-url — саме так качають MultiMC/
-		// Prism/GDLauncher у цьому випадку. Пробуємо його, перш ніж
-		// здаватись. Якщо й він не віддає URL — файл ЗАБЛОКОВАНИЙ
-		// (Blocked=true): повертаємо інфо з SHA1, щоб викликач міг
-		// спробувати Modrinth fallback за хешем (див. resolveCFFiles).
 		if resolved, err := c.resolveDownloadURLCtx(ctx, projectID, fileID); err == nil && resolved != "" {
 			info.DownloadURL = resolved
 		} else {
@@ -1589,3 +1325,22 @@ func protectDownloadRedirect(req *http.Request, via []*http.Request) error {
 	}
 	return nil
 }
+
+// ErrCurseForgeKey — ключ CurseForge API відсутній або відхилений: повторювати запит немає сенсу.
+var ErrCurseForgeKey = errors.New("curseforge: api key")
+
+// keyError — помилка ключа CurseForge з текстом для користувача.
+type keyError struct{ msg string }
+
+func (e keyError) Error() string        { return e.msg }
+func (e keyError) Is(target error) bool { return target == ErrCurseForgeKey }
+
+// KeyError створює помилку ключа CurseForge з текстом для користувача.
+func KeyError(msg string) error { return keyError{msg} }
+
+func keyRejected(status int) error {
+	return keyError{fmt.Sprintf("CurseForge API відхилив запит (%d) — перевірте API-ключ", status)}
+}
+
+// ErrNoCurseForgeKey — у цій збірці лаунчера немає ключа CurseForge API.
+var ErrNoCurseForgeKey = KeyError("CurseForge API-ключ не налаштовано у цій збірці лаунчера")

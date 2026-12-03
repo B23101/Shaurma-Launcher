@@ -1,20 +1,5 @@
 package social
 
-// sendlimit.go — антиспам чату на боці лаунчера.
-//
-// Кожне надіслане повідомлення — це запит до VPS і Worker (ліміт Cloudflare
-// на весь акаунт спільний для всіх користувачів), тож «залипла» клавіша Enter,
-// скрипт чи просто нетерплячий користувач не повинні їсти спільну квоту.
-// Ліміти навмисно щедрі для нормальної розмови й нечутливі для людини, але
-// зупиняють потік:
-//
-//   - у ОДНОМУ діалозі: не більше chatBurstMax повідомлень за chatBurstWindow;
-//   - у ВСІХ діалогах разом: не більше globalMax за globalWindow;
-//   - ОДНАКОВИЙ текст у діалозі: не більше dupMax разів за dupWindow.
-//
-// Відхилене повідомлення НЕ рахується (щоб відмова не продовжувала блокування)
-// і до мережі не доходить: перевірка йде ДО шифрування й черги.
-
 import (
 	"errors"
 	"strings"
@@ -22,7 +7,7 @@ import (
 	"time"
 )
 
-// ErrChatSpam — надсилаємо надто часто. UI показує переклад за кодом chat_spam.
+// ErrChatSpam — надсилаємо надто часто.
 var ErrChatSpam = errors.New("social:chat_spam")
 
 const (
@@ -35,13 +20,12 @@ const (
 	dupMax    = 3
 	dupWindow = 30 * time.Second
 
-	// typing: не частіше одного разу на typingMinGap у діалозі (UI й так шле раз на 3 с).
 	typingMinGap = 2 * time.Second
 )
 
 type sentMark struct {
 	at   time.Time
-	text string // нормалізований (trim + lower); порожній для не-текстових
+	text string
 }
 
 type sendLimiter struct {
@@ -49,7 +33,7 @@ type sendLimiter struct {
 	perChat map[string][]sentMark
 	global  []time.Time
 	typing  map[string]time.Time
-	now     func() time.Time // підмінюється в тестах
+	now     func() time.Time
 }
 
 func (l *sendLimiter) clock() time.Time {
@@ -67,7 +51,7 @@ func keepAfter(ts []time.Time, cutoff time.Time) []time.Time {
 	return ts[i:]
 }
 
-// allowMessage перевіряє й, якщо можна, ЗАРАХОВУЄ повідомлення.
+// allowMessage перевіряє й, якщо можна, зараховує повідомлення.
 func (l *sendLimiter) allowMessage(chatID, text string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -76,13 +60,11 @@ func (l *sendLimiter) allowMessage(chatID, text string) error {
 		l.perChat = make(map[string][]sentMark)
 	}
 
-	// глобальне вікно
 	l.global = keepAfter(l.global, now.Add(-globalWindow))
 	if len(l.global) >= globalMax {
 		return ErrChatSpam
 	}
 
-	// вікно діалогу (зберігаємо все, що в межах найдовшого вікна — dupWindow)
 	keepFrom := now.Add(-dupWindow)
 	marks := l.perChat[chatID]
 	j := 0
@@ -123,7 +105,6 @@ func (l *sendLimiter) allowTyping(chatID string) bool {
 	if last, ok := l.typing[chatID]; ok && now.Sub(last) < typingMinGap {
 		return false
 	}
-	// не даємо мапі рости: чистимо застарілі
 	if len(l.typing) > 256 {
 		for k, v := range l.typing {
 			if now.Sub(v) > time.Minute {

@@ -1,23 +1,7 @@
 <script lang="ts">
-  // ══════════════════════════════════════════════════════════════════════════
-  // Друзі Shaurma — вкладка розділу «Друзі». ТОНКА збірка з модулів:
-  //
-  //   FriendsStore      — уся логіка й стан (без розмітки)
-  //   FriendsToolbar    — зʼєднання + швидкі дії
-  //   FriendsList       — ліва панель (чати / запити) → FriendRow, RequestRow
-  //   ChatStage         — права панель (діалог або заглушка) → ShaurmaChat
-  //   AddFriendDialog   — модалка «Додати друга»
-  //   PrivacyDialog     — модалка «Приватність і сповіщення»
-  //   ProfileModal (mode="friend") / TempInviteModal — як і раніше
-  //
-  // Макет: «колонка контактів 275px | діалог» (дві картки). Ширше 720px —
-  // дві панелі поруч, вужче —
-  // по одній панелі, «назад» у шапці чату. Ніщо не накладається: усі
-  // елементи мають min-width:0, фіксовану висоту рядків і обрізання тексту.
-  // ══════════════════════════════════════════════════════════════════════════
   import { onMount } from 'svelte'
   import { App } from '../wails'
-  import { windowActive } from '../windowActive.svelte'
+  import { windowActive } from '../ui/windowActive.svelte'
   import { t } from '../i18n.svelte'
   import { FriendsStore, provideFriendsStore } from './FriendsStore.svelte'
   import FriendsToolbar from './FriendsToolbar.svelte'
@@ -27,26 +11,19 @@
   import GroupCreateModal from '../groups/GroupCreateModal.svelte'
   import AddFriendDialog from './AddFriendDialog.svelte'
   import PrivacyDialog from './PrivacyDialog.svelte'
-  import ProfileModal from '../ProfileModal.svelte'
+  import ProfileModal from '../account/ProfileModal.svelte'
   import TempInviteModal from './TempInviteModal.svelte'
   import EmptyState from './EmptyState.svelte'
   import './ff.css'
 
   let { openAccountId = '', licensed = false, activeId = $bindable(''), onOpenMod, lead }: {
-    // accountId, для якого віджет сповіщень у трей попросив відкрити діалог.
     openAccountId?: string
-    // Активний акаунт — ліцензійний (Microsoft): підказки на екрані входу інші.
     licensed?: boolean
-    // Відкритий діалог живе в батьківському компоненті, щоб переживати
-    // перехід на іншу сторінку лаунчера й назад.
     activeId?: string
     onOpenMod?: (source: string, projectId: string) => void
-    // Необов'язково: перемикач джерел (Шаурма / Minecraft) у лівій частині тулбара.
     lead?: import('svelte').Snippet
   } = $props()
 
-  // Групові чати: власне сховище, але в тому ж макеті «список | діалог». Відкритий діалог з другом
-  // і відкрита група взаємно виключають одне одного.
   const g = provideGroupsStore(new GroupsStore(
     (id) => s.peerById(id)?.nickname ?? '',
     () => windowActive.active,
@@ -57,12 +34,20 @@
   const activeGroup = $derived(g.active)
   $effect(() => { g.me = s.me })
 
+  // Акаунт Шаурми на цьому ПК є, але сервер не пустив — це збій сервера, а не привід створювати акаунт.
+  const serverIssue = $derived(s.st.diag !== 'no_shaurma_account'
+    && !['not_logged_in', 'device_revoked', 'wrong_device'].includes(s.st.error ?? ''))
+  let retrying = $state(false)
+  async function retry() {
+    retrying = true
+    try { await s.load(true) } finally { retrying = false }
+  }
+
   let addOpen = $state(false)
   let privacyOpen = $state(false)
   let width = $state(0)
 
   const activePeer = $derived(activeId ? s.peerById(activeId) : null)
-  // Для крихт верхньої панелі: з ким відкрито чат (друг чи група) + закриття чату по кліку на «Друзі».
   $effect(() => {
     const grp = g.active
     window.dispatchEvent(new CustomEvent('friends:meta', { detail: grp
@@ -77,39 +62,29 @@
 
   onMount(() => { const offGroups = g.start(); const offFriends = s.start(); return () => { offGroups(); offFriends?.() } })
 
-  // Дані, що залежать від списку друзів: голови, «колишні», незнайомці.
   $effect(() => { s.syncHeads() })
   $effect(() => { void s.st.me; s.syncFormer() })
   $effect(() => { s.syncStrangers() })
 
-  // Бекенд має знати, що користувач бачить діалог, щоб не слати тост про те,
-  // що й так на екрані, але слати в усіх інших випадках.
-  // Неактивне вікно лаунчера = користувач нічого не бачить: тост НЕ ховаємо.
   $effect(() => {
     const id = activeGroup?.id ?? activePeer?.accountId ?? ''
     App.SetSocialView(windowActive.active, id).catch(() => {})
   })
 
-  // Вихідні запити: підтягуємо при відкритті «Запитів» і коли змінився склад друзів
-  // (друг прийняв запит).
   $effect(() => {
     const need = s.st.loggedIn && (s.listTab === 'requests' || s.rail)
     void s.st.friends.length
     if (need) void s.loadSent()
   })
 
-  // Профіль не-друга: щоб кнопка одразу показала «Надіслано», потрібен актуальний список вихідних запитів.
   $effect(() => {
     if (s.st.loggedIn && s.profileId && !s.profileIsFriend) void s.loadSent()
   })
 
-  // Профіль закрито → історія переходів між профілями більше не потрібна.
   $effect(() => { if (!s.profileId && s.profileBack.length) s.profileBack = [] })
 
-  // Вузьке вікно → по одній панелі (див. також @container нижче).
   $effect(() => { if (width > 0) s.narrow = width <= 720 })
 
-  // Запит із трей-віджета споживається ОДИН раз на кожну зміну цілі.
   let consumed = ''
   $effect(() => {
     if (openAccountId && openAccountId !== consumed) {
@@ -124,6 +99,19 @@
   {#if s.loading}
     <FriendsToolbar minimal {lead} onAdd={() => {}} onPrivacy={() => {}} />
     <div class="sf-state"><div class="sf-spin"><i class="ti ti-loader-2 ff-spin"></i></div><span>{t('friends.loading')}</span></div>
+
+  {:else if !s.st.loggedIn && serverIssue}
+    <FriendsToolbar minimal {lead} onAdd={() => {}} onPrivacy={() => {}} />
+    <div class="sf-state">
+      <EmptyState icon="ti-server-off" title={t('social.serverTitle')} hint={t('social.serverHint')}>
+        <button class="btn btn-primary btn-sm" disabled={retrying} onclick={retry}>
+          <i class="ti ti-refresh" class:ff-spin={retrying}></i> {t('social.serverRetry')}
+        </button>
+      </EmptyState>
+      {#if s.st.error}
+        <div class="sf-note warn"><i class="ti ti-alert-triangle"></i><span>{s.codeText(s.st.error)}</span></div>
+      {/if}
+    </div>
 
   {:else if !s.st.loggedIn}
     <FriendsToolbar minimal {lead} onAdd={() => {}} onPrivacy={() => {}} />
@@ -144,8 +132,6 @@
     </div>
 
   {:else}
-    <!-- Макет «месенджер»: дві картки поруч — ліворуч колонка контактів 275px
-         (пошук, «+», запити, групи, друзі, приватність), праворуч діалог. -->
     <div class="sf-body">
       <FriendsList {activeId} onAdd={() => (addOpen = true)} onCreateGroup={() => (createGroupOpen = true)} onPrivacy={() => (privacyOpen = true)} />
       <ChatStage peer={activePeer} group={activeGroup ?? null} onBack={() => (activeGroup ? g.close() : (activeId = ''))} {onOpenMod}
@@ -185,7 +171,6 @@
 <style>
   .sf { container: sf / inline-size; display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; height: 100%; }
 
-  /* Дві картки поруч: [колонка контактів 275px] [діалог]. Проміжок 10px, як у макеті. */
   .sf-body { flex: 1 1 0; min-height: 0; min-width: 0; display: flex; gap: 10px; animation: sf-in .18s ease-out both; }
   @keyframes sf-in { from { opacity: 0; } to { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .sf-body { animation: none; } }
@@ -203,7 +188,6 @@
   .sf-note.warn { flex-direction: row; align-items: flex-start; gap: 8px; border-color: color-mix(in srgb, var(--ff-warn) 40%, transparent); background: color-mix(in srgb, var(--ff-warn) 9%, transparent); }
   .sf-note.warn i { color: var(--ff-warn); }
 
-  /* ≤720px: одна панель за раз. */
   @container sf (max-width: 720px) {
     .sf-body { gap: 0; }
     .sf-body > :global(.fl) { flex: 1 1 0; width: auto; }

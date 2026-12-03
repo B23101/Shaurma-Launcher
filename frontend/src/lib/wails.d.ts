@@ -1,9 +1,4 @@
-// ── Типи модуля Wails v3 runtime (/wails/runtime.js) ────────────────────
-// Wails v3 віддає свій JS-runtime за адресою /wails/runtime.js (його
-// роздає assetserver додатка). Цей файл дає TypeScript типи для нього.
-// Шлях зіставляється через "paths" у tsconfig.json; Vite зовнішнює цей
-// імпорт (build.rollupOptions.external), тому у збірці він лишається як є
-// і браузер підвантажує його з ассет-сервера Wails.
+// Types for the Wails v3 runtime served at /wails/runtime.js.
 
 export interface WailsEvent {
   name: string

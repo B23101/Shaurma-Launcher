@@ -6,12 +6,11 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"shaurma-launcher-backend/internal/imageconvert"
 	"strings"
 )
 
 // GetPackAssetThumbnail reduces decoded image memory before crossing the bridge.
-// Animated formats retain their existing path. Side is capped at 1920 so pack
-// banners can be reduced to the size they are drawn at instead of the original.
 func (a *App) GetPackAssetThumbnail(url string, side int) (string, error) {
 	original, err := a.GetPackAsset(url)
 	if err != nil {
@@ -45,13 +44,12 @@ func assetThumbnail(original string, side int) string {
 	}
 	var out bytes.Buffer
 	if strings.HasPrefix(original, "data:image/jpeg;base64,") {
-		// JPEG-оригінал (фото/фон) лишаємо JPEG: PNG-копія фото була б у рази більшою.
-		if err := jpeg.Encode(&out, resizeToFit(img, side), &jpeg.Options{Quality: 88}); err != nil {
+		if err := jpeg.Encode(&out, imageconvert.ResizeToFit(img, side), &jpeg.Options{Quality: 88}); err != nil {
 			return original
 		}
 		return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(out.Bytes())
 	}
-	if err := png.Encode(&out, resizeToFit(img, side)); err != nil {
+	if err := png.Encode(&out, imageconvert.ResizeToFit(img, side)); err != nil {
 		return original
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(out.Bytes())

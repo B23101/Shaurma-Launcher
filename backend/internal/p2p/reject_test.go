@@ -15,8 +15,6 @@ import (
 	"time"
 )
 
-// ── допоміжне: мінімальний «клієнт Minecraft» ──────────────────────────────
-
 func readMCPacket(t *testing.T, r io.Reader) (id byte, body []byte) {
 	t.Helper()
 	_, b, err := readFrame(r, 1<<20)
@@ -58,8 +56,6 @@ func withTexts(t *testing.T, lang string, texts map[string]string) {
 	t.Cleanup(func() { SetRejectTexts(nil); SetRejectLanguage("en") })
 }
 
-// ── пакети ─────────────────────────────────────────────────────────────────
-
 func TestLoginDisconnectIsWellFormed(t *testing.T) {
 	withTexts(t, "uk_ua", nil)
 	pkt := buildLoginDisconnect(RejectText(RejOnlyFriends))
@@ -86,7 +82,7 @@ func TestStatusResponseEchoesProtocolAndPong(t *testing.T) {
 		serveStatus(srv, 767, RejectText(RejHostOffline), false)
 	}()
 	_ = cli.SetDeadline(time.Now().Add(3 * time.Second))
-	_, _ = cli.Write([]byte{0x01, 0x00}) // Status Request
+	_, _ = cli.Write([]byte{0x01, 0x00})
 	id, body := readMCPacket(t, cli)
 	if id != 0x00 {
 		t.Fatalf("id=%d", id)
@@ -133,7 +129,6 @@ func TestRejectClientLoginOverTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	// Клієнт шле Login Start, який сервер не читає: без lingerClose це дало б RST і втрату пакета.
 	_, _ = c.Write(append([]byte{0x10, 0x00, 0x08}, []byte("Steve123 ")...))
 	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
 	id, body := readMCPacket(t, c)
@@ -142,11 +137,7 @@ func TestRejectClientLoginOverTCP(t *testing.T) {
 	}
 }
 
-// ── безпека тексту ────────────────────────────────────────────────────────
-
 func TestTextIsDataNotMarkup(t *testing.T) {
-	// Користувач може імпортувати власну мову; у ній не повинно бути способу додати
-	// у відповідь клік-події, команди чи формат-коди — лише «текст».
 	evil := `"},"clickEvent":{"action":"run_command","value":"/op me"},"x":{"y":"§4§lЧервоне` + "\x00\x07"
 	withTexts(t, "en", map[string]string{"hostOffline": evil})
 	js := readMCString(t, func() []byte {
@@ -179,7 +170,7 @@ func TestSetRejectTextsBounds(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		big[string(rune('a'+i%26))+strings.Repeat("k", i)] = "x"
 	}
-	SetRejectTexts(big) // забагато ключів → відкинути все
+	SetRejectTexts(big)
 	if RejectText(RejHostOffline) != builtinRejectTexts["uk"]["hostOffline"] {
 		t.Fatalf("надто великий набір мав бути проігноровано")
 	}
@@ -203,8 +194,6 @@ func TestBuiltinTextsComplete(t *testing.T) {
 	}
 }
 
-// ── маркер відмови хоста ──────────────────────────────────────────────────
-
 func sniff(b []byte) (RejectReason, bool, error) {
 	return sniffHostReject(bufio.NewReader(bytes.NewReader(b)))
 }
@@ -219,15 +208,12 @@ func TestHostMarkerRoundTrip(t *testing.T) {
 }
 
 func TestHostCannotForceArbitraryReason(t *testing.T) {
-	// Хост — стороння сторона. Він може лише вибрати з дозволеного набору; будь-що інше
-	// (внутрішня помилка, «увійдіть в акаунт», невідомий байт) стає нейтральним «не відповідає».
 	for _, bad := range []RejectReason{RejInternal, RejAccountRequired, RejHostOfflineAnon, RejBadAddress, RejNetworkDown, RejectReason(0), RejectReason(200), RejectReason(255)} {
 		got, ok, _ := sniff(hostRejectMarker(bad))
 		if !ok || got != RejHostNoResponse {
 			t.Fatalf("код %d → %v ok=%v, очікували HostNoResponse", bad, got, ok)
 		}
 	}
-	// І надіслати їх сам лаунчер-хост теж не зможе.
 	a, b := net.Pipe()
 	defer a.Close()
 	defer b.Close()
@@ -237,7 +223,6 @@ func TestHostCannotForceArbitraryReason(t *testing.T) {
 }
 
 func TestSniffDoesNotEatRealTraffic(t *testing.T) {
-	// Звичайний пакет сервера (Status/Login) не повинен зачіпатись.
 	real := buildLoginDisconnect("hello")
 	_, ok, err := sniff(real)
 	if ok || err != nil {
@@ -249,7 +234,6 @@ func TestSniffDoesNotEatRealTraffic(t *testing.T) {
 	if !bytes.Equal(got, real) {
 		t.Fatal("sniff з'їв байти легітимного пакета")
 	}
-	// Легітимний фрейм, що ПОЧИНАЄТЬСЯ з 0xFF, але не є маркером.
 	big := append([]byte{0xFF, 0x7F}, bytes.Repeat([]byte{1}, 20000)...)
 	br = bufio.NewReader(bytes.NewReader(big))
 	if _, ok, _ := sniffHostReject(br); ok {
@@ -262,7 +246,6 @@ func TestSniffDoesNotEatRealTraffic(t *testing.T) {
 }
 
 func TestSniffPartialAndGarbage(t *testing.T) {
-	// Обрізаний маркер, порожній потік, випадкове сміття — жодної паніки.
 	if _, ok, _ := sniff(hostRejectMagic[:4]); ok {
 		t.Fatal("обрізаний маркер")
 	}
@@ -282,12 +265,12 @@ func TestSniffPartialAndGarbage(t *testing.T) {
 
 func TestReadFrameRejectsHostileInput(t *testing.T) {
 	cases := [][]byte{
-		{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F}, // довжина −1
-		{0xFF, 0xFF, 0xFF, 0xFF, 0x7F},       // величезна
-		{0x80, 0x80, 0x80, 0x80, 0x80, 0x80}, // нескінченне продовження
-		{0x00},                               // нульова довжина
-		{0x41},                               // довжина 65 > ліміт 64
-		{0x05, 0x01},                         // обрізаний
+		{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F},
+		{0xFF, 0xFF, 0xFF, 0xFF, 0x7F},
+		{0x80, 0x80, 0x80, 0x80, 0x80, 0x80},
+		{0x00},
+		{0x41},
+		{0x05, 0x01},
 	}
 	for i, c := range cases {
 		if _, _, err := readFrame(bytes.NewReader(c), 64); err == nil {
@@ -319,8 +302,6 @@ func TestServeStatusSurvivesGarbageClient(t *testing.T) {
 	}
 }
 
-// ── sniff-обгортка між хостом і грою ──────────────────────────────────────
-
 func TestSniffConnMarkerSilentAndPassThrough(t *testing.T) {
 	run := func(serverBytes []byte, closeSilently bool) (reasons []RejectReason, got []byte) {
 		a, b := net.Pipe()
@@ -349,8 +330,6 @@ func TestSniffConnMarkerSilentAndPassThrough(t *testing.T) {
 	}
 }
 
-// ── ліміти ────────────────────────────────────────────────────────────────
-
 func TestRejectLimitsAreIndependentAndBounded(t *testing.T) {
 	var held int
 	for i := 0; i < hostRejectMax; i++ {
@@ -362,7 +341,6 @@ func TestRejectLimitsAreIndependentAndBounded(t *testing.T) {
 	if hostRejectAcquire() {
 		t.Fatal("ліміт хоста не діє")
 	}
-	// Локальні відповіді гравцеві не залежать від зайнятості хостових слотів.
 	if !rejectAcquire() {
 		t.Fatal("ліміт локальних відповідей залежить від хостового")
 	}
@@ -371,8 +349,6 @@ func TestRejectLimitsAreIndependentAndBounded(t *testing.T) {
 		hostRejectRelease()
 	}
 }
-
-// ── резолв: зливання запитів і кеш ────────────────────────────────────────
 
 func TestResolveGateCoalescesAndCaches(t *testing.T) {
 	var g resolveGate
@@ -398,17 +374,14 @@ func TestResolveGateCoalescesAndCaches(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("50 паралельних запитів дали %d викликів до VPS", calls)
 	}
-	// Пінг тепер бере з негативного кешу — без нового виклику.
 	_, err := g.do("a", resolvePing, ttl, func() (*RoomInfo, error) { calls++; return &RoomInfo{}, nil })
 	if err == nil || calls != 1 {
 		t.Fatalf("пінг мав узяти вердикт із кешу (calls=%d err=%v)", calls, err)
 	}
-	// Реальний вхід кеш ПРОПУСКАЄ — гравець не чекає, поки застаріє вердикт пінгу.
 	info, err := g.do("a", resolveFresh, ttl, func() (*RoomInfo, error) { calls++; return &RoomInfo{HostPort: "25565"}, nil })
 	if err != nil || info.HostPort != "25565" || calls != 2 {
 		t.Fatalf("вхід мав піти до VPS: calls=%d err=%v", calls, err)
 	}
-	// Успіх стирає негативний запис.
 	if _, err := g.do("a", resolvePing, ttl, func() (*RoomInfo, error) { t.Fatal("мав бути позитивний кеш"); return nil, nil }); err != nil {
 		t.Fatalf("після успіху пінг має бути успішним: %v", err)
 	}
@@ -434,8 +407,6 @@ func TestResolveGateNegativeCacheExpires(t *testing.T) {
 }
 
 func TestResolveGatePingFloodIsCapped(t *testing.T) {
-	// Локальний процес засипає лаунчер РІЗНИМИ адресами: до VPS піде не більше resolvePingMaxFlights
-	// паралельних запитів, решта відсікається без звернення до VPS.
 	var g resolveGate
 	block := make(chan struct{})
 	var mu sync.Mutex
@@ -494,8 +465,6 @@ func TestResolveGatePanicDoesNotHangWaiters(t *testing.T) {
 	}
 }
 
-// ── гейт хоста: коди причин ───────────────────────────────────────────────
-
 func gateConn(preamble string) (net.Conn, net.Conn) {
 	a, b := net.Pipe()
 	go func() { b.Write([]byte(preamble)); b.Close() }()
@@ -530,7 +499,6 @@ func TestGateReasonsAndSilenceOnGarbage(t *testing.T) {
 		}
 	}
 
-	// Без коректної преамбули — повна тиша (жодної відповіді сканеру/чужому клієнту).
 	g := NewP2PGate(deny)
 	for _, junk := range []string{"GET / HTTP/1.1\r\n\r\n", "\x00\x01\x02", "SHP2P1 \n", "SHP2P1 " + strings.Repeat("A", 5000) + "\n"} {
 		a, b := gateConn(junk)

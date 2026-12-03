@@ -3,8 +3,6 @@ package mods
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"shaurma-launcher-backend/internal/crashguard"
+	"shaurma-launcher-backend/internal/fsutil"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,23 +21,10 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// ── Менеджер модів збірки ───────────────────────────────────────────────
-// Повний сканер jar-файлів: читає метадані (fabric.mod.json / quilt.mod.json
-// / META-INF/mods.toml / META-INF/neoforge.mods.toml / mcmod.info), іконки,
-// SHA1 та залежності. Формат вимкненого мода — суфікс ".jar.disabled"
-// (узгоджено зі старим JavaFX-лаунчером).
-
 const disabledSuffix = ".jar.disabled"
 const legacyDisabledPrefix = ".disabled."
 
 type Manager struct {
-	// cacheDir — службова тека лаунчера для персистентного кешу хешів
-	// (sha1cache_persist.go), напр. <AppDir>/cache/mod-sha1-cache/.
-	// НІКОЛИ не тека самої збірки/mods/.minecraft — та належить гравцю,
-	// а не лаунчеру, і службові файли там неприпустимі. Порожній рядок
-	// (Manager, створений без SetCacheDir чи старим NewManager()) —
-	// персистентний кеш просто вимкнений, поведінка як до цієї фічі
-	// (хешування щоразу з нуля в межах сесії процесу).
 	cacheDir string
 }
 
@@ -46,19 +32,10 @@ func NewManager() *Manager {
 	return &Manager{}
 }
 
-// SetCacheDir підключає службову теку лаунчера для персистентного кешу
-// хешів SHA1 (sha1cache_persist.go) — викликається одразу після
-// mods.NewManager() у App (app.go), поки cfg.CacheDir() уже відомий.
-// Без цього виклику Manager поводиться так само, як і раніше: кеш живе
-// лише в пам'яті процесу (modSha1Cache), нічого не зберігається на диск.
+// SetCacheDir підключає службову теку лаунчера для персистентного кешу хешів SHA1 (sha1cache_persist.go).
 func (m *Manager) SetCacheDir(dir string) {
 	m.cacheDir = dir
 }
-
-// ── Кеш метаданих jar (path+size+mtime → метадані) ──────────────────────
-// Повторні скани (після вимкнення/увімкнення мода, оновлення) НЕ читають
-// zip заново для незмінених файлів — це те, що в старому лаунчері
-// «підвішувало» завантаження сторінки на сотнях модів.
 
 type jarCacheKey struct {
 	path  string
@@ -73,18 +50,12 @@ type jarMeta struct {
 	at          time.Time
 	Description string
 	Author      string
-	LoaderType  string // fabric | quilt | forge | neoforge | unknown
+	LoaderType  string
 	Loaders     []string
-	IconData    string // data URL (base64) або ""
-	IconPath    string // шлях іконки ВСЕРЕДИНІ jar, з метаданих (logoFile/icon) — заповнюється парсером, IconData рахує attachIcon
+	IconData    string
+	IconPath    string
 	Depends     []string
-	Provides    []string // додаткові mod-ID, які цей jar теж закриває (fabric.mod.json "provides")
-	// Environment — сторона, на якій працює мод: "client" | "server" | "*"
-	// (обидві) | "" (невідомо — лоадер не декларує це статично, напр.
-	// Forge/NeoForge). Читається лише з fabric.mod.json/quilt.mod.json
-	// поля "environment" — це єдиний формат зі СТРУКТУРОВАНОЮ декларацією
-	// сторони; Forge визначає клієнт-серверність через рантайм
-	// DistExecutor/анотації, які статично з jar не читаються.
+	Provides    []string
 	Environment string
 }
 
@@ -92,19 +63,11 @@ var (
 	jarMetaCacheMu sync.Mutex
 	jarMetaCache   = map[jarCacheKey]*jarMeta{}
 
-	// modSha1Cache — кеш SHA1 файлів модів за (шлях, розмір, mtime): той
-	// самий ключ, що й jarMetaCache. SHA1 потрібен для точного матчингу
-	// на Modrinth (/version_files, batch), але рахувати його на КОЖНОМУ
-	// скануванні — це читання всього файлу (гігабайти на великих збірках),
-	// тож він лічиться ліниво (Sha1Of) і кешується доки файл не змінився.
 	modSha1CacheMu sync.Mutex
 	modSha1Cache   = map[jarCacheKey]string{}
 )
 
-// scanWorkers — скільки jar-ів обробляти паралельно під час скану (SHA1 +
-// розбір метаданих). Modrinth App хешує по 64 файли одночасно; робота
-// здебільшого чекає на диск, тож беремо 2×CPU, але в межах 8–16 — швидко
-// на SSD і без «забивання» HDD.
+// scanWorkers — скільки jar-ів обробляти паралельно під час скану (SHA1 + розбір метаданих).
 var scanWorkers = func() int {
 	n := runtime.NumCPU() * 2
 	if n < 8 {
@@ -124,7 +87,7 @@ func cacheKey(path string) (jarCacheKey, bool) {
 	return jarCacheKey{path: path, size: info.Size(), mtime: info.ModTime().Unix()}, true
 }
 
-// ── ListMods: легкий список (для сумісності з консоллю/старими викликами) ──
+// ListMods: легкий список (для сумісності з консоллю/старими викликами).
 func (m *Manager) ListMods(modsDir string) ([]model.ModEntry, error) {
 	if err := os.MkdirAll(modsDir, 0755); err != nil {
 		return nil, err
@@ -134,13 +97,9 @@ func (m *Manager) ListMods(modsDir string) ([]model.ModEntry, error) {
 		return nil, err
 	}
 	migrateLegacyDisabled(modsDir, entries)
-	// Імена з "%" (%2B, %20 …) ламають запуск мода — виправляємо на місці.
 	FixUnsafeFileNames(modsDir)
 	entries, _ = os.ReadDir(modsDir)
 
-	// 0-довжини, а не nil-слайс: nil серіалізується в JSON як null, і
-	// на порожній теці фронтенд (Wails call) отримує null замість []
-	// (див. коментар у ScanModsFull нижче — та сама причина).
 	mods := make([]model.ModEntry, 0, len(entries))
 	for _, e := range entries {
 		if e.IsDir() {
@@ -170,10 +129,7 @@ func (m *Manager) ListMods(modsDir string) ([]model.ModEntry, error) {
 	return mods, nil
 }
 
-// ── ScanModsFull: повне сканування з метаданими/іконками/SHA1 ───────────
 func (m *Manager) ScanModsFull(modsDir string) ([]model.ModEntry, error) {
-	// Сторінка модів запускає кілька сканів майже одночасно (список,
-	// оновлення, сумісність).
 	key := filepath.Clean(modsDir)
 	scanFlightMu.Lock()
 	if c, ok := scanFlight[key]; ok {
@@ -229,26 +185,9 @@ func (m *Manager) scanModsFull(modsDir string) ([]model.ModEntry, error) {
 		return nil, err
 	}
 	migrateLegacyDisabled(modsDir, entries)
-	// Імена з "%" (%2B, %20 …) ламають запуск мода — виправляємо на місці.
 	FixUnsafeFileNames(modsDir)
 	entries, _ = os.ReadDir(modsDir)
 
-	// ВАЖЛИВО: 0-довжини слайс, а не nil. `var mods []model.ModEntry` на
-	// порожній теці лишається nil, а Go's encoding/json серіалізує
-	// nil-слайс у JSON як `null`, а не `[]`. У Wails-виклику з фронтенда
-	// (mods_api.go) це прилітає в UI як `list === null`. Далі
-	// PackModsSection.svelte робить `mods = list` (mods стає null) і
-	// будь-яке подальше `mods.length` (у шаблоні чи $derived) кидає
-	// TypeError — рендер шаблону вибухає ще до того, як Svelte встигає
-	// прибрати попередню розмітку "Сканування модів...", тому вона
-	// лишається висіти на екрані НАЗАВЖДИ, попри те що scanning вже
-	// коректно виставлено у false в finally. Саме тому баг проявлявся і
-	// при відкритті сторінки з порожньою текою, і при видаленні всіх модів
-	// прямо на відкритій сторінці — в обох випадках бекенд повертав null
-	// замість []. Файли збираємо у плаский список, а важку роботу по
-	// кожному (SHA1 + розбір jar-метаданих/іконки) виконуємо ПАРАЛЕЛЬНО
-	// обмеженим пулом воркерів. Кеші jarMetaCache/modSha1Cache
-	// потокобезпечні, файли незалежні — паралельність тут коректна.
 	type scanJob struct {
 		name     string
 		full     string
@@ -280,9 +219,6 @@ func (m *Manager) scanModsFull(modsDir string) ([]model.ModEntry, error) {
 			Name:     strings.TrimSuffix(j.fileName, ".jar"),
 			Enabled:  j.enabled,
 		}
-		// info перевіряємо на nil ПЕРЕД зверненням: os.Stat міг не вдатись
-		// (файл щойно зник або заблокований антивірусом), а info.ModTime()
-		// без перевірки — це паніка на nil-вказівнику.
 		if info, err := os.Stat(j.full); err == nil {
 			mods[i].InstalledDate = info.ModTime().Format(time.RFC3339)
 			mods[i].FileSize = info.Size()
@@ -301,11 +237,9 @@ func (m *Manager) scanModsFull(modsDir string) ([]model.ModEntry, error) {
 			wg.Add(1)
 			sem <- struct{}{}
 			go func(idx int, job scanJob) {
-				defer crashguard.Recover("manager.go:242")
+				defer crashguard.Recover("scanModsFull")
 				defer wg.Done()
 				defer func() { <-sem }()
-				// SHA1 потрібен для точного batch-матчингу на Modrinth
-				// (/version_files) при перевірці оновлень і міграції.
 				sha := m.Sha1Of(job.full)
 				meta := m.readJarCached(job.full)
 				if meta != nil {
@@ -326,15 +260,7 @@ func (m *Manager) scanModsFull(modsDir string) ([]model.ModEntry, error) {
 		}
 		wg.Wait()
 	}
-	// Зберігаємо накопичені хеші на диск ОДНИМ записом для всієї теки —
-	// не на кожен окремий jar (100+ модів дали б 100+ записів файлу
-	// поспіль). Саме це дозволяє наступному запуску лаунчера (і навіть
-	// повторному відкриттю сторінки в межах цієї ж сесії) пропустити
-	// перехешування файлів, які не змінювались (sha1cache_persist.go).
-	// Файл кешу лежить у службовій CacheDir лаунчера, НЕ в modsDir.
 	m.FlushSha1Cache(modsDir)
-	// Те саме для розібраних метаданих jar (metacache_persist.go): після
-	// перезапуску лаунчера незмінені jar взагалі не відкриваються.
 	m.FlushMetaCache(modsDir)
 	sort.Slice(mods, func(i, j int) bool {
 		return mods[i].InstalledDate < mods[j].InstalledDate
@@ -342,9 +268,7 @@ func (m *Manager) scanModsFull(modsDir string) ([]model.ModEntry, error) {
 	return mods, nil
 }
 
-// IconDataOf повертає data-URL вбудованої іконки jar (з кешу метаданих,
-// без повторного читання, якщо файл не змінювався). Порожній рядок —
-// іконки нема. Використовується для ЛІНИВОЇ віддачі іконок у UI.
+// IconDataOf повертає data-URL вбудованої іконки jar.
 func (m *Manager) IconDataOf(jarPath string) string {
 	meta := m.readJarCached(jarPath)
 	if meta == nil {
@@ -359,8 +283,6 @@ func (m *Manager) readJarCached(path string) *jarMeta {
 	if !ok {
 		return nil
 	}
-	// Розібрані метадані з минулих запусків (metacache_persist.go) — один
-	// раз за сесію на теку.
 	m.loadDiskMetaCache(filepath.Dir(path))
 	jarMetaCacheMu.Lock()
 	if c, hit := jarMetaCache[key]; hit {
@@ -372,37 +294,20 @@ func (m *Manager) readJarCached(path string) *jarMeta {
 	meta := parseJar(path)
 	markMetaCacheDirty(filepath.Dir(path))
 	jarMetaCacheMu.Lock()
-	// ВАЖЛИВО: зберігаємо ПОВНИЙ meta (з Loaders/Depends/IconData), а не
-	// зрізану копію лише з ID/Name/Version/LoaderType.
 	jarMetaCache[key] = meta
 	meta.at = time.Now()
-	// Ріст кешу контрольований: коли записів багато, старі (> 30 хв — моди
-	// не змінюються часто) вичищаємо, залишаючи лише свіжі. Це тримає
-	// пам'ять на рівні «зараз активно скануються збірки», а не «все за всю
-	// сесію» (довга сесія з десятками збірок по сотні модів.
 	pruneJarMetaCacheLocked(time.Now().Add(-30*time.Minute), 512)
 	jarMetaCacheMu.Unlock()
 	return meta
 }
 
-// ModIdentity — mod-id мода з jar-файлу для звірки з білим списком
-// (internal/whitelist): ID — основний modid з метаданих
-// (fabric.mod.json/mods.toml/neoforge.mods.toml/quilt.mod.json/mcmod.info),
-// Provides — додаткові modid, які той самий jar теж закриває
-// (fabric.mod.json "provides" — один jar фізично являє собою кілька
-// модів). Порівнювати треба ЯКРАЗ по ID (і Provides), а не по імені
-// файлу: той самий мод різних версій (оновлення автором, форк,
-// перезбирання) має РІЗНЕ ім'я jar, але ОДИН modid — саме тому білий
-// список зберігає id, а не ім'я файлу.
+// ModIdentity — mod-id мода з jar-файлу для звірки з білим списком (internal/whitelist).
 type ModIdentity struct {
 	ID       string
 	Provides []string
 }
 
-// ModIdentityOf повертає mod-id локального jar-файлу (з кешу метаданих —
-// повторний виклик для того самого файлу не читає zip заново). Порожній
-// ID при помилці читання jar (файл пошкоджений/недоступний) — викликач
-// сам вирішує, як трактувати такий файл.
+// ModIdentityOf повертає mod-id локального jar-файлу.
 func (m *Manager) ModIdentityOf(jarPath string) ModIdentity {
 	meta := m.readJarCached(jarPath)
 	if meta == nil {
@@ -411,22 +316,12 @@ func (m *Manager) ModIdentityOf(jarPath string) ModIdentity {
 	return ModIdentity{ID: meta.ID, Provides: meta.Provides}
 }
 
-// Sha1Of рахує SHA1 файлу мода з кешем за (розмір, mtime) — порожній
-// рядок, якщо файл не читається. SHA1 потрібен для точного матчингу на
-// Modrinth (GetVersionByHash / batch /version_files) — без нього кожен мод
-// резолвився лише пошуком за назвою, а Modrinth-аналіз "як у самому
-// Modrinth" (хеш замість пошуку) неможливий.
+// Sha1Of рахує SHA1 файлу мода з кешем за (розмір, mtime) — порожній рядок, якщо файл не читається.
 func (m *Manager) Sha1Of(path string) string {
 	key, ok := cacheKey(path)
 	if !ok {
 		return ""
 	}
-	// Персистентний кеш (sha1cache_persist.go): підвантажуємо збережені з
-	// минулого запуску лаунчера хеші для теки цього jar-а — лише один раз
-	// за сесію (loadDiskSha1Cache сама пильнує дублікати). Це і є те, що
-	// прибирає "перше відкриття після кожного рестарту довге": якщо файл
-	// не змінювався, хеш прийде з диска нижче ще до наступної перевірки.
-	// Файл кешу лежить у службовій CacheDir лаунчера, НЕ в теці модів.
 	m.loadDiskSha1Cache(filepath.Dir(path))
 
 	modSha1CacheMu.Lock()
@@ -436,7 +331,7 @@ func (m *Manager) Sha1Of(path string) string {
 	}
 	modSha1CacheMu.Unlock()
 
-	h, err := sha1File(path)
+	h, err := fsutil.SHA1File(path)
 	if err != nil {
 		return ""
 	}
@@ -447,26 +342,9 @@ func (m *Manager) Sha1Of(path string) string {
 	return h
 }
 
-// sha1File рахує SHA1 файлу (стандартна бібліотека).
-func sha1File(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha1.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// PruneModSha1Cache вичищає записи старші cutoff — викликається з фонових
-// очисток лаунчера разом із PruneJarMetaCache.
+// PruneModSha1Cache вичищає записи старші cutoff.
 func PruneModSha1Cache(cutoff time.Time) {
 	modSha1CacheMu.Lock()
-	// Ключ (path,size,mtime) не несе часу — тож чистимо кеш цілком, якщо
-	// він розрісся.
 	pruned := len(modSha1Cache) > 4096
 	if pruned {
 		modSha1Cache = map[jarCacheKey]string{}
@@ -478,8 +356,7 @@ func PruneModSha1Cache(cutoff time.Time) {
 	}
 }
 
-// PruneJarMetaCache вичищає записи старші cutoff — викликається з фонових
-// очисток лаунчера (див. startModsCachePruner).
+// PruneJarMetaCache вичищає записи старші cutoff — викликається з фонових очисток лаунчера.
 func PruneJarMetaCache(cutoff time.Time) {
 	jarMetaCacheMu.Lock()
 	for k, e := range jarMetaCache {
@@ -488,23 +365,13 @@ func PruneJarMetaCache(cutoff time.Time) {
 		}
 	}
 	jarMetaCacheMu.Unlock()
-	// Вичищені записи лежать у файлі кешу на диску — наступний скан
-	// підтягне їх звідти, а не розбиратиме jar заново.
 	resetDiskMetaCacheLoadedFlags()
 }
 
-// jarMetaCacheMaxBytes — бюджет пам'яті кешу метаданих за ВАГОЮ, а не за
-// кількістю записів. Ліміт «512 записів» сам по собі нічого не гарантує:
-// вага запису — це майже виключно IconData, і 512 записів можуть бути як
-// 2 МБ, так і (до масштабування іконок, див. icon.go) сотні мегабайтів.
-// Після масштабування типовий запис важить 2-4 КБ, тож 8 МБ — це кілька
-// тисяч модів у кеші, і при цьому жорстка стеля.
+// jarMetaCacheMaxBytes — бюджет пам'яті кешу метаданих за вагою, а не за кількістю записів.
 const jarMetaCacheMaxBytes = 8 << 20
 
-// pruneJarMetaCacheLocked тримає кеш компактним: спершу видаляє записи
-// старші cutoff (поки не лишиться minKeep), потім — якщо кеш усе ще
-// важить більше за jarMetaCacheMaxBytes — викидає найстаріші, доки вага
-// не влізе в бюджет. Викликається з readJarCached ПІД утримуваним локом.
+// pruneJarMetaCacheLocked тримає кеш компактним.
 func pruneJarMetaCacheLocked(cutoff time.Time, minKeep int) {
 	if len(jarMetaCache) > minKeep {
 		for k, e := range jarMetaCache {
@@ -545,8 +412,7 @@ func pruneJarMetaCacheLocked(cutoff time.Time, minKeep int) {
 	}
 }
 
-// jarMetaSize — приблизна вага запису кешу в байтах. Рахуємо те, що
-// реально важить: іконку (base64-рядок) і текстові поля.
+// jarMetaSize — приблизна вага запису кешу в байтах.
 func jarMetaSize(m *jarMeta) int {
 	if m == nil {
 		return 0
@@ -559,13 +425,10 @@ func jarMetaSize(m *jarMeta) int {
 	for _, p := range m.Provides {
 		n += len(p)
 	}
-	return n + 128 // накладні витрати структури/мапи
+	return n + 128
 }
 
 func migrateLegacyDisabled(modsDir string, entries []os.DirEntry) {
-	// Проходимо двічі: спершу лікуємо ПООДИНОКІ файли (легасі-префікс
-	// ".disabled.", подвійний суфікс), і лише потім — колізії, для яких треба
-	// знати, які цільові імена вже зайняті (див. нижче).
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -582,15 +445,6 @@ func migrateLegacyDisabled(modsDir string, entries []os.DirEntry) {
 		}
 	}
 
-	// Дубльований суфікс ".disabled": канонічний вимкнений файл — це
-	// "X.jar.disabled"; "X.jar.disabled.disabled" з'являвся через баг
-	// ToggleMod/ToggleServerMod, який приймав уже вимкнений файл за
-	// увімкнений і перейменовував його ЩЕ РАЗ. Такий файл ламав усе:
-	// UI показував ім'я "X.jar.disabled" (суфікс зрізався лише раз),
-	// після чого toggle не знаходив ні "X.jar", ні "X.jar.disabled" —
-	// і мод неможливо було ані увімкнути, ані вимкнути. Складаємо хвости
-	// до ОДНОГО суфікса (якщо канонічне ім'я вже зайняте — лишаємо файл
-	// як є, щоб нічого не перезаписати).
 	fresh, err := os.ReadDir(modsDir)
 	if err != nil {
 		return
@@ -601,7 +455,6 @@ func migrateLegacyDisabled(modsDir string, entries []os.DirEntry) {
 		}
 		name := e.Name()
 		if !strings.HasSuffix(name, disabledSuffix+disabledSuffix[len(".jar"):]) {
-			// Швидка відмова: не закінчується на ".disabled.disabled".
 			continue
 		}
 		base := name
@@ -613,49 +466,13 @@ func migrateLegacyDisabled(modsDir string, entries []os.DirEntry) {
 		}
 		target := base + ".disabled"
 		if _, err := os.Stat(filepath.Join(modsDir, target)); err == nil {
-			continue // канонічне ім'я вже зайняте — не чіпаємо
+			continue
 		}
 		_ = os.Rename(filepath.Join(modsDir, name), filepath.Join(modsDir, target))
 	}
 }
 
-// ── Парсинг jar ─────────────────────────────────────────────────────────
-// УВАГА: SHA1 НЕ рахується під час сканування — це читання всього файлу
-// (гігабайти на великих збірках). Хеш потрібен лише для точного матчингу
-// на Modrinth за /version_file/{hash}, але пошук за назвою з фасетами
-// (версія+лоадер) дає той самий результат без важкого I/O. Дублікати
-// виявляються за modId (швидко, без хешування).
-//
-// МУЛЬТИЗАВАНТАЖУВАЛЬНІ jar-и (2+ файли метаданих В ОДНОМУ jar):
-// деякі моди (типово CreativeMD — AmbientSounds/EnhancedVisuals/
-// CreativeCore, побудовані на спільній Architectury-кодовій базі)
-// фізично містять ОБИДВА файли метаданих в одному jar — і mods.toml
-// (Forge), і fabric.mod.json (Fabric) — бо вихідники спільні для обох
-// платформ, навіть коли jar зібраний під конкретну одну (напр. jar з
-// назвою "..._FORGE_...jar" все одно містить fabric.mod.json як
-// артефакт спільної кодової бази).
-//
-// РАНІШЕ код перевіряв формати ПО ЧЕРЗІ й повертав ПЕРШИЙ знайдений —
-// спершу пробували fabric.mod.json (і такий jar хибно ставав "fabric",
-// підсвічуючись несумісним у Forge-збірці), потім спробували "TOML
-// першим" — але це так само неповне рішення: ламається у зворотному
-// напрямку, коли supplementary mods.toml неповний чи є артефактом
-// спільних вихідників, а РЕАЛЬНО робочий формат — саме fabric.mod.json
-// (jar фактично Fabric-only, попри наявність TOML-заглушки). Обидва
-// варіанти "перший попавшийся" неправильно позначають сумісний мод
-// як несумісний залежно від того, ЯКИЙ формат випадково опинився
-// "першим" за чергою перевірки.
-//
-// ПРАВИЛЬНЕ рішення: НЕ зупинятись на першому знайденому форматі —
-// розпарсити УСІ присутні формати метаданих і зібрати ПОВНИЙ список
-// лоадерів, під які jar реально придатний (jarMeta.Loaders). Сумісність
-// зі збіркою тоді перевіряється як "чи є перетин" між лоадером збірки
-// і УСІМА знайденими лоадерами мода — а не лише з одним, довільно
-// обраним форматом. Основні відображувані поля (назва/версія/опис/
-// іконка) беремо з ПРІОРИТЕТНОГО формату (TOML, якщо є — він
-// специфічніший, бо компілюється саме під Forge/NeoForge), проте це
-// впливає лише на те, ЩО показати в картці, а не на перевірку
-// сумісності.
+// SHA1 НЕ рахується під час сканування — це читання всього файлу (гігабайти на великих збірках).
 func parseJar(jarPath string) *jarMeta {
 	zr, err := zip.OpenReader(jarPath)
 	if err != nil {
@@ -665,15 +482,10 @@ func parseJar(jarPath string) *jarMeta {
 
 	primary := parseZipMeta(zr.File, jarPath)
 	if primary == nil {
-		// Мод-обгортка без власних метаданих: сам мод лежить вкладеним jar,
-		// на який вказує Embedded-Dependencies-Mod у MANIFEST.MF. Так
-		// поширюється Sinytra Connector — зовнішній jar є лише сервісом
-		// modlauncher, а mods.toml з modId "connector" — у META-INF/jarjar/.
 		if nested := embeddedModFiles(zr.File); nested != nil {
 			primary = parseZipMeta(nested, jarPath)
 		}
 	}
-	// Не мод — може бути плагіном сервера (plugin.yml, velocity-plugin.json…).
 	if primary == nil {
 		if pm := parsePluginMeta(zr); pm != nil {
 			attachIcon(zr.File, pm)
@@ -686,15 +498,8 @@ func parseJar(jarPath string) *jarMeta {
 	return primary
 }
 
-// parseZipMeta розбирає всі формати метаданих мода серед files (вміст jar)
-// і повертає primary-мета з повним списком Loaders та іконкою; nil — у
-// архіві немає жодного відомого файлу метаданих мода.
+// parseZipMeta розбирає всі формати метаданих мода серед files.
 func parseZipMeta(files []*zip.File, jarPath string) *jarMeta {
-	// Розпарсити ВСІ присутні формати метаданих (не зупинятись на
-	// першому знайденому) — кожен успішно розпарсений формат додає свій
-	// лоадер(и) у loaderSet. primary — перший УСПІШНО розпарсений мета-
-	// об'єкт за пріоритетом TOML > Fabric > Quilt > mcmod.info; саме з
-	// нього беремо назву/версію/опис/іконку для відображення.
 	var primary *jarMeta
 	loaderSet := map[string]bool{}
 	var loaderOrder []string
@@ -739,19 +544,54 @@ func parseZipMeta(files []*zip.File, jarPath string) *jarMeta {
 	if primary == nil {
 		return nil
 	}
-	// LoaderType лишається основним (з primary) — використовується лише
-	// для відображення бейджа лоадера на картці мода. Loaders — повний
-	// список, за яким рахується РЕАЛЬНА сумісність (attachLoaderCompat).
 	primary.Loaders = loaderOrder
+	primary.Version = resolveVersionPlaceholder(primary.Version, files, jarPath)
 	attachIcon(files, primary)
 	return primary
+}
+
+// resolveVersionPlaceholder — версія-заглушка збірки (Forge: version="${file.jarVersion}", Fabric: "${version}")
+// означає «візьми з MANIFEST.MF». Тоді — Implementation-Version, інакше версія з назви файлу.
+func resolveVersionPlaceholder(version string, files []*zip.File, jarPath string) string {
+	if !strings.Contains(version, "${") {
+		return version
+	}
+	for _, f := range files {
+		if f.Name != "META-INF/MANIFEST.MF" {
+			continue
+		}
+		if rc, err := f.Open(); err == nil {
+			raw, _ := io.ReadAll(io.LimitReader(rc, 64<<10))
+			rc.Close()
+			if v := manifestValue(string(raw), "Implementation-Version"); v != "" && !strings.Contains(v, "${") {
+				return v
+			}
+		}
+		break
+	}
+	if v := versionFromFileName(jarPath); v != "" {
+		return v
+	}
+	return "unknown"
+}
+
+// versionFromFileName — остання частина назви через «-», що починається з цифри і має крапку:
+// "ParCool-1.20.1-3.4.0.7.jar" → "3.4.0.7".
+func versionFromFileName(jarPath string) string {
+	parts := strings.Split(strings.TrimSuffix(baseNameNoExt(jarPath), ".disabled"), "-")
+	for i := len(parts) - 1; i > 0; i-- {
+		p := parts[i]
+		if p != "" && p[0] >= '0' && p[0] <= '9' && strings.Contains(p, ".") {
+			return p
+		}
+	}
+	return ""
 }
 
 // maxEmbeddedModJar — межа розміру вкладеного jar, який читаємо в пам'ять.
 const maxEmbeddedModJar = 32 << 20
 
-// embeddedModFiles повертає вміст вкладеного jar з MANIFEST.MF
-// (Embedded-Dependencies-Mod) або nil, якщо його немає чи він не читається.
+// embeddedModFiles повертає вміст вкладеного jar з MANIFEST.MF (Embedded-Dependencies-Mod) або nil.
 func embeddedModFiles(files []*zip.File) []*zip.File {
 	var manifest *zip.File
 	for _, f := range files {
@@ -798,8 +638,7 @@ func embeddedModFiles(files []*zip.File) []*zip.File {
 	return nil
 }
 
-// manifestValue читає значення ключа з MANIFEST.MF з урахуванням
-// перенесення довгих рядків (продовження починається з пробілу).
+// manifestValue читає значення ключа з MANIFEST.MF з урахуванням перенесення довгих рядків.
 func manifestValue(manifest, key string) string {
 	manifest = strings.ReplaceAll(manifest, "\r\n", "\n")
 	manifest = strings.ReplaceAll(manifest, "\n ", "")
@@ -820,13 +659,7 @@ func baseNameNoExt(path string) string {
 	return strings.TrimSuffix(name, ".jar")
 }
 
-// ── fabric.mod.json / quilt.mod.json ────────────────────────────────────
-// Виключаємо лише те, що ЗАВЖДИ присутнє за визначенням лоадера/рушія
-// і ніколи не встановлюється як окремий jar у mods/ — сам лоадер, гру,
-// Java. "fabric-api" (і Quilt-аналог "qsl"/"quilted_fabric_api") НЕ
-// виключаємо: це звичайний мод, який треба поставити окремо, і якщо
-// його немає — мод не запуститься, тому це має лишатись справжньою
-// залежністю для аналізу/встановлення.
+// Виключаємо лише те.
 var excludedDeps = map[string]bool{
 	"minecraft": true, "fabricloader": true,
 	"java": true, "quilt_loader": true,
@@ -840,18 +673,8 @@ type fabricModJSON struct {
 	Icon        json.RawMessage   `json:"icon"`
 	Authors     []json.RawMessage `json:"authors"`
 	Depends     map[string]any    `json:"depends"`
-	// Environment — "*" (за замовчуванням, обидві сторони), "client" або
-	// "server". Стандартне поле специфікації fabric.mod.json.
-	Environment string `json:"environment"`
-	// Provides — додаткові мод-ID, які цей jar теж "закриває" собою.
-	// Критично для Fabric API: це один jar, але fabric.mod.json кожного
-	// суб-модуля (networking, lifecycle-events, item-api...) в реальності
-	// об'єднаний в один "fabric-api" jar, і САМЕ через "provides" він
-	// заявляє себе як усі ці під-ID одночасно. Без цього поля мод, що
-	// залежить від конкретного під-ID (напр. "fabric-networking-api-v1"),
-	// не бачив Fabric API як задоволену залежність, навіть коли той уже
-	// стояв у теці — і система рекомендувала встановити те, що вже є.
-	Provides []string `json:"provides"`
+	Environment string            `json:"environment"`
+	Provides    []string          `json:"provides"`
 }
 
 func parseFabricJSON(f *zip.File, jarPath string) *jarMeta {
@@ -886,12 +709,6 @@ func parseFabricJSON(f *zip.File, jarPath string) *jarMeta {
 	if id == "" {
 		id = baseNameNoExt(jarPath)
 	}
-	// "depends" у fabric.mod.json — це саме ОБОВ'ЯЗКОВІ (hard) залежності
-	// специфікації Fabric (на відміну від "recommends"/"suggests"/
-	// "conflicts"/"breaks", які тут навмисно не читаються — це не
-	// обов'язкові вимоги, встановлювати їх примусово не треба).
-	// Виключаємо власний ID мода (де-не-де трапляється в кривих jar) і
-	// завжди-присутні псевдо-залежності лоадера/рушія.
 	var deps []string
 	for key := range meta.Depends {
 		if key == id || excludedDeps[key] {
@@ -917,10 +734,7 @@ func parseFabricJSON(f *zip.File, jarPath string) *jarMeta {
 	}
 }
 
-// fabricIconPath дістає шлях іконки з поля "icon" fabric.mod.json — воно
-// буває або простим рядком-шляхом ("assets/modid/icon.png"), або мапою
-// розмір→шлях ({"16": "...", "32": "...", "128": "..."}), у такому разі
-// беремо найбільший (краще підходить для показу в UI).
+// fabricIconPath дістає шлях іконки з поля "icon" fabric.mod.json.
 func fabricIconPath(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -943,15 +757,8 @@ func fabricIconPath(raw json.RawMessage) string {
 	return ""
 }
 
-// ── quilt.mod.json ───────────────────────────────────────────────────────
-// Формат Quilt відрізняється від Fabric: усе (id/version/depends/метадані)
-// вкладено в об'єкт "quilt_loader", а "depends" — це МАСИВ (не мапа, як у
-// Fabric), елементи якого — або рядок-ID мода (коротка форма, завжди
-// обов'язкова), або об'єкт {"id": "...", "optional": true/false, ...}.
-// Через цю відмінність структури парсинг через fabricModJSON.
+// Формат Quilt відрізняється від Fabric.
 type quiltDependEntry struct {
-	// раз перевірка на "чистий рядок" (short-form), раз на об'єкт —
-	// json.RawMessage дозволяє розрізнити обидва варіанти нижче.
 	raw json.RawMessage
 }
 
@@ -974,10 +781,7 @@ type quiltModJSON struct {
 	} `json:"quilt_loader"`
 }
 
-// excludedQuiltDeps — псевдо-залежності, завжди присутні за визначенням
-// (сам лоадер, гра, Java). "fabric" (Quilt QSL-режим сумісності) НЕ
-// виключаємо навмисно — якщо мод явно вимагає Fabric API/QSL, це
-// реальна залежність, яку треба показати й дозволити встановити.
+// excludedQuiltDeps — псевдо-залежності, завжди присутні за визначенням (сам лоадер, гра, Java).
 var excludedQuiltDeps = map[string]bool{
 	"quilt_loader": true, "minecraft": true, "java": true,
 }
@@ -1008,7 +812,6 @@ func parseQuiltJSON(f *zip.File, jarPath string) *jarMeta {
 	for _, entry := range meta.QuiltLoader.Depends {
 		var depID string
 		var optional bool
-		// Коротка форма: сам рядок — ID мода.
 		var asString string
 		if json.Unmarshal(entry.raw, &asString) == nil {
 			depID = asString
@@ -1030,44 +833,19 @@ func parseQuiltJSON(f *zip.File, jarPath string) *jarMeta {
 	return &jarMeta{
 		ID: id, Name: name, Version: version, Description: meta.QuiltLoader.Metadata.Description,
 		LoaderType: "quilt", Loaders: []string{"quilt"}, Depends: deps,
-		IconPath: fabricIconPath(meta.QuiltLoader.Metadata.Icon), // формат "icon" однаковий у Fabric і Quilt
+		IconPath: fabricIconPath(meta.QuiltLoader.Metadata.Icon),
 	}
 }
 
-// ── META-INF/mods.toml (Forge/NeoForge) — міні-парсер ───────────────────
-// Формат TOML для Forge/NeoForge:
-//
-// [[mods]]
-//
-//	modId="mymod"          ← ID/назва/версія САМОГО мода
-//	version="1.0"
-//
-// [[dependencies.mymod]]   ← "mymod" тут — це modId мода, ЩО ОГОЛОШУЄ
-//
-//	modId="forge"          ←   залежність (той самий, що й вище!), а
-//	mandatory=true         ←   РЕАЛЬНА залежність — це modId ВСЕРЕДИНІ
-//	                           блоку, не в заголовку [[dependencies.X]].
-//
-// (1) метадані мода читаємо ТІЛЬКИ з блоку [[mods]], а не з усього файлу
-// (інакше modId="forge" з блоку залежностей міг перезаписати ID самого
-// мода); (2) залежність — це modId=, mandatory= З ТІЛА блоку
-// [[dependencies.*]], а не заголовок.
-//
-// Go-регулярки (RE2) не підтримують зворотні посилання (\2) і lookahead
-// (?=...), тому лапки (одинарні/подвійні) і межі блоків обробляються
-// окремими регулярками/вручну по індексах — без цих конструкцій.
+// Формат TOML для Forge/NeoForge:.
 var tomlKeyReDouble = regexp.MustCompile(`(?m)^\s*([a-zA-Z0-9_]+)\s*=\s*"(.*?)"`)
 var tomlKeyReSingle = regexp.MustCompile(`(?m)^\s*([a-zA-Z0-9_]+)\s*=\s*'(.*?)'`)
-var tomlBoolReDouble = regexp.MustCompile(`(?m)^\s*([a-zA-Z0-9_]+)\s*=\s*(true|false)\s*$`)
+var tomlBoolReDouble = regexp.MustCompile(`(?m)^\s*([a-zA-Z0-9_]+)\s*=\s*(true|false)\s*(?:#.*)?$`)
 
-// tomlBlockHeaderRe знаходить заголовок БУДЬ-якого TOML-блоку виду
-// [[щось]] або [щось] (не лише dependencies) — потрібен, щоб коректно
-// визначати межі кожного блоку (тіло = до наступного будь-якого
-// заголовка, а не лише наступного [[dependencies.*]]).
-var tomlBlockHeaderRe = regexp.MustCompile(`(?m)^\s*\[\[?([^\]]+)\]\]?\s*$`)
+// tomlBlockHeaderRe знаходить заголовок будь-якого TOML-блоку виду [[щось]] або [щось] (не лише dependencies).
+var tomlBlockHeaderRe = regexp.MustCompile(`(?m)^\s*\[\[?([^\]]+)\]\]?\s*(?:#.*)?$`)
 
-// tomlKeyValues парсить прості "key = value" (рядки/булі) у межах [start,end)
-// рядка s — і double-quoted, і single-quoted, і булеві значення.
+// tomlKeyValues парсить прості "key = value" (рядки/булі) у межах [start,end) рядка s.
 func tomlKeyValues(s string, start, end int) map[string]string {
 	body := s[start:end]
 	vals := map[string]string{}
@@ -1101,12 +879,9 @@ func parseModsToml(f *zip.File, jarPath string) *jarMeta {
 	}
 	s := string(data)
 
-	// Знаходимо межі КОЖНОГО блоку [[...]]/[...] у файлі — потрібно, щоб
-	// не змішувати поля різних блоків (мод сам може мати кілька
-	// [[mods]] у модпаках, і кожен [[dependencies.X]] — окремий блок).
 	headers := tomlBlockHeaderRe.FindAllStringSubmatchIndex(s, -1)
 	type block struct {
-		name      string // вміст дужок, напр. "mods" або "dependencies.mymod"
+		name      string
 		bodyStart int
 		bodyEnd   int
 	}
@@ -1121,9 +896,6 @@ func parseModsToml(f *zip.File, jarPath string) *jarMeta {
 		blocks = append(blocks, block{name: name, bodyStart: bodyStart, bodyEnd: bodyEnd})
 	}
 
-	// Метадані самого мода — ЛИШЕ з першого блоку [[mods]] (не з усього
-	// файлу), щоб поля з блоків залежностей (теж modId=, version=) не
-	// підмінили дані мода.
 	var vals map[string]string
 	for _, b := range blocks {
 		if b.name == "mods" {
@@ -1148,14 +920,6 @@ func parseModsToml(f *zip.File, jarPath string) *jarMeta {
 
 	selfID := vals["modId"]
 
-	// Реальні залежності: для кожного блоку [[dependencies.<будь-що>]]
-	// беремо modId= З ТІЛА блоку (не з заголовка!) — це і є ID мода, від
-	// якого залежимо. mandatory=true (Forge) — обов'язкова залежність;
-	// NeoForge з часом перейшов на type="required", тому перевіряємо
-	// обидва варіанти. Власний ID мода (форвардна самозалежність,
-	// зустрічається в деяких погано згенерованих mods.toml) і
-	// службові псевдо-моди (forge/neoforge/minecraft — вони завжди
-	// присутні за визначенням лоадера) виключаємо зі списку залежностей.
 	depsExcluded := map[string]bool{"forge": true, "neoforge": true, "minecraft": true}
 	if selfID != "" {
 		depsExcluded[selfID] = true
@@ -1194,7 +958,6 @@ func parseModsToml(f *zip.File, jarPath string) *jarMeta {
 	}
 }
 
-// ── mcmod.info (старий Forge, MC 1.7–1.12) ──────────────────────────────
 func parseMcmodInfo(f *zip.File, jarPath string) *jarMeta {
 	rc, err := f.Open()
 	if err != nil {
@@ -1207,7 +970,7 @@ func parseMcmodInfo(f *zip.File, jarPath string) *jarMeta {
 		Version      string   `json:"version"`
 		Description  string   `json:"description"`
 		AuthorList   []string `json:"authorList"`
-		RequiredMods []string `json:"requiredMods"` // напр. "forge@[14.23,)" або просто "somemod"
+		RequiredMods []string `json:"requiredMods"`
 	}
 	if json.NewDecoder(rc).Decode(&list) != nil || len(list) == 0 {
 		return nil
@@ -1225,9 +988,6 @@ func parseMcmodInfo(f *zip.File, jarPath string) *jarMeta {
 	if version == "" {
 		version = "unknown"
 	}
-	// requiredMods містить modId (іноді з версійним обмеженням через "@",
-	// напр. "forge@[14.23.5.2860,)") — залежність без псевдо-модів
-	// лоадера/гри, які завжди присутні за визначенням.
 	depsExcluded := map[string]bool{"forge": true, "minecraft": true, "mcp": true, "fml": true}
 	if m.ModID != "" {
 		depsExcluded[m.ModID] = true
@@ -1251,16 +1011,9 @@ func parseMcmodInfo(f *zip.File, jarPath string) *jarMeta {
 }
 
 // attachIcon шукає іконку мода в zip і кодує в data URL (base64).
-// Спершу — за шляхом з метаданих самого мода (logoFile у mods.toml для
-// Forge/NeoForge, icon у fabric.mod.json/quilt.mod.json) — це ЄДИНИЙ
-// надійний спосіб, бо автори кладуть іконку куди завгодно (типово
-// assets/<modid>/icon.png, а не в корінь jar). Шлях з мета-даних
-// (logoFile/icon) пробуємо і як є, і без ведучого "/" (деякі автори
-// пишуть з ним, zip-записи — без).
 func attachIcon(files []*zip.File, meta *jarMeta) {
 	if meta.IconPath != "" {
 		want := strings.TrimPrefix(meta.IconPath, "/")
-		// 1) Точний шлях (як у метаданих, і без ведучого "/").
 		for _, f := range files {
 			if f.Name == want || f.Name == meta.IconPath {
 				if data := readZipFileDataURL(f); data != "" {
@@ -1269,8 +1022,6 @@ func attachIcon(files []*zip.File, meta *jarMeta) {
 				}
 			}
 		}
-		// 2) Той самий шлях без урахування регістру (трапляється розбіжність
-		// між "icon.PNG"/"Icon.png" у файловій системі автора і полем у toml).
 		wantLower := strings.ToLower(want)
 		for _, f := range files {
 			if strings.ToLower(f.Name) == wantLower {
@@ -1280,9 +1031,6 @@ func attachIcon(files []*zip.File, meta *jarMeta) {
 				}
 			}
 		}
-		// 3) logoFile часто вказують без шляху (просто "icon.png"), а автор-
-		// генератор (типово MCreator) фактично кладе файл у assets/<modid>/...
-		// — шукаємо файл з такою самою НАЗВОЮ будь-де в архіві.
 		if base := filepath.Base(want); base != "" && !strings.Contains(want, "/") {
 			baseLower := strings.ToLower(base)
 			for _, f := range files {
@@ -1303,9 +1051,6 @@ func attachIcon(files []*zip.File, meta *jarMeta) {
 			}
 		}
 	}
-	// Останній фолбек: типовий шаблон assets/<modid>/icon.png — навіть
-	// коли logoFile у метаданих порожній/невірний, файл сам за собою часто
-	// лежить саме там (Forge-конвенція для іконок ресурспаку мода).
 	if meta.ID != "" {
 		want := "assets/" + strings.ToLower(meta.ID) + "/icon.png"
 		for _, f := range files {
@@ -1319,24 +1064,13 @@ func attachIcon(files []*zip.File, meta *jarMeta) {
 	}
 }
 
-// ── ToggleMod / DisableMod / EnableMod / ResolveJarPath ─────────────────
 // ToggleMod вмикає/вимикає мод у теці mods/.
-//
-// Стан береться з РЕАЛЬНОГО імені на диску, а не з рядка, що передав
-// виклик, і всі хвостові ".disabled" складаються до одного — інакше
-// вимкнений файл (у UI він ходить як "X.jar.disabled") міг бути
-// перейменований ще раз, у "X.jar.disabled.disabled", і мод ставав
-// некерованим (ані увімкнути, ні вимкнути). Саме так ламались моди
-// СЕРВЕРІВ (див. internal/servers/mods.go) — тут та сама страховка
-// для збірок і будь-яких уже зіпсованих імен.
 func (m *Manager) ToggleMod(modsDir, fileName string, enabled bool) error {
 	base := fileName
 	for strings.HasSuffix(base, ".disabled") {
 		base = strings.TrimSuffix(base, ".disabled")
 	}
 
-	// Яке з імен реально існує: "X.jar", "X.jar.disabled" чи пошкоджене
-	// "X.jar.disabled.disabled".
 	cur := ""
 	curEnabled := false
 	candidates := []struct {
@@ -1363,7 +1097,6 @@ func (m *Manager) ToggleMod(modsDir, fileName string, enabled bool) error {
 	if cur == "" {
 		return os.ErrNotExist
 	}
-	// Ідемпотентно: уже в потрібному стані — нічого не робимо.
 	if curEnabled == enabled {
 		return nil
 	}
@@ -1409,40 +1142,22 @@ func (m *Manager) DeleteMod(modsDir, fileName string) error {
 	return firstErr
 }
 
-// ── KeyBindLabels: справжні людяні назви біндів клавіш модів ────────────
-// options.txt зберігає бінди модів як key_key.<modid>.<name> — сам файл НЕ
-// містить перекладу, лише технічний ідентифікатор.
-//
-// Тут — справжній переклад: для кожного modid із переданих ключів шукаємо
-// його jar у теці mods/, читаємо звідти assets/<modid>/lang/<lang>.json
-// (мова гри збірки; якщо немає — fallback en_us.json) і дістаємо звідти
-// підпис ключа за тим самим ідентифікатором, що лежить у key_*
-// (Minecraft традиційно кладе назви біндів під ключ "key.<modid>.<name>",
-// а категорію — під "key.categories.<modid>" або "itemGroup.<modid>").
-//
-// Якщо для modid із ключа НЕМАЄ встановленого мода в mods/ (мод видалили/
-// вимкнули видаленням файлу) — бінд у результат не включається взагалі:
-// показувати «вгадану» назву неіснуючого мода немає сенсу, а сам бінд
-// у грі однаково ні на що не впливає.
+// options.txt зберігає бінди модів як key_key.<modid>.<name>.
 type KeyBindLabel struct {
-	Bind     string `json:"bind"`               // напр. "key.iris.reload"
-	ModID    string `json:"modId"`              // напр. "iris"
-	ModName  string `json:"modName"`            // людяна назва мода (з jarMeta.Name) — для сортування "як в Minecraft"
-	Label    string `json:"label"`              // перекладений підпис самого біндингу (без назви мода)
-	Category string `json:"category,omitempty"` // перекладена назва категорії біндів мода, якщо є в lang-файлі
+	Bind     string `json:"bind"`
+	ModID    string `json:"modId"`
+	ModName  string `json:"modName"`
+	Label    string `json:"label"`
+	Category string `json:"category,omitempty"`
 }
 
-// KeyBindLabels повертає справжні перекладені підписи для переданих ключів
-// options.txt (без префікса "key_", тобто у форматі "key.<modid>.<name>").
-// lang — бажана мова гри збірки у форматі Minecraft ("uk_ua", "en_us"...);
-// порожній рядок або відсутність перекладу → fallback на "en_us".
+// KeyBindLabels повертає справжні перекладені підписи для переданих ключів options.txt.
 func (m *Manager) KeyBindLabels(modsDir string, bindKeys []string, lang string) map[string]KeyBindLabel {
 	lang = strings.ToLower(strings.TrimSpace(lang))
 	if lang == "" {
 		lang = "en_us"
 	}
 
-	// modid -> ключі options.txt, що йому належать.
 	byMod := map[string][]string{}
 	for _, k := range bindKeys {
 		id := modIDFromBindKey(k)
@@ -1455,14 +1170,13 @@ func (m *Manager) KeyBindLabels(modsDir string, bindKeys []string, lang string) 
 		return map[string]KeyBindLabel{}
 	}
 
-	// modid -> шлях jar (знаходимо один раз, скануючи теку mods/).
 	jarByModID := m.findModJarsByID(modsDir, byMod)
 
 	out := map[string]KeyBindLabel{}
 	for modID, keys := range byMod {
 		jarPath, ok := jarByModID[modID]
 		if !ok {
-			continue // мода немає в mods/ — ключі цього modid не додаємо взагалі
+			continue
 		}
 		meta := m.readJarCached(jarPath)
 		modName := modID
@@ -1490,7 +1204,6 @@ func (m *Manager) KeyBindLabels(modsDir string, bindKeys []string, lang string) 
 }
 
 // modIDFromBindKey дістає modid з ключа "key.<modid>.<name...>".
-// Повертає "", якщо формат не схожий на бінд мода (менше 3 сегментів).
 func modIDFromBindKey(bind string) string {
 	parts := strings.Split(bind, ".")
 	if len(parts) < 3 || parts[0] != "key" {
@@ -1499,8 +1212,7 @@ func modIDFromBindKey(bind string) string {
 	return parts[1]
 }
 
-// findModJarsByID сканує modsDir (враховуючи вимкнені ".jar.disabled") і
-// повертає modid -> абсолютний шлях jar, але лише для modid з wanted.
+// findModJarsByID сканує modsDir (враховуючи вимкнені ".jar.disabled") і повертає modid -> абсолютний шлях jar.
 func (m *Manager) findModJarsByID(modsDir string, wanted map[string][]string) map[string]string {
 	result := map[string]string{}
 	entries, err := os.ReadDir(modsDir)
@@ -1529,10 +1241,7 @@ func (m *Manager) findModJarsByID(modsDir string, wanted map[string][]string) ma
 	return result
 }
 
-// readJarLangEntries читає assets/<modid>/lang/<lang>.json з jar, з
-// fallback на en_us.json, якщо бажаної мови немає або запису в ній немає.
-// Повертає об'єднану мапу: en_us як база, поверх — записи бажаної мови
-// (той самий fallback-принцип, що й у UI-словниках лаунчера).
+// readJarLangEntries читає assets/<modid>/lang/<lang>.json з jar.
 func readJarLangEntries(jarPath, modID, lang string) map[string]string {
 	zr, err := zip.OpenReader(jarPath)
 	if err != nil {
@@ -1583,9 +1292,6 @@ func mergeLangJSON(dst map[string]string, f *zip.File) {
 	}
 }
 
-// fallbackBindLabel — запасний варіант, коли lang-файл мода не містить
-// підпису цього конкретного ключа (буває — деякі моди покладаються на
-// автогенеровану назву в грі).
 func fallbackBindLabel(bind, modID string) string {
 	parts := strings.Split(bind, ".")
 	rest := parts[2:]
@@ -1608,8 +1314,7 @@ func fallbackBindLabel(bind, modID string) string {
 
 var camelSplit = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 
-// ReadModInfo — сумісний легкий читач метаданих (використовується
-// AI-діагностикою консолі).
+// ReadModInfo — сумісний легкий читач метаданих (використовується AI-діагностикою консолі).
 func (m *Manager) ReadModInfo(jarPath string) (modInfo, error) {
 	meta := m.readJarCached(jarPath)
 	if meta == nil {

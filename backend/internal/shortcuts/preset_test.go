@@ -9,7 +9,6 @@ import (
 )
 
 func TestPresetGlyph_AllPresets(t *testing.T) {
-	// Усі 24 пресети з CreatePackPage мають бути відомі.
 	presets := []string{
 		"puzzle", "star", "heart", "diamond", "crown", "skull",
 		"flame", "bolt", "sword", "shield", "axe", "target",
@@ -20,12 +19,10 @@ func TestPresetGlyph_AllPresets(t *testing.T) {
 		if _, ok := PresetGlyph(p); !ok {
 			t.Errorf("пресет %q не знайдено у PresetGlyphs", p)
 		}
-		// З префіксом теж має працювати.
 		if _, ok := PresetGlyph("ti-" + p); !ok {
 			t.Errorf("пресет ti-%q не знайдено у PresetGlyphs", p)
 		}
 	}
-	// Невідомий — false.
 	if _, ok := PresetGlyph("ti-неіснує"); ok {
 		t.Error("невідомий пресет мав би повернути false")
 	}
@@ -60,8 +57,6 @@ func TestPresetIconToPNG_ColorApplied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("png.Decode: %v", err)
 	}
-	// У центральній зоні (де точно гліф корони) має бути багато БІЛИХ
-	// пікселів, а фон поза гліфом — прозорий.
 	white := 0
 	total := 0
 	for y := 60; y < 200; y++ {
@@ -76,7 +71,6 @@ func TestPresetIconToPNG_ColorApplied(t *testing.T) {
 	if white < total/20 {
 		t.Errorf("білих пікселів у центрі: %d (з %d) — замало, гліф не відрендерився", white, total)
 	}
-	// Край полотна має бути прозорим (фон прозорий, не білий).
 	edge := color.RGBAModel.Convert(img.At(2, 2)).(color.RGBA)
 	if edge.A != 0 {
 		t.Errorf("кут = rgba(%d,%d,%d,%d), хочемо прозорий (A=0)", edge.R, edge.G, edge.B, edge.A)
@@ -96,7 +90,7 @@ func TestParseHexColor(t *testing.T) {
 	}{
 		{"#ff8a00", &color.RGBA{255, 138, 0, 255}},
 		{"FF8A00", &color.RGBA{255, 138, 0, 255}},
-		{"#f80", &color.RGBA{255, 136, 0, 255}}, // #f80 → #ff8800
+		{"#f80", &color.RGBA{255, 136, 0, 255}},
 		{"", nil},
 		{"#ff8a0", nil},
 		{"#gggggg", nil},
@@ -116,7 +110,6 @@ func TestParseHexColor(t *testing.T) {
 }
 
 func TestPresetIconToPNG_NoColor_Defaults(t *testing.T) {
-	// Без кольору — дефолтний оранжевий лаунчера (#ff8a00), а не падіння.
 	data, ok := PresetIconToPNG("star", "", 128)
 	if !ok {
 		t.Fatal("PresetIconToPNG без кольору — false")

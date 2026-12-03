@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// ТІ САМІ вектори, що в vps/internal/accounts/profile_test.go (bioVectors).
+// ТІ самі вектори, що в vps/internal/accounts/profile_test.go (bioVectors).
 var bioVectors = []struct {
 	name, in, out string
 	ok            bool

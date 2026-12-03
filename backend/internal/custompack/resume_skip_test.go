@@ -10,11 +10,7 @@ import (
 	"time"
 )
 
-// TestDownloadOneFileSkipsCompleted перевіряє резюме-фікс «пауза→продовження
-// не перекачує вже скачане»: якщо файл уже ПОВНІСТЮ на диску з правильним
-// SHA1 — downloadOneFile повертає успіх МИТТЄВО, без жодного мережевого
-// запиту (URL тут навмисно недосяжний — якби запит пішов, тест впав би на
-// таймауті).
+// TestDownloadOneFileSkipsCompleted перевіряє резюме-фікс «пауза→продовження не перекачує вже скачане».
 func TestDownloadOneFileSkipsCompleted(t *testing.T) {
 	content := []byte("already downloaded mod jar content for resume-skip test")
 	dir := t.TempDir()
@@ -28,7 +24,7 @@ func TestDownloadOneFileSkipsCompleted(t *testing.T) {
 
 	task := importTask{
 		relPath:  "mods/done.jar",
-		url:      "http://127.0.0.1:1/unreachable.jar", // мережі НЕ має бути взагалі
+		url:      "http://127.0.0.1:1/unreachable.jar",
 		sha1:     sha1Hex(content),
 		fileSize: int64(len(content)),
 	}
@@ -42,10 +38,7 @@ func TestDownloadOneFileSkipsCompleted(t *testing.T) {
 	}
 }
 
-// TestResolveBlockedModsManualAndSkip перевіряє, що рішення «скачати вручну»
-// (manual — нове, як у Prism) і «пропустити» (skip) на рівні конвеєра
-// поводяться однаково: задачі НЕзмінні, помилки немає — імпорт продовжується
-// з рештою модів.
+// TestResolveBlockedModsManualAndSkip перевіряє, що рішення «скачати вручну».
 func TestResolveBlockedModsManualAndSkip(t *testing.T) {
 	blocked := []BlockedCFMod{{
 		ProjectID: 1, FileID: 2, FileName: "blocked.jar",
@@ -66,9 +59,6 @@ func TestResolveBlockedModsManualAndSkip(t *testing.T) {
 	}
 }
 
-// TestResolveBlockedModsNilHandlerRequired — без хендлера (мовчазний Modrinth
-// fallback) обов'язковий заблокований мод без знайденого дубліката валить
-// імпорт з помилкою, що містить пряме посилання для ручного скачування.
 func TestResolveBlockedModsNilHandlerRequired(t *testing.T) {
 	blocked := []BlockedCFMod{{
 		FileName:   "required.jar",
@@ -85,8 +75,6 @@ func TestResolveBlockedModsNilHandlerRequired(t *testing.T) {
 	}
 }
 
-// TestResolveBlockedModsNilHandlerOptionalSkipped — опційний заблокований мод
-// без дубліката тихо пропускається (імпорт не падає).
 func TestResolveBlockedModsNilHandlerOptionalSkipped(t *testing.T) {
 	blocked := []BlockedCFMod{{FileName: "optional.jar", SHA1: "abc123", Required: false}}
 	tasks, _, err := resolveBlockedMods(context.Background(), nil, false, blocked, nil, nil)
@@ -98,10 +86,7 @@ func TestResolveBlockedModsNilHandlerOptionalSkipped(t *testing.T) {
 	}
 }
 
-// TestResolveBlockedModsAutoModrinth — з useModrinthForBlocked=true першого
-// діалогу НЕ має бути взагалі: Modrinth fallback іде одразу (мовчки), а
-// діалог з'являється лише ДРУГИМ раундом для модів, яких на Modrinth не
-// знайшлось — і саме з allowModrinth=false (лише ручне встановлення).
+// TestResolveBlockedModsAutoModrinth — з useModrinthForBlocked=true першого діалогу НЕ має бути взагалі.
 func TestResolveBlockedModsAutoModrinth(t *testing.T) {
 	oldResolver := modrinthResolver
 	modrinthResolver = func(ctx context.Context, sha1hex string) (*ModrinthMirror, error) {
@@ -119,7 +104,6 @@ func TestResolveBlockedModsAutoModrinth(t *testing.T) {
 	calls := 0
 	handler := func(_ context.Context, mods []BlockedCFMod, allowModrinth bool) (BlockedModsDecision, error) {
 		calls++
-		// Єдиний виклик — ДРУГИЙ раунд: без Modrinth, лише ті, що не знайшлись.
 		if allowModrinth {
 			t.Fatalf("першого діалогу (allowModrinth=true) не мало бути при авто-Modrinth")
 		}
@@ -140,14 +124,10 @@ func TestResolveBlockedModsAutoModrinth(t *testing.T) {
 	}
 }
 
-// TestResolveBlockedModsSecondRoundManualOnly — коли користувач у першому
-// діалозі обрав «modrinth», а частина модів на Modrinth не знайшлась, діалог
-// має показатись ВДРУГЕ для незнайдених з allowModrinth=false (без кнопки
-// Modrinth), а «manual» у другому раунді продовжує імпорт без них.
 func TestResolveBlockedModsSecondRoundManualOnly(t *testing.T) {
 	oldResolver := modrinthResolver
 	modrinthResolver = func(ctx context.Context, sha1hex string) (*ModrinthMirror, error) {
-		return nil, nil // нічого не знаходиться
+		return nil, nil
 	}
 	defer func() { modrinthResolver = oldResolver }()
 
@@ -178,8 +158,6 @@ func TestResolveBlockedModsSecondRoundManualOnly(t *testing.T) {
 	}
 }
 
-// TestResolveBlockedModsSecondRoundCancel — «скасувати» у ДРУГОМУ раунді
-// (після невдалого Modrinth) скасовує весь імпорт зі зрозумілою помилкою.
 func TestResolveBlockedModsSecondRoundCancel(t *testing.T) {
 	oldResolver := modrinthResolver
 	modrinthResolver = func(ctx context.Context, sha1hex string) (*ModrinthMirror, error) {

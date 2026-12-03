@@ -1,23 +1,4 @@
-// Package install переносить завантажені компоненти з тимчасової теки
-// в installDir, замінюючи попередні версії (backend.dll, frontend.zip...).
-//
-// Головна складність саме тут, не в завантаженні: на Windows не можна
-// перезаписати файл запущеного процесу (ERROR_SHARING_VIOLATION), а файл
-// теоретично міг щойно звільнитись, але процес ОС ще не встиг віддати
-// хендл (антивірус тримає файл на скані, і т.п.). Тому Apply:
-//  1. Чекає (з таймаутом), поки файл стане замінюваним — не покладається
-//     на "процес вже мертвий", а пробує реальну операцію і повторює при
-//     невдачі.
-//  2. Компоненти, що належать ПОТОЧНОМУ процесу (завантажена updater.dll
-//     чи виконуваний shell.exe — IsLockedComponent у manifest), взагалі не
-//     замінює на місці: кладе поруч як <name>.new, а довстановлення
-//     виконує shell при наступному старті (applyPendingUpdates).
-//  3. Замінює через "перейменувати старий убік → перемістити новий на
-//     його місце", а не прямий перезапис — це атомарна операція на
-//     NTFS (rename в межах одного диска), тому навіть якщо процес
-//     впаде рівно між цими двома кроками, ми ніколи не лишаємось БЕЗ
-//     робочого файлу (старий лежить під .previous, і Rollback може
-//     повернути його).
+// Package install переносить завантажені компоненти з тимчасової теки в installDir.
 package install
 
 import (
@@ -40,37 +21,17 @@ const (
 	replaceMaxWait       = 15 * time.Second
 )
 
-// BackupSuffix — куди відкладається попередня версія файлу перед тим, як
-// на її місце стає нова. Лишається на диску до наступного успішного
-// оновлення (перезаписується) — це навмисний, дешевий rollback-механізм:
-// якщо новий launcher.exe виявиться битий (не запускається), користувач
-// (або підтримка) може вручну перейменувати .previous назад.
-// Експортовано: core.cleanupOtherEditionExe використовує той самий
-// суфікс, щоб прибрати артефакти заміни .exe при перемиканні редакції.
+// BackupSuffix — куди відкладається попередня версія файлу перед тим, як на її місце стає нова.
 const BackupSuffix = ".previous"
 
 const backupSuffix = BackupSuffix
 
-// PendingSuffix — суфікс тимчасового файлу для нової версії компонента,
-// яку сам апдейтер довстановити не може (завантажений updater.dll/.so чи
-// запущений виконуваний файл — див. manifest.IsLockedComponent /
-// manifest.UpdaterLibraryName). Shell при наступному старті бачить
-// <name>.new і перейменовує на місце; інсталятор також довстановлює
-// залишені .new. Експортовано з тієї самої причини, що BackupSuffix.
+// PendingSuffix — суфікс тимчасового файлу для нової версії компонента.
 const PendingSuffix = ".new"
 
 const pendingSuffix = PendingSuffix
 
-// Apply переносить кожен DownloadedComponent з temp у installDir,
-// записує новий launcher-version.json. Повертає помилку, якщо
-// ЖОДНОГО файлу не вдалось замінити — часткове застосування (одні
-// файли оновились, інші ні) вважається помилкою всього оновлення:
-// краще лишити стару консистентну версію, ніж мікс старих/нових файлів.
-//
-// В поточному форматі компонент рівно один (launcher.exe), тому "все
-// або нічого" тут просте: якщо єдиний Apply-крок не вдався — маніфест
-// НЕ переписується, і наступний запуск updater побачить той самий diff
-// і спробує ще раз.
+// Apply переносить кожен DownloadedComponent з temp у installDir, записує новий launcher-version.json.
 func Apply(ctx context.Context, installDir string, downloaded []download.DownloadedComponent, remote *manifest.Manifest, lang string, onStatus func(string)) error {
 	fs, err := openInstallFS(installDir)
 	if err != nil {
@@ -84,7 +45,6 @@ func Apply(ctx context.Context, installDir string, downloaded []download.Downloa
 	if err := remote.Validate(); err != nil {
 		return err
 	}
-	// Preflight the entire batch before changing an installed component.
 	for _, dc := range downloaded {
 		found := false
 		for _, c := range remote.Components {
@@ -103,9 +63,6 @@ func Apply(ctx context.Context, installDir string, downloaded []download.Downloa
 	applied := make([]manifest.Component, 0, len(downloaded))
 
 	for _, dc := range downloaded {
-		// БЕЗПЕКА: повторна перевірка sha256/розміру безпосередньо перед
-		// застосуванням — між завантаженням і заміною файл лежить на диску,
-		// і його могли підмінити (інший процес користувача, шкідливе ПЗ).
 		if err := download.VerifyFile(dc.Component, dc.TempPath); err != nil {
 			if lang == "en" {
 				return fmt.Errorf("integrity check failed for %s: %w", dc.Path, err)
@@ -113,13 +70,6 @@ func Apply(ctx context.Context, installDir string, downloaded []download.Downloa
 			return fmt.Errorf("перевірка цілісності %s: %w", dc.Path, err)
 		}
 
-		// updater.dll і поточний shell.exe — файли процесу, що ЗАРАЗ
-		// виконує цей самий Apply (updater.dll завантажена через
-		// LoadLibrary; shell.exe — сам exe). Windows не дає їх
-		// перезаписати/перейменувати. Тому не намагаємось замінити їх на
-		// місці — кладемо поруч як <name>.new, а довстановлення
-		// (видалення старого, перейменування .new) виконає shell при
-		// своєму наступному старті (applyPendingUpdates) або інсталятор.
 		if manifest.IsLockedComponent(dc.Path) {
 			pendingPath := filepath.Join(installDir, filepath.Base(dc.Path)+pendingSuffix)
 			if remote.Proof != nil {
@@ -141,14 +91,9 @@ func Apply(ctx context.Context, installDir string, downloaded []download.Downloa
 					onStatus("Підготовка оновлення компонента...")
 				}
 			}
-			// Прибираємо застарілий .new з минулого разу (якщо shell
-			// чомусь не встиг його довстановити) — інакше Rename нижче
-			// впаде на Windows (rename поверх існуючого файлу заборонено).
 			fs.Remove(pendingPath)
 			err := fs.Rename(dc.TempPath, pendingPath)
 			if err != nil {
-				// Антивірус може тримати свіжий файл без FILE_SHARE_DELETE —
-				// читання дозволене, тож копіюємо замість переміщення.
 				err = copyFileRoot(fs, dc.TempPath, pendingPath)
 			}
 			if err != nil {
@@ -161,15 +106,6 @@ func Apply(ctx context.Context, installDir string, downloaded []download.Downloa
 			continue
 		}
 
-		// kind=archive: zip-архів (frontend.zip) розпаковується в
-		// extractTo (installDir/frontend/). Сам архів на місце компонента
-		// НЕ кладемо: після розпаковки він не потрібен (Diff порівнює
-		// маніфести, а не файли на диску), а rename щойно скачаного файлу
-		// з TEMP — типова точка відмови: антивірус тримає новий файл на
-		// скані хендлом БЕЗ FILE_SHARE_DELETE, тож Windows забороняє
-		// перейменування (реальний інцидент: "file still locked after 15s
-		// wait: rename C:\...\Temp\shrm-update\frontend.zip"). Розпаковка
-		// лише ЧИТАЄ файл — це дозволено навіть під час сканування.
 		if dc.Kind == "archive" {
 			if onStatus != nil {
 				if lang == "en" {
@@ -184,9 +120,6 @@ func Apply(ctx context.Context, installDir string, downloaded []download.Downloa
 				}
 				return fmt.Errorf("не вдалось розпакувати %s: %w", dc.Path, err)
 			}
-			// Прибираємо тимчасовий архів і застарілий zip попередніх версій
-			// (якщо лишився на диску) — installDir не смітиться багато-
-			// мегабайтними frontend.zip після кожного оновлення.
 			zipPath := filepath.Join(installDir, filepath.FromSlash(dc.Path))
 			_ = fs.Remove(zipPath)
 			_ = fs.Remove(zipPath + backupSuffix)
@@ -213,11 +146,6 @@ func Apply(ctx context.Context, installDir string, downloaded []download.Downloa
 		applied = append(applied, dc.Component)
 	}
 
-	// Локальний манiфест = повний список компонентів remote (не лише
-	// applied) — якщо колись компонентів стане більше одного і частина
-	// з них не змінилась цього разу, локальний манiфест все одно має
-	// описувати ПОВНУ поточну поставку, інакше наступний Diff() побачить
-	// "відсутній" компонент і перекачає те, що насправді вже стоїть.
 	newLocal := &manifest.Manifest{
 		Version:      remote.Version,
 		ReleaseNotes: remote.ReleaseNotes,
@@ -242,8 +170,7 @@ func Apply(ctx context.Context, installDir string, downloaded []download.Downloa
 	return nil
 }
 
-// replaceFile замінює destPath на srcPath атомарно (наскільки дозволяє
-// файлова система), з ретраями на випадок ERROR_SHARING_VIOLATION.
+// replaceFile замінює destPath на srcPath атомарно (наскільки дозволяє файлова система).
 func replaceFile(ctx context.Context, srcPath, destPath string) error {
 	fs, err := openInstallFS(filepath.Dir(destPath))
 	if err != nil {
@@ -258,10 +185,6 @@ func replaceFileRoot(fs *installFS, ctx context.Context, srcPath, destPath strin
 		return err
 	}
 
-	// Файл ще не існує (перший запуск, немає launcher.exe взагалі) —
-	// просто перемістити, нема що заміняти. Якщо rename впав (антивірус
-	// ще тримає новий файл на скані без FILE_SHARE_DELETE) — копіюємо:
-	// читання під час сканування зазвичай дозволене.
 	if _, err := fs.Stat(destPath); os.IsNotExist(err) {
 		if err := fs.Rename(srcPath, destPath); err == nil {
 			return nil
@@ -280,30 +203,16 @@ func replaceFileRoot(fs *installFS, ctx context.Context, srcPath, destPath strin
 		default:
 		}
 
-		// Крок 1: прибрати попередній .previous, якщо лишився з
-		// минулого разу (інакше наступний rename впаде на Windows,
-		// де rename поверх існуючого файлу забороняється, на відміну
-		// від POSIX).
 		fs.Remove(backupPath)
 
-		// Крок 2: старий файл -> .previous (rename, не delete —
-		// зберігаємо можливість відкату).
 		if err := fs.Rename(destPath, backupPath); err != nil {
 			lastErr = err
 			time.Sleep(replaceRetryInterval)
 			continue
 		}
 
-		// Крок 3: новий файл на місце старого.
 		if err := fs.Rename(srcPath, destPath); err != nil {
 			lastErr = err
-			// Rename не вдався — найчастіше антивірус тримає щойно скачаний
-			// файл на скані: хендл відкритий БЕЗ FILE_SHARE_DELETE, тож
-			// Windows забороняє перейменування (йому потрібен DELETE-доступ
-			// до джерела). Читання при цьому дозволене — копіюємо байти
-			// замість переміщення; старий файл лишається у .previous (той
-			// самий механізм відкату). Якщо і копія не йде (скан ще триває)
-			// — відкочуємо старий назад і пробуємо ще раз.
 			if cerr := copyFileRoot(fs, srcPath, destPath); cerr == nil {
 				return nil
 			}
@@ -318,12 +227,7 @@ func replaceFileRoot(fs *installFS, ctx context.Context, srcPath, destPath strin
 	return fmt.Errorf("file still locked after %s wait: %w", replaceMaxWait, lastErr)
 }
 
-// copyFile копіює srcPath у destPath. Fallback для випадку, коли rename
-// падає через AV-скан нового файлу (хендл сканування відкритий без
-// FILE_SHARE_DELETE — Windows блокує перейменування, але дозволяє читання).
-// Копія НЕ атомарна, але це лише запасний шлях: основний — rename у
-// replaceFile, а тут ми просто забезпечуємо, що оновлення не вмирає через
-// кількасекундний скан антивіруса.
+// copyFile копіює srcPath у destPath.
 func copyFile(srcPath, destPath string) error {
 	fs, err := openInstallFS(filepath.Dir(destPath))
 	if err != nil {
@@ -340,9 +244,6 @@ func copyFileRoot(fs *installFS, srcPath, destPath string) error {
 	}
 	defer in.Close()
 
-	// Пишемо у тимчасовий файл і лише повністю записаний, синхронізований
-	// файл переносимо на місце: обірваний запис не лишає напівфайл
-	// під справжнім ім'ям (інакше це бита DLL/EXE, що не запуститься).
 	tmpPath := destPath + ".tmp"
 	if err := fs.Remove(tmpPath); err != nil && !os.IsNotExist(err) {
 		return err
@@ -373,18 +274,14 @@ func copyFileRoot(fs *installFS, srcPath, destPath string) error {
 	return nil
 }
 
-// Ліміти розпаковки (захист від zip-бомби): frontend.zip — це кілька
-// десятків МБ статики, тож з великим запасом.
+// Ліміти розпаковки (захист від zip-бомби): frontend.zip — це кілька десятків МБ статики, тож з великим запасом.
 const (
 	maxArchiveFiles      = 20000
-	maxArchiveFileBytes  = 256 << 20  // 256 МБ на файл
-	maxArchiveTotalBytes = 1024 << 20 // 1 ГБ сумарно
+	maxArchiveFileBytes  = 256 << 20
+	maxArchiveTotalBytes = 1024 << 20
 )
 
-// extractArchive розпаковує zip у destDir (перестворюючи теку), з
-// захистом від zip-slip, символічних посилань і zip-бомб. Підміна теки —
-// з відкатом: стара версія видаляється лише після того, як нова вже
-// стала на місце.
+// extractArchive розпаковує zip у destDir (перестворюючи теку).
 func extractArchive(zipPath, destDir string) error {
 	fs, err := openInstallFS(filepath.Dir(destDir))
 	if err != nil {
@@ -416,13 +313,11 @@ func extractArchiveRoot(fs *installFS, zipPath, destDir string) error {
 
 	var total int64
 	for _, f := range r.File {
-		// zip-slip: ім'я не може бути абсолютним, містити диск/«..».
 		rel := filepath.Clean(filepath.FromSlash(f.Name))
 		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) ||
 			filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" || strings.Contains(f.Name, ":") {
 			return cleanup(fmt.Errorf("unsafe path in archive: %s", f.Name))
 		}
-		// Символічні посилання та інші спецфайли не розпаковуємо взагалі.
 		mode := f.Mode()
 		if mode&os.ModeSymlink != 0 || (!mode.IsRegular() && !f.FileInfo().IsDir()) {
 			return cleanup(fmt.Errorf("unsupported entry type in archive: %s", f.Name))
@@ -445,13 +340,11 @@ func extractArchiveRoot(fs *installFS, zipPath, destDir string) error {
 		if err != nil {
 			return cleanup(err)
 		}
-		// O_EXCL: дублікат імені в архіві не перезапише вже записаний файл.
 		out, err := fs.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
 			in.Close()
 			return cleanup(err)
 		}
-		// Фактичний розмір обмежуємо самі — заголовок zip можна збрехати.
 		n, cerr := io.Copy(out, io.LimitReader(in, maxArchiveFileBytes+1))
 		if serr := out.Sync(); cerr == nil {
 			cerr = serr
@@ -469,9 +362,6 @@ func extractArchiveRoot(fs *installFS, zipPath, destDir string) error {
 		}
 	}
 
-	// Підміна: стару теку відкладаємо вбік (з ретраями — антивірус/Explorer
-	// можуть тримати файли), нову ставимо на місце; якщо не вдалось —
-	// повертаємо стару назад.
 	old := destDir + ".old"
 	_ = fs.RemoveAll(old)
 	hadOld := false
@@ -500,9 +390,7 @@ func extractArchiveRoot(fs *installFS, zipPath, destDir string) error {
 	return nil
 }
 
-// Rollback повертає попередню версію компонента з .previous — викликач
-// (UI) може запропонувати це користувачу, якщо новий launcher.exe не
-// запускається після оновлення (напр. HealthCheck після старту провалився).
+// Rollback повертає попередню версію компонента з .previous.
 func Rollback(installDir, componentPath string) error {
 	fs, err := openInstallFS(installDir)
 	if err != nil {
@@ -522,7 +410,7 @@ func Rollback(installDir, componentPath string) error {
 		return err
 	}
 	if err := fs.Rename(backupPath, destPath); err != nil {
-		_ = fs.Rename(tmp, destPath) // відкат відкату — лишаємось на биту, але наявну версію
+		_ = fs.Rename(tmp, destPath)
 		return err
 	}
 	fs.Remove(tmp)

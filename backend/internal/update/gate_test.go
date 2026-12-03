@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// fakeManifestCDN — мінімальний імітатор worker: віддає лише маніфест
-// (лаунчер більше НІЧОГО не качає — це робить тільки апдейтер, updater.dll).
+// fakeManifestCDN — мінімальний імітатор worker.
 func fakeManifestCDN(t *testing.T, version string) *httptest.Server {
 	t.Helper()
 	manifest, err := json.Marshal(map[string]interface{}{
@@ -96,9 +95,6 @@ func TestCheckNoToken(t *testing.T) {
 	}
 }
 
-// fakeBetaManifestCDN — імітатор worker, що віддає І stable, І beta
-// маніфести (та сама поведінка, що у справжнього worker.js для
-// launcher/launcher-version.json та launcher/launcher-version-beta.json).
 func fakeBetaManifestCDN(t *testing.T, stableVersion, betaVersion string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -123,10 +119,6 @@ func fakeBetaManifestCDN(t *testing.T, stableVersion, betaVersion string) *httpt
 	return srv
 }
 
-// TestCheckBetaChannelFindsNewerBeta — репродукція скарги «канал beta,
-// у beta вклали нову версію, а лаунчер каже "актуальна версія"». Стабільна
-// версія на CDN = поточна, бета — новіша: при каналі beta Check() має
-// знайти оновлення (той самий результат, що в апдейтера).
 func TestCheckBetaChannelFindsNewerBeta(t *testing.T) {
 	srv := fakeBetaManifestCDN(t, "2.1.0", "2.1.0.1")
 
@@ -147,10 +139,7 @@ func TestCheckBetaChannelFindsNewerBeta(t *testing.T) {
 	}
 }
 
-// TestCheckBetaChannelStableHigherStillFindsStable — beta-маніфест старіший
-// або відсутній: Check у каналі beta має впасти на stable (не «скотитись»
-// нижче актуальної версії). Тут stable новіша за поточну — оновлення все одно
-// має бути знайдено, але версія — зі stable.
+// TestCheckBetaChannelStableHigherStillFindsStable — beta-маніфест старіший або відсутній.
 func TestCheckBetaChannelStableHigherStillFindsStable(t *testing.T) {
 	srv := fakeBetaManifestCDN(t, "2.2.0", "2.1.5")
 
@@ -171,11 +160,9 @@ func TestCheckBetaChannelStableHigherStillFindsStable(t *testing.T) {
 	}
 }
 
-// TestCheckBetaChannelNoBetaFileFallsBackToStable — beta-маніфесту на CDN
-// немає (404): канал beta тихо лишається на stable (та сама семантика, що
-// в апдейтера fetchBestRemoteManifest).
+// TestCheckBetaChannelNoBetaFileFallsBackToStable — beta-маніфесту на CDN немає (404).
 func TestCheckBetaChannelNoBetaFileFallsBackToStable(t *testing.T) {
-	srv := fakeManifestCDN(t, "2.2.0") // лише stable, beta → 404
+	srv := fakeManifestCDN(t, "2.2.0")
 
 	c := NewChecker("2.1.0")
 	c.SetToken("0123456789abcdef")
@@ -202,17 +189,15 @@ func TestCompare(t *testing.T) {
 		{"2.0.5", "2.1.0", -1},
 		{"1.9.0", "1.10.0", -1},
 		{"v2.0.1", "2.0.0", 1},
-		{"2.1.0-beta.1", "2.1.0", 0}, // pre-release суфікс відкидається
+		{"2.1.0-beta.1", "2.1.0", 0},
 		{"", "2.0.0", -1},
-		// Бета-схема: 4-й сегмент — бета-суфікс, а точковий 0 рівнозначний
-		// відсутності (2.1.5.0 == 2.1.5).
 		{"2.1.5", "2.1.5.0", 0},
 		{"2.1.5.0", "2.1.5", 0},
-		{"2.1.5.1", "2.1.5", 1},  // beta 2.1.5.1 ВИЩА за stable 2.1.5
-		{"2.1.5", "2.1.5.1", -1}, // і навпаки
+		{"2.1.5.1", "2.1.5", 1},
+		{"2.1.5", "2.1.5.1", -1},
 		{"2.1.5.1", "2.1.5.0", 1},
 		{"2.1.5.10", "2.1.5.9", 1},
-		{"2.1.5.1", "2.1.6", -1}, // мажорна перемога стабільної
+		{"2.1.5.1", "2.1.6", -1},
 		{"2.1.6", "2.1.5.9", 1},
 	}
 	for _, c := range cases {

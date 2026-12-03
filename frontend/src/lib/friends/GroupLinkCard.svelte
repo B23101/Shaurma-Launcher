@@ -1,21 +1,18 @@
 <script lang="ts" module>
-  // Попередній перегляд групи за токеном посилання. Кеш на рівні модуля: картка в чаті
-  // перемальовується часто (скрол, нові повідомлення) — на сервер ходимо один раз на токен.
+  import { errorText } from '../ui/errors'
+  // Попередній перегляд групи за токеном посилання.
   export interface LinkPreview { title: string; icon?: string; color?: string; members: number; max: number; joined?: boolean }
   type PeekResult =
     | { kind: 'ok'; pv: LinkPreview }
-    | { kind: 'gone' }        // посилання відкликано / прострочене / групи вже нема
-    | { kind: 'denied' }      // вступ заборонено (блокування)
-    | { kind: 'unknown' }     // сервер без link_peek, офлайн тощо — показуємо просту картку
+    | { kind: 'gone' }
+    | { kind: 'denied' }
+    | { kind: 'unknown' }
   const cache = new Map<string, Promise<PeekResult>>()
 </script>
 
 <script lang="ts">
   import { tip as launcherTip } from './tooltip'
 
-  // Картка запрошення в групу (посилання shaurma-launcher.org/group/join#…). Та сама мова оформлення,
-  // що й InviteCard / ModCard: обкладинка, велика іконка, назва, статистика, кнопка. Уся логіка вступу
-  // лишається в ShaurmaChat (onJoin) — тут лише попередній перегляд і розмітка.
   import { t } from '../i18n.svelte'
   import GroupAvatar from '../groups/GroupAvatar.svelte'
   import { safeGroupColor } from '../groups/groupTypes'
@@ -25,7 +22,6 @@
     token: string
     own?: boolean
     joining?: boolean
-    /** Щойно приєдналися через цю картку (сервер ще міг не віддати joined). */
     joined?: boolean
     onJoin: () => void
   } = $props()
@@ -38,13 +34,12 @@
     const p: Promise<PeekResult> = App.GroupRequest('link_peek', { token: tok })
       .then((r: any): PeekResult => (r?.preview?.title ? { kind: 'ok', pv: r.preview as LinkPreview } : { kind: 'unknown' }))
       .catch((e: unknown): PeekResult => {
-        const code = /social:([A-Za-z_ ]+)/.exec(String((e as any)?.message ?? e ?? ''))?.[1]?.trim().replace(/ /g, '_') ?? ''
+        const code = /social:([A-Za-z_ ]+)/.exec(errorText(e))?.[1]?.trim().replace(/ /g, '_') ?? ''
         if (code === 'not_found' || code === 'expired') return { kind: 'gone' }
         if (code === 'not_allowed') return { kind: 'denied' }
         return { kind: 'unknown' }
       })
     cache.set(tok, p)
-    // «unknown» не кешуємо: сервер могли оновити або мережа повернутись.
     p.then((r) => { if (r.kind === 'unknown') cache.delete(tok) })
     return p
   }
@@ -66,7 +61,7 @@
   // «1 учасник / 2 учасники / 5 учасників» за правилами множини поточної мови.
   function membersText(n: number): string {
     let cat = 'many'
-    try { cat = new Intl.PluralRules(document.documentElement.lang || 'uk').select(n) } catch { /* без Intl */ }
+    try { cat = new Intl.PluralRules(document.documentElement.lang || 'uk').select(n) } catch { }
     return t('groups.card.members.' + (cat === 'one' || cat === 'few' ? cat : 'many'), { n })
   }
 </script>
@@ -159,7 +154,6 @@
   .gl-spin { animation: gl-spin .8s linear infinite; }
   @keyframes gl-spin { to { transform: rotate(360deg); } }
 
-  /* Скелетон, поки йде запит */
   .gl-sk { display: block; border-radius: 7px; background: var(--bg-input-hi); animation: gl-pulse 1.2s ease-in-out infinite; }
   .gl-sk-av { width: 54px; height: 54px; border-radius: 15px; }
   .gl-sk-name { width: 62%; height: 14px; }

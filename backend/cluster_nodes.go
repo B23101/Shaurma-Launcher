@@ -12,9 +12,7 @@ import (
 	"shaurma-launcher-backend/internal/update"
 )
 
-// Пул VPS-вузлів для запитів до скінів/акаунтів/друзів. Створюється ліниво;
-// якщо Worker не віддав жодного вузла (єдиний VPS ще не зареєстровано, мережа),
-// усі запити йдуть прямо у Worker — поведінка як до кластера.
+// Пул VPS-вузлів для запитів до скінів/акаунтів/друзів.
 var (
 	nodePoolOnce sync.Once
 	nodePool     *nodes.Pool
@@ -36,8 +34,6 @@ func vpsPool() *nodes.Pool {
 }
 
 // p2pLobbyBase — база лобі P2P (/p2p/*): тепер його обслуговує вузол кластера (Postgres), а не Worker.
-// Беремо найкращий за ключем вузол; якщо кластер невідомий — запасно CDN (Worker віддасть 404, і лаунчер
-// покаже зрозумілу помилку, а не зависне). Викликається на кожен запит, тож Prime дешевий.
 func p2pLobbyBase() string {
 	vpsPool().Prime()
 	if bases := vpsPool().GatewayBases("p2p"); len(bases) > 0 {
@@ -46,9 +42,7 @@ func p2pLobbyBase() string {
 	return update.CDNBaseURL()
 }
 
-// nodeKeyFor — ключ розподілу. Скін за ніком завжди на одному вузлі (кеш
-// працює); авторизовані виклики розкидаються за хешем токена (токен не
-// зберігається й не логується — лише 4 байти його SHA-256).
+// nodeKeyFor — ключ розподілу.
 func nodeKeyFor(path, bearer string) string {
 	const pfx = "/api/skin/by-nick/"
 	if strings.HasPrefix(path, pfx) {
@@ -61,8 +55,7 @@ func nodeKeyFor(path, bearer string) string {
 	return "path:" + path
 }
 
-// socialWSURLNow — адреса WebSocket вузла з роллю social, якщо Worker її віддав;
-// інакше вбудована (як було). Підхоплюється при створенні соціального сервісу.
+// socialWSURLNow — адреса WebSocket вузла з роллю social, якщо Worker її віддав; інакше вбудована (як було).
 func socialWSURLNow() string {
 	vpsPool().Prime()
 	if u, ok := vpsPool().SocialWSURL(); ok {

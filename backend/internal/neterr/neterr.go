@@ -1,22 +1,15 @@
-// Package neterr перетворює сирі мережеві помилки Go (dial tcp ...
-// i/o timeout, no such host, connection refused, x509, context deadline
-// exceeded ...) у текст, зрозумілий звичайному користувачу, замість
-// технічного "Post \"https://...\": context deadline exceeded".
+// Package neterr перетворює сирі мережеві помилки Go.
 package neterr
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
-	"strings"
 )
 
-// IsNetwork повідомляє, чи є err мережевою проблемою (DNS, тайм-аут,
-// connection refused, TLS-збій, deadline exceeded) — на відміну від
-// логічної помилки застосунку (акаунт забанений, невірний код, 4xx/5xx
-// від сервера з конкретною причиною тощо). Використовується там, де
-// потрібно розрізнити "немає інтернету — можна впасти в офлайн" від
-// "щось справді не так з акаунтом — треба показати помилку як є".
+// IsNetwork повідомляє.
 func IsNetwork(err error) bool {
 	if err == nil {
 		return false
@@ -24,14 +17,13 @@ func IsNetwork(err error) bool {
 
 	var netErr net.Error
 	var dnsErr *net.DNSError
-	var opErr *net.OpError
 
 	switch {
 	case errors.As(err, &dnsErr):
 		return true
 	case errors.As(err, &netErr) && netErr.Timeout():
 		return true
-	case errors.As(err, &opErr) && strings.Contains(opErr.Err.Error(), "connection refused"):
+	case isConnRefused(err):
 		return true
 	case errors.Is(err, context.DeadlineExceeded):
 		return true
@@ -39,14 +31,7 @@ func IsNetwork(err error) bool {
 	return false
 }
 
-// Friendly перетворює err на людське повідомлення українською, якщо
-// розпізнає мережеву проблему. Якщо помилка невпізнана (наприклад,
-// логічна помилка застосунку) — повертає err без змін, щоб не
-// втратити корисний контекст для діагностики.
-//
-// what — коротко, що саме не вдалося (напр. "увійти в акаунт Microsoft",
-// "оновити сесію Microsoft", "завантажити список збірок"), підставляється
-// у шаблон повідомлення.
+// Friendly перетворює err на людське повідомлення українською, якщо розпізнає мережеву проблему.
 func Friendly(err error, what string) error {
 	if err == nil {
 		return nil
@@ -54,7 +39,6 @@ func Friendly(err error, what string) error {
 
 	var netErr net.Error
 	var dnsErr *net.DNSError
-	var opErr *net.OpError
 
 	switch {
 	case errors.As(err, &dnsErr):
@@ -65,11 +49,11 @@ func Friendly(err error, what string) error {
 		return errors.New("Не вдалося " + what + ": сервер не відповів вчасно (тайм-аут з'єднання). " +
 			"Перевір інтернет, вимкни VPN/проксі, якщо він увімкнений, і спробуй ще раз.")
 
-	case errors.As(err, &opErr) && strings.Contains(opErr.Err.Error(), "connection refused"):
+	case isConnRefused(err):
 		return errors.New("Не вдалося " + what + ": сервер відмовив у з'єднанні. " +
 			"Можливо, він тимчасово недоступний, або з'єднання блокує фаєрвол/антивірус.")
 
-	case strings.Contains(err.Error(), "certificate") || strings.Contains(err.Error(), "x509"):
+	case isCertificate(err):
 		return errors.New("Не вдалося " + what + ": помилка перевірки безпечного з'єднання (сертифікат). " +
 			"Перевір, що системний час і дата виставлені правильно, і що антивірус не підміняє SSL-сертифікати.")
 
@@ -79,4 +63,13 @@ func Friendly(err error, what string) error {
 	}
 
 	return err
+}
+
+// isCertificate перевіряє, що TLS-з'єднання не пройшло перевірку сертифіката.
+func isCertificate(err error) bool {
+	var verifyErr *tls.CertificateVerificationError
+	var authorityErr x509.UnknownAuthorityError
+	var invalidErr x509.CertificateInvalidError
+	var hostErr x509.HostnameError
+	return errors.As(err, &verifyErr) || errors.As(err, &authorityErr) || errors.As(err, &invalidErr) || errors.As(err, &hostErr)
 }

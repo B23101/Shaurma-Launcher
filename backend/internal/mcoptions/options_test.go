@@ -38,7 +38,6 @@ func TestApplyNowCreatesFile(t *testing.T) {
 func TestApplyNowKeepsOtherKeys(t *testing.T) {
 	packDir := t.TempDir()
 	os.MkdirAll(filepath.Join(packDir, ".minecraft"), 0755)
-	// Чужий файл з опціями модів і видимою опцією.
 	other := map[string]string{
 		"lang":      "de_de",
 		"mod_foo":   "true",
@@ -67,7 +66,7 @@ func TestApplyNowKeepsOtherKeys(t *testing.T) {
 // ApplyNow з вимкненою функцією нічого не робить.
 func TestApplyNowDisabled(t *testing.T) {
 	packDir := t.TempDir()
-	d := model.DefaultMinecraftDefaults() // Enabled=false
+	d := model.DefaultMinecraftDefaults()
 	if err := ApplyNow(packDir, d); err != nil {
 		t.Fatalf("ApplyNow: %v", err)
 	}
@@ -76,11 +75,6 @@ func TestApplyNowDisabled(t *testing.T) {
 	}
 }
 
-// ApplyBeforeLaunch: якщо файл вже існує (незалежно від вмісту) — домальовує
-// «видимі» дефолтні опції поверх, не чіпаючи чужі ключі. Одноразовість
-// застосування — відповідальність ВИКЛИКАЧА (App.applyMinecraftDefaultsBeforeLaunch
-// звіряється з instance.json.MinecraftDefaultsApplied ПЕРЕД цим викликом);
-// сама функція такого стану не знає і маркерів у файлі не лишає.
 func TestApplyBeforeLaunchAppliesToExistingFile(t *testing.T) {
 	packDir := t.TempDir()
 	os.MkdirAll(filepath.Join(packDir, ".minecraft"), 0755)
@@ -120,7 +114,7 @@ func TestApplyBeforeLaunchDisabled(t *testing.T) {
 	if err := WriteFile(OptionsFilePath(packDir), map[string]string{"lang": "de_de"}); err != nil {
 		t.Fatal(err)
 	}
-	d := model.DefaultMinecraftDefaults() // Enabled=false
+	d := model.DefaultMinecraftDefaults()
 	ApplyBeforeLaunch(packDir, d)
 	m, _ := ParseFile(OptionsFilePath(packDir))
 	if m["lang"] != "de_de" {
@@ -142,7 +136,7 @@ func TestCopyVisible(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := WriteFile(OptionsFilePath(dst), map[string]string{
-		"lang":   "de_de",
+		"lang":    "de_de",
 		"mod_dst": "keep",
 	}); err != nil {
 		t.Fatal(err)
@@ -208,13 +202,13 @@ func TestImportFromPack(t *testing.T) {
 	packDir := t.TempDir()
 	os.MkdirAll(filepath.Join(packDir, ".minecraft"), 0755)
 	if err := WriteFile(OptionsFilePath(packDir), map[string]string{
-		"lang":                  "en_gb",
-		"guiScale":              "2",
-		"soundCategory_music":   "0.5",
-		"key_key.forward":       "key.keyboard.up",
-		"fullscreen":            "true",
-		"mouseSensitivity":      "0.75",
-		"mod_zz":                "hidden",
+		"lang":                "en_gb",
+		"guiScale":            "2",
+		"soundCategory_music": "0.5",
+		"key_key.forward":     "key.keyboard.up",
+		"fullscreen":          "true",
+		"mouseSensitivity":    "0.75",
+		"mod_zz":              "hidden",
 	}); err != nil {
 		t.Fatal(err)
 	}

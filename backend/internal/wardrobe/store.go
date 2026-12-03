@@ -15,30 +15,16 @@ import (
 	"shaurma-launcher-backend/internal/store"
 )
 
-// Store — локальне сховище пресетів гардеробу. Джерело правди — SQLite
-// (таблиця wardrobe_presets, один JSON-блоб на акаунт); файловий фолбек
-// (st == nil) — для тестів.
-//
-// Пресети зберігаються ОКРЕМО для кожного ліцензійного (Microsoft) акаунта:
-// формат блоба —
-//
-//	{ "version": 2, "byAccount": { "<accountID>": [ SkinPreset, ... ], ... } }
-//
-// і при зміні активного акаунта гардероб показує саме пресети цього акаунта.
-//
-// Міграція: старий лаунчер писав плоский масив SkinPreset. Такий документ
-// розпізнається при завантаженні і віддається першому акаунту, який
-// відкриє гардероб (запозичення старого інвентаря без втрати даних),
-// після чого зберігається вже у per-account форматі.
+// Store — локальне сховище пресетів гардеробу.
 type Store struct {
-	dir  string // теку, де лежать PNG-файли скінів/плащів (постійні дані)
-	path string // файловий фолбек (st == nil): .../presets.json
+	dir  string
+	path string
 	st   *store.Store
 
 	mu        sync.Mutex
-	username  string // акаунт, чиї пресети завантажені в пам'ять
+	username  string
 	byAccount map[string][]model.SkinPreset
-	legacy    []model.SkinPreset // presets.json старого (плоского) формату
+	legacy    []model.SkinPreset
 }
 
 // NewStore створює сховище з файловим бекендом (тести/dev).
@@ -54,8 +40,6 @@ func NewStore(skinsDir string) *Store {
 }
 
 // NewStoreDB створює сховище з бекендом у SQLite (таблиця wardrobe_presets).
-// Блоб на акаунт зберігається в БД; PNG-файли скінів — як і раніше в
-// skinsDir (постійні дані користувача).
 func NewStoreDB(st *store.Store, skinsDir string) *Store {
 	s := &Store{
 		dir:       skinsDir,
@@ -79,14 +63,9 @@ func (s *Store) load() {
 	s.loadLocked()
 }
 
-// loadLocked читає пресети з БД (блоб акаунта = byAccount[accountID])
-// або з файлу. Для БД весь byAccount зберігається як ОДИН блоб на акаунт
-// (кожен акаунт — окремий рядок), тому в пам'ять завантажуємо лише
-// активний акаунт; legacy-інвентар (з файлу) лишається у файловому режимі.
+// loadLocked читає пресети з БД (блоб акаунта = byAccount[accountID]) або з файлу.
 func (s *Store) loadLocked() {
 	if s.st != nil {
-		// БД: шукаємо будь-який збережений блоб — їх може бути кілька
-		// (по акаунту), тому тягнемо всі і збираємо в byAccount.
 		all, err := s.st.LoadAllWardrobePresets()
 		if err != nil {
 			s.byAccount = map[string][]model.SkinPreset{}
@@ -103,7 +82,6 @@ func (s *Store) loadLocked() {
 				legacy = append(legacy, doc.Legacy...)
 				continue
 			}
-			// Старий формат у блобі: плоский масив.
 			var list []model.SkinPreset
 			if json.Unmarshal([]byte(data), &list) == nil && list != nil {
 				out[uname] = list
@@ -119,7 +97,6 @@ func (s *Store) loadLocked() {
 		return
 	}
 
-	// Новий формат (v2): { version, byAccount, legacy }
 	var doc storeDoc
 	if json.Unmarshal(data, &doc) == nil && doc.ByAccount != nil {
 		s.byAccount = doc.ByAccount
@@ -127,7 +104,6 @@ func (s *Store) loadLocked() {
 		return
 	}
 
-	// Старий формат: плоский масив пресетів → legacy-інвентар.
 	var list []model.SkinPreset
 	if json.Unmarshal(data, &list) == nil && list != nil {
 		s.byAccount = map[string][]model.SkinPreset{}
@@ -145,7 +121,6 @@ func (s *Store) save() error {
 		Legacy:    s.legacy,
 	}
 	if s.st != nil {
-		// В БД кожен акаунт зберігаємо окремим рядком з ЙОГО блобом (за ніком).
 		for uname, presets := range s.byAccount {
 			sub := storeDoc{Version: 2, ByAccount: map[string][]model.SkinPreset{uname: presets}, Legacy: s.legacy}
 			subData, err := json.Marshal(sub)
@@ -158,15 +133,10 @@ func (s *Store) save() error {
 		}
 		return nil
 	}
-	// Атомарний запис (tmp + rename): краш посеред запису не має лишити
-	// обрізаний presets.json — інакше гардероб «забув» би всі пресети.
 	return atomicfile.WriteJSONAtomic(s.path, doc)
 }
 
 // List повертає пресети конкретного акаунта (копія, безпечна для фронтенду).
-// Якщо в акаунта ще немає своїх пресетів, а в файлі лишився legacy-інвентар
-// старого лаунчера — він "усиновлюється" цим акаунтом і файл переписується
-// вже у per-account форматі.
 func (s *Store) List(username string) []model.SkinPreset {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -185,13 +155,6 @@ func (s *Store) List(username string) []model.SkinPreset {
 }
 
 // Save додає новий пресет або оновлює існуючий за ID в межах акаунта.
-//
-// Дедуплікація: skinPath/capePath — це ~/.shaurma/skins/{sha256}.png,
-// тобто однаковий вміст файлу завжди дає однаковий шлях (writeTexture).
-// Тому "два однакових пресети" означає (skinPath, capePath, slimArms)
-// вже присутні під ІНШИМ ID — у такому разі новий запис не створюється,
-// повертається наявний пресет (як того вимагає правило "2 однакових
-// пресетів бути не може").
 func (s *Store) Save(username string, p model.SkinPreset) (model.SkinPreset, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -207,9 +170,9 @@ func (s *Store) Save(username string, p model.SkinPreset) (model.SkinPreset, err
 
 	for i, existing := range list {
 		if existing.ID == p.ID {
-		list[i] = p
-		s.byAccount[username] = list
-		return p, s.save()
+			list[i] = p
+			s.byAccount[username] = list
+			return p, s.save()
 		}
 	}
 
@@ -224,16 +187,12 @@ func (s *Store) Save(username string, p model.SkinPreset) (model.SkinPreset, err
 	return p, s.save()
 }
 
-// isSameLook порівнює "вигляд" двох пресетів: однакова текстура скіна,
-// однаковий плащ (або обидва без плаща) і однаковий тип рук.
+// isSameLook порівнює "вигляд" двох пресетів.
 func isSameLook(a, b model.SkinPreset) bool {
 	return a.SkinPath == b.SkinPath && a.CapePath == b.CapePath && a.SlimArms == b.SlimArms
 }
 
-// Reorder переставляє пресети акаунта у порядок, заданий списком presetIDs
-// (повний список, не дельта). Відсутні у списку пресети лишаються в кінці
-// у старому порядку; невідомі ID ігноруються. Зберігає файл і повертає
-// новий (уже впорядкований) список.
+// Reorder переставляє пресети акаунта у порядок, заданий списком presetIDs (повний список, не дельта).
 func (s *Store) Reorder(username string, presetIDs []string) []model.SkinPreset {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -244,9 +203,6 @@ func (s *Store) Reorder(username string, presetIDs []string) []model.SkinPreset 
 		order[id] = i
 	}
 
-	// Стабільне сортування за індексом у новому порядку; пресети, яких
-	// немає у presetIDs (напр. щойно доданий), отримують великий індекс і
-	// лишаються в кінці у старому відносному порядку.
 	sorted := make([]model.SkinPreset, len(list))
 	copy(sorted, list)
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -261,7 +217,7 @@ func (s *Store) Reorder(username string, presetIDs []string) []model.SkinPreset 
 		if bok {
 			return false
 		}
-		return false // обидва невідомі — стабільний порядок зберігає поточний
+		return false
 	})
 
 	s.byAccount[username] = sorted
@@ -269,8 +225,7 @@ func (s *Store) Reorder(username string, presetIDs []string) []model.SkinPreset 
 	return sorted
 }
 
-// Delete видаляє пресет за ID в межах акаунта. Не повертає помилку, якщо
-// ID не знайдено.
+// Delete видаляє пресет за ID в межах акаунта.
 func (s *Store) Delete(username, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -286,13 +241,7 @@ func (s *Store) Delete(username, id string) error {
 	return s.save()
 }
 
-// RenameAccount переносить усі пресети з одного ключа (старий нік офлайн-
-// акаунта) на інший (новий нік) — викликається при перейменуванні офлайн-
-// акаунта (див. App.RenameOfflineAccount), щоб гардероб не "загубив"
-// збережені пресети через те, що вони лежали під старим ніком.
-// Якщо новий нік уже мав свої пресети — старі дописуються ПІСЛЯ них
-// (дедуп у Save тут не застосовується: це прямий перенос списку).
-// no-op, якщо oldUsername == newUsername або в старого ніка нема пресетів.
+// RenameAccount переносить усі пресети з одного ключа (старий нік офлайн- акаунта) на інший (новий нік).
 func (s *Store) RenameAccount(oldUsername, newUsername string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -312,12 +261,7 @@ func (s *Store) RenameAccount(oldUsername, newUsername string) error {
 // SkinsDir — каталог, куди зберігаються PNG-файли скінів/плащів пресетів.
 func (s *Store) SkinsDir() string { return s.dir }
 
-// AllReferencedTextures повертає всі шляхи до PNG (skin/cape), на які
-// посилається ХОЧА Б один пресет (будь-якого акаунта, включно з legacy).
-// Використовується maintenance-ботом: файл у skins/, якого тут НЕМАЄ, —
-// сирота (його останній пресет видалили), його можна безпечно прибрати.
-// Один і той самий PNG може згадуватись у кількох пресетах (текстури
-// дедуплікуються за вмістом), тому саме цей перелік — джерело правди.
+// AllReferencedTextures повертає всі шляхи до PNG (skin/cape).
 func (s *Store) AllReferencedTextures() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

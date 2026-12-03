@@ -18,15 +18,12 @@ type lastInputInfo struct {
 	dwTime uint32
 }
 
-// systemIdleDuration — скільки часу в поточному сеансі не було ні миші, ні
-// клавіатури (GetLastInputInfo). false — не вдалось визначити.
+// systemIdleDuration — скільки часу в поточному сеансі не було ні миші, ні клавіатури (GetLastInputInfo).
 func systemIdleDuration() (time.Duration, bool) {
 	li := lastInputInfo{cbSize: uint32(unsafe.Sizeof(lastInputInfo{}))}
 	if r, _, _ := procGetLastInputInfo.Call(uintptr(unsafe.Pointer(&li))); r == 0 {
 		return 0, false
 	}
 	tick, _, _ := procGetTickCount.Call()
-	// GetTickCount — 32 біти й переповнюється раз на ~49 діб; віднімання в
-	// uint32 коректне і через переповнення.
 	return time.Duration(uint32(tick)-li.dwTime) * time.Millisecond, true
 }

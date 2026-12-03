@@ -1,16 +1,5 @@
 package java
 
-// ── Провайдери Java (як у Modrinth App / Prism) ──────────────────────────
-//
-// mojang   — рантайми з маніфесту Mojang (типово, installer.go);
-// adoptium — Eclipse Temurin (api.adoptium.net);
-// zulu     — Azul Zulu (api.azul.com).
-//
-// Кожен провайдер × мажор живе у своїй теці <javaDir>/<провайдер>-<мажор>/,
-// тож Java від різних провайдерів не перетирають одна одну. Архів качається
-// лише з https-хостів провайдера, звіряється з SHA-256 з API провайдера і
-// розпаковується через os.Root (жоден запис архіву не вийде за межі теки).
-
 import (
 	"archive/tar"
 	"archive/zip"
@@ -71,7 +60,7 @@ type vendorPackage struct {
 	SHA256  string
 	Size    int64
 	Version string
-	Archive string // zip | tar.gz
+	Archive string
 }
 
 type vendorMarker struct {
@@ -93,9 +82,7 @@ func (j *Installer) ProviderExePath(provider string, major int) string {
 	return filepath.Join(j.ProviderDir(provider, major), "bin", exeName())
 }
 
-// EnsureProviderMajor ставить (за потреби) Java потрібного мажора від обраного
-// провайдера і повертає шлях до виконуваного файлу. mojang/"" — звичайний шлях
-// через маніфест Mojang (component з version.json враховується).
+// EnsureProviderMajor ставить.
 func (j *Installer) EnsureProviderMajor(provider string, major int, component string) (string, error) {
 	if provider == "" || provider == ProviderMojang {
 		return j.EnsureMajorWithComponent(major, component)
@@ -130,8 +117,6 @@ func (j *Installer) EnsureProviderMajor(provider string, major int, component st
 	return exe, nil
 }
 
-// ── Пошук пакета в API провайдера ────────────────────────────────────────
-
 func vendorOS() string {
 	switch runtime.GOOS {
 	case "windows":
@@ -159,7 +144,6 @@ func vendorArchive() string {
 func (j *Installer) resolveVendor(ctx context.Context, provider string, major int) (vendorPackage, error) {
 	switch provider {
 	case ProviderAdoptium:
-		// JRE є не для кожного мажора — тоді беремо JDK (теж запускає гру).
 		for _, image := range []string{"jre", "jdk"} {
 			pkg, err := j.resolveAdoptium(ctx, major, image)
 			if err == nil {
@@ -301,8 +285,6 @@ func safeToken(s string) bool {
 	return true
 }
 
-// ── Мережа: лише https-хости провайдерів ────────────────────────────────
-
 func vendorURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
@@ -331,8 +313,6 @@ func (j *Installer) vendorClient() *http.Client {
 	}
 	return &cp
 }
-
-// ── Встановлення ─────────────────────────────────────────────────────────
 
 func (j *Installer) installVendor(provider string, major int, pkg vendorPackage) error {
 	title := ProviderTitle(provider)
@@ -450,7 +430,6 @@ func (j *Installer) downloadVendor(pkg vendorPackage, sum []byte, dest string, m
 	if err := out.Close(); err != nil {
 		return err
 	}
-	// Розмір у метаданих Azul округлений, тож повноту гарантує лише SHA-256.
 	if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), hex.EncodeToString(sum)) {
 		return fmt.Errorf("%s: контрольна сума архіву Java не збігається — файл пошкоджений або підмінений", title)
 	}
@@ -582,7 +561,6 @@ func extractTarGzSafe(src, dst string, cancelled func() bool) error {
 			}
 			total += n
 		default:
-			// посилання й спецфайли не розпаковуємо (для запуску гри не потрібні)
 		}
 	}
 }
@@ -609,8 +587,7 @@ func writeRootFile(root *os.Root, rel string, r io.Reader, budget int64, perm fs
 	return n, nil
 }
 
-// findJavaHome шукає в розпакованому архіві теку, де лежить bin/<java>
-// (zip/tar мають кореневу теку, на macOS — ще Contents/Home).
+// findJavaHome шукає в розпакованому архіві теку, де лежить bin/<java>.
 func findJavaHome(dir string) (string, error) {
 	var found string
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {

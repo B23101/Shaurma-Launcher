@@ -57,14 +57,12 @@ func TestScanCandidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// logs/, .fabric/, .DS_Store, .connector не мають з'явитись.
 	for _, c := range cands {
 		if strings.Contains(c.Path, "logs") || strings.Contains(c.Path, ".fabric") ||
 			strings.Contains(c.Path, ".DS_Store") || strings.Contains(c.Path, ".connector") {
 			t.Errorf("never-exportable шлях потрапив у кандидатів: %s", c.Path)
 		}
 	}
-	// Дефолтний вибір: mods/config/resourcepacks/shaderpacks — так, saves — ні.
 	byPath := map[string]ExportCandidate{}
 	for _, c := range cands {
 		byPath[c.Path] = c
@@ -77,16 +75,13 @@ func TestScanCandidates(t *testing.T) {
 	}
 }
 
-// Сама тека saves лишається у списку кандидатів ОДНИМ вузлом (щоб її можна
-// було вибрати цілком), але її вміст (світи, файли світів) не перелічується.
+// Сама тека saves лишається у списку кандидатів одним вузлом (щоб її можна було вибрати цілком).
 func TestScanCandidatesSavesShallow(t *testing.T) {
 	dir := writeTestPack(t)
-	// Додатковий "важкий" вміст світу поверх writeTestPack — якби сканування
-	// заходило всередину saves/, ці шляхи потрапили б у результат.
 	extra := map[string]string{
-		"saves/world1/region/r.0.0.mca":  "region-bytes",
-		"saves/world1/playerdata/x.dat":  "player-bytes",
-		"saves/world2/level.dat":         "level2-bytes",
+		"saves/world1/region/r.0.0.mca": "region-bytes",
+		"saves/world1/playerdata/x.dat": "player-bytes",
+		"saves/world2/level.dat":        "level2-bytes",
 	}
 	for rel, content := range extra {
 		p := filepath.Join(dir, filepath.FromSlash(rel))
@@ -120,6 +115,48 @@ func TestScanCandidatesSavesShallow(t *testing.T) {
 	}
 }
 
+func TestListCandidateEntriesReadsOneFolder(t *testing.T) {
+	dir := writeTestPack(t)
+	regionFile := filepath.Join(dir, "saves", "world1", "region", "r.0.0.mca")
+	if err := os.MkdirAll(filepath.Dir(regionFile), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(regionFile, []byte("region"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		folder string
+		paths  []string
+	}{
+		{"", []string{"config", "mods", "resourcepacks", "saves", "shaderpacks", "options.txt"}},
+		{"saves", []string{"saves/world1"}},
+		{"saves/world1", []string{"saves/world1/region", "saves/world1/level.dat"}},
+		{"saves/world1/region", []string{"saves/world1/region/r.0.0.mca"}},
+		{"mods", []string{"mods/create.jar", "mods/jei.jar.disabled"}},
+	} {
+		t.Run(tc.folder, func(t *testing.T) {
+			entries, err := ListCandidateEntries(dir, tc.folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			paths := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				paths = append(paths, entry.Path)
+			}
+			if strings.Join(paths, ",") != strings.Join(tc.paths, ",") {
+				t.Fatalf("paths = %v, want %v", paths, tc.paths)
+			}
+		})
+	}
+
+	for _, folder := range []string{"../", "saves/../mods", "logs", "mods/.connector"} {
+		if _, err := ListCandidateEntries(dir, folder); err == nil {
+			t.Errorf("expected an error for folder %q", folder)
+		}
+	}
+}
+
 func TestSelection(t *testing.T) {
 	sel := newExportSelection(
 		[]string{"mods", "config", "resourcepacks"},
@@ -144,13 +181,12 @@ func fakeResolver(t *testing.T, dir string) Resolver {
 	return fnResolver(func(hashes []string) (map[string]ResolvedFile, error) {
 		out := map[string]ResolvedFile{}
 		for _, h := range hashes {
-			// Хеш sha512 "create-jar-bytes" — порахуємо на льоту.
 			if h == sha512Hex("create-jar-bytes") {
 				out[h] = ResolvedFile{
-					URL: "https://cdn.modrinth.com/data/create.jar",
-					Sha1: sha1Hex("create-jar-bytes"),
-					Sha512: h,
-					Size: int64(len("create-jar-bytes")),
+					URL:     "https://cdn.modrinth.com/data/create.jar",
+					Sha1:    sha1Hex("create-jar-bytes"),
+					Sha512:  h,
+					Size:    int64(len("create-jar-bytes")),
 					ModName: "Create",
 					IconURL: "https://cdn.modrinth.com/icon.png",
 				}
@@ -164,12 +200,12 @@ func TestExportMrpack(t *testing.T) {
 	dir := writeTestPack(t)
 	outDir := t.TempDir()
 	req := ExportRequest{
-		Name:    "My Pack",
-		Version: "1.0.0",
-		Formats: []string{"mrpack"},
-		OutDir:  outDir,
-		Included: []string{"mods", "config", "resourcepacks", "shaderpacks"},
-		Excluded: nil,
+		Name:         "My Pack",
+		Version:      "1.0.0",
+		Formats:      []string{"mrpack"},
+		OutDir:       outDir,
+		Included:     []string{"mods", "config", "resourcepacks", "shaderpacks"},
+		Excluded:     nil,
 		Dependencies: map[string]string{"minecraft": "1.20.1", "fabric-loader": "0.15.0"},
 	}
 	res, err := Export(dir, outDir, req, func(hashes []string) (map[string]ResolvedFile, error) {
@@ -182,7 +218,6 @@ func TestExportMrpack(t *testing.T) {
 		t.Fatalf("очікували 1 mrpack, отримали %v", res.Files)
 	}
 
-	// Перевіряємо вміст архіву.
 	zr, err := zip.OpenReader(res.Files[0])
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +251,6 @@ func TestExportMrpack(t *testing.T) {
 	if idx.Dependencies["minecraft"] != "1.20.1" || idx.Dependencies["fabric-loader"] != "0.15.0" {
 		t.Errorf("dependencies невірні: %v", idx.Dependencies)
 	}
-	// create.jar резолвнувся → у files[], не в overrides.
 	foundCreate := false
 	for _, f := range idx.Files {
 		if f.Path == "mods/create.jar" {
@@ -228,7 +262,7 @@ func TestExportMrpack(t *testing.T) {
 				t.Error("sha1/sha512 мають бути")
 			}
 		}
-		if f.Path == "mods/jei.jar" { // .disabled → без суфікса
+		if f.Path == "mods/jei.jar" {
 			if f.Env["client"] != "optional" {
 				t.Errorf("jei.jar.disabled має бути optional, отримали %v", f.Env)
 			}
@@ -237,7 +271,6 @@ func TestExportMrpack(t *testing.T) {
 	if !foundCreate {
 		t.Error("create.jar не знайдено в files[]")
 	}
-	// config і shaderpacks — в overrides.
 	if !hasOverrides {
 		t.Error("очікували overrides/ в архіві (config, shaderpacks)")
 	}
@@ -247,9 +280,9 @@ func TestExportZipRoundTrip(t *testing.T) {
 	dir := writeTestPack(t)
 	outDir := t.TempDir()
 	req := ExportRequest{
-		Name:    "RoundTrip",
-		Formats: []string{"zip"},
-		OutDir:  outDir,
+		Name:     "RoundTrip",
+		Formats:  []string{"zip"},
+		OutDir:   outDir,
 		Included: []string{"mods", "config"},
 	}
 	res, err := Export(dir, outDir, req, nil, nil)
@@ -265,11 +298,9 @@ func TestExportZipRoundTrip(t *testing.T) {
 	for _, f := range zr.File {
 		names[f.Name] = true
 	}
-	// Файли в корені архіву у структурі .minecraft (як generic zip Prism).
 	if !names["mods/create.jar"] || !names["config/example.toml"] {
 		t.Errorf("zip має містити файли в корені: %v", names)
 	}
-	// Вимкнені моди теж експортуються (тіло, без резолву).
 	if !names["mods/jei.jar.disabled"] {
 		t.Error("zip має містити .disabled файл")
 	}
@@ -279,10 +310,10 @@ func TestExportNoFiles(t *testing.T) {
 	dir := writeTestPack(t)
 	outDir := t.TempDir()
 	req := ExportRequest{
-		Name:    "Empty",
-		Formats: []string{"mrpack"},
-		OutDir:  outDir,
-		Included: []string{"nonexistent-dir"}, // такої теки немає → нічого експортувати
+		Name:     "Empty",
+		Formats:  []string{"mrpack"},
+		OutDir:   outDir,
+		Included: []string{"nonexistent-dir"},
 	}
 	_, err := Export(dir, outDir, req, nil, nil)
 	if err == nil {

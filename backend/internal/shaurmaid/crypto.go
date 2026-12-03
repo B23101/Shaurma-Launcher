@@ -76,8 +76,7 @@ func registerMessage(nick, pub, slot, provider, typ, uuid, idToken string, ts in
 		hexOf(th[:]) + "\n" + strconv.FormatInt(ts, 10) + "\n" + nonce + "\n" + hwid
 }
 
-// OfflineUUID — UUID офлайн-профілю Minecraft з ніка (32 hex, без дефісів): дзеркало
-// accounts.OfflineUUIDHex на VPS. Неліцензійний акаунт передає саме його, сервер звіряє.
+// OfflineUUID — UUID офлайн-профілю Minecraft з ніка (32 hex, без дефісів).
 func OfflineUUID(nick string) string {
 	b := md5.Sum([]byte("OfflinePlayer:" + nick))
 	b[6] = b[6]&0x0f | 0x30
@@ -106,8 +105,7 @@ func recoverMessage(pub, slot, provider, idToken string, ts int64, nonce, hwid s
 		strconv.FormatInt(ts, 10) + "\n" + nonce + "\n" + hwid
 }
 
-// recoverMessageV2 — v2 підписує ще й revokeDeviceId (кого вилучити, якщо ліміт пристроїв) і
-// назву пристрою: руйнівне поле не можна підмінити в дорозі.
+// recoverMessageV2 — v2 підписує ще й revokeDeviceId (кого вилучити, якщо ліміт пристроїв) і назву пристрою.
 func recoverMessageV2(pub, slot, provider, idToken string, ts int64, nonce, hwid, revokeDeviceID, deviceName string) string {
 	th := sha256.Sum256([]byte(idToken))
 	return "shaurma-recover-v2\n" + pub + "\n" + slot + "\n" + provider + "\n" + hexOf(th[:]) + "\n" +

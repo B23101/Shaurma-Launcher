@@ -4,9 +4,9 @@
   import { recentInvitesStore } from './recentInvites'
   import { onMount, untrack } from 'svelte'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import FriendAvatar from './FriendAvatar.svelte'
   import { friendColor } from './friendHead'
   import { useGroupsStore } from '../groups/GroupsStore.svelte'
@@ -14,21 +14,6 @@
   import type { Group } from '../groups/groupTypes'
   import type { LocalServer, TempInvite, TempVoiceInfo, SocialFriend } from '../types'
 
-  // Модальне вікно «Запросити у мій світ»: LAN-світ або локальний сервер → тимчасовий P2P-доступ
-  // лише для обраних друзів. Доступ живе, поки відкритий світ.
-  //
-  // ЧОТИРИ ДЖЕРЕЛА, у порядку зверху вниз (спершу те, що вже відкрито):
-  //   1. уже відкриті тимчасові доступи (ListTempInvites) — найтиповіший
-  //      випадок: світ відкрито, треба лише докликати друга;
-  //   2. P2P-СЕРВЕР, ЯКИЙ УЖЕ ПРАЦЮЄ (ListP2PHosts + ListP2PAddresses) — не
-  //      тимчасовий, а постійна кімната сервера: можна поділитися нею, не
-  //      піднімаючи жодного нового тунелю; резервованою
-  //      SendChatServerInvite-карткою у чаті;
-  //   3. LAN-світ на цьому ПК (ScanLocalServers);
-  //   4. порт вручну.
-  //
-  // Окремі друзі отримують приватні запрошення, групи — одне повідомлення у груповому чаті.
-  // Доступ до тимчасового світу для учасників групи видає сервер через InviteGroupToWorld.
   let {
     friends = [] as SocialFriend[],
     preselectGroup = '',
@@ -38,7 +23,6 @@
 
   const gs = useGroupsStore()
 
-  // Антиспам повторних запрошень: «друг|адреса» → час останньої відправки (живе, поки відкрито застосунок).
   const recentInvites = recentInvitesStore
   let scanning = $state(false)
   let found = $state<LocalServer[]>([])
@@ -47,7 +31,6 @@
   let picked = $state<LocalServer | null>(null)
   let existing = $state<TempInvite[]>([])
   let useExisting = $state('')
-  // Серверні P2P-кімнати, які ЗАРАЗ працюють (не тимчасові).
   let serverRooms = $state<{ sub: string; address: string; name: string; players: number; online: boolean; version: string }[]>([])
   let useServer = $state('')
   // svelte-ignore state_referenced_locally
@@ -62,7 +45,6 @@
   const invitedSet = $derived(new Set(existing.find((x) => x.id === useExisting)?.guests ?? []))
   const freshFound = $derived(found.filter((s) => !existing.some((e) => e.meta.port === s.port)))
 
-  // Групи (лише ті, де є хтось, крім мене) і їхній склад.
   const myId = $derived(gs?.me ?? '')
   const groupList = $derived<Group[]>(gs?.enabled ? gs.groups.filter((g) => g.members.some((m) => m.accountId !== myId)) : [])
   const selectedGroups = $derived(groupList.filter((g) => chosenGroups.has(g.id)))
@@ -73,7 +55,6 @@
   const pendingFriends = $derived(friends.filter((f) => !invitedSet.has(f.accountId)))
   const allSelected = $derived(pendingFriends.length > 0 && pendingFriends.every((f) => chosen.has(f.accountId)))
 
-  // Пошук і фільтр друзів + сортування «спершу ті, хто в мережі».
   let q = $state('')
   let onlyOnline = $state(false)
   const rank = (f: SocialFriend) => {
@@ -93,10 +74,6 @@
   const chosenFriends = $derived(friends.filter((f) => chosen.has(f.accountId) && !invitedSet.has(f.accountId)))
   const sourceChosen = $derived(!!(picked || useExisting || useServer))
 
-  // ── Голосовий чат (UDP) ──────────────────────────────────────────────
-  // Simple Voice Chat / Plasmo Voice мають СВІЙ UDP-порт (у конфігу -1/0 = порт світу), тож
-  // тунель треба вести саме на нього, а не на порт світу. «Авто» бере порт із конфігу мода
-  // збірки, «Свій» дає вписати вручну, «Вимк.» — без голосу.
   let voice = $state<TempVoiceInfo | null>(null)
   let udpMode = $state<'auto' | 'custom' | 'off'>('auto')
   let udpCustom = $state('')
@@ -140,10 +117,7 @@
     return t('social.status.offline')
   }
 
-  // loadServerRooms — ПОСТІЙНІ P2P-кімнати серверів цього акаунта (не тимчасові).
-  // Беремо всі збережені адреси з книги, а не лише активні: картка-запрошення в чаті
-  // сама показує онлайн/офлайн, тож запросити друга на вимкнений сервер теж можна.
-  // Назва — людська (за id сервера з мітки адреси); активні — зверху.
+  // loadServerRooms — постійні P2P-кімнати серверів цього акаунта (не тимчасові).
   async function loadServerRooms() {
     try {
       const [hosts, addrs, servers] = await Promise.all([
@@ -160,7 +134,6 @@
         const sub = String(a?.subdomain || '')
         if (!sub || /^tmp[0-9]-/.test(sub) || a.label === 'temp-invite' || !a.label) continue
         const srv = byId.get(a.label)
-        // Мітка вказує на сервер, якого вже немає (видалено) — запрошувати нікуди.
         if (!srv && !/^port-/.test(String(a.label))) continue
         const h = live.get(sub)
         out.push({
@@ -174,7 +147,6 @@
       }
       out.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
       serverRooms = out
-      // Нічого іншого не вибрано — одразу підсвічуємо перший постійний сервер.
       if (!useServer && !useExisting && !picked && out.length) useServer = out[0].sub
     } catch { serverRooms = [] }
   }
@@ -232,13 +204,8 @@
     let partial = false
     try {
       if (useServer) {
-        // Кімната сервера вже працює — жодного нового тунелю не піднімаємо:
-        // шлемо звичайну картку-запрошення з її адресою. Гість зайде прямо,
-        // бо доступ у кімнати вже налаштований. Групи отримують окрему картку.
         const room = serverRooms.find((r) => r.sub === useServer)
         if (!room) { err = 'Кімната більше не працює'; return }
-        // ttl -1 = постійне запрошення: картка в чаті показує стан сервера (онлайн/офлайн/видалено).
-        // Антиспам: те саме запрошення цьому другу не шлемо знову 10 хвилин.
         let sent = 0, failed = 0, lastErr: unknown = null
         for (const id of [...chosen].filter((x) => friendIdSet.has(x))) {
           const key = id + '|' + room.address
@@ -263,7 +230,6 @@
         )
       } else if (useExisting || picked) {
         if (!tempId && !udpValid) { err = 'UDP-порт голосу — число від 1 до 65535'; return }
-        // 1) окремі друзі
         const friendIds = [...chosen].filter((id) => !invitedSet.has(id))
         if (friendIds.length) {
           const ti = tempId
@@ -272,7 +238,6 @@
           tempId = ti?.id ?? tempId
           partial = true
         }
-        // 2) групи: сервер бере ПОТОЧНИЙ склад групи; наступні групи йдуть у той самий доступ
         for (const g of selectedGroups.filter((x) => !groupFullyInvited(x))) {
           const ti = await App.InviteGroupToWorld(g.id, tempId, tempId ? 0 : (picked?.port ?? 0), tempId ? 0 : udpValue)
           tempId = ti?.id ?? tempId
@@ -284,8 +249,6 @@
       onclose()
     } catch (e) {
       err = String(e)
-      // Частину запрошень уже надіслано (напр. друзям, а група не пройшла) — оновлюємо список доступів,
-      // щоб повторне натискання не дублювало вже запрошених.
       if (partial) {
         App.ListTempInvites().then((l) => { existing = l ?? existing; if (tempId) { useExisting = tempId; picked = null; useServer = '' } }).catch(() => {})
       }
@@ -314,7 +277,6 @@
          icon="ti-door-enter" color="var(--orange)" size="xl" bodyClass="inv-ui" onclose={onclose}>
   <div class="inv-body" data-testid="temp-invite-modal">
 
-    <!-- ── Крок 1: що відкриваємо (ліворуч) ── -->
     <section class="inv-step inv-left">
       <header class="inv-h">
         <span class="inv-num" class:done={sourceChosen}>{#if sourceChosen}<i class="ti ti-check"></i>{:else}1{/if}</span>
@@ -425,7 +387,6 @@
       </div>
     </section>
 
-    <!-- ── Крок 2: кого запрошуємо (праворуч, список зі скролом) ── -->
     <section class="inv-step inv-right">
       <header class="inv-h">
         <span class="inv-num" class:done={willInvite > 0}>{#if willInvite > 0}<i class="ti ti-check"></i>{:else}2{/if}</span>
@@ -519,12 +480,6 @@
 </UiModal>
 
 <style>
-  /* Дві колонки: ліворуч «Що відкрити», праворуч «Кого запросити» зі своїм скролом.
-     Усі класи тут — з префіксом inv-, а НЕ ti-: «ti-*» належить шрифту іконок Tabler
-     (.ti-search, .ti-radio, .ti-tools, .ti-chip, .ti-stack, .ti-x мають власні гліфи
-     через ::before — саме вони малювали дивні «прямокутники» й кружок у картці).
-     Скролбар: нативний у WebView має білі стрілки, тому в списках він приховано,
-     а про прокрутку натякає м'яке затухання країв (.inv-scroll). */
   :global(.inv-ui) { overflow-y: auto; scrollbar-width: none; }
   :global(.inv-ui)::-webkit-scrollbar { display: none; width: 0; height: 0; }
   .inv-scroll {
@@ -545,8 +500,6 @@
   }
   .inv-num.done { background: var(--orange); border-color: var(--orange); color: #111; transform: scale(1.06); }
   .inv-num i { font-size: 13px; }
-  /* Заголовок і лічильник — одним рядком: у вузькій колонці бейдж
-     переносився під текст і наїжджав на нього. */
   .inv-ht { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; font: 700 13px/1.2 var(--font-ui); color: var(--text); }
   .inv-ht em { flex: none; font-style: normal; min-width: 20px; height: 20px; box-sizing: border-box; display: inline-grid; place-items: center; padding: 0 6px; border-radius: 999px; background: rgba(var(--orange-rgb), .14); color: var(--orange); font: 800 var(--fs-min)/1 var(--font-ui); font-variant-numeric: tabular-nums; }
   .inv-h-act { margin-left: auto; flex: none; white-space: nowrap; }
@@ -611,7 +564,6 @@
   .inv-chip.on { border-color: rgba(34,197,94,.5); background: rgba(34,197,94,.1); color: var(--text); }
   .inv-chip.on i { color: #22c55e; }
 
-  /* Друзі: ОДНАКОВІ плитки (фіксована висота), 2 колонки, статус-крапка на голові, галочка — праворуч. */
   .inv-friends { display: flex; flex-direction: column; gap: 7px; flex: 1; min-height: 0; overflow-y: auto; padding: 8px 2px 10px 0; }
   .inv-fr {
     display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 52px; height: 52px; box-sizing: border-box; text-align: left;

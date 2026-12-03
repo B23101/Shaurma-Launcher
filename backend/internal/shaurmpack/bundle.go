@@ -8,49 +8,27 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/atomicfile"
+	"shaurma-launcher-backend/internal/fsutil"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	// BundleExtension — розширення файлу для групового паку.
 	BundleExtension = ".shaurmbundle"
 
-	// BundleManifestFile — шлях до маніфесту бандла в архіві.
 	BundleManifestFile = "bundle.json"
 
-	// BundleFilesFile — packs/<id>/files.json: файли збірки з онлайн-джерелом
-	// (їх байтів в архіві немає — імпорт качає їх за посиланнями). Відсутній у
-	// старих бандлах, де такі файли лежали в overrides/.
 	BundleFilesFile = "files.json"
 )
 
-// ─────────────────────────────────────────────────────────────────────────────
-// .shaurmbundle — формат групового експорту кількох збірок
-//
-// На відміну від .shaurmpack (одна збірка + версія), .shaurmbundle містить
-// кілька збірок БЕЗ версії — для бекапу, перенесення або шерингу набору збірок.
-//
-// Структура архіву:
-//   bundle.json                    — маніфест бандла (кількість збірок, launcher)
-//   packs/<packId>/instance.json   — налаштування кожної збірки
-//   packs/<packId>/overrides/      — файли кожної збірки
-//   packs/<packId>/bundled/        — файли, що могли б мати джерело, але його не знайдено
-//   packs/<packId>/files.json      — файли з онлайн-джерелом (байтів в архіві НЕМАЄ)
-//   packs/<packId>/icon.png        — іконка збірки
-//   packs/<packId>/background.png  — фон збірки
-// ─────────────────────────────────────────────────────────────────────────────
-
 // BundleManifest — головний маніфест .shaurmbundle файлу.
 type BundleManifest struct {
-	// Format — завжди "shaurmbundle" (для диференціації від .shaurmpack)
 	Format string `json:"format"`
 
-	// Паки в бандлі
 	Packs []BundlePackInfo `json:"packs"`
 
-	// Launcher metadata
 	Launcher    LauncherMeta `json:"launcher"`
 	CreatedAt   string       `json:"createdAt"`
 	Description string       `json:"description,omitempty"`
@@ -65,8 +43,8 @@ type BundlePackInfo struct {
 	MCVersion      string `json:"mcVersion"`
 	Loader         string `json:"loader"`
 	LoaderVersion  string `json:"loaderVersion,omitempty"`
-	IconPath       string `json:"iconPath,omitempty"`       // відносний шлях до icon.png
-	BackgroundPath string `json:"backgroundPath,omitempty"` // відносний шлях до background.png
+	IconPath       string `json:"iconPath,omitempty"`
+	BackgroundPath string `json:"backgroundPath,omitempty"`
 	FileCount      int    `json:"fileCount"`
 	BundledCount   int    `json:"bundledCount"`
 	ResolvedCount  int    `json:"resolvedCount"`
@@ -79,50 +57,34 @@ type BundleFiles struct {
 
 // BundleExportOptions — параметри експорту бандла.
 type BundleExportOptions struct {
-	// Packs — список збірок для експорту
 	Packs []BundlePackExport
 
-	// Launcher info
 	LauncherName    string
 	LauncherVersion string
 	LauncherBuild   int
 
-	// CurseForge/Modrinth resolvers
 	ResolveCurseForge func(sha1hex string, fileName string, fileSize int64) *CurseForgeSource
 	ResolveModrinth   func(sha1hex string, fileName string, fileSize int64) *ModrinthSource
 
-	// Batch-резолвери (пріоритетні) і кешований SHA-1 — див. ExportOptions.
 	ResolveModrinthBatch   ModrinthBatchResolver
 	ResolveCurseForgeBatch CurseForgeBatchResolver
 	SHA1Of                 func(absPath string) (string, error)
 
-	// Context — скасування експорту (nil = без скасування).
 	Context context.Context
 
-	// Description — опис бандла
 	Description string
 
-	// Progress — опційний колбек прогресу: викликається після кожної
-	// обробленої збірки з (done, total, packID).
 	Progress func(done, total int, packID string)
 
-	// OutPath — шлях до вихідного .shaurmbundle файлу
 	OutPath string
 }
 
 // BundlePackExport — дані однієї збірки для експорту в бандл.
 type BundlePackExport struct {
-	// PackData — JSON instance.json збірки
 	PackData []byte
-	// PackID — ідентифікатор збірки (має бути в PackData)
-	PackID  string
-	GameDir string // шлях до .minecraft/ збірки
+	PackID   string
+	GameDir  string
 
-	// IconFile / BackgroundFile — АБСОЛЮТНІ шляхи до файлів іконки/фону
-	// збірки. У лаунчері вони лежать у корені теки збірки (поруч з
-	// .minecraft/), а не всередині нього — ExportBundle інакше не зміг би
-	// їх знайти (стара логіка шукала відносно GameDir). Порожній шлях =
-	// збірка без іконки/фону.
 	IconFile       string
 	BackgroundFile string
 }
@@ -138,28 +100,16 @@ type BundleExportResult struct {
 
 // BundleImportOptions — параметри імпорту бандла.
 type BundleImportOptions struct {
-	// ShaurmBundlePath — шлях до .shaurmbundle файлу
 	ShaurmBundlePath string
 
-	// TargetBaseDir — базова тека куди створювати папки збірок
-	// (напр. installations/). Для кожної збірки створюється
-	// <TargetBaseDir>/<packId>/ з .minecraft/ всередині.
 	TargetBaseDir string
 
-	// IDMap — опційна мапа перейменувань ID збірок (оригінал → новий).
-	// Потрібна, коли в цільовій теці вже є збірка з тим самим ID — тоді
-	// архівний пак імпортується в теку <TargetBaseDir>/<новийID>/, а його
-	// записи в архіві переписуються під новий префікс.
 	IDMap map[string]string
 
-	// Progress — опційний колбек прогресу: після кожної розпакованої
-	// збірки (done, total, packID).
 	Progress func(done, total int, packID string)
 
-	// ResolveDownload — функція для завантаження файлів з CurseForge/Modrinth
 	ResolveDownload func(destPath string, pf PackFile) error
 
-	// ResolveDownloadHashed — швидкий потоковий шлях (див. ImportOptions).
 	ResolveDownloadHashed func(destPath string, pf PackFile) (sha1Hex string, err error)
 }
 
@@ -171,21 +121,39 @@ type BundleImportResult struct {
 
 // BundleImportPack — результат імпорту однієї збірки з бандла.
 type BundleImportPack struct {
-	PackID      string
-	Name        string
-	GameDir     string
-	FilesTotal  int
-	FilesCopied int
-	FilesLinked int
-	// FilesMissing — файли з онлайн-джерелом, які не вдалося завантажити
-	// (в архіві їх байтів немає).
+	PackID       string
+	Name         string
+	GameDir      string
+	FilesTotal   int
+	FilesCopied  int
+	FilesLinked  int
 	FilesMissing int
 }
 
 const maxBundlePacks = 1024
 
-// ExportBundle експортує кілька збірок в .shaurmbundle файл.
+// ExportBundle експортує кілька збірок в .shaurmbundle файл. Файл з'являється лише після успішного експорту.
 func ExportBundle(opts BundleExportOptions) (*BundleExportResult, error) {
+	if opts.OutPath == "" {
+		return exportBundleTo(opts)
+	}
+	final := opts.OutPath
+	var res *BundleExportResult
+	err := atomicfile.WriteVia(final, func(tmp string) error {
+		opts.OutPath = tmp
+		var err error
+		res, err = exportBundleTo(opts)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	res.OutPath = final
+	return res, nil
+}
+
+// exportBundleTo пише бандл у файл opts.OutPath.
+func exportBundleTo(opts BundleExportOptions) (*BundleExportResult, error) {
 	if opts.OutPath == "" {
 		return nil, fmt.Errorf("outPath порожній")
 	}
@@ -222,9 +190,6 @@ func ExportBundle(opts BundleExportOptions) (*BundleExportResult, error) {
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 
-	// Скільки збірок РЕАЛЬНО піде в архів (з даними й текою гри) — щоб
-	// лічильник прогресу (done/total) сходився в кінці, а не зависав на
-	// меншому числі через пропущені порожні збірки.
 	exportable := 0
 	for _, p := range opts.Packs {
 		if len(p.PackData) > 0 && p.GameDir != "" {
@@ -236,7 +201,6 @@ func ExportBundle(opts BundleExportOptions) (*BundleExportResult, error) {
 		return nil, fmt.Errorf("у бандлі дозволено до %d збірок", maxBundlePacks)
 	}
 
-	// Створюємо ZIP
 	outFile, err := os.Create(opts.OutPath)
 	if err != nil {
 		return nil, fmt.Errorf("створення файлу: %w", err)
@@ -248,21 +212,15 @@ func ExportBundle(opts BundleExportOptions) (*BundleExportResult, error) {
 	var totalFiles int
 	var totalSize int64
 
-	// Перша подія (0/total) — одразу, до першої збірки: експорт пакує
-	// збірки послідовно, і резолв/хешування файлів ПЕРШОЇ збірки може
-	// йти довго — без цієї події модалка «експорт папки» весь цей час
-	// висіла б на порожньому спінері без відсотків (виглядало як «0%»).
 	if opts.Progress != nil && exportable > 0 {
 		opts.Progress(0, exportable, "")
 	}
 
-	// Кожна збірка окремо
 	for _, pack := range opts.Packs {
 		if len(pack.PackData) == 0 || pack.GameDir == "" {
 			continue
 		}
 
-		// Парсимо instance.json для отримання полів
 		var packFields struct {
 			ID             string `json:"id"`
 			Name           string `json:"name"`
@@ -297,17 +255,10 @@ func ExportBundle(opts BundleExportOptions) (*BundleExportResult, error) {
 			LoaderVersion: packFields.LoaderVersion,
 		}
 
-		// Зберігаємо instance.json (налаштування збірки — сирий JSON)
 		if err := addBytesToZip(zipWriter, packPrefix+"instance.json", pack.PackData); err != nil {
 			return nil, fmt.Errorf("instance.json %s: %w", packID, err)
 		}
 
-		// Копіюємо іконку та фон. Спершу — абсолютні шляхи, передані
-		// викликачем (IconFile/BackgroundFile: у лаунчері вони лежать у
-		// корені теки збірки, поруч з .minecraft/), як fallback — стара
-		// логіка відносно GameDir. У бандл файл завжди пишеться під
-		// фіксованим ім'ям icon.png/background.png, а в маніфест
-		// записується саме це відносне ім'я — імпортер кладе файли туди ж.
 		iconSrc := pack.IconFile
 		if iconSrc == "" && packFields.IconPath != "" {
 			iconSrc = filepath.Join(pack.GameDir, filepath.FromSlash(packFields.IconPath))
@@ -331,10 +282,6 @@ func ExportBundle(opts BundleExportOptions) (*BundleExportResult, error) {
 			}
 		}
 
-		// Збір → хешування/резолв (пул + batch) → запис. Та сама логіка, що й
-		// в Export: файл з робочим джерелом у ZIP НЕ пишеться (його опис
-		// лежить у packs/<id>/files.json), нерозпізнане → bundled/, файли без
-		// можливого джерела (config…) → overrides/.
 		cands := collectCandidates(pack.GameDir, nil)
 		planned := planFiles(ctx, cands, rs, nil)
 		if cerr := ctx.Err(); cerr != nil {
@@ -344,7 +291,7 @@ func ExportBundle(opts BundleExportOptions) (*BundleExportResult, error) {
 		var sourced []PackFile
 		for _, pl := range planned {
 			if pl.err != nil {
-				continue // як і раніше: нечитаний файл пропускаємо
+				continue
 			}
 			totalSize += pl.size
 			switch pl.dest {
@@ -376,7 +323,6 @@ func ExportBundle(opts BundleExportOptions) (*BundleExportResult, error) {
 		}
 	}
 
-	// Пишемо bundle.json
 	bundleData, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("маніфест JSON: %w", err)
@@ -390,7 +336,7 @@ func ExportBundle(opts BundleExportOptions) (*BundleExportResult, error) {
 	}
 	outFile.Close()
 
-	hash, err := fileSHA1(opts.OutPath)
+	hash, err := fsutil.SHA1File(opts.OutPath)
 	if err != nil {
 		return nil, err
 	}
@@ -503,10 +449,6 @@ func ImportBundle(opts BundleImportOptions) (*BundleImportResult, error) {
 	}
 	result := &BundleImportResult{}
 
-	// Кожна збірка окремо. destID може відрізнятися від packInfo.ID через
-	// IDMap (колізія з уже встановленою збіркою) — файли в архіві лежать
-	// під префіксом packs/<оригінальнийID>/, але розпаковуються в теку
-	// <TargetBaseDir>/<destID>/.
 	total := len(bundle.Packs)
 	done := 0
 	for _, packInfo := range bundle.Packs {
@@ -556,12 +498,8 @@ func ImportBundle(opts BundleImportOptions) (*BundleImportResult, error) {
 			GameDir: gameDir,
 		}
 
-		// Проходимо по ZIP та розпаковуємо файли цієї збірки
 		packPrefix := "packs/" + packInfo.ID + "/"
 
-		// files.json (нові бандли): файли з онлайн-джерелом лежать ЛИШЕ тут
-		// (їх байтів в архіві немає). Старі бандли files.json не мають —
-		// там такі файли просто в overrides/.
 		var toDownload []PackFile
 		for _, pf := range readBundleFiles(entries[packInfo.ID], packPrefix) {
 			if _, err := safeDestination(gameDir, pf.Path); err != nil {
@@ -601,7 +539,6 @@ func ImportBundle(opts BundleImportOptions) (*BundleImportResult, error) {
 				}
 
 			case relInPack == "instance.json":
-				// Зберігаємо instance.json в корінь папки збірки
 				if err := importInstanceMetadata(f, packDir, destID); err != nil {
 					return nil, fmt.Errorf("instance.json %s: %w", packInfo.ID, err)
 				}
@@ -618,7 +555,6 @@ func ImportBundle(opts BundleImportOptions) (*BundleImportResult, error) {
 			}
 		}
 
-		// Паралельне завантаження файлів з джерел (ліміт workerCount).
 		if len(toDownload) > 0 {
 			var mu sync.Mutex
 			runPool(context.Background(), len(toDownload), func(i int) {
@@ -652,8 +588,11 @@ func ImportBundle(opts BundleImportOptions) (*BundleImportResult, error) {
 }
 
 // BundleToShaurmaPack конвертує один пак з бандла в .shaurmpack.
-// Використовується коли користувач хоче експортувати одну збірку з бандла.
 func BundleToShaurmaPack(bundlePath string, packID string, outPath string) error {
+	return atomicfile.WriteVia(outPath, func(tmp string) error { return bundleToShaurmaPack(bundlePath, packID, tmp) })
+}
+
+func bundleToShaurmaPack(bundlePath string, packID string, outPath string) error {
 	r, err := zip.OpenReader(bundlePath)
 	if err != nil {
 		return err
@@ -665,7 +604,6 @@ func BundleToShaurmaPack(bundlePath string, packID string, outPath string) error
 		return err
 	}
 
-	// Знаходимо потрібний пак
 	var packInfo *BundlePackInfo
 	for i := range bundle.Packs {
 		if bundle.Packs[i].ID == packID {
@@ -677,7 +615,6 @@ func BundleToShaurmaPack(bundlePath string, packID string, outPath string) error
 		return fmt.Errorf("збірку %q не знайдено в бандлі", packID)
 	}
 
-	// Створюємо .shaurmpack з файлів бандла
 	outFile, err := os.Create(outPath)
 	if err != nil {
 		return err
@@ -687,7 +624,6 @@ func BundleToShaurmaPack(bundlePath string, packID string, outPath string) error
 	zipWriter := zip.NewWriter(outFile)
 	defer zipWriter.Close()
 
-	// Читаємо instance.json з бандла
 	packPrefix := "packs/" + packID + "/"
 	for _, f := range r.File {
 		if !strings.HasPrefix(f.Name, packPrefix) {
@@ -695,7 +631,6 @@ func BundleToShaurmaPack(bundlePath string, packID string, outPath string) error
 		}
 		relInPack := strings.TrimPrefix(f.Name, packPrefix)
 
-		// Перейменовуємо префікси на формат .shaurmpack
 		var destName string
 		switch {
 		case strings.HasPrefix(relInPack, OverridesDir):
@@ -712,7 +647,6 @@ func BundleToShaurmaPack(bundlePath string, packID string, outPath string) error
 			continue
 		}
 
-		// Копіюємо файл
 		src, err := f.Open()
 		if err != nil {
 			continue
@@ -733,8 +667,6 @@ func BundleToShaurmaPack(bundlePath string, packID string, outPath string) error
 		src.Close()
 	}
 
-	// Конвертуємо instance.json → manifest.json
-	// (додаємо versionId якого немає в бандлі)
 	instancePath := packPrefix + "instance.json"
 	for _, f := range r.File {
 		if f.Name == instancePath {
@@ -743,15 +675,12 @@ func BundleToShaurmaPack(bundlePath string, packID string, outPath string) error
 				var inst map[string]interface{}
 				json.NewDecoder(src).Decode(&inst)
 				src.Close()
-				// Додаємо versionId
 				if _, ok := inst["versionId"]; !ok {
 					inst["versionId"] = "1.0.0"
 				}
-				// Файли з онлайн-джерелом (їх байтів у бандлі немає) — у files
 				if sourced := readBundleFiles(r.File, packPrefix); len(sourced) > 0 {
 					inst["files"] = sourced
 				}
-				// Пишемо як manifest.json
 				data, _ := json.MarshalIndent(inst, "", "  ")
 				addBytesToZip(zipWriter, ManifestFile, data)
 			}
@@ -761,8 +690,6 @@ func BundleToShaurmaPack(bundlePath string, packID string, outPath string) error
 
 	return nil
 }
-
-// fileSHA1ForBundle — обчислення SHA-1 (використовується тимчасово).
 
 // Imported instance settings are data, never permission to execute commands or use local paths.
 func importInstanceMetadata(f *zip.File, packDir, id string) error {

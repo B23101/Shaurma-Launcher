@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"shaurma-launcher-backend/internal/creds"
+	"shaurma-launcher-backend/internal/skinproxy"
 	"strings"
 	"time"
 
@@ -21,13 +22,6 @@ import (
 	"shaurma-launcher-backend/internal/social"
 	"shaurma-launcher-backend/internal/update"
 )
-
-// ── HTTP-клієнт до worker'а скін-системи ──────────────────────────────
-// Той самий стек заголовків, що й інші запити лаунчера: User-Agent +
-// X-Shaurma-Token (у shaurma-збірці це TOKEN_SHAURMA).
-func (a *App) skinHTTPClient() *http.Client {
-	return &http.Client{Timeout: 30 * time.Second}
-}
 
 func (a *App) skinRequest(method, path string, body []byte) (*http.Response, error) {
 	return vpsPool().Do(nodeKeyFor(path, ""), func(base string) (*http.Request, error) {
@@ -48,13 +42,7 @@ func (a *App) skinRequest(method, path string, body []byte) (*http.Response, err
 	})
 }
 
-// ═══════════════════════════════════════════════════════════════════════
-// Launch hook — викликається з LaunchInstance ПЕРЕД стартом JVM
-// ═══════════════════════════════════════════════════════════════════════
-// Спільний hook скінів для обох редакцій.
-// skinsDisabledFor — чи вимкнена скін-система Shaurma для ЦІЄЇ збірки:
-// перевизначення збірки (InstanceConfig.SkinSystemOverride) сильніше за
-// глобальне налаштування «Скіни» (DisableSkins); порожнє = успадкувати глобальне.
+// Launch hook — викликається з LaunchInstance перед стартом JVM Спільний hook скінів для обох редакцій.
 func (a *App) skinsDisabledFor(buildID string) bool {
 	switch a.cfg.GetInstanceConfig(buildID).SkinSystemOverride {
 	case "shaurma":
@@ -65,28 +53,22 @@ func (a *App) skinsDisabledFor(buildID string) bool {
 	return a.cfg.GetSettings().DisableSkins
 }
 
-func (a *App) prepareOfflineAccount(account model.Account, buildID, gameDir string) []string {
-	_ = gameDir // у теку гри нічого не пишемо: скін віддає Yggdrasil-API в рантаймі
+// msgSkinsDisabled — рядок консолі, коли збірка запускається без скінів Shaurma.
+const msgSkinsDisabled = "Скін-систему Shaurma вимкнено для цієї збірки — запуск зі стандартними скінами Mojang"
 
-	// ЄДИНИЙ вимикач скін-системи — налаштування «Скіни» (DisableSkins).
-	//
-	// Система скінів одна — Шаурма (authlib-injector) — і для піратських, і
-	// для ліцензійних акаунтів (account.IsLicensed або Type == "microsoft"):
-	// гравець бачить скіни піратів, а свій скін видно й на неліцензійних
-	// серверах. join/hasJoined локальний проксі надсилає напряму до Mojang.
-	// При збої проксі ліцензійний акаунт запускається без інжектора.
+func (a *App) prepareOfflineAccount(account model.Account, buildID, gameDir string) []string {
+	_ = gameDir
+
 	licensed := account.IsLicensed || account.Type == "microsoft"
 	if a.skinsDisabledFor(buildID) {
 		if buf := a.consoleBufFor(account.ID, buildID); buf != nil {
-			buf.AppendLevel(console.LevelSystem, "Скін-систему Shaurma вимкнено для цієї збірки — запуск зі стандартними скінами Mojang")
+			buf.AppendLevel(console.LevelSystem, msgSkinsDisabled)
 		}
 		return nil
 	}
 
 	args, err := a.authlibJVMArgsOpt(account, licensed)
 	if err != nil {
-		// Не критично: гра стартує як завжди (буде дефолтний Steve), але
-		// причину показуємо в консолі збірки, а не мовчки.
 		if buf := a.consoleBufFor(account.ID, buildID); buf != nil {
 			buf.AppendLevel(console.LevelWarn, "Скіни: інжектор не підготовлено — "+err.Error())
 		}
@@ -98,29 +80,7 @@ func (a *App) prepareOfflineAccount(account model.Account, buildID, gameDir stri
 	return args
 }
 
-// ═══════════════════════════════════════════════════════════════════════
-// Google OAuth flow (лаунчер-частина)
-// ═══════════════════════════════════════════════════════════════════════
-// 1. StartGoogleSkinLogin: локальний callback-сервер (29121-29125),
-//    POST /api/auth/google/login { redirect: http://localhost:<port>/shaurma-auth }
-//    → worker повертає URL Google. Фронтенд відкриває його в браузері.
-// 2. Користувач авторизується → Google → worker callback → worker
-//    редиректить на http://localhost:<port>/shaurma-auth?token=JWT.
-// 3. AwaitGoogleSkinLogin ловить цей запит, зберігає JWT у skin-auth.json.
-
-// ═══════════════════════════════════════════════════════════════════════
-// Статус сесії / вихід / нік / завантаження скіна
-// ═══════════════════════════════════════════════════════════════════════
-
-// licensedAccountWithNick — чи є в лаунчері ЛІЦЕНЗІЙНИЙ (Microsoft) акаунт
-// із таким самим ніком. Умова пріоритету ліцензійного (ТЗ: «якщо є
-// ліцензійний акаунт із таким ніком — редагувати скін треба на ньому, а
-// не на Шаурма-акаунті»).
-//
-// Перевіряємо саме список акаунтів ЛАУНЧЕРА, а не реєстр Mojang: Mojang
-// не знає, чи це справді акаунт цього користувача. Серверний бік
-// (worker/skin.js, worker/yggdrasil.js) додатково тримає той самий
-// пріоритет за реєстром Mojang — обидві умови працюють разом.
+// licensedAccountWithNick — чи є в лаунчері ліцензійний (Microsoft) акаунт із таким самим ніком.
 func (a *App) licensedAccountWithNick(nick string) (model.Account, bool) {
 	nick = strings.TrimSpace(nick)
 	if nick == "" {
@@ -134,12 +94,7 @@ func (a *App) licensedAccountWithNick(nick string) (model.Account, bool) {
 	return model.Account{}, false
 }
 
-// fetchSkinServerLook забирає поточний PNG скіна гравця з сервера скінів
-// Shaurma (GET /api/skin/by-nick/{нік}) і повертає його разом із моделлю
-// рук (classic/slim, з заголовка X-Skin-Model). found=false, якщо на
-// сервері немає запису для цього ніка (гравець ще не завантажував скін) —
-// у грі в цьому випадку показується дефолтний Steve, і гардероб має
-// поводитись так само, а не мовчки показувати Mojang-скін.
+// fetchSkinServerLook забирає поточний PNG скіна гравця з сервера скінів Shaurma.
 func (a *App) fetchSkinServerLook(nickname string) (png []byte, slim bool, found bool, err error) {
 	if a.cfg.GetSettings().DisableSkins {
 		return nil, false, false, nil
@@ -163,17 +118,7 @@ func (a *App) fetchSkinServerLook(nickname string) (png []byte, slim bool, found
 	return data, slim, true, nil
 }
 
-// activeLookFromSkinServer — хук для App.GetWardrobeActiveLook. Для
-// НЕліцензійного (шаурма) акаунта поточний вигляд береться не з Mojang
-// (у такого акаунта там нічого немає), а з нашого сервера скінів під
-// ніком акаунта — тим самим шляхом, яким скін роздається у грі
-// (authlib-injector → Yggdrasil-API → цей самий by-nick). Плащів на
-// сервері скінів немає — CapeDataURL завжди порожній.
-//
-// Повертає handled=true, якщо акаунт офлайн і хук взяв справу на себе
-// (навіть якщо на сервері ще немає скіна — тоді look=nil, як і для
-// ліцензійного акаунта без власного скіна); handled=false — акаунт
-// ліцензійний, потрібен звичайний шлях через Mojang.
+// activeLookFromSkinServer — хук для App.GetWardrobeActiveLook.
 func (a *App) activeLookFromSkinServer(accountID string) (look *model.ActiveLook, handled bool, err error) {
 	acc := a.accountByID(accountID)
 	if acc.ID == "" || acc.IsLicensed {
@@ -192,9 +137,7 @@ func (a *App) activeLookFromSkinServer(accountID string) (look *model.ActiveLook
 	}, true, nil
 }
 
-// GetFriendLook повертає вигляд (скін) довільного гравця Шаурми за ніком —
-// для 3D-моделі у вікні профілю друга. Береться з нашого сервера скінів
-// (там живуть скіни Shaurma/офлайн-акаунтів, яких Mojang не знає.
+// GetFriendLook повертає вигляд (скін) довільного гравця Шаурми за ніком — для 3D-моделі у вікні профілю друга.
 func (a *App) GetFriendLook(nickname string) (*model.ActiveLook, error) {
 	nickname = strings.TrimSpace(nickname)
 	if nickname == "" {
@@ -208,8 +151,7 @@ func (a *App) GetFriendLook(nickname string) (*model.ActiveLook, error) {
 		SkinDataURL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(png),
 		SlimArms:    slim,
 	}
-	// Плащ друга — з того самого профілю гри, що бачить гра (Шаурма або Mojang).
-	a.applyGameCape(look, offlineUUIDHex(nickname), func() string {
+	a.applyGameCape(look, skinproxy.OfflineUUID(nickname), func() string {
 		if p, err := a.wardrobe.LookupPlayer(nickname); err == nil && p != nil && p.CapeURL != "" {
 			if d, err := a.wardrobe.CapeDataURL(p.CapeURL); err == nil {
 				return d
@@ -221,10 +163,6 @@ func (a *App) GetFriendLook(nickname string) (*model.ActiveLook, error) {
 }
 
 // activeMatchingPresetFromSkinServer — хук для App.GetWardrobeActivePresetID.
-// Той самий принцип побайтового порівняння, що й ActiveMatchingPresetID
-// у internal/wardrobe/service.go (Mojang-шлях), але джерело — сервер
-// скінів Shaurma замість Mojang, і без порівняння плаща (плащів у
-// шаурма-скін-системі немає).
 func (a *App) activeMatchingPresetFromSkinServer(accountID string) (id string, handled bool, err error) {
 	acc := a.accountByID(accountID)
 	if acc.ID == "" || acc.IsLicensed {
@@ -238,9 +176,17 @@ func (a *App) activeMatchingPresetFromSkinServer(accountID string) (id string, h
 		return "", true, nil
 	}
 	remoteHash := sha256.Sum256(png)
+	capeMatch := a.presetCapeMatcher(accountID)
 	for _, p := range a.wardrobe.ListPresets(acc.Username) {
-		if p.CapePath != "" {
-			continue // на сервері скінів плащів немає — пресет із плащем точно не збігається
+		decided, ok := false, false
+		if capeMatch != nil {
+			decided, ok = capeMatch(p)
+		}
+		if decided && !ok {
+			continue
+		}
+		if !decided && p.CapePath != "" {
+			continue
 		}
 		localSkin, rerr := os.ReadFile(p.SkinPath)
 		if rerr != nil {
@@ -253,19 +199,7 @@ func (a *App) activeMatchingPresetFromSkinServer(accountID string) (id string, h
 	return "", true, nil
 }
 
-// ═══════════════════════════════════════════════════════════════════════
-// Хуки для App.RenameOfflineAccount / App.RemoveAccount (app.go)
-// ═══════════════════════════════════════════════════════════════════════
-
-// wireShaurmaAvatarResolver підключає avatar.Service.Head() до сервера
-// скінів Shaurma для НЕліцензійних акаунтів (виклик з app.go одразу
-// після avatar.NewService — там же, де і сам сервіс створюється, щоб не
-// було вікна, коли Head() встигне відпрацювати без резолвера). Реальний
-// мережевий запит — GET /api/skin/by-nick/{нік}, публічний (у межах
-// авторизації токеном продукту, як і решта скін-API), не потребує JWT
-// конкретної сесії: показ іконки чужого гравця з тим же роздачі скінів,
-// що й у грі, має працювати незалежно від того, залогінений САМ
-// переглядач у скін-систему чи ні.
+// wireShaurmaAvatarResolver підключає avatar.Service.Head() до сервера скінів Shaurma для НЕліцензійних акаунтів.
 func (a *App) wireShaurmaAvatarResolver() {
 	if a.avatars == nil {
 		return
@@ -280,7 +214,7 @@ func (a *App) wireShaurmaAvatarResolver() {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound {
-			return nil, false, nil // нема запису на сервері — не помилка, фолбек на Mojang
+			return nil, false, nil
 		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, false, fmt.Errorf("skin by-nick: %s", resp.Status)
@@ -304,20 +238,7 @@ func skinAPIErr(resp *http.Response) error {
 	return fmt.Errorf("сервер скінів: status %d", resp.StatusCode)
 }
 
-// ═══════════════════════════════════════════════════════════════════════
-// Скіни Шаурми — під акаунтом Шаурми (КОМІРКОЮ) конкретного акаунта лаунчера
-// ═══════════════════════════════════════════════════════════════════════
-// Вхід, нік, видалення — shaurma_account_shaurma.go (VPS). Тут лише скіни. Скін може змінити
-// тільки акаунт, що має власну комірку: акаунт «лише з ніком» її не має, тож скінів не отримує.
-// Скін роздається за ніком комірки (так грі його віддає Yggdrasil), тому нік комірки має
-// збігатись із ніком офлайн-акаунта в лаунчері.
-
-// applyPresetToSkinServer — хук для ApplyWardrobePreset (спільний app.go). Для ОФЛАЙН-акаунта
-// пресет не можна вивантажити в Mojang (потрібен Microsoft-токен, а його ми нікуди не передаємо),
-// тож скін іде на сервер Шаурми під коміркою ЦЬОГО акаунта.
-//
-// handled=true — офлайн-акаунт, хук взяв справу на себе (навіть з помилкою); handled=false —
-// ліцензійний, застосовується звичайний шлях через Mojang.
+// applyPresetToSkinServer — хук для ApplyWardrobePreset (спільний app.go).
 func (a *App) applyPresetToSkinServer(accountID, presetID string) (bool, error) {
 	acc := a.accountByID(accountID)
 	if acc.ID == "" || acc.IsLicensed {
@@ -330,7 +251,6 @@ func (a *App) applyPresetToSkinServer(accountID, presetID string) (bool, error) 
 	if !strings.EqualFold(cell.Nickname, acc.Username) {
 		return true, fmt.Errorf("нік акаунта Шаурми «%s» відрізняється від ніка акаунта «%s»: скін у грі не з'явиться. Змініть нік у акаунті Шаурми", cell.Nickname, acc.Username)
 	}
-	// Скін за ТИПОМ акаунта Шаурми: ліцензійний бере нік і скін з Mojang.
 	if cell.Licensed() {
 		return true, fmt.Errorf("акаунт Шаурми ліцензійного типу — нік і скін беруться з Mojang. Застосуйте пресет на ліцензійному акаунті (Minecraft → Скіни)")
 	}
@@ -357,15 +277,14 @@ func (a *App) applyPresetToSkinServer(accountID, presetID string) (bool, error) 
 	return true, a.uploadSkinFor(acc.ID, base64.StdEncoding.EncodeToString(data), skinModel)
 }
 
-// markShaurmaSkinAccounts — хук для App.GetAccounts. Офлайн-акаунт із власною коміркою Шаурми
-// позначається «Шаурма-акаунт»; без комірки лишається «Не ліцензійний» (лише нік).
+// markShaurmaSkinAccounts — хук для App.GetAccounts.
 func (a *App) markShaurmaSkinAccounts(accounts []model.Account) {
 	for i := range accounts {
 		if accounts[i].IsLicensed {
 			continue
 		}
 		if _, ok := a.licensedAccountWithNick(accounts[i].Username); ok {
-			accounts[i].LicensedNickMine = true // скіном під цим ніком керує ліцензійний акаунт
+			accounts[i].LicensedNickMine = true
 		}
 		if _, ok := a.shaurmaCell(accounts[i].ID); ok {
 			accounts[i].IsShaurmaSkinAccount = true
@@ -373,9 +292,7 @@ func (a *App) markShaurmaSkinAccounts(accounts []model.Account) {
 	}
 }
 
-// renameSkinNicknameIfMatches — з App.RenameOfflineAccount. Якщо нік комірки цього акаунта
-// збігався зі старим ніком — переназиваємо й комірку (скін лишається під новим ніком).
-// Помилки не блокують локальне перейменування (App.RenameOfflineAccount повідомить про них).
+// renameSkinNicknameIfMatches — з App.RenameOfflineAccount.
 func (a *App) renameSkinNicknameIfMatches(oldUsername, newUsername string) error {
 	for _, acc := range a.cfg.GetAccounts() {
 		if acc.IsLicensed || !strings.EqualFold(acc.Username, oldUsername) && !strings.EqualFold(acc.Username, newUsername) {
@@ -392,7 +309,7 @@ func (a *App) renameSkinNicknameIfMatches(oldUsername, newUsername string) error
 	return nil
 }
 
-// UploadSkin завантажує PNG (base64) як скін АКТИВНОГО акаунта лаунчера.
+// UploadSkin завантажує PNG (base64) як скін активного акаунта лаунчера.
 func (a *App) UploadSkin(pngBase64, model string) error {
 	return a.uploadSkinFor(a.cfg.ActiveAccount().ID, pngBase64, model)
 }
@@ -402,14 +319,15 @@ func (a *App) uploadSkinFor(launcherID, pngBase64, model string) error {
 	if !ok {
 		return fmt.Errorf("створіть акаунт Шаурми для цього акаунта, щоб завантажувати скін")
 	}
-	// Скін за ТИПОМ акаунта Шаурми: ліцензійний бере нік і скін з Mojang (у грі — скін
-	// з Mojang). Кажемо одразу, до мережі.
 	if cell.Licensed() {
 		return fmt.Errorf("акаунт Шаурми ліцензійного типу: нік і скін беруться з Mojang, тут скін не змінити. Змініть скін на ліцензійному акаунті (Minecraft → Скіни)")
 	}
 	body, _ := json.Marshal(map[string]string{"png": pngBase64, "model": model})
 	resp, err := a.shaurmaRequest(launcherID, http.MethodPost, "/api/skin", body)
 	if err != nil {
+		if errors.Is(err, social.ErrServerRejected) {
+			return fmt.Errorf("сервер Шаурми зараз не приймає вхід (помилка сервера)")
+		}
 		if errors.Is(err, social.ErrNotLoggedIn) {
 			return fmt.Errorf("акаунт Шаурми недоступний на цьому комп'ютері")
 		}
@@ -422,7 +340,6 @@ func (a *App) uploadSkinFor(launcherID, pngBase64, model string) error {
 	if resp.StatusCode != http.StatusOK {
 		return skinAPIErr(resp)
 	}
-	// Кеш іконки акаунта ключується за ніком — скидаємо, щоб нова іконка з'явилась одразу.
 	if a.avatars != nil && cell.Nickname != "" {
 		a.avatars.Invalidate("", cell.Nickname)
 	}

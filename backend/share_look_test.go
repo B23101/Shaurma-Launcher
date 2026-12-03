@@ -34,7 +34,6 @@ func TestApplySharedLook(t *testing.T) {
 		t.Fatal("службова тека лишилась у .minecraft")
 	}
 
-	// Чужі значення не проходять.
 	var q custompack.Pack
 	applySharedLook(&q, &share.Manifest{Meta: map[string]string{"color": "red;x", "icon": "../evil"}}, gameDir)
 	if q.Color != "" || q.Icon != "" || q.IconPath != "" {

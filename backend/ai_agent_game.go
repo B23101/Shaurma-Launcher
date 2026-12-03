@@ -1,15 +1,5 @@
 package main
 
-// ai_agent_game.go — керування грою для ШІ-агента через Shaurma Game Agent (game-agent/).
-//
-// Принципи:
-//   - Лише ШІ, не гравець: агент (java -javaagent) підкладається ТІЛЬКИ у запуски, ініційовані ШІ-агентом,
-//     і лише під окремим акаунтом (за замовчуванням нік «Claude», офлайн), ніколи під акаунтом гравця.
-//   - Лише локально: ШІ може заходити лише на локальні адреси (127.x, приватні мережі, link-local) і в одиночні
-//     світи. Це перевіряється тут і ще раз усередині агента (мережева заборона на рівні JVM).
-//   - Агент лежить у теці компонентів лаунчера (окремо від оновлення лаунчера) і оновлюється лише цим
-//     інструментом: завантаження з фіксованого місця (GitHub release цього репозиторію) з перевірками.
-
 import (
 	"archive/zip"
 	"bytes"
@@ -44,7 +34,7 @@ const (
 	gameAgentJarName = "shaurma-game-agent.jar"
 	gameAgentMinSize = 20 << 10
 	gameAgentMaxSize = 4 << 20
-	gameAgentMaxUnz  = 24 << 20 // стеля розпакованого розміру (захист від zip-бомби)
+	gameAgentMaxUnz  = 24 << 20
 	aiDefaultNick    = "Claude"
 )
 
@@ -84,10 +74,8 @@ func aiIsAINick(nick, base string) bool {
 }
 
 var (
-	// Фіксоване місце завантаження: GitHub release цього репозиторію (збирає й публікує CI game-agent.yml).
 	gameAgentReleaseBase = "https://github.com/B23101/Shaurma-Launcher/releases/download/game-agent"
-	// gameAgentFetch — точка підміни мережі в тестах.
-	gameAgentFetch = func(url string, limit int64) ([]byte, error) {
+	gameAgentFetch       = func(url string, limit int64) ([]byte, error) {
 		if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://127.0.0.1:") {
 			return nil, errors.New("дозволено лише https")
 		}
@@ -116,15 +104,12 @@ var (
 	}
 )
 
-// ── Компонент: тека, перевірка, оновлення ────────────────────────────────
-
 // GameAgentStatus — стан компонента для UI та інструментів.
 type GameAgentStatus struct {
-	Installed bool   `json:"installed"`
-	Version   string `json:"version,omitempty"`
-	SHA256    string `json:"sha256,omitempty"`
-	SizeKB    int64  `json:"sizeKb,omitempty"`
-	// AutoUpdate — чи увімкнено автоперевірку й автооновлення при запуску гри ШІ.
+	Installed  bool   `json:"installed"`
+	Version    string `json:"version,omitempty"`
+	SHA256     string `json:"sha256,omitempty"`
+	SizeKB     int64  `json:"sizeKb,omitempty"`
 	AutoUpdate bool   `json:"autoUpdate"`
 	Path       string `json:"path,omitempty"`
 	Dir        string `json:"dir"`
@@ -172,8 +157,7 @@ type gameAgentInfo struct {
 	SHA256  string
 }
 
-// verifyGameAgentJar перевіряє вміст jar: формат, межі розміру, відсутність чужих пакетів і шляхів-втеч,
-// маніфест агента. Повертає версію й SHA-256.
+// verifyGameAgentJar перевіряє вміст jar.
 func verifyGameAgentJar(body []byte) (gameAgentInfo, error) {
 	var info gameAgentInfo
 	if len(body) < gameAgentMinSize || len(body) > gameAgentMaxSize {
@@ -272,9 +256,7 @@ var agentCheck struct {
 // agentCheckEvery — як часто перевіряти оновлення агента при запусках гри ШІ.
 const agentCheckEvery = 15 * time.Minute
 
-// aiEnsureAgentFresh — автоперевірка компонента перед запуском гри ШІ. auto=false (вимкнено в налаштуваннях):
-// мережі не чіпає. У local-only збірці мережі не чіпає. Збій мережі не блокує запуск (працюємо з встановленим).
-// Повертає коротку примітку для користувача/агента або "".
+// aiEnsureAgentFresh — автоперевірка компонента перед запуском гри ШІ.
 func (a *App) aiEnsureAgentFresh(auto bool) string {
 	if isLocalOnlyBuild() {
 		return ""
@@ -317,9 +299,6 @@ func (a *App) aiEnsureAgentFresh(auto bool) string {
 }
 
 // UpdateAIGameAgent безпечно завантажує агента з фіксованого релізу GitHub і встановлює його.
-// Перевірки: лише https; ліміт розміру; SHA-256 із файлу .sha256 цього ж релізу; структура jar
-// (маніфест, відсутність чужого коду й шляхів-втеч); атомарна заміна із збереженням попередньої
-// версії (.prev). Оновлення лаунчера цього не стосується.
 func (a *App) UpdateAIGameAgent() (GameAgentStatus, error) {
 	if isLocalOnlyBuild() {
 		return a.GetAIGameAgentStatus(), errors.New("локальна збірка (local-only.flag): оновлення з мережі вимкнено, агент береться з теки game-agent " +
@@ -362,8 +341,6 @@ func (a *App) UpdateAIGameAgent() (GameAgentStatus, error) {
 	return a.GetAIGameAgentStatus(), nil
 }
 
-// ── Акаунт агента ────────────────────────────────────────────────────────
-
 func (a *App) aiAgentNickNow() string {
 	aiAgent.mu.Lock()
 	a.aiAgentLoad()
@@ -405,8 +382,7 @@ func (a *App) aiNickFor(client int) (string, error) {
 	return aiClientNick(a.aiAgentNickNow(), client), nil
 }
 
-// aiNickFromClient — нік гравця ШІ за назвою MCP-клієнта: його визначає сам агент, не користувач
-// (Claude → Claude, ChatGPT/Codex → ChatGPT, …). Невідомі клієнти: очищена назва.
+// aiNickFromClient — нік гравця ШІ за назвою MCP-клієнта.
 func aiNickFromClient(client string) string {
 	c := strings.ToLower(strings.TrimSpace(client))
 	switch {
@@ -441,7 +417,7 @@ func aiNickFromClient(client string) string {
 	return strings.ToUpper(n[:1]) + n[1:]
 }
 
-var aiKnownNicks atomic.Value // []string — усі ніки ШІ для скін-проксі
+var aiKnownNicks atomic.Value
 
 func aiKnownNickList() []string {
 	if v, ok := aiKnownNicks.Load().([]string); ok && len(v) > 0 {
@@ -477,7 +453,6 @@ func (st aiAgentState) knownNicks() []string {
 }
 
 // aiAgentApplyClientIdentity — при initialize агент «представляється»: нік береться з назви MCP-клієнта.
-// Поки йде гра ШІ, ідентичність не змінюється (сесії й акаунти прив'язані до ніка).
 func (a *App) aiAgentApplyClientIdentity(client string) {
 	nick := aiNickFromClient(client)
 	if nick == "" {
@@ -506,7 +481,7 @@ func (a *App) aiAgentApplyClientIdentity(client string) {
 	aiSkinBase.Store(cur)
 }
 
-// aiAgentSetNick — агент сам обирає нік (інструмент set_agent_nick). Не під час гри ШІ; не нік ліцензійного акаунта.
+// aiAgentSetNick — агент сам обирає нік (інструмент set_agent_nick).
 func (a *App) aiAgentSetNick(nick string) error {
 	nick = strings.TrimSpace(nick)
 	if !aiNickRe.MatchString(nick) {
@@ -542,9 +517,7 @@ func (a *App) aiAgentSetNick(nick string) error {
 	return err
 }
 
-// ensureAIAccount повертає ВНУТРІШНІЙ офлайн-акаунт агента з цим ніком. Він живе лише в пам'яті:
-// не потрапляє в accounts.json, не стає активним і не показується в списку акаунтів лаунчера.
-// Ліцензійний акаунт гравця використати не можна ніколи.
+// ensureAIAccount повертає внутрішній офлайн-акаунт агента з цим ніком.
 func (a *App) ensureAIAccount(nick string) (model.Account, error) {
 	for _, acc := range a.cfg.GetUserAccounts() {
 		if strings.EqualFold(acc.Username, nick) && (acc.IsLicensed || acc.Type == "microsoft") {
@@ -560,10 +533,7 @@ func (a *App) ensureAIAccount(nick string) (model.Account, error) {
 	return *acc, nil
 }
 
-// ── Лише локальні адреси ─────────────────────────────────────────────────
-
-// aiLocalServerAddr перевіряє, що адреса сервера локальна: localhost або IP з loopback, приватних
-// мереж, link-local, IPv6 ULA. Імена хостів (крім localhost) заборонені.
+// aiLocalServerAddr перевіряє, що адреса сервера локальна.
 func aiLocalServerAddr(addr string) error {
 	addr = strings.TrimSpace(addr)
 	if addr == "" || len(addr) > 255 || strings.ContainsAny(addr, " \r\n\t\"'/\\@") {
@@ -587,8 +557,6 @@ func aiLocalServerAddr(addr string) error {
 	return fmt.Errorf("ШІ може заходити лише на локальні адреси: %s не локальна", ip)
 }
 
-// ── Сесії запусків ШІ (кілька клієнтів) ──────────────────────────────────
-
 type aiGameSession struct {
 	PackID      string
 	AccountID   string
@@ -599,12 +567,12 @@ type aiGameSession struct {
 	Started     time.Time
 	SeenRunning bool
 	WithAgent   bool
-	Approved    bool // користувач дозволив керування грою в цьому сеансі
+	Approved    bool
 }
 
 var aiGames struct {
 	mu sync.Mutex
-	m  map[string]*aiGameSession // ключ: packID|нік
+	m  map[string]*aiGameSession
 }
 
 func aiSessKey(packID, nick string) string { return packID + "|" + strings.ToLower(nick) }
@@ -626,7 +594,7 @@ func randomToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// aiLaunchPrepare готує запуск клієнта ШІ №client: акаунт, перевірка локальної адреси, сесія керування (якщо дозволено).
+// aiLaunchPrepare готує запуск клієнта ШІ №client.
 func (a *App) aiLaunchPrepare(packID, server string, client int) (model.Account, map[string]any, error) {
 	info := map[string]any{}
 	if server != "" {
@@ -657,7 +625,6 @@ func (a *App) aiLaunchPrepare(packID, server string, client int) (model.Account,
 	st := aiAgent.st
 	aiAgent.mu.Unlock()
 
-	// Компонент агента: автоперевірка й автооновлення перед запуском (поза мʼютексом сесій: це мережа).
 	if st.allows("gameControl") {
 		if note := a.aiEnsureAgentFresh(!st.NoAgentAutoUpdate); note != "" {
 			info["agent_update"] = note
@@ -699,7 +666,7 @@ func (a *App) aiLaunchRun(packID string, acc model.Account, server string) error
 	return err
 }
 
-// aiGameJVMArgs — аргументи -javaagent: ЛИШЕ коли запуск ініційовано ШІ і йде під акаунтом агента.
+// aiGameJVMArgs — аргументи -javaagent: лише коли запуск ініційовано ШІ і йде під акаунтом агента.
 func (a *App) aiGameJVMArgs(buildID string, account model.Account) []string {
 	aiGames.mu.Lock()
 	s := aiGames.m[aiSessKey(buildID, account.Username)]
@@ -793,8 +760,6 @@ type aiImage struct {
 	Text string
 }
 
-// ── Сесії ШІ vs сесії гравця ─────────────────────────────────────────────
-
 // aiAccountIDFor повертає id акаунта агента з цим ніком, якщо він існує (без створення).
 func (a *App) aiAccountIDFor(nick string) (string, bool) {
 	for _, acc := range a.cfg.GetAccounts() {
@@ -805,7 +770,7 @@ func (a *App) aiAccountIDFor(nick string) (string, bool) {
 	return "", false
 }
 
-// aiClientRunning — чи йде гра цього клієнта ШІ (за ніком) на збірці. Гру гравця не враховує.
+// aiClientRunning — чи йде гра цього клієнта ШІ (за ніком) на збірці.
 func (a *App) aiClientRunning(packID, nick string) bool {
 	id, ok := a.aiAccountIDFor(nick)
 	if !ok {
@@ -824,7 +789,7 @@ func (a *App) aiSessionRunning(packID string) bool {
 	return a.aiClientRunning(packID, a.aiAgentNickNow())
 }
 
-// aiStopClient зупиняє ЛИШЕ гру клієнта ШІ №client; гру гравця на тій самій збірці не чіпає.
+// aiStopClient зупиняє лише гру клієнта ШІ №client; гру гравця на тій самій збірці не чіпає.
 func (a *App) aiStopClient(packID string, client int) error {
 	nick, err := a.aiNickFor(client)
 	if err != nil {
@@ -852,7 +817,7 @@ func (a *App) aiStopClient(packID string, client int) error {
 
 func (a *App) aiStopBuild(packID string) error { return a.aiStopClient(packID, 1) }
 
-// aiConsolePageFor — сторінка консолі клієнта ШІ (буфер акаунта агента); якщо його немає — стандартна консоль збірки.
+// aiConsolePageFor — сторінка консолі клієнта ШІ (буфер акаунта агента).
 func (a *App) aiConsolePageFor(buildID string, client int, offset, limit int, level, query string, after uint64) console.Page {
 	if nick, err := a.aiNickFor(client); err == nil {
 		if id, ok := a.aiAccountIDFor(nick); ok {
@@ -871,7 +836,7 @@ func (a *App) aiConsolePage(buildID string, offset, limit int, level, query stri
 	return a.aiConsolePageFor(buildID, 1, offset, limit, level, query, after)
 }
 
-// aiClearConsole очищає буфер консолі клієнта №1 ШІ. Консоль гравця не чіпає ніколи.
+// aiClearConsole очищає буфер консолі клієнта №1 ШІ.
 func (a *App) aiClearConsole(buildID string) {
 	if id, ok := a.aiAccountIDFor(a.aiAgentNickNow()); ok {
 		a.consoleBufMu.Lock()

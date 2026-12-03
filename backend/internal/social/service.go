@@ -9,33 +9,20 @@ import (
 	"time"
 )
 
-// State — повний знімок для UI. Серіалізується в JSON як є.
+// State — повний знімок для UI.
 type State struct {
-	LoggedIn bool      `json:"loggedIn"`
-	Conn     ConnState `json:"conn"`
-	Me       string    `json:"me,omitempty"` // мій accountId (з JWT, лише для відображення)
-	Friends  []Friend  `json:"friends"`
-	Invites  []Invite  `json:"invites"`
-	Privacy  Privacy   `json:"privacy"`
-	// Unread — непрочитані повідомлення за accountId співрозмовника (лише > 0).
-	// Джерело правди — VPS; тут дзеркало для бейджів у UI.
-	Unread map[string]int `json:"unread"`
-	// Activity — час (мс) останнього повідомлення за accountId співрозмовника, як його знає сервер: порядок
-	// списку чатів готовий одразу, без запитів історії кожного чату. Відсутні ключі — сервер не знає.
-	Activity map[string]int64 `json:"activity,omitempty"`
-	// MeStatus — МІЙ статус присутності для віджета акаунта: "online" |
-	// "away" | "in_game" | "offline". UI малює підпис статусу САМЕ з нього
-	// (разом із Conn), а не з припущення «я завжди в мережі».
-	MeStatus string `json:"meStatus,omitempty"`
-	// PrivacyLoaded=false — серверні налаштування ще не прочитано, UI показує
-	// дефолти й не дозволяє «вдавати», що вони підтверджені.
-	PrivacyLoaded bool `json:"privacyLoaded"`
-	// Error — код останнього збою синхронізації друзів ("network", "not_logged_in"…),
-	// порожньо, якщо все гаразд. Це КОД, а не текст сервера.
-	Error string `json:"error,omitempty"`
-	// Diag — короткий технічний код причини збою входу (без токенів). Додає
-	// шар App; пакет social його не заповнює.
-	Diag string `json:"diag,omitempty"`
+	LoggedIn      bool             `json:"loggedIn"`
+	Conn          ConnState        `json:"conn"`
+	Me            string           `json:"me,omitempty"`
+	Friends       []Friend         `json:"friends"`
+	Invites       []Invite         `json:"invites"`
+	Privacy       Privacy          `json:"privacy"`
+	Unread        map[string]int   `json:"unread"`
+	Activity      map[string]int64 `json:"activity,omitempty"`
+	MeStatus      string           `json:"meStatus,omitempty"`
+	PrivacyLoaded bool             `json:"privacyLoaded"`
+	Error         string           `json:"error,omitempty"`
+	Diag          string           `json:"diag,omitempty"`
 }
 
 // PresenceEvent — легка подія для UI (без пересилання всього State).
@@ -44,32 +31,24 @@ type PresenceEvent struct {
 	Presence  Presence `json:"presence"`
 }
 
-// Deps — усе, що Service отримує ззовні. Нічого з мережі/диска він не знає.
+// Deps — усе, що Service отримує ззовні.
 type Deps struct {
 	Request Requester
 	Token   TokenFunc
-	// HWID — апаратний хеш ПК для hello (див. PresenceConfig.HWID).
+	// Me — мій accountId з локального акаунта (без мережі); запас, коли токена ще нема.
+	Me    func() string
 	HWID  func() string
 	WSURL string
 	Emit  func(event string, payload any)
 	Logf  func(string, ...any)
 
-	// KeyDir — тека ключів E2E (напр. <дані>/.shaurma/keys). Порожньо — чат
-	// вимкнено (E2E-ключів немає, лишається тільки presence/друзі).
-	KeyDir string
-	// KeyServer — серверні конверти ключів чату («Простий» режим). nil — ключ лише локальний
-	// (як до оновлення). Задається разом із KeyDir.
+	KeyDir    string
 	KeyServer KeyServer
 
-	// PollEvery — як часто перечитувати друзів/запити через Worker, КОЛИ WS до VPS
-	// недоступний (запасний режим). Коли WS живий, стан приходить пушем від VPS і
-	// Worker не опитується взагалі. За замовчуванням 5 хв.
 	PollEvery time.Duration
 
-	// Remote — обробники віддаленого керування серверами (nil — функція вимкнена).
 	Remote *RemoteHooks
 
-	// AwayAfter — через скільки неактивності вікна лаунчера статус стає «відійшов».
 	AwayAfter time.Duration
 
 	allowInsecureWS bool
@@ -85,37 +64,28 @@ type Service struct {
 	sendMu sync.Mutex
 	sends  map[string]SendState
 
-	// Антиспам чату (див. sendlimit.go).
 	limiter sendLimiter
 
 	d      Deps
 	client *Client
 
-	mu      sync.Mutex
-	st      State
-	pc      *PresenceClient
-	crypto  *ChatCrypto
-	keySent bool
-	keyBusy bool
-	stop    chan struct{}
-	stopped chan struct{}
-	games   map[string]gameInfo
-	// Статус «відійшов»: ПК без вводу довше за поріг (SetUserIdle) або, де простій не міряється,
-	// вікно лаунчера неактивне довше за AwayAfter (SetWindowActive).
-	winActive bool
-	away      bool
-	// manualAway — «Відійшов», поставлений вручну (тримається, доки користувач не змінить;
-	// на відміну від away, який скидається поверненням у вікно). invisible — «Невидимий».
-	manualAway bool
-	// manualDnd — «Не турбувати», поставлений вручну: друзі бачать «в мережі» без збірки.
-	manualDnd bool
-	invisible bool
-	awayTimer *time.Timer
-	// ack — щоб не емітити однакове двічі.
+	mu              sync.Mutex
+	st              State
+	pc              *PresenceClient
+	crypto          *ChatCrypto
+	keySent         bool
+	keyBusy         bool
+	stop            chan struct{}
+	stopped         chan struct{}
+	games           map[string]gameInfo
+	winActive       bool
+	away            bool
+	manualAway      bool
+	manualDnd       bool
+	invisible       bool
+	awayTimer       *time.Timer
 	lastInviteCount int
-	// lastMeStatus — останній ВІДДАНИЙ у UI власний статус (щоб не спамити
-	// friends:update при кожному тіку, а лише на реальну зміну).
-	lastMeStatus string
+	lastMeStatus    string
 }
 
 func NewService(d Deps) *Service {
@@ -129,10 +99,6 @@ func NewService(d Deps) *Service {
 		d.AwayAfter = 5 * time.Minute
 	}
 	if d.PollEvery <= 0 {
-		// Бюджет Worker (100k/добу): 60 с давали ~2880 запитів/добу лише на
-		// фон друзів — це ~34 користувачі 24/7 на весь акаунт. 5 хв дають
-		// ~576/добу (list+invites), лишаючи запас на чат і роздачу файлів.
-		// Presence — не полінг, а WS/VPS, тож на живість це не впливає.
 		d.PollEvery = 5 * time.Minute
 	}
 	s := &Service{
@@ -148,11 +114,22 @@ func NewService(d Deps) *Service {
 			s.crypto.WithKeyServer(d.KeyServer, func() string {
 				s.mu.Lock()
 				defer s.mu.Unlock()
-				return s.st.Me
+				return s.meLocked()
 			})
 		}
 	}
 	return s
+}
+
+// meLocked — мій accountId; якщо при старті токена не було, бере його з локального акаунта
+// (інакше чати назавжди лишалися б «не увійшов»). Викликати під s.mu.
+func (s *Service) meLocked() string {
+	if s.st.Me == "" && s.d.Me != nil {
+		if id := s.d.Me(); ValidAccountID(id) {
+			s.st.Me = id
+		}
+	}
+	return s.st.Me
 }
 
 // Running — чи запущено фоновий цикл.
@@ -162,7 +139,7 @@ func (s *Service) Running() bool {
 	return s.stop != nil
 }
 
-// Start запускає presence і фонове опитування. Ідемпотентно.
+// Start запускає presence і фонове опитування.
 func (s *Service) Start() error {
 	s.mu.Lock()
 	if s.stop != nil {
@@ -222,17 +199,11 @@ func (s *Service) Start() error {
 		Logf:                  s.d.Logf,
 		allowInsecure:         s.d.allowInsecureWS,
 	})
-	// ЗАХИСТ ВІД ВИТОКУ ДО ЗАВАНТАЖЕННЯ ПРИВАТНОСТІ: доки справжні налаштування
-	// не прочитано, не показуємо збірку ні в якому разі (status=online без деталей).
-	// Лише локально: це не вибір користувача, на сервер його слати не можна.
 	pc.SetPolicyLocal(Privacy{ShowStatusTo: "friends", ShowServerTo: "nobody", FriendRequest: "everyone"})
 	s.pc = pc
 	pc.SetInvisible(s.invisible)
 	s.st.LoggedIn = true
 	s.st.PrivacyLoaded = false
-	// stop створюємо ДО syncGameLocked: воно повідомляє UI власний статус, а
-	// «працює/не працює» визначається саме за s.stop (без нього статус був би
-	// хибно «offline» на першому ж кадрі).
 	s.stop = make(chan struct{})
 	s.stopped = make(chan struct{})
 	s.syncGameLocked()
@@ -255,8 +226,6 @@ func (s *Service) Start() error {
 		}()
 	}
 
-	// Ідентичність беремо з підписаного JWT, а не з клієнтського payload —
-	// вона потрібна для канонічного chatId (ConversationID).
 	if tok, err := s.d.Token(); err == nil {
 		if id := AccountIDFromJWT(tok); id != "" {
 			s.mu.Lock()
@@ -264,8 +233,9 @@ func (s *Service) Start() error {
 			s.mu.Unlock()
 		}
 	}
-	// Публікація власного публічного ключа — best-effort (1 запит, без неї
-	// друзі просто не змогли б писати). Якщо не вдалось — спробуємо в Refresh.
+	s.mu.Lock()
+	s.meLocked()
+	s.mu.Unlock()
 	{
 		_f := s.publishOwnKey
 		go func() {
@@ -276,13 +246,8 @@ func (s *Service) Start() error {
 	return nil
 }
 
-// publishOwnKey готує ключі чату (бере з сервера / створює лише коли це безпечно) і публікує публічну
-// частину. Якщо сервер/мережа тимчасово недоступні — повторює з наростаючою паузою, ПОКИ сервіс працює:
-// чат не пише без ключа, але й нового ключа «про всяк випадок» не створює.
+// publishOwnKey готує ключі чату (бере з сервера / створює лише коли це безпечно) і публікує публічну частину.
 func (s *Service) publishOwnKey() {
-	// «Простий» режим чату: ключі пристроїв більше не використовуються (нові повідомлення не шифруються
-	// на пристрої), тож нічого не створюємо й не публікуємо — інакше новий пристрій міг би затерти
-	// чужий опублікований ключ і зламати читання старих E2E-повідомлень.
 	if s.crypto == nil || chatPlainMode {
 		return
 	}
@@ -334,7 +299,7 @@ func (s *Service) emitKeyStatus() {
 // ChatKeyStatus — стан ключів чату для UI (ready | pending | need_recovery).
 func (s *Service) ChatKeyStatus() KeyStatus {
 	if s.crypto == nil || chatPlainMode {
-		return KeyStatus{State: KeysReady} // ключі чату не потрібні: чат завжди готовий
+		return KeyStatus{State: KeysReady}
 	}
 	return s.crypto.Status()
 }
@@ -368,15 +333,12 @@ func (s *Service) ResetChatKeys() error {
 	return err
 }
 
-// onDeviceRevoked — сервер повідомив: ЦЕ пристрій вилучено. Зупиняємо соціальну систему, показуємо
-// причину, але НІЧОГО локально не видаляємо (ключі, налаштування лишаються до явного рішення).
+// onDeviceRevoked — сервер повідомив: ЦЕ пристрій вилучено.
 func (s *Service) onDeviceRevoked(reason string) {
 	s.mu.Lock()
 	s.st.LoggedIn, s.st.Error = false, "device_revoked"
 	s.st.Conn = ConnOff
 	snap := s.st
-	// Статус завжди свіжий: s.st.MeStatus оновлюється лише в emitMeStatusLocked,
-	// тож «сирий» знімок перебивав у UI актуальний статус старим (мерехтіння).
 	snap.MeStatus = s.myStatusLocked()
 	s.mu.Unlock()
 	s.d.Emit("account:device_revoked", map[string]string{"reason": reason})
@@ -386,7 +348,7 @@ func (s *Service) onDeviceRevoked(reason string) {
 // onReadElsewhere — діалог прочитано на іншому моєму пристрої: скидаємо лічильник тут.
 func (s *Service) onReadElsewhere(e ReadEvent) {
 	s.mu.Lock()
-	peer := OtherPartyInChat(e.ChatID, s.st.Me)
+	peer := OtherPartyInChat(e.ChatID, s.meLocked())
 	var snap map[string]int
 	if peer != "" && s.st.Unread[peer] > 0 {
 		delete(s.st.Unread, peer)
@@ -399,8 +361,7 @@ func (s *Service) onReadElsewhere(e ReadEvent) {
 	s.d.Emit("chat:read_elsewhere", e)
 }
 
-// Stop зупиняє все й ЧИСТИТЬ стан у пам'яті (вихід з акаунта не лишає списку
-// друзів у процесі). Ідемпотентно.
+// Stop зупиняє все й чистить стан у пам'яті (вихід з акаунта не лишає списку друзів у процесі).
 func (s *Service) Stop() {
 	s.mu.Lock()
 	stop, stopped, pc := s.stop, s.stopped, s.pc
@@ -417,8 +378,6 @@ func (s *Service) Stop() {
 	s.mu.Lock()
 	s.st = State{Conn: ConnOff, Friends: []Friend{}, Invites: []Invite{}, Privacy: DefaultPrivacy(), Unread: map[string]int{}}
 	s.lastInviteCount = 0
-	// Сервіс зупинено — власний статус знову «не в мережі», і UI має
-	// дізнатись про це одразу (див. myStatusLocked).
 	s.lastMeStatus = StatusOffline
 	s.away = false
 	if s.awayTimer != nil {
@@ -436,8 +395,7 @@ func (s *Service) Snapshot() State {
 	return s.snapshotLocked()
 }
 
-// snapshotLocked — той самий знімок, але виклик з-під уже взяного s.mu
-// (потрібно тим місцям, які самі шлють friends:update).
+// snapshotLocked — той самий знімок.
 func (s *Service) snapshotLocked() State {
 	out := s.st
 	out.Friends = append([]Friend(nil), s.st.Friends...)
@@ -447,10 +405,7 @@ func (s *Service) snapshotLocked() State {
 	return out
 }
 
-// myStatusLocked — МІЙ статус присутності для UI. Виклик лише з-під s.mu.
-// Сервіс не працює / presence-клієнта немає — чесно кажемо "offline":
-// показувати «в мережі», коли жодного з'єднання немає, — це та сама
-// проблема, на яку скаржився користувач («статус мережі не визначається»).
+// myStatusLocked — мій статус присутності для UI.
 func (s *Service) myStatusLocked() string {
 	if s.stop == nil || s.pc == nil {
 		return StatusOffline
@@ -461,9 +416,7 @@ func (s *Service) myStatusLocked() string {
 	return s.pc.Status()
 }
 
-// SetManualPresence застосовує ручний режим присутності: "" (в мережі — статус визначає лаунчер),
-// "away", "dnd" або "invisible". Ручний режим перекриває автоматичний «у грі»: друзі не бачать збірку.
-// Для друзів «dnd» — це «в мережі» без збірки (окремого статусу в протоколі немає).
+// SetManualPresence застосовує ручний режим присутності.
 func (s *Service) SetManualPresence(mode string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -476,9 +429,6 @@ func (s *Service) SetManualPresence(mode string) {
 	}
 }
 
-// emitMeStatusLocked — якщо власний статус змінився (у грі / відійшов /
-// у мережі / офлайн), шлемо UI свіжий знімок одразу, не чекаючи наступного
-// опитування. Виклик лише з-під s.mu.
 func (s *Service) emitMeStatusLocked() {
 	st := s.myStatusLocked()
 	s.st.MeStatus = st
@@ -497,8 +447,6 @@ func copyUnread(in map[string]int) map[string]int {
 	return out
 }
 
-// ── Фоновий цикл ────────────────────────────────────────────────────────
-
 func (s *Service) loop(stop, stopped chan struct{}) {
 	defer close(stopped)
 	s.Refresh()
@@ -509,7 +457,6 @@ func (s *Service) loop(stop, stopped chan struct{}) {
 		case <-stop:
 			return
 		case <-t.C:
-			// Коли WS живий, стан приходить від VPS пушем — Worker не опитуємо.
 			s.mu.Lock()
 			wsOK := s.st.Conn == ConnOnline
 			s.mu.Unlock()
@@ -521,11 +468,7 @@ func (s *Service) loop(stop, stopped chan struct{}) {
 	}
 }
 
-// reviveWS перезапускає presence-WebSocket, якщо він зупинився сам. Цикл PresenceClient виходить
-// назавжди на першому not_logged_in (напр. коли VPS через збій БД відповів 401), а HTTP-опитування
-// друзів потім відновлюється — і лишалось «друзі видно, а чат/групи просять вхід», аж до
-// перемикання акаунта. Якщо HTTP-сесія жива (Refresh виставив LoggedIn), стартуємо WS знову;
-// PresenceClient.Start ідемпотентний: працюючий цикл не чіпає.
+// reviveWS перезапускає presence-WebSocket, якщо він зупинився сам.
 func (s *Service) reviveWS() {
 	s.mu.Lock()
 	pc, ok := s.pc, s.stop != nil && s.st.LoggedIn && s.st.Conn == ConnOff
@@ -536,8 +479,6 @@ func (s *Service) reviveWS() {
 }
 
 // onSnapshot — повний стан від VPS (друзі, запити, приватність, непрочитане).
-// Викликається з WS-горутини після hello і після кожної зміни на боці VPS
-// (прийнято/видалено друга, новий запит, зміна приватності).
 func (s *Service) onSnapshot(sn Snapshot) {
 	s.mu.Lock()
 	if s.stop == nil {
@@ -551,16 +492,16 @@ func (s *Service) onSnapshot(sn Snapshot) {
 	s.st.LoggedIn, s.st.Error = true, ""
 	unread := map[string]int{}
 	for _, u := range sn.Unread {
-		if peer := OtherPartyInChat(u.ChatID, s.st.Me); peer != "" {
+		if peer := OtherPartyInChat(u.ChatID, s.meLocked()); peer != "" {
 			unread[peer] = u.Count
 		}
 	}
 	s.st.Unread = unread
-	var activity map[string]int64 // нова мапа на кожен знімок: стару ніхто не змінює, тож ділити її між копіями безпечно
+	var activity map[string]int64
 	if sn.Activity != nil {
 		activity = make(map[string]int64, len(sn.Activity))
 		for chat, ts := range sn.Activity {
-			if peer := OtherPartyInChat(chat, s.st.Me); peer != "" {
+			if peer := OtherPartyInChat(chat, s.meLocked()); peer != "" {
 				activity[peer] = ts
 			}
 		}
@@ -570,17 +511,14 @@ func (s *Service) onSnapshot(sn Snapshot) {
 	s.lastInviteCount = len(sn.Invites)
 	pc, policy := s.pc, s.st.Privacy
 	snap := s.st
-	// Статус завжди свіжий: s.st.MeStatus оновлюється лише в emitMeStatusLocked,
-	// тож «сирий» знімок перебивав у UI актуальний статус старим (мерехтіння).
 	snap.MeStatus = s.myStatusLocked()
 	snap.Friends = append([]Friend(nil), s.st.Friends...)
 	snap.Invites = append([]Invite(nil), s.st.Invites...)
 	snap.Unread = copyUnread(unread)
-	unreadEv := copyUnread(unread) // копія ПІД замком: мапа s.st.Unread далі змінюється іншими горутинами
+	unreadEv := copyUnread(unread)
 	s.mu.Unlock()
 
 	if pc != nil {
-		// Значення від самого сервера: повертати його назад кадром не треба.
 		pc.SetPolicyLocal(policy)
 	}
 	s.d.Emit("friends:update", snap)
@@ -591,8 +529,6 @@ func (s *Service) onSnapshot(sn Snapshot) {
 }
 
 // Refresh перечитує друзів, запити й (якщо ще не читали) приватність.
-// Помилки не фатальні: стан лишається попереднім, код помилки йде в UI.
-// Нові вузли віддають усе одним мікс-запитом (/friends/batch); старі — по одному.
 func (s *Service) Refresh() {
 	s.mu.Lock()
 	loaded := s.st.PrivacyLoaded
@@ -600,7 +536,7 @@ func (s *Service) Refresh() {
 	friends, invites, priv, ferr, ierr, perr := s.client.RefreshBundle(!loaded)
 
 	s.mu.Lock()
-	if s.stop == nil { // Stop() встиг раніше — нічого не публікуємо
+	if s.stop == nil {
 		s.mu.Unlock()
 		return
 	}
@@ -611,7 +547,6 @@ func (s *Service) Refresh() {
 			s.st.LoggedIn = false
 		}
 	} else {
-		// Обидва запити пройшли → сесія жива.
 		s.st.LoggedIn = true
 	}
 	if ferr == nil {
@@ -635,8 +570,6 @@ func (s *Service) Refresh() {
 		s.st.PrivacyLoaded = true
 	}
 	s.st.Error = errCode
-	// SetFriends/SetPolicy викликаємо ПІСЛЯ відпускання s.mu: SetFriends синхронно
-	// кличе OnPresence, а той бере s.mu — під замком це був би дедлок.
 	pc := s.pc
 	var friendIDs []string
 	setFriends := ferr == nil
@@ -652,8 +585,6 @@ func (s *Service) Refresh() {
 		s.lastInviteCount = len(s.st.Invites)
 	}
 	snap := s.st
-	// Статус завжди свіжий: s.st.MeStatus оновлюється лише в emitMeStatusLocked,
-	// тож «сирий» знімок перебивав у UI актуальний статус старим (мерехтіння).
 	snap.MeStatus = s.myStatusLocked()
 	snap.Friends = append([]Friend(nil), s.st.Friends...)
 	snap.Invites = append([]Invite(nil), s.st.Invites...)
@@ -685,11 +616,13 @@ func firstErr(errs ...error) error {
 // chatPlainMode — нові повідомлення йдуть у «простому» режимі (без ключів пристроїв).
 const chatPlainMode = true
 
-// errorCode перетворює помилку в стабільний код для UI. Тексти серверів і
-// мережевих бібліотек у UI не потрапляють ніколи.
+// errorCode перетворює помилку в стабільний код для UI.
 func errorCode(err error) string {
 	var ae *APIError
+	var se *sessionErr
 	switch {
+	case errors.As(err, &se):
+		return se.code
 	case errors.Is(err, ErrClockSkew):
 		return "clock_skew"
 	case errors.Is(err, ErrDeviceRevoked):
@@ -757,11 +690,6 @@ func lowerKey(s string) string {
 	return string(r)
 }
 
-// ── Дії користувача ─────────────────────────────────────────────────────
-
-// Усі дії: виконати на Worker → одразу перечитати стан. Перечитування
-// синхронне, щоб UI отримав уже актуальний знімок у відповіді.
-
 // SendInviteByHandle — запит у друзі за @handle.
 func (s *Service) SendInviteByHandle(handle string) error {
 	if !s.Running() {
@@ -806,10 +734,7 @@ func (s *Service) Respond(inviteID string, accept bool) error {
 	return nil
 }
 
-// afterFriendAction оновлює UI після дії з друзями. Коли WS живий, VPS сам надішле
-// свіжий знімок (Worker його про це сповістив) — зайвого запиту до Worker немає:
-// лише миттєва локальна правка, щоб UI не чекав. Якщо ж push не прийшов за 4 с
-// (best-effort у Worker) — одноразове перечитування. Без WS — звичайний Refresh.
+// afterFriendAction оновлює UI після дії з друзями.
 func (s *Service) afterFriendAction(patch func(*State), expectNewFriend bool) {
 	s.mu.Lock()
 	wsOK := s.st.Conn == ConnOnline
@@ -818,8 +743,6 @@ func (s *Service) afterFriendAction(patch func(*State), expectNewFriend bool) {
 		s.lastInviteCount = len(s.st.Invites)
 	}
 	snap := s.st
-	// Статус завжди свіжий: s.st.MeStatus оновлюється лише в emitMeStatusLocked,
-	// тож «сирий» знімок перебивав у UI актуальний статус старим (мерехтіння).
 	snap.MeStatus = s.myStatusLocked()
 	snap.Friends = append([]Friend(nil), s.st.Friends...)
 	snap.Invites = append([]Invite(nil), s.st.Invites...)
@@ -863,9 +786,7 @@ func (s *Service) Remove(accountID string) error {
 	return nil
 }
 
-// SetPrivacy зберігає на Worker, і ЛИШЕ після успіху застосовує локально.
-// Якщо збереження не вдалось, локальна політика лишається попередньою — UI
-// не повинен показувати «нікому», поки сервер усе ще каже «друзям».
+// SetPrivacy зберігає на Worker, і лише після успіху застосовує локально.
 func (s *Service) SetPrivacy(p Privacy) error {
 	if !s.Running() {
 		return ErrNotLoggedIn
@@ -887,11 +808,7 @@ func (s *Service) SetPrivacy(p Privacy) error {
 	return nil
 }
 
-// ── Присутність у грі ───────────────────────────────────────────────────
-
-// GameStarted / GameExited викликаються з наявних хуків запуску збірки (тих
-// самих місць, де вже викликається Discord RPC). Можна викликати ДО Start —
-// статус відправиться, щойно з'явиться з'єднання.
+// GameStarted / GameExited викликаються з наявних хуків запуску збірки.
 func (s *Service) GameStarted(buildID, packName, packColor string) {
 	if buildID == "" {
 		return
@@ -910,14 +827,11 @@ func (s *Service) GameExited(buildID string) {
 }
 
 // syncGameLocked: статус = найновіша з запущених збірок (кілька одночасно — ок).
-// Наприкінці завжди повідомляємо UI, якщо статус змінився: віджет акаунта в
-// sidebar показує «у грі / відійшов / у мережі» одразу, а не після опитування.
 func (s *Service) syncGameLocked() {
 	defer s.emitMeStatusLocked()
 	if s.pc == nil {
 		return
 	}
-	// Ручний статус сильніший за автоматичний «у грі».
 	if s.manualAway {
 		s.pc.SetStatus(StatusAway, "", "")
 		return
@@ -944,9 +858,7 @@ func (s *Service) syncGameLocked() {
 	s.pc.SetStatus(StatusInGame, cur.name, cur.color)
 }
 
-// SetWindowActive викликається при зміні активності вікна лаунчера. Неактивне
-// довше за AwayAfter (і гравець не в грі) → статус «відійшов»; повернувся —
-// одразу «в мережі». У грі статус завжди «у грі», незалежно від вікна.
+// SetWindowActive викликається при зміні активності вікна лаунчера.
 func (s *Service) SetWindowActive(active bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -976,9 +888,7 @@ func (s *Service) SetWindowActive(active bool) {
 	})
 }
 
-// SetUserIdle викликається, коли змінюється простій ПК: idle=true — у системі немає вводу довше
-// за поріг («відійшов»), idle=false — користувач знову за комп'ютером («в мережі»). Не залежить
-// від вікна лаунчера. У грі статус лишається «у грі» (див. syncGameLocked).
+// SetUserIdle викликається, коли змінюється простій ПК.
 func (s *Service) SetUserIdle(idle bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/skinproxy"
 	"strings"
 	"testing"
 
@@ -20,12 +21,7 @@ type skinTestTransport func(*http.Request) (*http.Response, error)
 
 func (f skinTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// The shared skin service applies to all account types when enabled.
-// Tests use a local metadata transport and a synthetic, integrity-checked JAR.
-
-// seedInjectorCache кладе на диск правдоподібний jar і metadata-кеш, щоб
-// authlibJVMArgs не потребував мережі (в тесті вона недоступна/не потрібна:
-// jar береться з кешу, а metadata — з кешу як фолбек при помилці мережі).
+// seedInjectorCache кладе на диск правдоподібний jar і metadata-кеш.
 func seedInjectorCache(t *testing.T, a *App) (jarPath string) {
 	t.Helper()
 	dir := a.javaToolsDir()
@@ -33,7 +29,6 @@ func seedInjectorCache(t *testing.T, a *App) (jarPath string) {
 		t.Fatal(err)
 	}
 	jarPath = filepath.Join(dir, authlibInjectorJarName)
-	// ≥ minAuthlibJarSize (50 КБ) — інакше authlibInjectorJar піде в мережу.
 	fixture := make([]byte, minAuthlibJarSize+1024)
 	copy(fixture, []byte{'P', 'K', 3, 4})
 	sum := sha256.Sum256(fixture)
@@ -56,7 +51,7 @@ func newSkinsTestApp(t *testing.T, disableSkins bool) *App {
 	cfg := newTestConfig(t, dir)
 	s := cfg.GetSettings()
 	s.DisableSkins = disableSkins
-	s.DisableMojangSkinFallback = true // This must not bypass the local authentication proxy.
+	s.DisableMojangSkinFallback = true
 	if err := cfg.UpdateSettings(s); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
@@ -64,20 +59,11 @@ func newSkinsTestApp(t *testing.T, disableSkins bool) *App {
 		cfg:         cfg,
 		consoleBufs: map[consoleKey]*console.Buffer{},
 	}
-	skinProxyMu.Lock()
-	previousProxy := theSkinProxy
-	theSkinProxy = nil
-	skinProxyMu.Unlock()
+	previousProxy := skinproxy.Replace(nil)
 	previousLocal := authlibLocalProxyFn
 	t.Cleanup(func() {
 		authlibLocalProxyFn = previousLocal
-		skinProxyMu.Lock()
-		current := theSkinProxy
-		theSkinProxy = previousProxy
-		skinProxyMu.Unlock()
-		if current != nil && current.srv != nil {
-			_ = current.srv.Close()
-		}
+		_ = skinproxy.Replace(previousProxy).Close()
 	})
 	seedInjectorCache(t, a)
 	originalPool, originalFetch := vpsPool(), authlibFetchFn
@@ -161,11 +147,10 @@ func TestPrepareOfflineAccount_DisableSkinsTurnsOffForEveryAccountType(t *testin
 		if args := a.prepareOfflineAccount(acc, "build1", t.TempDir()); len(args) != 0 {
 			t.Fatalf("DisableSkins=true, але для «%s» повернуто аргументи: %v", acc.Username, args)
 		}
-		// І про це є системний рядок у консолі збірки.
 		lines := a.consoleBufFor(acc.ID, "build1").Snapshot()
 		var said bool
 		for _, l := range lines {
-			if strings.Contains(l.Text, "Скіни вимкнено") {
+			if strings.Contains(l.Text, msgSkinsDisabled) {
 				said = true
 			}
 		}
@@ -174,7 +159,6 @@ func TestPrepareOfflineAccount_DisableSkinsTurnsOffForEveryAccountType(t *testin
 		}
 	}
 
-	// Disabling the shared service also leaves Microsoft accounts without an agent.
 	lic := model.Account{ID: "a2", Username: "Licensed", IsLicensed: true, Type: "microsoft", AccessToken: "tok"}
 	a := newSkinsTestApp(t, true)
 	if args := a.prepareOfflineAccount(lic, "build1", t.TempDir()); len(args) != 0 {
@@ -182,7 +166,7 @@ func TestPrepareOfflineAccount_DisableSkinsTurnsOffForEveryAccountType(t *testin
 	}
 	var licensedMsg bool
 	for _, l := range a.consoleBufFor(lic.ID, "build1").Snapshot() {
-		if strings.Contains(l.Text, "Скіни вимкнено") {
+		if strings.Contains(l.Text, msgSkinsDisabled) {
 			licensedMsg = true
 		}
 	}
@@ -191,13 +175,11 @@ func TestPrepareOfflineAccount_DisableSkinsTurnsOffForEveryAccountType(t *testin
 	}
 }
 
-// Якщо інжектор підготувати не вдалось (немає jar і мережі) на ОФЛАЙН-акаунті —
-// це лише попередження в консолі, запуск не блокується.
+// Якщо інжектор підготувати не вдалось (немає jar і мережі) на офлайн-акаунті.
 func TestPrepareOfflineAccount_FailureIsWarningNotBlocker(t *testing.T) {
 	dir := t.TempDir()
 	cfg := newTestConfig(t, dir)
 	a := &App{cfg: cfg, consoleBufs: map[consoleKey]*console.Buffer{}}
-	// Детермінований збій без опори на мережу: підміняємо завантаження «мережа недоступна».
 	orig := authlibFetchFn
 	authlibFetchFn = func(*App, string, bool) ([]byte, error) { return nil, errors.New("offline") }
 	t.Cleanup(func() { authlibFetchFn = orig })

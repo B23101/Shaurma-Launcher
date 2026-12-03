@@ -42,10 +42,6 @@ func TestSupStateNeverGivesUp(t *testing.T) {
 }
 
 // TestSupStateBackoffGrows — пауза подвоюється до supBackoffMax і не далі.
-//
-// Друга пауза теж 2с, а не 4с: саме на ній вмикається безпечний режим
-// (TestSupStateSafeModeAfterTwoFastCrashes), і він стартує з мінімальної
-// паузи — щоб відновлений UI з'явився швидко, а не через півхвилини.
 func TestSupStateBackoffGrows(t *testing.T) {
 	st := newSupState()
 	want := []time.Duration{2, 2, 4, 8, 16, 30, 30}
@@ -57,8 +53,6 @@ func TestSupStateBackoffGrows(t *testing.T) {
 	}
 }
 
-// TestSupStateSafeModeAfterTwoFastCrashes — два збої підряд (кожен швидше за
-// supHealthyRun) вмикають безпечний режим, і він тримається до здорової сесії.
 func TestSupStateSafeModeAfterTwoFastCrashes(t *testing.T) {
 	st := newSupState()
 	if _, safe := st.afterCrash(3 * time.Second); safe {
@@ -71,7 +65,6 @@ func TestSupStateSafeModeAfterTwoFastCrashes(t *testing.T) {
 	if !safe || !st.safeMode {
 		t.Fatalf("після другого збою підряд очікувався безпечний режим (safe=%v, st=%v)", safe, st.safeMode)
 	}
-	// Безпечний режим стартуємо без довгої паузи — щоб UI з'явився швидко.
 	if delay != supBackoffMin {
 		t.Fatalf("пауза перед безпечним режимом %s, очікувалась %s", delay, supBackoffMin)
 	}
@@ -83,13 +76,11 @@ func TestSupStateSafeModeAfterTwoFastCrashes(t *testing.T) {
 	}
 }
 
-// TestSupStateHealthyRunResets — сесія, що прожила supHealthyRun, скидає
-// лічильник, паузу і безпечний режим: випадковий збій раз на годину не має
-// наближати безпечний режим.
+// TestSupStateHealthyRunResets — сесія, що прожила supHealthyRun, скидає лічильник, паузу і безпечний режим.
 func TestSupStateHealthyRunResets(t *testing.T) {
 	st := newSupState()
 	for i := 0; i < 6; i++ {
-		st.afterCrash(time.Second) // швидкі збої: пауза росте, safeMode увімкнено
+		st.afterCrash(time.Second)
 	}
 	if !st.safeMode {
 		t.Fatal("передумова тесту: очікувався безпечний режим")

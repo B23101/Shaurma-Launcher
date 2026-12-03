@@ -23,19 +23,18 @@ type memoryStatusEx struct {
 	AvailExtendedVirtual uint64
 }
 
-// osVersionInfoEx — OSVERSIONINFOEXW для RtlGetVersion (дозволяє дізнатись
-// реальну версію Windows, яку GetVersionEx у маніфесті лаунчера ховає).
+// osVersionInfoEx — OSVERSIONINFOEXW для RtlGetVersion.
 type osVersionInfoEx struct {
-	OSVersionInfoSize      uint32
-	MajorVersion           uint32
-	MinorVersion           uint32
-	BuildNumber            uint32
-	PlatformID             uint32
-	ServicePackMajor       uint16
-	ServicePackMinor       uint16
-	SuiteMask              uint16
-	ProductType            byte
-	Reserved               byte
+	OSVersionInfoSize uint32
+	MajorVersion      uint32
+	MinorVersion      uint32
+	BuildNumber       uint32
+	PlatformID        uint32
+	ServicePackMajor  uint16
+	ServicePackMinor  uint16
+	SuiteMask         uint16
+	ProductType       byte
+	Reserved          byte
 }
 
 var (
@@ -46,8 +45,7 @@ var (
 	procRtlGetVersion = ntdll.NewProc("RtlGetVersion")
 )
 
-// osName формує «людську» назву Windows за (major, minor, build):
-// Windows 11 — 10.0.22000+, Windows 10 — 10.0, далі 8.1/8/7.
+// osName формує «людську» назву Windows за (major, minor, build).
 func osName(major, minor, build uint32) string {
 	switch {
 	case major == 10 && build >= 22000:
@@ -65,8 +63,7 @@ func osName(major, minor, build uint32) string {
 	}
 }
 
-// archName перетворює runtime.GOARCH у зрозумілу архітектуру UI
-// ("x64" / "x86" / "arm64") — так само називають її у SKlauncher.
+// archName перетворює runtime.GOARCH у зрозумілу архітектуру UI ("x64" / "x86" / "arm64").
 func archName(goarch string) string {
 	switch goarch {
 	case "amd64":
@@ -83,7 +80,6 @@ func archName(goarch string) string {
 func collect(dir string) model.SystemInfo {
 	info := model.SystemInfo{CPUCount: runtime.NumCPU()}
 
-	// ОС/архітектура (вкладка «Про лаунчер»).
 	info.Platform = runtime.GOOS
 	info.Arch = archName(runtime.GOARCH)
 	if procRtlGetVersion.Find() == nil {
@@ -103,8 +99,6 @@ func collect(dir string) model.SystemInfo {
 		r1, _, _ := procGlobalMemory.Call(uintptr(unsafe.Pointer(&ms)))
 		if r1 != 0 {
 			info.TotalRAMMB = int64(ms.TotalPhys / 1024 / 1024)
-			// AvailPhys — фізична пам'ять, вільна ПРЯМО ЗАРАЗ (з урахуванням
-			// інших запущених програм).
 			info.FreeRAMMB = int64(ms.AvailPhys / 1024 / 1024)
 		}
 	}

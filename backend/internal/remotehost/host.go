@@ -35,7 +35,6 @@ type Servers interface {
 	Stop(id string) error
 	SendCommand(id, cmd string) error
 	Tail(id string, n int) []Line
-	// P2P вмикає/вимикає публічну P2P-адресу сервера.
 	P2P(id string, on bool) error
 }
 
@@ -47,15 +46,15 @@ type Friends interface {
 
 // HostDeps — залежності Host.
 type HostDeps struct {
-	Self    func() string // мій accountId
+	Self    func() string
 	VPSKey  func() ed25519.PublicKey
 	Crypto  Crypto
 	Net     Net
 	Servers Servers
 	Friends Friends
 	Store   *remotectl.Store
-	Now     func() time.Time // для тестів
-	Async   func(func())     // для тестів; за замовчуванням go
+	Now     func() time.Time
+	Async   func(func())
 	Emit    func(event string, payload any)
 }
 
@@ -75,7 +74,7 @@ const (
 
 type session struct {
 	sid, friend, srv string
-	out              func(envelope) error // куди слати потік: E2E через VPS або пряме зашифроване з'єднання
+	out              func(envelope) error
 	tag              any
 	expires          time.Time
 	pending          []Line
@@ -128,7 +127,6 @@ func (h *Host) audit(from, srv, op, result, cmd string) {
 	h.d.Store.AddAudit(h.d.Self(), remotectl.AuditEntry{
 		TS: ts, Friend: from, Nick: nick, Server: srv, Name: name, Op: op, Result: result, Cmd: cmd,
 	})
-	// Сповіщення власнику: хто і що робить з його сервером (команда cmd у подію не йде).
 	h.d.Emit(EventHostAction, HostAction{TS: ts, Friend: from, Nick: nick, Server: srv, Name: name, Op: op, Result: result})
 }
 
@@ -168,7 +166,7 @@ func (h *Host) seen(id string, now time.Time) bool {
 type conduit struct {
 	reply func(envelope)
 	out   func(envelope) error
-	tag   any // ідентифікатор каналу (для закриття його сесій); nil — шлях через VPS
+	tag   any
 }
 
 // call — одна авторизована дія друга.
@@ -205,8 +203,7 @@ func (h *Host) vpsConduit(in social.RemoteIncoming) conduit {
 	}
 }
 
-// Handle — обробка кадру rs_cmd_incoming. Жодної відповіді на команду, що не пройшла мандат/конверт:
-// стороннім не даємо оракула.
+// Handle — обробка кадру rs_cmd_incoming.
 func (h *Host) Handle(in social.RemoteIncoming) {
 	now := h.d.Now()
 	pub := h.d.VPSKey()
@@ -225,7 +222,6 @@ func (h *Host) Handle(in social.RemoteIncoming) {
 		return
 	}
 	env, ok := parseEnvelope(plain, "cmd")
-	// Вирішальні значення — з мандата й конверта, і вони мусять збігатися.
 	if !ok || env.ID != in.ReqID || env.Op != md.Op || env.Srv != md.Srv || env.SID != md.SID || !fresh(env.TS, now) {
 		h.audit(in.From, md.Srv, md.Op, "envelope_mismatch", "")
 		return
@@ -395,7 +391,6 @@ func (h *Host) doExec(c *call, raw string, dec remotectl.Decision, now time.Time
 		return
 	}
 	if cmd.IsStop {
-		// «stop» через консоль не обходить право Stop і політику гравців.
 		isFriend, since := h.d.Friends.Friend(c.from)
 		sd := h.d.Store.Authorize(h.d.Self(), c.from, srv, remotectl.OpStop, isFriend, since, now)
 		if !sd.Allowed {
@@ -415,7 +410,7 @@ func (h *Host) doExec(c *call, raw string, dec remotectl.Decision, now time.Time
 		return
 	}
 	h.audit(c.from, srv, "console_exec", "ok", cmd.Text)
-	if cmd.IsStop { // «stop» з консолі — теж зупинка сервера: власник має це побачити
+	if cmd.IsStop {
 		name, _ := h.d.Servers.Exists(srv)
 		h.d.Emit(EventHostAction, HostAction{TS: h.d.Now().UnixMilli(), Friend: c.from, Nick: h.d.Friends.Nick(c.from), Server: srv, Name: name, Op: social.RemoteOpStop, Result: "accepted"})
 	}
@@ -451,8 +446,7 @@ func (h *Host) EndAll() {
 	}
 }
 
-// ForgetAll мовчки забуває всі сесії, нікому нічого не надсилаючи (змінився акаунт: сесії належали
-// іншій особі, а відправка «кінця» пішла б уже від імені нового акаунта).
+// ForgetAll мовчки забуває всі сесії, нікому нічого не надсилаючи.
 func (h *Host) ForgetAll() {
 	h.mu.Lock()
 	h.sessions = map[string]*session{}
@@ -567,7 +561,7 @@ func (h *Host) flushOne(sid string, now time.Time) {
 			}
 			take++
 		}
-		if take == 0 { // один рядок не влазить — викидаємо його
+		if take == 0 {
 			s.pending = s.pending[1:]
 			continue
 		}
@@ -597,10 +591,7 @@ func itoa(n int) string {
 	return string(b[i:])
 }
 
-// ServeChannel обслуговує ПРЯМИЙ зашифрований канал з другом (див. remotechan). Канал уже
-// автентифікований: VPS видав мандат на p2p_open, а сторони довели знання спільного секрету.
-// Кожна команда все одно проходить ті самі перевірки (права мандата, локальна політика, ліміти,
-// заборона повторів) — канал лише замінює релей через VPS. Блокує до закриття каналу.
+// ServeChannel обслуговує прямий зашифрований канал з другом.
 func (h *Host) ServeChannel(ch *remotechan.Conn, friendID string, md social.RemoteMandate) {
 	defer ch.Close()
 	tag := new(int)
@@ -617,7 +608,7 @@ func (h *Host) ServeChannel(ch *remotechan.Conn, friendID string, md social.Remo
 	}
 	cd := conduit{reply: func(e envelope) { _ = send(e) }, out: send, tag: tag}
 	for {
-		_ = ch.SetReadDeadline(h.d.Now().Add(2 * time.Minute)) // простій без трафіку — розрив
+		_ = ch.SetReadDeadline(h.d.Now().Add(2 * time.Minute))
 		msg, err := ch.Recv()
 		if err != nil {
 			return
@@ -626,7 +617,7 @@ func (h *Host) ServeChannel(ch *remotechan.Conn, friendID string, md social.Remo
 		now := h.d.Now()
 		if !ok || !fresh(env.TS, now) || env.Srv != md.Srv || env.ID == "" {
 			h.audit(friendID, md.Srv, env.Op, "envelope_mismatch", "")
-			return // порушення протоколу по автентифікованому каналу: рвемо
+			return
 		}
 		h.execute(friendID, &md, env, cd, now)
 	}

@@ -19,27 +19,15 @@ import (
 	"shaurma-launcher-backend/internal/neterr"
 )
 
-// Microsoft OAuth — як у старому лаунчері (і HMCL):
-//  1. Authorization Code + PKCE через login.microsoftonline.com/consumers,
-//     спільний локальний сервер (loopback.go) на ОДНОМУ порту — той самий,
-//     що й для входу через Google. Код захоплюється АВТОМАТИЧНО з
-//     callback-запиту — копіювати його вручну не треба.
-//  2. Якщо порт зайнятий іншою програмою — помилка (device code тут не
-//     потрібен, порт майже завжди вільний на робочій станції).
+// Microsoft OAuth — як у старому лаунчері (і HMCL): 1.
 const (
 	msClientID = "90bdddf4-ae0e-456b-ac6f-64b366a0b596"
 	msAuthURL  = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize"
 	msTokenURL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
-	// openid/profile/email — щоб Microsoft повернув id_token. Це ЄДИНЕ, що
-	// лаунчер віддає на сервер Шаурми для входу (особа = sub із id_token);
-	// XboxLive.signin лишається для запуску гри (XBL→XSTS→Minecraft), а
-	// offline_access — щоб мати refresh-токен Microsoft.
-	scope = "openid profile email XboxLive.signin offline_access"
+	scope      = "openid profile email XboxLive.signin offline_access"
 )
 
-// ErrRefreshRejected — Microsoft остаточно відхилив refresh-токен (400/401/403:
-// invalid_grant, відкликаний, сплив). Потрібен повторний вхід в акаунт, на
-// відміну від тимчасових мережевих збоїв.
+// ErrRefreshRejected — Microsoft остаточно відхилив refresh-токен.
 var ErrRefreshRejected = errors.New("microsoft: refresh-токен відхилено")
 
 const (
@@ -52,8 +40,7 @@ const (
 type Authenticator struct {
 	client *http.Client
 
-	mu sync.Mutex
-	// sess — поточна сесія спільного loopback-сервера (див. loopback.go).
+	mu       sync.Mutex
 	sess     *Session
 	verifier string
 	state    string
@@ -64,14 +51,6 @@ func NewAuthenticator() *Authenticator {
 	return &Authenticator{
 		client: &http.Client{
 			Timeout: 30 * time.Second,
-			// Власний транспорт замість http.DefaultTransport: на Linux
-			// у мережах без справжнього IPv6 (типово — домашній
-			// провайдер без нативного v6) з'єднання з
-			// login.microsoftonline.com може спершу піти в AAAA-адресу і
-			// висіти до системного TCP-таймауту. FallbackDelay вмикає
-			// Happy Eyeballs (RFC 6555): якщо IPv6 не відповів за 150мс,
-			// паралельно йде IPv4 — обмін коду на токени перестає
-			// «залипати» на десятки секунд.
 			Transport: &http.Transport{
 				Proxy: http.ProxyFromEnvironment,
 				DialContext: (&net.Dialer{
@@ -89,20 +68,12 @@ func NewAuthenticator() *Authenticator {
 	}
 }
 
-// StartLogin запускає спільний локальний callback-сервер і повертає URL для
-// відкриття в браузері користувача.
-//
-// ВАЖЛИВО: спершу закриваємо ПОПЕРЕДНЮ сесію, якщо вона ще висить (користувач
-// закрив вікно входу до завершення). Порт один, тож без цього наступний вхід
-// упирався б у порт, зайнятий САМИМ лаунчером. Callback.Begin робить це сам.
+// StartLogin запускає спільний локальний callback-сервер і повертає URL для відкриття в браузері користувача.
 func (a *Authenticator) StartLogin() (string, error) {
 	return a.StartLoginWithNonce("")
 }
 
-// StartLoginWithNonce — як StartLogin, але кладе nonce прямо в запит авторизації. Microsoft
-// повертає його всередині id_token, тож цей самий вхід одразу підтверджує й акаунт Шаурми
-// (nonce прив'язаний до ключа комірки): другий вхід у браузері не потрібен.
-// Порожній nonce — поведінка як раніше (id_token без прив'язки до ключа).
+// StartLoginWithNonce — як StartLogin, але кладе nonce прямо в запит авторизації.
 func (a *Authenticator) StartLoginWithNonce(nonce string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -135,20 +106,13 @@ func (a *Authenticator) StartLoginWithNonce(nonce string) (string, error) {
 }
 
 // Session — поточна сесія входу (для Finish підсумку на сторінці в браузері).
-// Викликати ДО AwaitLogin: після нього сесія може бути вже замінена наступним входом.
 func (a *Authenticator) Session() *Session {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.sess
 }
 
-// AwaitLogin блокується, поки браузер не перенаправить на локальний
-// callback (або не спливе таймаут 5 хв), потім завершує авторизацію.
-//
-// Сервер після callback НЕ закривається: сторінка в браузері чекає підсумок, який
-// викликач повідомляє через Session.Finish. Якщо завершення входу тут упало —
-// сторінка отримує помилку одразу. Виняток — NoLicenseError: це не збій, і підсумок
-// для нього визначає викликач.
+// AwaitLogin блокується.
 func (a *Authenticator) AwaitLogin() (*model.Account, error) {
 	a.mu.Lock()
 	sess := a.sess
@@ -165,8 +129,6 @@ func (a *Authenticator) AwaitLogin() (*model.Account, error) {
 		return nil, fmt.Errorf("час очікування авторизації вичерпано")
 	}
 	if res.Err != nil {
-		// Сторінку про помилку/скасування callback-обробник уже показав; Close — на випадок,
-		// якщо це Cancel (тоді сервер уже закритий, виклик безпечний).
 		sess.Close()
 		return nil, res.Err
 	}
@@ -222,8 +184,7 @@ func (a *Authenticator) completeAuthWithCode(code string) (*model.Account, error
 	return a.completeAuth(tokens.AccessToken, tokens.RefreshToken, tokens.IDToken)
 }
 
-// RefreshTokens оновлює прострочені токени Microsoft (гра або звичайний
-// вхід після перезапуску лаунчера) — повертає оновлений акаунт.
+// RefreshTokens оновлює прострочені токени Microsoft (гра або звичайний вхід після перезапуску лаунчера).
 func (a *Authenticator) RefreshTokens(refreshToken string) (*model.Account, error) {
 	if refreshToken == "" {
 		return nil, fmt.Errorf("немає refresh token")
@@ -256,7 +217,6 @@ func (a *Authenticator) RefreshTokens(refreshToken string) (*model.Account, erro
 	if tokens.AccessToken == "" {
 		return nil, fmt.Errorf("немає access_token після refresh")
 	}
-	// id_token із refresh не має nonce комірки Шаурми й для реєстрації не годиться — не несемо далі.
 	return a.completeAuth(tokens.AccessToken, tokens.RefreshToken, "")
 }
 
@@ -266,10 +226,7 @@ var (
 	errNoJavaLicense = fmt.Errorf("немає ліцензії Minecraft Java Edition")
 )
 
-// NoLicenseError — Microsoft-вхід УСПІШНИЙ (особу підтверджено), але в акаунта немає Minecraft
-// Java Edition (або ще немає профілю Xbox). Це не збій входу: лаунчер пропонує створити
-// неліцензійний акаунт Шаурми, прив'язаний до цього Microsoft. IDToken — «паспорт» цього входу
-// (nonce комірки вже вшито), Reason — "no_license" | "no_xbox".
+// NoLicenseError — Microsoft-вхід успішний (особу підтверджено).
 type NoLicenseError struct {
 	IDToken string
 	Reason  string
@@ -282,8 +239,7 @@ func (e *NoLicenseError) Error() string {
 	return errNoJavaLicense.Error()
 }
 
-// completeAuth: XBL → XSTS (гра) + XSTS (соціальні Xbox) → launcher/login
-// → profile.
+// completeAuth: XBL → XSTS (гра) + XSTS (соціальні Xbox) → launcher/login → profile.
 func (a *Authenticator) completeAuth(msAccess, msRefresh, idToken string) (*model.Account, error) {
 	xbl, err := a.authenticateXBL(msAccess)
 	if err != nil {
@@ -318,16 +274,9 @@ func (a *Authenticator) completeAuth(msAccess, msRefresh, idToken string) (*mode
 		ExpiresAt:     time.Now().Add(time.Duration(expiresIn) * time.Second).UnixMilli(),
 		UUID:          profile.ID,
 		IsLicensed:    true,
-		// id_token — особа Microsoft для входу в Шаурму (сервер перевіряє
-		// підпис і бере sub). Порожній, якщо Microsoft не повернув (напр.
-		// старий кеш scope) — тоді вхід у Шаурму просто недоступний.
-		MsIDToken: idToken,
+		MsIDToken:     idToken,
 	}
 
-	// Соціальний XSTS (релей http://xboxlive.com) — для розділу «Друзі»
-	// (People Hub / presence). Best-effort: якщо Xbox соціал недоступний
-	// (країна, дитячий акаунт, тимчасовий збій) — вхід у гру НЕ блокуємо,
-	// просто лишаємо поля порожніми (друзі покажуть «недоступно»).
 	socialToken, socialUHS, xuid, gt, serr := a.authenticateSocialXSTS(xbl)
 	if serr == nil {
 		acc.XblToken = socialToken
@@ -338,10 +287,7 @@ func (a *Authenticator) completeAuth(msAccess, msRefresh, idToken string) (*mode
 	return acc, nil
 }
 
-// RefreshSocial отримує СВІЖІ соціальні Xbox-токени (XBL → XSTS для
-// http://xboxlive.com) за Microsoft access token. Використовується, коли
-// збережений XblToken відсутній або прострочений (напр. після перезапуску
-// лаунчера, коли соціальний XSTS уже недійсний).
+// RefreshSocial отримує свіжі соціальні Xbox-токени.
 func (a *Authenticator) RefreshSocial(msAccess string) (token, uhs, xuid, gt string, err error) {
 	xbl, err := a.authenticateXBL(msAccess)
 	if err != nil {
@@ -350,10 +296,7 @@ func (a *Authenticator) RefreshSocial(msAccess string) (token, uhs, xuid, gt str
 	return a.authenticateSocialXSTS(xbl)
 }
 
-// authenticateSocialXSTS отримує XSTS-токен для релею http://xboxlive.com
-// (Xbox Social / People Hub) — на додачу до стандартного
-// rp://api.minecraftservices.com/, який використовується лише для самої
-// гри. Claims DisplayClaims.xui містять uhs, xid (xuid) і gt (gamertag).
+// authenticateSocialXSTS отримує XSTS-токен для релею http://xboxlive.com (Xbox Social / People Hub).
 func (a *Authenticator) authenticateSocialXSTS(xblToken string) (token, uhs, xuid, gt string, err error) {
 	payload := map[string]interface{}{
 		"Properties": map[string]interface{}{
@@ -536,8 +479,6 @@ func (a *Authenticator) getProfile(accessToken string) (*struct {
 	}
 	return &profile, nil
 }
-
-// ── Helpers ─────────────────────────────────────────────────────────────
 
 func generateCodeVerifier() string {
 	b := make([]byte, 64)

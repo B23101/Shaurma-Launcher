@@ -13,7 +13,7 @@ import (
 // ManifestFormat — версія формату launcher-manifest.json (§5.3).
 const ManifestFormat = 2
 
-// Імена ассетів релізу GitHub (§13 п.9). Канал beta — окремий файл.
+// Імена ассетів релізу GitHub (§13 п.9).
 const (
 	ManifestAsset     = "launcher-manifest.json"
 	ManifestBetaAsset = "launcher-manifest-beta.json"
@@ -29,9 +29,7 @@ func ManifestAssetFor(channel string) string {
 	return ManifestAsset
 }
 
-// Ролі файлів маніфесту. Роль shell клієнт ставить під ІМ'ЯМ СВОГО exe
-// (ShaurmLauncher.exe чи ShaurmLauncherBase.exe) — так старі Base-установки
-// отримують єдиний лаунчер без перейменування exe й ярликів.
+// Ролі файлів маніфесту.
 const (
 	FileShell           = "shell"
 	FileBackend         = "backend"
@@ -42,8 +40,7 @@ const (
 	FileOther           = "other"
 )
 
-// Manifest — підписаний маніфест оновлення. У ньому НЕМАЄ жодних URL:
-// адресу клієнт будує сам із Sources.Repo і Tag (§5.4).
+// Manifest — підписаний маніфест оновлення.
 type Manifest struct {
 	V                  int       `json:"v"`
 	Channel            string    `json:"channel"`
@@ -55,7 +52,7 @@ type Manifest struct {
 	Tag                string    `json:"tag"`
 	Commit             string    `json:"commit,omitempty"`
 	RunURL             string    `json:"run_url,omitempty"`
-	Authenticode       string    `json:"authenticode,omitempty"` // "required" (default) | "waived"
+	Authenticode       string    `json:"authenticode,omitempty"`
 	AuthenticodeReason string    `json:"authenticode_reason,omitempty"`
 	Notes              string    `json:"notes,omitempty"`
 	Files              []File    `json:"files"`
@@ -63,10 +60,10 @@ type Manifest struct {
 }
 
 type File struct {
-	Name      string `json:"name"`     // ім'я ассета в релізі GitHub
-	Platform  string `json:"platform"` // windows-amd64 | linux-amd64
+	Name      string `json:"name"`
+	Platform  string `json:"platform"`
 	Role      string `json:"role"`
-	Path      string `json:"path"` // відносний шлях у теці лаунчера
+	Path      string `json:"path"`
 	Kind      string `json:"kind,omitempty"`
 	ExtractTo string `json:"extract_to,omitempty"`
 	Size      int64  `json:"size"`
@@ -80,8 +77,7 @@ var (
 	commitRe    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
-// ErrUnknownFormat — критичне поле невідомої версії: не оновлюємось і
-// повідомляємо (а не мовчки ігноруємо).
+// ErrUnknownFormat — критичне поле невідомої версії: не оновлюємось і повідомляємо (а не мовчки ігноруємо).
 var ErrUnknownFormat = errors.New("невідомий формат маніфесту — оновіть лаунчер вручну")
 
 // ParseManifest перевіряє підпис release-ключем із набору і структуру.
@@ -93,8 +89,6 @@ func ParseManifest(ks *Keyset, payload []byte, sigB64 string, now time.Time) (*M
 	if err := json.Unmarshal(trimBOM(payload), &m); err != nil {
 		return nil, fmt.Errorf("маніфест: %w", err)
 	}
-	// Ключ шукаємо за kid з маніфесту, але підпис перевіряється ДО
-	// використання будь-якого іншого поля.
 	pub, err := ks.Key(RoleRelease, m.KeyID, now)
 	if err != nil {
 		return nil, fmt.Errorf("маніфест: %w", err)
@@ -198,7 +192,7 @@ func (m *Manifest) FilesFor(platform string) []File {
 // AuthenticodeRequired — за замовчуванням підпис Authenticode обов'язковий.
 func (m *Manifest) AuthenticodeRequired() bool { return m.Authenticode != "waived" }
 
-// SafeRelPath — шлях ВСЕРЕДИНІ теки лаунчера (без абсолютних, дисків, «..»).
+// SafeRelPath — шлях всередині теки лаунчера (без абсолютних, дисків, «..»).
 func SafeRelPath(p string) bool {
 	if p == "" || len(p) > 260 || strings.ContainsAny(p, ":\x00") || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
 		return false
@@ -215,8 +209,8 @@ func SafeRelPath(p string) bool {
 type UpdatePolicy struct {
 	Channel         string
 	CurrentVersion  string
-	HighestSeen     string // найвища версія, яку клієнт будь-коли приймав
-	SignaledVersion string // версія, яку назвав worker (порожньо — питали GitHub напряму)
+	HighestSeen     string
+	SignaledVersion string
 	Now             time.Time
 }
 
@@ -257,8 +251,7 @@ func CheckUpdate(m *Manifest, ks *Keyset, p UpdatePolicy) error {
 	return nil
 }
 
-// Required — оновлення обов'язкове: критичне виправлення або поточна версія
-// нижча за min_version. Такі оновлення сервер відкласти не може.
+// Required — оновлення обов'язкове: критичне виправлення або поточна версія нижча за min_version.
 func (m *Manifest) Required(current string) bool {
 	return m.Security || (m.MinVersion != "" && current != "" && CompareVersions(current, m.MinVersion) < 0)
 }
@@ -267,7 +260,6 @@ func (m *Manifest) Required(current string) bool {
 const MaxRolloutDelay = 7 * 24 * time.Hour
 
 // RolloutAllows — чи ставити оновлення зараз з огляду на темп від сервера.
-// rollout: "now" | "later" | "pause" (порожньо — як "now").
 func RolloutAllows(m *Manifest, rollout, current string, now time.Time) bool {
 	if rollout == "" || rollout == "now" {
 		return true

@@ -1,6 +1,4 @@
 <script lang="ts">
-  // FriendAvatar — голова + колір профілю + крапка «в мережі». Один і той самий вигляд друга
-  // скрізь: вибір друзів, списки доступу P2P, «від кого адреса», запрошення тощо.
   import { friendHead, friendColor } from './friendHead'
   import type { SocialStatus } from '../types'
 
@@ -9,10 +7,7 @@
     color = '',
     status = undefined as SocialStatus | undefined,
     size = 32,
-    // Якщо голова вже відома (напр. з чату) — не робимо зайвий запит.
     head = '',
-    // ring='status' — замість крапки статусу обведення кольору статусу (для вузьких місць:
-    // кнопка «Друзі» у sidebar). Крапка там «спала» і не читалась.
     ring: ringMode = 'color',
   }: { nickname?: string; color?: string; status?: SocialStatus; size?: number; head?: string; ring?: 'color' | 'status' } = $props()
 
@@ -47,10 +42,6 @@
     background: color-mix(in srgb, var(--ring) 16%, var(--bg-input));
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 70%, transparent);
   }
-  /* Режим «кільце статусу» (кнопка «Друзі»): голова — квадрат із заокругленням, а
-     обведення кольору стану мережі повторює ЦЮ Ж форму (власна рамка контейнера з
-     тонким зазором). Раніше голова робилась круглою всередині квадратного контуру —
-     кути «фарбувались» і виходило криво. Крапки статусу тут немає: стан = колір рамки. */
   .fav.ring-status {
     box-sizing: border-box;
     padding: 1.5px;

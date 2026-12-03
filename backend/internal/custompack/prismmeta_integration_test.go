@@ -5,13 +5,7 @@ import (
 	"testing"
 )
 
-// TestNeoForgeLoaderVersions1201 — РЕГРЕСІЙНИЙ ТЕСТ бага 1.20.1.
-// NeoForge для Minecraft 1.20.1 нумерується 47.1.x (без префікса "20.1.").
-// Стара префіксна хевристика повертала порожній список → NeoForge не
-// з'являвся у формі збірки і не встановлювався. Тепер список береться з
-// Prism-meta (requires.equals=1.20.1).
-//
-// Тест мережевий (реальний meta.prismlauncher.org), як і тести валідатора.
+// TestNeoForgeLoaderVersions1201 — регресійний тест бага 1.20.1.
 func TestNeoForgeLoaderVersions1201(t *testing.T) {
 	p := NewVersionsProvider()
 
@@ -23,16 +17,12 @@ func TestNeoForgeLoaderVersions1201(t *testing.T) {
 		t.Fatal("NeoForge 1.20.1 має мати версії (47.1.x) — список порожній")
 	}
 
-	// Усі версії для 1.20.1 мають бути формату 47.x (не 20.1.x!)
 	for _, v := range list {
 		if !strings.HasPrefix(v.Version, "47.") {
 			t.Errorf("NeoForge 1.20.1 версія %q неочікувана — очікували 47.x", v.Version)
 		}
 	}
 
-	// Рекомендована має бути позначена (у NeoForge рекомендованих прапорців
-	// немає → RecommendedVersion вертає найновішу). Механізм, а не точні
-	// значення: точна найновіша версія залежить від живого API.
 	recCount := 0
 	for _, v := range list {
 		if v.Recommended {
@@ -47,9 +37,6 @@ func TestNeoForgeLoaderVersions1201(t *testing.T) {
 }
 
 // TestForgeLoaderVersions1201 — Forge 1.20.1 через Prism-meta.
-// Prism сортує список за часом випуску (найновіша перша — зараз 47.4.22),
-// а recommended-прапорець залишає на 47.4.10 (це версія, яку Forge сам
-// рекомендує). Обидва факти відтворюють поведінку Prism 1:1.
 func TestForgeLoaderVersions1201(t *testing.T) {
 	p := NewVersionsProvider()
 
@@ -61,20 +48,14 @@ func TestForgeLoaderVersions1201(t *testing.T) {
 		t.Fatal("Forge 1.20.1 має мати версії — список порожній")
 	}
 
-	// 1) recommended-прапорець (Prism RecommendedRole): зараз на 47.4.10,
-	// хоча найновіша за часом — 47.4.22. Механізм (flag wins over newest)
-	// перевіряємо жорстко, точні значення — логуємо (залежать від живого API).
 	recommended := recName(list)
 	if recommended == "" {
 		t.Error("хоча б одна версія Forge 1.20.1 має бути позначена як рекомендована")
 	}
-	// 47.4.10 — стабільний факт (Forge сам рекомендує цю версію для 1.20.1);
-	// якщо колись зміниться — це лише попередження, не падіння тесту.
 	if recommended != "47.4.10" {
 		t.Logf("зауваження: Forge 1.20.1 рекомендує %s (раніше було 47.4.10)", recommended)
 	}
 
-	// 2) Список впорядкований за часом випуску спаданням — перша = найновіша.
 	if len(list) > 1 && list[0].Version == list[1].Version {
 		t.Error("список не має містити дублікатів версій")
 	}
@@ -92,8 +73,7 @@ func recName(list []LoaderVersionEntry) string {
 	return ""
 }
 
-// TestGetAvailableLoaders1201 — для 1.20.1 мають бути доступні і Forge, і
-// NeoForge.
+// TestGetAvailableLoaders1201 — для 1.20.1 мають бути доступні і Forge, і NeoForge.
 func TestGetAvailableLoaders1201(t *testing.T) {
 	p := NewVersionsProvider()
 
@@ -125,8 +105,6 @@ func TestGetAvailableLoaders1201(t *testing.T) {
 	}
 }
 
-// TestNeoForgeUnsupportedMC — для неіснуючої MC-версії список має бути
-// порожнім зі зрозумілою помилкою (не криптичний 404).
 func TestNeoForgeUnsupportedMC(t *testing.T) {
 	p := NewVersionsProvider()
 

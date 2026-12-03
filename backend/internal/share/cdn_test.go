@@ -21,7 +21,7 @@ import (
 type fakeCDN struct {
 	srv   *httptest.Server
 	mu    sync.Mutex
-	files map[string][]byte // шлях URL → вміст (nil → 404)
+	files map[string][]byte
 	hits  map[string]int
 }
 
@@ -70,10 +70,10 @@ func TestCDNDownloadsInParallelAndFallsBack(t *testing.T) {
 		case wrong == 0 && len(raw) > 0:
 			bad := append([]byte{}, raw...)
 			bad[0] ^= 0xff
-			cdn.files[urlPath] = bad // CDN віддає ІНШИЙ вміст → має піти через P2P
+			cdn.files[urlPath] = bad
 			wrong++
 		case missing == 0:
-			missing++ // 404 → P2P
+			missing++
 		default:
 			cdn.files[urlPath] = raw
 			good++
@@ -95,7 +95,6 @@ func TestCDNDownloadsInParallelAndFallsBack(t *testing.T) {
 	if last.CDNFiles != good {
 		t.Fatalf("з CDN мало прийти %d файлів, прийшло %d", good, last.CDNFiles)
 	}
-	// Відправник віддав лише те, чого нема на CDN (+ відкати), а не всю збірку.
 	if sent := stateOf(r.host, "a").BytesSent; sent >= m.TotalBytes {
 		t.Fatalf("P2P віддав %d з %d — CDN не використано", sent, m.TotalBytes)
 	}
@@ -166,7 +165,6 @@ func TestPreviewLeavesRecipientUntouched(t *testing.T) {
 	if s := stateOf(r.host, "a"); s.State != StateTimeout || s.Reason != ReasonTimeout {
 		t.Fatalf("тайм-аут прийняття має лишитись тайм-аутом прийняття: %+v", s)
 	}
-	// Відмовився → і перегляд закрито.
 	r2 := startHost(t, root, m, false)
 	k2, _ := r2.host.AddRecipient("b")
 	r2.host.ApplyControl("b", CtlDeclined, "")

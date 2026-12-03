@@ -20,7 +20,7 @@ func collectHWIDParts() map[string]string {
 		"machine": firstNonEmpty(readTrim("/etc/machine-id"), readTrim("/var/lib/dbus/machine-id")),
 		"board":   readTrim("/sys/class/dmi/id/board_name"),
 		"vendor":  readTrim("/sys/class/dmi/id/board_vendor"),
-		"product": readTrim("/sys/class/dmi/id/product_uuid"), // зазвичай лише root — тоді порожньо, і це нормально
+		"product": readTrim("/sys/class/dmi/id/product_uuid"),
 	}
 	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
 		for _, ln := range strings.Split(string(b), "\n") {

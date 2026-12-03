@@ -45,8 +45,7 @@ func readP2PFirewall() P2PNetworkReport {
 	return report
 }
 
-// Only diagnoses after a failed operation or an explicit user request. Missing
-// allow rules alone do not mean P2P is blocked; default outbound access may work.
+// Only diagnoses after a failed operation or an explicit user request.
 func (a *App) DiagnoseP2PNetwork() P2PNetworkReport {
 	report := readP2PFirewall()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -69,7 +68,7 @@ func (a *App) DiagnoseP2PNetwork() P2PNetworkReport {
 	return report
 }
 
-// Explicit UI action only. Never remove block rules or restart active transfers.
+// Explicit UI action only.
 func (a *App) RepairP2PNetwork() (P2PNetworkReport, error) {
 	if !p2pRepairMu.TryLock() {
 		return P2PNetworkReport{}, errors.New("p2p_repair_busy")

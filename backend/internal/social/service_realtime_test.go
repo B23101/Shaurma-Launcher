@@ -21,8 +21,7 @@ func snapFrame(extra string) string {
 		`"privacy":{"showStatusTo":"nobody","showServerTo":"friends","friendRequests":"everyone"}` + extra + `}`
 }
 
-// Головний регрес: друзі, що були онлайн ДО нашого підключення, мають показуватись
-// одразу після hello.
+// Головний регрес: друзі, що були онлайн ДО нашого підключення, мають показуватись одразу після hello.
 func TestSnapshotShowsAlreadyOnlineFriendsInstantly(t *testing.T) {
 	e := newSvcEnv(t)
 	e.svc.Start()
@@ -49,7 +48,6 @@ func TestSnapshotShowsAlreadyOnlineFriendsInstantly(t *testing.T) {
 	if s.Unread[idFriend] != 3 {
 		t.Errorf("непрочитане зі знімка: %+v", s.Unread)
 	}
-	// Подальша зміна статусу ідея живими подіями: друг із білого списку приймається.
 	e.ws.push(t, `{"type":"friend_presence","accountId":"`+idFriend+`","status":"online"}`)
 	waitFor(t, "live-подія", func() bool {
 		for _, f := range e.svc.Snapshot().Friends {
@@ -90,7 +88,6 @@ func TestUnreadCountsIncomingAndMarkReadResets(t *testing.T) {
 	waitFor(t, "me", func() bool { return e.svc.Snapshot().Me != "" })
 	e.ws.push(t, snapFrame(""))
 	waitFor(t, "друзі", func() bool { return len(e.svc.Snapshot().Friends) == 3 })
-	// Подія без діалогу в UI: лічильник росте в сервісі, а не в компоненті.
 	e.svc.onIncomingMessage(IncomingMessage{ChatID: idMe2 + "_" + idFriend, From: idFriend, BodyType: "text", Ciphertext: "c", Nonce: "n", TS: 1, ID: 11})
 	if got := e.svc.Snapshot().Unread[idFriend]; got != 4 {
 		t.Fatalf("3 зі знімка + 1 нове = 4, є %d", got)
@@ -122,7 +119,7 @@ func TestHistoryGoesOverWebSocket(t *testing.T) {
 	e.svc.Start()
 	waitFor(t, "WS online", func() bool { return e.svc.Snapshot().Conn == ConnOnline && e.svc.Snapshot().Me != "" })
 	chat := idMe2 + "_" + idFriend
-	go func() {
+	e.ws.answer(t, func() {
 		f := e.ws.waitFrame(t, "history")
 		b, _ := json.Marshal(map[string]any{"type": "history_page", "reqId": f["reqId"], "chatId": chat, "hasMore": true,
 			"messages": []map[string]any{
@@ -130,7 +127,7 @@ func TestHistoryGoesOverWebSocket(t *testing.T) {
 				{"id": 8, "from": "garbage", "bodyType": "text", "ciphertext": "x", "nonce": "y", "ts": 1235},
 			}})
 		e.ws.push(t, string(b))
-	}()
+	})
 	page, err := e.svc.pc.RequestHistory(chat, 0, 0, 50)
 	if err != nil {
 		t.Fatal(err)
@@ -144,11 +141,10 @@ func TestHistoryErrorFallsBackToWorkerHTTP(t *testing.T) {
 	e := newSvcEnv(t)
 	e.svc.Start()
 	waitFor(t, "WS online", func() bool { return e.svc.Snapshot().Conn == ConnOnline && e.svc.Snapshot().Me != "" })
-	go func() {
+	e.ws.answer(t, func() {
 		f := e.ws.waitFrame(t, "history")
 		e.ws.push(t, `{"type":"history_error","reqId":"`+f["reqId"].(string)+`","code":"upstream_error"}`)
-	}()
-	// Worker-мок на /friends/chat/ віддає 404 → помилка, але ГОЛОВНЕ: спроба HTTP відбулась.
+	})
 	_, _ = e.svc.ChatHistory(idFriend, 0, 50)
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
@@ -209,14 +205,11 @@ func TestAwayAfterInactivityAndBackOnline(t *testing.T) {
 	}
 	e.svc.SetWindowActive(false)
 	waitFor(t, "away", func() bool { return lastStatus() == "away" })
-	// UI-віджет акаунта отримує власний статус через meStatus у знімку —
-	// він має оновитись разом зі статусом на сервері, без очікування опитування.
 	waitFor(t, "meStatus=away", func() bool { return e.svc.Snapshot().MeStatus == StatusAway })
 	e.svc.SetWindowActive(true)
 	waitFor(t, "online", func() bool { return lastStatus() == "online" })
 	waitFor(t, "meStatus=online", func() bool { return e.svc.Snapshot().MeStatus == StatusOnline })
 
-	// У грі статус «у грі» важливіший за «відійшов».
 	e.svc.GameStarted("b1", "Pack", "#112233")
 	e.svc.SetWindowActive(false)
 	time.Sleep(200 * time.Millisecond)
@@ -228,9 +221,7 @@ func TestAwayAfterInactivityAndBackOnline(t *testing.T) {
 	}
 }
 
-// TestMeStatusOfflineWhenNotRunning — джерело правди для віджета акаунта:
-// поки сервіс друзів не запущено (нема Shaurma-акаунта / нема звʼязку), мій
-// статус має бути «не в мережі», а не хибне «в мережі».
+// TestMeStatusOfflineWhenNotRunning — джерело правди для віджета акаунта.
 func TestMeStatusOfflineWhenNotRunning(t *testing.T) {
 	e := newSvcEnv(t)
 	if s := e.svc.Snapshot().MeStatus; s != StatusOffline {
@@ -264,14 +255,13 @@ func TestPollingStopsWhileWebSocketIsLive(t *testing.T) {
 		return n
 	}
 	before := count()
-	time.Sleep(300 * time.Millisecond) // ≈7 тактів опитування
+	time.Sleep(300 * time.Millisecond)
 	if after := count(); after != before {
 		t.Fatalf("при живому WS Worker не опитується: %d → %d", before, after)
 	}
 }
 
-// Видалення «для всіх»: UI викликає DeleteChatMessage, чекає op_result, а подія
-// message_deleted від VPS іде у chat:deleted.
+// Видалення «для всіх».
 func TestDeleteChatMessageRoundTripAndDeletedEvent(t *testing.T) {
 	e := newSvcEnv(t)
 	e.svc.Start()
@@ -280,13 +270,13 @@ func TestDeleteChatMessageRoundTripAndDeletedEvent(t *testing.T) {
 	waitFor(t, "друзі", func() bool { return len(e.svc.Snapshot().Friends) == 3 })
 	chat := idMe2 + "_" + idFriend
 
-	go func() {
+	e.ws.answer(t, func() {
 		f := e.ws.waitFrame(t, "delete_message")
 		if f["chatId"] != chat || f["messageId"].(float64) != 77 {
 			t.Errorf("кадр delete_message: %v", f)
 		}
 		e.ws.push(t, `{"type":"op_result","reqId":"`+f["reqId"].(string)+`"}`)
-	}()
+	})
 	if err := e.svc.DeleteChatMessage(idFriend, 77); err != nil {
 		t.Fatalf("видалення: %v", err)
 	}
@@ -307,10 +297,10 @@ func TestDeleteChatMessageServerRefusalSurfacesCode(t *testing.T) {
 	e := newSvcEnv(t)
 	e.svc.Start()
 	waitFor(t, "WS online", func() bool { return e.svc.Snapshot().Conn == ConnOnline && e.svc.Snapshot().Me != "" })
-	go func() {
+	e.ws.answer(t, func() {
 		f := e.ws.waitFrame(t, "delete_message")
 		e.ws.push(t, `{"type":"op_result","reqId":"`+f["reqId"].(string)+`","code":"forbidden"}`)
-	}()
+	})
 	err := e.svc.DeleteChatMessage(idFriend, 5)
 	if err == nil || err.Error() != "social:forbidden" {
 		t.Fatalf("очікував social:forbidden, отримав %v", err)
@@ -325,18 +315,17 @@ func TestPinRoundTripAndPinsEventFromNonFriendIsIgnored(t *testing.T) {
 	waitFor(t, "друзі", func() bool { return len(e.svc.Snapshot().Friends) == 3 })
 	chat := idMe2 + "_" + idFriend
 
-	go func() {
+	e.ws.answer(t, func() {
 		f := e.ws.waitFrame(t, "pin_message")
 		if f["pin"] != true || f["chatId"] != chat {
 			t.Errorf("кадр pin_message: %v", f)
 		}
 		e.ws.push(t, `{"type":"op_result","reqId":"`+f["reqId"].(string)+`"}`)
-	}()
+	})
 	if err := e.svc.PinChatMessage(idFriend, 9, true); err != nil {
 		t.Fatalf("закріплення: %v", err)
 	}
 
-	// Подія чужого діалогу (жоден учасник — не мій друг) відкидається.
 	stranger := "88888888-aaaa-bbbb-cccc-000000000008_99999999-aaaa-bbbb-cccc-000000000009"
 	e.ws.push(t, `{"type":"pins_updated","chatId":"`+stranger+`","pinned":[],"action":"pin","messageId":1}`)
 	e.ws.push(t, `{"type":"pins_updated","chatId":"`+chat+`","pinned":[{"id":9,"from":"`+idFriend+`","bodyType":"text","ciphertext":"x","nonce":"y","ts":5}],"action":"pin","messageId":9,"by":"`+idMe2+`"}`)
@@ -366,7 +355,7 @@ func TestHistoryAfterSendsAfterAndParsesPinned(t *testing.T) {
 	e.svc.Start()
 	waitFor(t, "WS online", func() bool { return e.svc.Snapshot().Conn == ConnOnline && e.svc.Snapshot().Me != "" })
 	chat := idMe2 + "_" + idFriend
-	go func() {
+	e.ws.answer(t, func() {
 		f := e.ws.waitFrame(t, "history")
 		if f["after"].(float64) != 500 {
 			t.Errorf("after має дійти до VPS: %v", f)
@@ -374,7 +363,7 @@ func TestHistoryAfterSendsAfterAndParsesPinned(t *testing.T) {
 		e.ws.push(t, `{"type":"history_page","reqId":"`+f["reqId"].(string)+`","chatId":"`+chat+`","hasMore":false,`+
 			`"messages":[{"id":3,"from":"`+idFriend+`","bodyType":"text","ciphertext":"x","nonce":"y","ts":600}],`+
 			`"pinned":[{"id":1,"from":"`+idFriend+`","bodyType":"text","ciphertext":"x","nonce":"y","ts":100}]}`)
-	}()
+	})
 	page, err := e.svc.pc.RequestHistory(chat, 0, 500, 50)
 	if err != nil {
 		t.Fatal(err)

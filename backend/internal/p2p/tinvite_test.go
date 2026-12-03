@@ -21,9 +21,9 @@ func TestProbeLocalServer_ParsesRealSigns(t *testing.T) {
 		}
 		defer c.Close()
 		r := bufio.NewReader(c)
-		n, _ := readVarint(r) // хендшейк
+		n, _ := readVarint(r)
 		_, _ = r.Discard(int(n))
-		_, _ = readVarint(r) // status request
+		_, _ = readVarint(r)
 		_, _ = r.ReadByte()
 		js := `{"version":{"name":"1.20.1"},"players":{"online":2,"max":8},"description":{"text":"§aМій ","extra":[{"text":"світ"}]},"forgeData":{"mods":[]}}`
 		var body bytes.Buffer
@@ -67,7 +67,7 @@ func TestPreambleGate(t *testing.T) {
 		b.Close()
 	}
 	check(append(Preamble(id, ticket), []byte("\x10MC!")...), true)
-	check(append(Preamble(strings.Repeat("c", 32), ticket), []byte("\x10MC!")...), false) // чуже запрошення
+	check(append(Preamble(strings.Repeat("c", 32), ticket), []byte("\x10MC!")...), false)
 	check([]byte("\x10\x00\xff\x05localhost.................................................................................................................."), false)
 	g := &HostGate{InviteID: id, Admit: func(i, tk string) bool { return i == id && tk == ticket }}
 	if !g.allow(ticket) || g.allow(strings.Repeat("d", 64)) {

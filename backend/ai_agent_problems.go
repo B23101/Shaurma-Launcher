@@ -1,7 +1,5 @@
 package main
 
-// ai_agent_problems.go — інструменти «проблеми збірок» і finish_editing для ШІ-агента.
-
 import (
 	"errors"
 	"os"
@@ -11,18 +9,17 @@ import (
 )
 
 type aiProblem struct {
-	Severity string `json:"severity"` // error | warn | info
+	Severity string `json:"severity"`
 	Kind     string `json:"kind"`
 	Detail   string `json:"detail"`
-	Hint     string `json:"hint,omitempty"` // який інструмент допоможе
+	Hint     string `json:"hint,omitempty"`
 }
 
-// aiBuildProblems збирає проблеми однієї збірки. deep=true — важчі перевірки (повний скан модів, health-check).
+// aiBuildProblems збирає проблеми однієї збірки.
 func aiBuildProblems(a *App, id string, deep bool) []aiProblem {
 	var out []aiProblem
 	add := func(sev, kind, detail, hint string) { out = append(out, aiProblem{sev, kind, detail, hint}) }
 
-	// Дублікати, заблоковані моди.
 	pre := a.CheckPreLaunchModIssues(id)
 	for _, d := range pre.Duplicates {
 		var files []string
@@ -35,7 +32,6 @@ func aiBuildProblems(a *App, id string, deep bool) []aiProblem {
 		add("warn", "blocked_mod", "автор заборонив автозавантаження, потрібно скачати вручну: "+b, "")
 	}
 
-	// Попередження перед запуском (RAM).
 	w := a.GetLaunchWarnings(id)
 	if w.ShowLowRam {
 		add("warn", "low_free_ram", "виділена RAM перевищує вільну пам'ять системи", "set_build_ram")
@@ -44,7 +40,6 @@ func aiBuildProblems(a *App, id string, deep bool) []aiProblem {
 		add("info", "below_recommended_ram", "RAM нижча за рекомендовану для збірки", "set_build_ram")
 	}
 
-	// Свіжі краші.
 	gd := a.gameDir(id)
 	cutoff := time.Now().Add(-14 * 24 * time.Hour)
 	var newest string

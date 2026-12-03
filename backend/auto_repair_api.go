@@ -1,15 +1,5 @@
 package main
 
-// auto_repair_api.go — склейка App з трьома пакетами, портованими з Nivora:
-//
-//   - internal/autorepair — авто-починка (діагностика запуску + лагодження);
-//   - internal/modgraph   — дерево залежностей модів збірки;
-//   - internal/procmetrics — метрика CPU/RAM/диска гри.
-//
-// Усе нове — лише тонкий шар: рушії чисті й знають про App тільки через
-// autorepair.Executor, яким тут є repairExecutor (на наявних методах App:
-// ToggleMod, InstallSuggestedMod, SetPackRAM, RepairPack тощо).
-
 import (
 	"bufio"
 	"context"
@@ -46,8 +36,6 @@ type repairRuntime struct {
 }
 
 func (a *App) repairStateDir() string { return filepath.Join(a.cfg.Dir(), "autorepair") }
-
-// ── діагностика ────────────────────────────────────────────────────────────
 
 // readLogTail читає хвіст logs/latest.log збірки (до n рядків).
 func readLogTail(gameDir string, n int) []string {
@@ -141,8 +129,7 @@ func (a *App) buildRepairInput(packID string, lines []string, errText string, ex
 	return in, build, nil
 }
 
-// DiagnosePack — ручна діагностика збірки («Діагностика» на сторінці збірки):
-// аналізує логи останнього запуску, звіти про краш та вміст mods/.
+// DiagnosePack — ручна діагностика збірки («Діагностика» на сторінці збірки).
 func (a *App) DiagnosePack(packID string) (autorepair.Report, error) {
 	var buf *console.Buffer
 	a.consoleBufMu.Lock()
@@ -159,10 +146,7 @@ func (a *App) DiagnosePack(packID string) (autorepair.Report, error) {
 	return autorepair.Diagnose(in), nil
 }
 
-// repairApplying — збірки, для яких лагодження зараз застосовуються. Вікно
-// «Авто-починка» можна закрити під час роботи (воно більше не блокується),
-// тож без цього повторне «Застосувати» запустило б другу копію, що видаляє
-// й перекачує ті самі файли Minecraft/Java одночасно з першою.
+// repairApplying — збірки, для яких лагодження зараз застосовуються.
 var repairApplying sync.Map
 
 // ApplyPackRepairs застосовує обрані користувачем лагодження.
@@ -178,8 +162,6 @@ func (a *App) ApplyPackRepairs(packID string, fixes []autorepair.Fix) ([]autorep
 	if err != nil {
 		return nil, err
 	}
-	// Подія на кожен крок: фронт показує «Крок 2 з 5: …», поки качається
-	// Minecraft/лоадер/Java (це хвилини, і без прогресу модалка здається завислою).
 	return autorepair.ApplyProgress(&repairExecutor{a: a, packID: packID, build: build}, fixes,
 		func(done, total int, f autorepair.Fix) {
 			label := strings.TrimSpace(f.Label)
@@ -203,20 +185,13 @@ func (a *App) SetRepairMuted(kinds []string, muted bool) ([]string, error) {
 	return autorepair.SetMuted(a.repairStateDir(), kinds, muted)
 }
 
-// ── хуки запуску/виходу гри ────────────────────────────────────────────────
-
 // autoRepairTemporarilyOff — аварійний вимикач авто-починки (поставити true, щоб вимкнути для всіх).
-// Користувач може вимкнути її сам у налаштуваннях (DisableAutoRepair).
 const autoRepairTemporarilyOff = false
 
-// Порада без конкретної причини («невідомий краш», «нещодавно додані моди»)
-// корисна лише для крашу на старті: після довгої гри ненульовий код виходу
-// частіше означає закрите через диспетчер задач вікно, ніж зламану збірку.
+// Порада без конкретної причини («невідомий краш», «нещодавно додані моди») корисна лише для крашу на старті.
 const repairGenericWindow = 5 * time.Minute
 
-// repairWorthShowing вирішує, чи відкривати доктора: конкретні причини —
-// завжди, загальні — лише для крашу на старті. Кулдауну немає: кожен краш
-// з проблемами знову показує вікно.
+// repairWorthShowing вирішує, чи відкривати доктора.
 func repairWorthShowing(report autorepair.Report, ranFor time.Duration) bool {
 	if len(report.Issues) == 0 {
 		return false
@@ -235,14 +210,7 @@ func repairWorthShowing(report autorepair.Report, ranFor time.Duration) bool {
 	return true
 }
 
-// onGameExitRepair викликається з exit-хендлера: фіксує успішний запуск,
-// а після краху (не зупинки користувачем) у фоні діагностує й вирішує, що
-// показати. Це ЄДИНЕ місце рішення про реакцію лаунчера на краш — рівно одна
-// з трьох речей (замість кількох вікон одночасно):
-//   - доктор (repair:report) — коли діагностика знайшла проблеми;
-//   - просте повідомлення про краш (game:crashed) — коли доктор нічого не
-//     знайшов/вимкнений І консоль не відкриється сама й не відкрита зараз;
-//   - нічого зайвого — консоль уже перед очима користувача.
+// onGameExitRepair викликається з exit-хендлера.
 func (a *App) onGameExitRepair(build *launchBuild, account model.Account, buf *console.Buffer, code int, wasUserStop bool, startedAt time.Time) {
 	if code == 0 {
 		autorepair.RecordLaunchResult(a.repairStateDir(), build.ID, 0)
@@ -251,8 +219,6 @@ func (a *App) onGameExitRepair(build *launchBuild, account model.Account, buf *c
 	if wasUserStop {
 		return
 	}
-	// Консоль уже видна: відкрите вікно або воно саме відкриється після краху
-	// (maybeAutoShowConsole викликається одразу після цього хендлера).
 	consoleVisible := a.cfg.GetSettings().ShowConsoleOnCrash || a.IsConsoleWindowOpen(build.ID)
 	doctorOn := !autoRepairTemporarilyOff && !a.cfg.GetSettings().DisableAutoRepair
 	lines := bufferLines(buf, 1500)
@@ -274,8 +240,7 @@ func (a *App) onGameExitRepair(build *launchBuild, account model.Account, buf *c
 	}()
 }
 
-// repairOnLaunchError — діагностика помилки, через яку гра навіть не стартувала
-// (зламаний лоадер, Java тощо). Запасні «підозрюваних» тут не показуємо.
+// repairOnLaunchError — діагностика помилки, через яку гра навіть не стартувала (зламаний лоадер, Java тощо).
 func (a *App) repairOnLaunchError(packID string, launchErr error) {
 	if autoRepairTemporarilyOff || launchErr == nil || isLaunchCancelled(launchErr) || a.cfg.GetSettings().DisableAutoRepair {
 		return
@@ -303,8 +268,6 @@ func (a *App) repairOnLaunchError(packID string, launchErr error) {
 		}
 	}()
 }
-
-// ── метрика ресурсів ───────────────────────────────────────────────────────
 
 // startGameMetrics починає семплінг дерева процесів гри.
 func (a *App) startGameMetrics(packID string, pid int) {
@@ -364,17 +327,13 @@ func (a *App) GetPackMetrics(packID string) procmetrics.Snapshot {
 	return procmetrics.Snapshot{PackID: packID, Samples: []procmetrics.Sample{}}
 }
 
-// ── дерево залежностей ─────────────────────────────────────────────────────
-
-// GetModDependencyGraph будує граф залежностей модів збірки (усі jar у mods/,
-// у т.ч. вимкнені): вузли, ребра, відсутні залежності, цикли.
+// GetModDependencyGraph будує граф залежностей модів збірки (усі jar у mods/, у т.ч. вимкнені).
 func (a *App) GetModDependencyGraph(packID string) (modgraph.Graph, error) {
 	dir := a.instanceModsDir(packID)
 	g, err := modgraph.BuildGraph(dir)
 	if err != nil {
 		return g, err
 	}
-	// Домінантний колір іконки кожного мода — для кольорових ребер і смужок у UI.
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
 		jar := a.modMgr.ResolveJarPath(dir, n.File)
@@ -398,8 +357,6 @@ func (a *App) GetModRemovalImpact(packID, modID string) (modgraph.Impact, error)
 	}
 	return modgraph.RemovalImpact(g, modID), nil
 }
-
-// ── Executor ───────────────────────────────────────────────────────────────
 
 type repairExecutor struct {
 	a      *App
@@ -526,7 +483,6 @@ func (e *repairExecutor) UpdateLoader(minimum string) (string, error) {
 	}); err != nil {
 		return "", err
 	}
-	// Новий профіль лоадера: старий прибираємо зі спільної бази й ставимо заново.
 	mcBase := filepath.Join(a.cfg.Dir(), "minecraft")
 	if old != "" && old != pick {
 		removeMinecraftVersionFiles(mcBase, minecraft.LoaderVersionID(cp.Loader, cp.MCVersion, old))

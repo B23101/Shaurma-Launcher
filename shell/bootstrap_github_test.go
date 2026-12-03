@@ -90,7 +90,6 @@ func TestBootstrapFromGitHubRelease(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, "frontend", "index.html")); err != nil {
 				t.Fatal("frontend not extracted")
 			}
-			// Підмінений файл на «GitHub» — відмова встановлення.
 			assets["backend.bin"] = []byte("EVILXXX")
 			if err := bootstrapAll(t.TempDir(), got); err == nil {
 				t.Fatal("tampered component installed")

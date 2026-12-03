@@ -29,10 +29,10 @@ type world struct {
 	t        *testing.T
 	rootPriv ed25519.PrivateKey
 	relPriv  ed25519.PrivateKey
-	assets   map[string][]byte // "<tag>/<name>" або "latest/<name>"
+	assets   map[string][]byte
 	signal   *trust.Signal
 	signalUp bool
-	redirect string // якщо задано — ассети перенаправляються на цей URL
+	redirect string
 	srv      *httptest.Server
 	dir      string
 	reports  []string
@@ -162,7 +162,6 @@ func TestSignalThenGitHub(t *testing.T) {
 	if !strings.HasSuffix(p.BaseURL, "/B23101/Shaurma-Launcher/releases/download/v2.8.0") {
 		t.Fatalf("base url %s", p.BaseURL)
 	}
-	// Роль shell ставиться під іменем поточного exe (стара Base-установка).
 	if p.Remote.Components[0].Path != "ShaurmLauncherBase.exe" || p.Remote.Components[0].URL != "/ShaurmLauncher.exe" {
 		t.Fatalf("shell mapping %+v", p.Remote.Components[0])
 	}
@@ -266,7 +265,6 @@ func TestKeysetRotation(t *testing.T) {
 	if loadState(w.dir).KeysetVersion != 2 {
 		t.Fatal("new keyset not persisted")
 	}
-	// Тепер старий release-1 відкликано: маніфест, підписаний ним, не пройде.
 	w.publish("2.9.0", nil, nil)
 	if p, err := w.open("2.7.0").Check(context.Background()); p != nil || err == nil {
 		t.Fatal("revoked key still accepted")
@@ -288,7 +286,6 @@ func TestCertGate(t *testing.T) {
 	if !e.state.CertSecured || !e.certGateOpen() {
 		t.Fatal("gate must open after cert is on disk")
 	}
-	// Base-редакція: сертифікат не розпаковується, ворота не потрібні.
 	os.Remove(filepath.Join(w.dir, CertFileName))
 	w2 := newWorld(t)
 	EmbeddedCert = base64.StdEncoding.EncodeToString(cert)
@@ -298,7 +295,6 @@ func TestCertGate(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(w2.dir, CertFileName)); err == nil {
 		t.Fatal("base edition must not get the cert")
 	}
-	// Підроблений вшитий cert: ворота закриті, нічого не качаємо.
 	_, evil := key(t)
 	forged, _ := trust.IssueCert(evil, trust.Cert{Epoch: 1, IssuedAt: testNow})
 	w3 := newWorld(t)

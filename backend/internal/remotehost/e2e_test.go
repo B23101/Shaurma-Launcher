@@ -19,8 +19,6 @@ const (
 	srvID    = "srv1"
 )
 
-// ── фейки ────────────────────────────────────────────────────────────────
-
 type pairCrypto struct {
 	peerID string
 	shared social.SharedKey
@@ -48,7 +46,7 @@ type fakeServers struct {
 	stopped int
 	cmds    []string
 	tail    []Line
-	p2p     []bool // виклики P2P(on)
+	p2p     []bool
 }
 
 func (f *fakeServers) P2P(_ string, on bool) error {
@@ -88,8 +86,7 @@ type fakeFriends struct{ friend bool }
 func (f *fakeFriends) Friend(id string) (bool, int64) { return f.friend && id == friendID, 0 }
 func (f *fakeFriends) Nick(string) string             { return "Друг" }
 
-// fakeVPS: підписує мандати й перекладає кадри між сторонами (як справжній VPS, але без власних перевірок —
-// вони протестовані в пакеті hub). Тести вмикають «брехню» через tamper.
+// fakeVPS: підписує мандати й перекладає кадри між сторонами.
 type fakeVPS struct {
 	priv   ed25519.PrivateKey
 	caps   string
@@ -97,8 +94,7 @@ type fakeVPS struct {
 	host   *Host
 	client *Client
 	nowFn  func() time.Time
-	// скільки разів кадр доставляти (для тесту повтору)
-	times int
+	times  int
 }
 
 type clientNet struct{ v *fakeVPS }
@@ -120,7 +116,7 @@ func (n clientNet) SendCmd(reqID, owner, srv, op, sid, ct, nonce string) error {
 func (clientNet) SendReply(string, string, string, string) error  { return nil }
 func (clientNet) SendStream(string, string, string, string) error { return nil }
 
-// hostNet з доставкою до клієнта
+// hostNet з доставкою до клієнта.
 type deliverNet struct{ v *fakeVPS }
 
 func (n deliverNet) SendReply(reqID, to, ct, nonce string) error {
@@ -217,9 +213,7 @@ func newRig(t *testing.T, rights remotectl.Rights, caps string) *rig {
 	return r
 }
 
-func (r *rig) tick() { r.now = r.now.Add(5 * time.Second) } // обхід cooldown між командами
-
-// ── start / stop ─────────────────────────────────────────────────────────
+func (r *rig) tick() { r.now = r.now.Add(5 * time.Second) }
 
 func TestStartHappyPath(t *testing.T) {
 	r := newRig(t, remotectl.Rights{Start: true}, "s")
@@ -263,7 +257,6 @@ func TestWithoutValidMandateNothingRuns(t *testing.T) {
 }
 
 func TestMandateOpMustMatchEnvelope(t *testing.T) {
-	// VPS (або хтось на шляху) підписує мандат на ІНШУ дію, ніж у конверті друга.
 	r := newRig(t, remotectl.Rights{Start: true, Stop: true}, "sx")
 	r.vps.tamper = func(in *social.RemoteIncoming) {
 		in.Mandate.Op = "stop"
@@ -287,7 +280,6 @@ func TestReplayedFrameRunsOnce(t *testing.T) {
 }
 
 func TestLocalPolicyIsStillEnforced(t *testing.T) {
-	// VPS каже «можна», але власник локально нічого не видавав.
 	r := newRig(t, remotectl.Rights{}, "sx")
 	_, _ = r.client.Command(ownerID, srvID, "start")
 	if r.srv.started != 0 {
@@ -296,7 +288,6 @@ func TestLocalPolicyIsStillEnforced(t *testing.T) {
 	if ev := r.ev.lastResult(); ev == nil || ev.OK || ev.Code != remotectl.CodeNotAllowed {
 		t.Fatalf("очікував not_allowed: %+v", ev)
 	}
-	// не друг (локально)
 	r2 := newRig(t, remotectl.Rights{Start: true}, "s")
 	r2.frs.friend = false
 	_, _ = r2.client.Command(ownerID, srvID, "start")
@@ -322,8 +313,6 @@ func TestStopBlockedWhilePlayersOnline(t *testing.T) {
 		t.Fatal("без гравців зупинка має спрацювати")
 	}
 }
-
-// ── консоль ──────────────────────────────────────────────────────────────
 
 func openConsole(t *testing.T, r *rig) string {
 	t.Helper()
@@ -352,7 +341,6 @@ func TestConsoleStreamAndExec(t *testing.T) {
 	if len(got) != 3 || got[1] != "Steve joined the game" || strings.ContainsAny(got[2], "\x1b\x00") {
 		t.Fatalf("потік: %q", got)
 	}
-	// повтор уже показаного рядка ігнорується
 	r.host.OnLine(srvID, Line{ID: 3, X: "дубль"})
 	r.host.Flush()
 	if len(r.ev.lines()) != 3 {
@@ -394,7 +382,6 @@ func TestConsoleExecSafety(t *testing.T) {
 	if len(r.srv.cmds) != 0 {
 		t.Fatalf("жодна з небезпечних команд не мала дійти до сервера: %v", r.srv.cmds)
 	}
-	// Тепер є право Stop, але гравці онлайн.
 	_ = r.store.SetGrantFull(ownerID, srvID, friendID, remotectl.Rights{Console: true, Exec: true, Stop: true}, r.now.UnixMilli())
 	if ev := try("stop"); ev.Code != remotectl.CodePlayers || len(r.srv.cmds) != 0 {
 		t.Fatalf("stop при гравцях: %+v %v", ev, r.srv.cmds)
@@ -478,11 +465,8 @@ func TestClientIgnoresForeignStreamsAndResults(t *testing.T) {
 	r := newRig(t, remotectl.Rights{Console: true}, "c")
 	sid := openConsole(t, r)
 	before := len(r.ev.lines())
-	// кадр від «не власника»
 	r.client.HandleStream(social.RemoteStreamFrame{SID: sid, From: "cccccccc-0000-0000-0000-000000000003", Ciphertext: "AAAA", Nonce: "AAAA"})
-	// невідомий sid
 	r.client.HandleStream(social.RemoteStreamFrame{SID: "sid-unknown-1", From: ownerID, Ciphertext: "AAAA", Nonce: "AAAA"})
-	// сміття від власника
 	r.client.HandleStream(social.RemoteStreamFrame{SID: sid, From: ownerID, Ciphertext: "AAAA", Nonce: "AAAA"})
 	r.client.HandleResult(social.RemoteResultFrame{ReqID: "r-unknown-1", From: ownerID, Ciphertext: "AAAA", Nonce: "AAAA"})
 	if len(r.ev.lines()) != before {
@@ -496,7 +480,7 @@ func TestClientIgnoresForeignStreamsAndResults(t *testing.T) {
 
 func TestVPSRefusalIsSurfaced(t *testing.T) {
 	r := newRig(t, remotectl.Rights{Start: true}, "s")
-	r.vps.times = 0 // кадр до власника не доходить: VPS відмовляє сам
+	r.vps.times = 0
 	rq, err := r.client.send(ownerID, srvID, "start", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -507,8 +491,7 @@ func TestVPSRefusalIsSurfaced(t *testing.T) {
 	}
 }
 
-// p2p_on — за правом запуску й лише на запущеному сервері; p2p_off без
-// права зупинки не виконується.
+// p2p_on — за правом запуску й лише на запущеному сервері; p2p_off без права зупинки не виконується.
 func TestP2POpsFollowStartStop(t *testing.T) {
 	r := newRig(t, remotectl.Rights{Start: true}, "s")
 	r.srv.state = "stopped"

@@ -1,13 +1,4 @@
 // Package store — JSON-сховище даних лаунчера.
-//
-// Архітектура:
-//   - shaurma.json (installDir) — ГОЛОВНИЙ файл: settings, accounts, playtime,
-//     sessions, registry, meta, gallery, shortcuts, AI cache тощо.
-//   - <instanceDir>/<packId>/instance.json — per-instance конфіг збірки.
-//
-// Атомарний запис (.tmp + rename). Бекапи: не створюються для пустих
-// даних. Конвертація зі старого SQLite: при першому запуску shaurma.db
-// конвертується в shaurma.json + instance.json, після чого .db ВИДАЛЯЄТЬСЯ.
 package store
 
 import (
@@ -37,19 +28,11 @@ const InstanceFileName = "instance.json"
 // LayoutFileName — файл сортування sidebar (поруч із installations).
 const LayoutFileName = ".build-layout.json"
 
-// UIStateFileName — файл «останнього вікна» (поруч із installations,
-// той самий каталог, що LayoutFileName — обидва змінюються за життя
-// сесії частіше, ніж shaurma.json).
+// UIStateFileName — файл «останнього вікна».
 const UIStateFileName = ".ui-state.json"
 
-// BookmarksFileName — файл закладок браузера контенту (поруч із
-// installations, окремо від shaurma.json — закладки не пов'язані з
-// жодною конкретною збіркою, і читаються/пишуться незалежно від
-// головного файлу налаштувань).
 const BookmarksFileName = ".bookmarks.json"
 
-// SearchHistoryFileName — файл історії пошукових запитів браузера
-// контенту (лише ті, що ДАЛИ результат — див. коментар на SearchHistoryEntry).
 const SearchHistoryFileName = ".search-history.json"
 
 // BackupSuffix — суфікс резервної копії.
@@ -57,8 +40,6 @@ const BackupSuffix = ".bak"
 
 // BackupMaxAge — максимальний вік резервної копії (12 годин).
 const BackupMaxAge = 12 * time.Hour
-
-// ── Типи даних ─────────────────────────────────────────────────────
 
 // DBHealth — стан здоров'я при відкритті.
 type DBHealth struct {
@@ -89,28 +70,14 @@ type globalData struct {
 
 // BuildLayout — порядок збірок у sidebar (окремий файл).
 type BuildLayout struct {
-	PackOrder   []string           `json:"packOrder,omitempty"`
-	PackPinned  []string           `json:"packPinned,omitempty"`
-	PackFolders []model.PackFolder `json:"packFolders,omitempty"`
-	// ServerFolders — папки серверів (Бібліотека серверів).
+	PackOrder     []string             `json:"packOrder,omitempty"`
+	PackPinned    []string             `json:"packPinned,omitempty"`
+	PackFolders   []model.PackFolder   `json:"packFolders,omitempty"`
 	ServerFolders []model.ServerFolder `json:"serverFolders,omitempty"`
-	// OpenFolders — ID папок збірок, розгорнутих у sidebar. Зберігається тут
-	// (а не лише в localStorage WebView), щоб стан переживав перезапуск.
-	OpenFolders []string `json:"openFolders,omitempty"`
+	OpenFolders   []string             `json:"openFolders,omitempty"`
 }
 
-// UIState — «останнє вікно»: де зупинився користувач (сторінка, вкладка
-// перемикача збірок, вкладка налаштувань, відкрита збірка з вкладкою і
-// скролом по розділах, скрол кожної сторінки). Окремий файл
-// (.ui-state.json), НЕ shaurma.json — пишеться на КОЖЕН клік/скрол, а
-// shaurma.json (акаунти, buildsRegistry тощо) не мусить перезаписуватись
-// так часто заради цього.
-//
-// Наслідок: стан губився при очищенні профілю WebView2, не переживав
-// зміну теки даних (moveTreeWithProgress переносить лише
-// installations/skins, localStorage лишається у старому профілі), і був
-// єдиним місцем в усьому лаунчері, де дані НЕ доступні для бекапу/
-// перенесення разом з рештою.
+// UIState — «останнє вікно».
 type UIState struct {
 	Page        string                 `json:"page,omitempty"`
 	InstanceTab string                 `json:"instanceTab,omitempty"`
@@ -121,53 +88,28 @@ type UIState struct {
 	Packs       map[string]PackUIState `json:"packs,omitempty"`
 }
 
-// PackUIState — стан UI сторінки ОДНІЄЇ збірки: активний розділ (вкладка)
-// і позиція скролу в кожному розділі окремо (не одна спільна позиція —
-// інакше повернення в інший розділ тієї ж збірки скидало б скрол на
-// позицію останнього відвіданого розділу).
+// PackUIState — стан UI сторінки однієї збірки.
 type PackUIState struct {
 	Tab     string             `json:"tab,omitempty"`
 	Scroll  float64            `json:"scroll,omitempty"`
 	Scrolls map[string]float64 `json:"scrolls,omitempty"`
 }
 
-// ── Закладки браузера контенту ("зірочка") ──────────────────────────────
-// Bookmark — один збережений проєкт браузера контенту (мод/модпак/
-// ресурспак/шейдер/датапак з Modrinth чи CurseForge). Ідентифікується
-// парою (Source, ProjectID) — той самий ключ, за яким браузер контенту
-// (browser_api.go) звертається до API джерела. Дані картки (назва/іконка/
-// тип) кешуються тут же — щоб розділ "Збережено" міг відрендерити список
-// одразу, без повторного запиту деталей кожного проєкту при відкритті.
+// Bookmark — один збережений проєкт браузера контенту.
 type Bookmark struct {
-	Source      string `json:"source"` // modrinth | curseforge
-	ProjectID   string `json:"projectId"`
-	ProjectType string `json:"projectType"` // mod | modpack | resourcepack | shader | datapack
-	Name        string `json:"name"`
-	IconURL     string `json:"iconUrl,omitempty"`
-	Author      string `json:"author,omitempty"`
-	// CollectionID — порожньо для звичайної закладки-зірочки; непорожнє,
-	// коли ця закладка є ЗАПИСОМ усередині колекції (групового набору
-	// контенту для встановлення однією кнопкою, див. Collection нижче).
-	// Той самий тип запису Bookmark використовується і для окремих
-	// закладок, і для елементів колекції — не дублюємо структуру.
-	CollectionID string `json:"collectionId,omitempty"`
-	// VersionID — конкретна версія контенту, закріплена за цим записом
-	// КОЛЕКЦІЇ (порожньо для звичайної закладки-зірочки, де версія завжди
-	// "найновіша сумісна на момент встановлення"). Дозволяє колекції
-	// встановлювати саме перевірену комбінацію версій, а не завжди
-	// найсвіжішу — те, що просив ужиток: "аналіз чи є мод уже, чи треба
-	// оновити на нову версію" звіряється саме з цим значенням.
+	Source        string    `json:"source"`
+	ProjectID     string    `json:"projectId"`
+	ProjectType   string    `json:"projectType"`
+	Name          string    `json:"name"`
+	IconURL       string    `json:"iconUrl,omitempty"`
+	Author        string    `json:"author,omitempty"`
+	CollectionID  string    `json:"collectionId,omitempty"`
 	VersionID     string    `json:"versionId,omitempty"`
 	VersionNumber string    `json:"versionNumber,omitempty"`
 	AddedAt       time.Time `json:"addedAt"`
 }
 
-// Collection — груповий набір контенту ("тег-архів"): гравець складає
-// пачку модів/ресурспаків/шейдерів/датапаків (напр. "Декорації") один
-// раз і потім встановлює її ОДНІЄЮ кнопкою в будь-яку сумісну збірку.
-// Записи колекції зберігаються як звичайні Bookmark з непорожнім
-// CollectionID — так само, як звичайні закладки, лише прив'язані до
-// групи (уникає дублювання структури/коду роботи із закладками).
+// Collection — груповий набір контенту ("тег-архів").
 type Collection struct {
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
@@ -178,30 +120,15 @@ type Collection struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
-// BookmarksData — вміст .bookmarks.json: плоский список закладок
-// (Bookmark.CollectionID == "") + список колекцій + записи всередині
-// кожної колекції (Bookmark.CollectionID == Collection.ID).
+// BookmarksData — вміст .bookmarks.json.
 type BookmarksData struct {
 	Bookmarks   []Bookmark   `json:"bookmarks,omitempty"`
 	Collections []Collection `json:"collections,omitempty"`
 }
 
-// ── Історія пошукових запитів браузера контенту ─────────────────────────
-// SearchHistoryEntry — один пошуковий запит, який ДАВ РЕЗУЛЬТАТ (список
-// не порожній на момент завершення пошуку). Запити без результату
-// свідомо НЕ зберігаються — історія «останніх пошукових запитів, які
-// дали результат» безпосередньо корисна для повторного пошуку («що я
-// шукав минулого разу і воно спрацювало»), тоді як запит з друкарською
-// помилкою чи занадто вузьким фільтром лише засмічував би список.
 type SearchHistoryEntry struct {
-	Query string `json:"query"`
-	// ProjectType — вкладка типу контенту на момент пошуку (mod, modpack,
-	// resourcepack, shader, datapack) — повторний клік на записі історії
-	// відновлює і сам запит, і вкладку, в якій він був виконаний.
-	ProjectType string `json:"projectType"`
-	// ResultCount — скільки хітів було знайдено (сума Modrinth+CurseForge
-	// на момент запису) — суто інформативне, для показу «меблі (24)» в
-	// списку історії.
+	Query       string    `json:"query"`
+	ProjectType string    `json:"projectType"`
 	ResultCount int       `json:"resultCount"`
 	SearchedAt  time.Time `json:"searchedAt"`
 }
@@ -211,18 +138,13 @@ type SearchHistoryData struct {
 	Entries []SearchHistoryEntry `json:"entries,omitempty"`
 }
 
-// Публічні типи (відповідають API, що використовується ззовні).
-
 type PlaytimeSession struct {
 	InstanceID  string    `json:"instanceId"`
 	AccountID   string    `json:"accountId"`
 	AccountName string    `json:"accountName"`
 	StartedAt   time.Time `json:"startedAt"`
 	Seconds     int64     `json:"seconds"`
-	// Sessions — скільки реальних сесій стоїть за записом. 0 = звичайна
-	// одна сесія. > 1 — це МІСЯЧНИЙ ПІДСУМОК (див. CompactPlaytimeSessions):
-	// StartedAt тоді — середина 1-го числа місяця, Seconds — сума за місяць.
-	Sessions int64 `json:"sessions,omitempty"`
+	Sessions    int64     `json:"sessions,omitempty"`
 }
 
 type aiCacheEntry struct {
@@ -252,55 +174,27 @@ type GalleryMetaEntry struct {
 	Data     string
 }
 
-// ── Store ───────────────────────────────────────────────────────────
-
 type Store struct {
 	mu                  sync.Mutex
 	globalPath          string
-	instancesDir        string // кастомні збірки: <instancesDir>/<id>/instance.json
-	shaurmaInstancesDir string // офіційні Shaurma-збірки: <shaurmaInstancesDir>/<id>/instance.json
+	instancesDir        string
+	shaurmaInstancesDir string
 	health              DBHealth
 	data                globalData
-	knownShaurmaIDs     map[string]bool       // кеш Shaurma ID з registry
-	sealer              *shaurmaid.Sealer     // шифрування токенів акаунтів (nil = недоступне)
-	kept                map[string]keptTokens // нерозшифровані токени (див. account_secrets.go)
-	keptSettings        map[string]string     // нерозшифровані секрети налаштувань
+	knownShaurmaIDs     map[string]bool
+	sealer              *shaurmaid.Sealer
+	kept                map[string]keptTokens
+	keptSettings        map[string]string
 }
 
-// SetShaurmaInstancesDir підключає другу теку збірок (офіційні Shaurma,
-// config.Manager.ShaurmaPacksDir()) — окрему від instancesDir (кастомні).
-// Без цього виклику Store поводиться як раніше (лише кастомні збірки),
-// що зберігає зворотну сумісність для викликів Open() без цього кроку
-// (напр. у тестах).
-//
-// RAM/Java/Fullscreen/AccountID override для таких збірок писались у
-// instance.json ЗА НЕПРАВИЛЬНОЮ адресою — installations/<id>/instance.json
-// (сирітський файл, там, де реальних даних збірки взагалі немає), а не у
-// власну теку збірки. Читання й запис були симетрично неправильними, тож
-// функціонально override застосовувались (без видимого бага для
-// користувача), але дані для офіційних збірок опинялись НЕ там, де фізично
-// лежить сама збірка — пряме порушення принципу «вся дані ОДНІЄЇ збірки — в
-// ОДНОМУ instance.json у ЇЇ ВЛАСНІЙ папці».
+// SetShaurmaInstancesDir підключає другу теку збірок (офіційні Shaurma, config.Manager.ShaurmaPacksDir()).
 func (s *Store) SetShaurmaInstancesDir(dir string) {
 	s.mu.Lock()
 	s.shaurmaInstancesDir = dir
 	s.mu.Unlock()
 }
 
-// resolveInstanceDir повертає ТЕКУ (не файл), у якій ЦЯ конкретна збірка
-// фізично зберігає instance.json. Kind визначається з knownShaurmaIDs
-// (той самий кеш реєстру, що addOrphanedBuild/ScanAndRegisterInstances
-// використовують для sidebar) — якщо ID невідомий, вважаємо custom
-// (безпечний дефолт: саме там жила логіка ДО цього фіксу).
-//
-// ВАЖЛИВО: коли для ID є ОБИДВІ теки (перехідний стан — наприклад одразу
-// після зміни Kind у store.go:ScanAndRegisterInstances, або стара
-// installations/<id>/instance.json лишилась з часів цього самого багу) —
-// перевага фізичній наявності теки в shaurmaInstancesDir, оскільки Kind
-// із registry вже й так похідний ВІД фізичного розташування (після
-// фіксу sidebar-класифікації) — розбіжність тут означає залишок старих
-// (неправильно записаних) даних, які варто прочитати з правильного місця,
-// а не продовжувати писати у застарілу адресу.
+// resolveInstanceDir повертає теку (не файл), у якій ЦЯ конкретна збірка фізично зберігає instance.json.
 func (s *Store) resolveInstanceDir(id string) string {
 	if s.shaurmaInstancesDir != "" {
 		shaurmaPath := filepath.Join(s.shaurmaInstancesDir, id)
@@ -314,8 +208,7 @@ func (s *Store) resolveInstanceDir(id string) string {
 	return s.instancesDir
 }
 
-// Open відкриває JSON-сховище. dir — папка з DLL (де shaurma.json).
-// instancesDir — папка збірок (де <id>/instance.json).
+// Open відкриває JSON-сховище.
 func Open(dir, instancesDir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
@@ -342,15 +235,12 @@ func (s *Store) Health() DBHealth            { return s.health }
 func (s *Store) SchemaVersion() (int, error) { return 1, nil }
 func (s *Store) SetInstancesDir(dir string)  { s.instancesDir = dir }
 
-// ── Завантаження / збереження ─────────────────────────────────────
-
 func (s *Store) loadFromDisk() {
 	raw, err := os.ReadFile(s.globalPath)
 	if err != nil {
 		return
 	}
 	if err := json.Unmarshal(raw, &s.data); err != nil {
-		// Файл пошкоджений — спроба відновити з бекапу
 		bakPath := s.globalPath + BackupSuffix
 		if raw2, rerr := os.ReadFile(bakPath); rerr == nil {
 			var testData globalData
@@ -363,7 +253,6 @@ func (s *Store) loadFromDisk() {
 			}
 		}
 	}
-	// Прапорець «стерто навмисно»
 	if v, ok := s.data.Meta["db_erased"]; ok && v != "" {
 		s.health.ErasedIntentionally = true
 		s.health.ErasedAt = v
@@ -391,12 +280,11 @@ func (s *Store) marshalGlobal() ([]byte, error) {
 
 // saveGlobal атомарно записує shaurma.json.
 func (s *Store) saveGlobal() error {
-	// Не бекапимо пусті дані
 	if !s.isEmptyData(s.data) {
 		s.backupBeforeWrite()
 	}
 
-	data, err := s.marshalGlobal() // компактно; токени акаунтів шифруються (account_secrets.go)
+	data, err := s.marshalGlobal()
 	if err != nil {
 		return fmt.Errorf("store: marshal: %w", err)
 	}
@@ -410,7 +298,6 @@ func (s *Store) saveGlobal() error {
 		return fmt.Errorf("store: rename: %w", err)
 	}
 
-	// Перший запис з даними — створюємо .bak
 	bakPath := s.globalPath + BackupSuffix
 	if _, err := os.Stat(bakPath); err != nil {
 		tmpBak := bakPath + ".tmp"
@@ -422,14 +309,9 @@ func (s *Store) saveGlobal() error {
 	return nil
 }
 
-// clearableInstanceKeys — omitempty-ключі InstanceConfig, відсутність яких у
-// збережуваному конфігу означає «значення скинуто», а не «поле не чіпали».
-var clearableInstanceKeys = []string{"skinPresetId", "skinRestoreOnExit", "fullscreenOverride", "skinSystemOverride"}
+var clearableInstanceKeys = []string{"skinPresetId", "skinRestoreOnExit", "fullscreenOverride", "skinSystemOverride", "contentInstallChannel"}
 
-// saveInstanceConfig атомарно записує instance.json у теці збірки —
-// resolveInstanceDir вибирає ПРАВИЛЬНУ теку (shaurma vs custom) за
-// фактичним розташуванням/Kind цього ID (див. коментар при
-// SetShaurmaInstancesDir вище).
+// saveInstanceConfig атомарно записує instance.json у теці збірки.
 func (s *Store) saveInstanceConfig(cfg model.InstanceConfig) error {
 	baseDir := s.resolveInstanceDir(cfg.ID)
 	if baseDir == "" {
@@ -441,14 +323,11 @@ func (s *Store) saveInstanceConfig(cfg model.InstanceConfig) error {
 	}
 	path := filepath.Join(dir, InstanceFileName)
 
-	// Читаємо існуючий файл щоб НЕ перезаписати унікальні поля Pack
-	// (importState, blockedMods, sourceProjectId тощо).
 	existing := make(map[string]json.RawMessage)
 	if raw, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(raw, &existing)
 	}
 
-	// Конвертуємо InstanceConfig → map і змішуємо з існуючим
 	cfgBytes, err := json.Marshal(cfg)
 	if err != nil {
 		return err
@@ -457,27 +336,17 @@ func (s *Store) saveInstanceConfig(cfg model.InstanceConfig) error {
 	if err := json.Unmarshal(cfgBytes, &cfgMap); err != nil {
 		return err
 	}
-	// Журнал сесій і місячні підсумки пишуть ЛИШЕ appendPlaytimeSession…/
-	// CompactPlaytimeSessions. Застарілий cfg (прочитаний до стиснення) не
-	// має права їх перезаписати: інакше згорнуті сесії «воскресли» б поруч
-	// зі своїм підсумком і порахувались двічі.
 	for k, v := range cfgMap {
 		if k == "playtimeSessions" || k == "playtimeRollups" {
 			continue
 		}
 		existing[k] = v
 	}
-	// Поля з omitempty, які користувач може ЗНЯТИ (порожній рядок / nil),
-	// у cfgMap просто відсутні — і без явного видалення старе значення
-	// лишалось би у файлі та «воскресало» після перезавантаження (так не
-	// вимикався «Скін збірки»: skinPresetId="" не записувався, а стара
-	// назва пресета залишалась в instance.json).
 	for _, k := range clearableInstanceKeys {
 		if _, present := cfgMap[k]; !present {
 			delete(existing, k)
 		}
 	}
-	// Видаляємо nil-значення (щоб omitempty працював)
 	for k, v := range existing {
 		if string(v) == "null" {
 			delete(existing, k)
@@ -492,10 +361,7 @@ func (s *Store) saveInstanceConfig(cfg model.InstanceConfig) error {
 	return os.Rename(tmpPath, path)
 }
 
-// deleteInstanceConfig видаляє override-поля з instance.json теки збірки
-// (НЕ весь файл — instance.json несе й інші, не-override дані для
-// shaurma-збірок; повне видалення файлу для custom-збірок відбувається
-// деінде, при видаленні самої збірки).
+// deleteInstanceConfig видаляє override-поля з instance.json теки збірки.
 func (s *Store) deleteInstanceConfig(id string) error {
 	baseDir := s.resolveInstanceDir(id)
 	if baseDir == "" {
@@ -505,8 +371,7 @@ func (s *Store) deleteInstanceConfig(id string) error {
 	return os.Remove(path)
 }
 
-// loadInstanceConfigs сканує ОБИДВІ теки збірок (custom + shaurma, якщо
-// SetShaurmaInstancesDir викликано) — instance.json кожної.
+// loadInstanceConfigs сканує обидві теки збірок (custom + shaurma, якщо SetShaurmaInstancesDir викликано).
 func (s *Store) loadInstanceConfigs() (map[string]model.InstanceConfig, error) {
 	out := map[string]model.InstanceConfig{}
 	scanDir := func(dir string) {
@@ -515,7 +380,7 @@ func (s *Store) loadInstanceConfigs() (map[string]model.InstanceConfig, error) {
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return // папки немає — ОК
+			return
 		}
 		for _, e := range entries {
 			if !e.IsDir() {
@@ -541,8 +406,6 @@ func (s *Store) loadInstanceConfigs() (map[string]model.InstanceConfig, error) {
 	scanDir(s.shaurmaInstancesDir)
 	return out, nil
 }
-
-// ── Бекапи ─────────────────────────────────────────────────────────
 
 func (s *Store) BackupNow() {
 	if s.isEmptyData(s.data) {
@@ -579,8 +442,6 @@ func (s *Store) MarkDBErased() error {
 	return s.SetMeta("db_erased", time.Now().UTC().Format(time.RFC3339))
 }
 
-// ── Налаштування ───────────────────────────────────────────────────
-
 func (s *Store) GetSettingsRaw() (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -615,8 +476,6 @@ func (s *Store) SaveMinecraftDefaultsRaw(value string) error {
 	return err
 }
 
-// ── Акаунти ────────────────────────────────────────────────────────
-
 func (s *Store) LoadAccounts() ([]model.Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -633,13 +492,10 @@ func (s *Store) SaveAccounts(accounts []model.Account) error {
 	return err
 }
 
-// ── Ігровий час ────────────────────────────────────────────────────
-
 func (s *Store) LoadPlaytime() (map[string]int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(map[string]int64)
-	// Читаємо playtime з per-instance JSON файлів
 	if s.instancesDir != "" {
 		entries, err := os.ReadDir(s.instancesDir)
 		if err == nil {
@@ -659,7 +515,6 @@ func (s *Store) LoadPlaytime() (map[string]int64, error) {
 			}
 		}
 	}
-	// Фолбек: якщо є глобальний playtime (старий формат після міграції)
 	for k, v := range s.data.Playtime {
 		if _, exists := out[k]; !exists && v > 0 {
 			out[k] = v
@@ -674,7 +529,6 @@ func (s *Store) AddPlaytime(instanceID string, seconds int64) error {
 	if instanceID == "" {
 		return nil
 	}
-	// Фолбек: якщо немає instancesDir — пишемо в глобальний
 	if s.instancesDir == "" {
 		if s.data.Playtime == nil {
 			s.data.Playtime = map[string]int64{}
@@ -682,7 +536,6 @@ func (s *Store) AddPlaytime(instanceID string, seconds int64) error {
 		s.data.Playtime[instanceID] += seconds
 		return s.saveGlobal()
 	}
-	// Оновлюємо per-instance JSON
 	dir := filepath.Join(s.instancesDir, instanceID)
 	path := filepath.Join(dir, InstanceFileName)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -710,7 +563,6 @@ func (s *Store) RenamePlaytime(oldID, newID string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Переносимо playtime зі старого instance.json в новий
 	if s.instancesDir != "" {
 		oldPath := filepath.Join(s.instancesDir, oldID, InstanceFileName)
 		var oldCfg model.InstanceConfig
@@ -738,15 +590,7 @@ func (s *Store) RenamePlaytime(oldID, newID string) error {
 	return nil
 }
 
-// ── Ігрові сесії ──────────────────────────────────────────────────
-// Кожна сесія пишеться в instance.json ВЛАСНЕ ЗБІРКИ (поле
-// playtimeSessions) — не в спільний масив shaurma.json. instanceID
-// визначає, яку теку (custom/shaurma) шукати через resolveInstanceDir,
-// той самий метод, що GetInstanceConfig/SaveInstanceConfig.
-
-// AddPlaytimeSession дописує ОДНУ сесію в playtimeSessions відповідного
-// instance.json (append, не read-modify-write усього файлу глобально —
-// читає/пише лише JSON цієї конкретної збірки).
+// AddPlaytimeSession дописує одну сесію в playtimeSessions відповідного instance.json.
 func (s *Store) AddPlaytimeSession(instanceID, accountID, accountName string, seconds int64, startedAt time.Time) error {
 	s.mu.Lock()
 	err := s.appendPlaytimeSessionToInstance(instanceID, PlaytimeSessionEntry{
@@ -759,11 +603,7 @@ func (s *Store) AddPlaytimeSession(instanceID, accountID, accountName string, se
 	return err
 }
 
-// appendPlaytimeSessionToInstance читає instance.json збірки, дописує
-// сесію в playtimeSessions і пише назад — той самий merge-through-raw-map
-// підхід, що saveInstanceConfig (не зачіпає жодне інше поле файлу,
-// зокрема унікальні поля custompack.Pack, про які store/model нічого не
-// знають).
+// appendPlaytimeSessionToInstance читає instance.json збірки, дописує сесію в playtimeSessions і пише назад.
 func (s *Store) appendPlaytimeSessionToInstance(instanceID string, entry PlaytimeSessionEntry) error {
 	baseDir := s.resolveInstanceDir(instanceID)
 	if baseDir == "" {
@@ -803,12 +643,7 @@ func (s *Store) appendPlaytimeSessionToInstance(instanceID string, entry Playtim
 	return os.Rename(tmpPath, path)
 }
 
-// LoadPlaytimeSessions сканує playtimeSessions з КОЖНОГО instance.json
-// (обидві теки — custom і shaurma) плюс, для зворотної сумісності,
-// СТАРИЙ спільний масив у shaurma.json (s.data.PlaytimeSessions) —
-// записи, зроблені до переносу на per-instance зберігання. Новий код
-// більше НЕ пише в s.data.PlaytimeSessions (лишається порожнім для всіх
-// сесій після оновлення), тож ця гілка з часом природно спорожніє.
+// LoadPlaytimeSessions сканує playtimeSessions з кожного instance.json.
 func (s *Store) LoadPlaytimeSessions(accountName string) ([]PlaytimeSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -839,9 +674,6 @@ func (s *Store) LoadPlaytimeSessions(accountName string) ([]PlaytimeSession, err
 			if err := json.Unmarshal(raw, &wrapper); err != nil {
 				continue
 			}
-			// Місячні підсумки старих сесій (див. CompactPlaytimeSessions)
-			// віддаємо як «синтетичні» записи: аналітика (дні/тижні/місяці/
-			// роки, топ збірок) рахує їх так само, як сирі сесії.
 			for _, ru := range wrapper.PlaytimeRollups {
 				if accountName != "" && ru.AccountName != accountName {
 					continue
@@ -876,7 +708,6 @@ func (s *Store) LoadPlaytimeSessions(accountName string) ([]PlaytimeSession, err
 	scanDir(s.instancesDir)
 	scanDir(s.shaurmaInstancesDir)
 
-	// Легасі: сесії, записані ДО переносу на per-instance зберігання.
 	for _, rec := range s.data.PlaytimeSessions {
 		if accountName != "" && rec.AccountName != accountName {
 			continue
@@ -886,12 +717,6 @@ func (s *Store) LoadPlaytimeSessions(accountName string) ([]PlaytimeSession, err
 	return out, nil
 }
 
-// PlaytimeSessionEntry — форма ОДНОГО запису playtimeSessions усередині
-// instance.json (без InstanceID — контекст файлу вже його визначає).
-// Дзеркалить model.PlaytimeSessionRecord (store не імпортує model для
-// цього дрібного типу, щоб уникнути циклічної залежності — model уже й
-// так не залежить від store, тому дублювання тут навмисне, не
-// недогляд).
 type PlaytimeSessionEntry struct {
 	AccountID   string    `json:"accountId,omitempty"`
 	AccountName string    `json:"accountName,omitempty"`
@@ -899,28 +724,16 @@ type PlaytimeSessionEntry struct {
 	Seconds     int64     `json:"seconds"`
 }
 
-// PlaytimeRollupEntry — МІСЯЧНИЙ підсумок старих сесій однієї збірки для
-// одного гравця. Лежить у instance.json (поле playtimeRollups) і замінює
-// сирі сесії, старші за поріг стиснення: файл не росте нескінченно, а
-// загальні цифри (сума, кількість сесій, топ збірок, графіки місяців/років)
-// лишаються точними — губиться тільки розбивка по днях/годинах.
+// PlaytimeRollupEntry — місячний підсумок старих сесій однієї збірки для одного гравця.
 type PlaytimeRollupEntry struct {
-	Month       string `json:"month"` // "2006-01", локальний час гравця
+	Month       string `json:"month"`
 	AccountID   string `json:"accountId,omitempty"`
 	AccountName string `json:"accountName,omitempty"`
 	Seconds     int64  `json:"seconds"`
 	Sessions    int64  `json:"sessions"`
 }
 
-// CompactPlaytimeSessions згортає сирі сесії, що почались РАНІШЕ olderThan,
-// у місячні підсумки (playtimeRollups) в instance.json кожної збірки.
-// Повертає, скільки сесій згорнуто. Ідемпотентно: повторний виклик нічого не
-// робить, поки не з'являться нові «застарілі» сесії; нові підсумки
-// додаються до наявних того ж (місяць, гравець).
-//
-// Порог мусить бути більшим за найдовше вікно, якому потрібна денна
-// точність (аналітика показує 7 днів і 12 тижнів = 84 дні) — див.
-// PlaytimeCompactAfter.
+// CompactPlaytimeSessions згортає сирі сесії.
 func (s *Store) CompactPlaytimeSessions(olderThan time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -948,19 +761,17 @@ func (s *Store) CompactPlaytimeSessions(olderThan time.Time) (int, error) {
 	return total, firstErr
 }
 
-// PlaytimeCompactAfter — вік сесії, з якого її згортають у місяць. 120 днів
-// > 84 днів (12 тижневих стовпчиків аналітики), тож жоден стовпчик, який
-// користувач бачить по днях/тижнях, не втрачає точності.
+// PlaytimeCompactAfter — вік сесії, з якого її згортають у місяць.
 const PlaytimeCompactAfter = 120 * 24 * time.Hour
 
 func compactInstancePlaytime(path string, olderThan time.Time) (int, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return 0, nil // збірка без instance.json — нічого стискати
+		return 0, nil
 	}
 	existing := make(map[string]json.RawMessage)
 	if json.Unmarshal(raw, &existing) != nil {
-		return 0, nil // битий файл не чіпаємо
+		return 0, nil
 	}
 	rawSess, ok := existing["playtimeSessions"]
 	if !ok {
@@ -1026,12 +837,9 @@ func compactInstancePlaytime(path string, olderThan time.Time) (int, error) {
 	return folded, nil
 }
 
-// ── Instance configs (per-instance JSON) ───────────────────────────
-
 func (s *Store) GetInstanceConfig(id string) (model.InstanceConfig, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Спочатку скануємо instance.json
 	cfgs, _ := s.loadInstanceConfigs()
 	if cfg, ok := cfgs[id]; ok {
 		return cfg, true, nil
@@ -1059,8 +867,6 @@ func (s *Store) DeleteInstanceConfig(id string) error {
 	return err
 }
 
-// ── Setup progress ─────────────────────────────────────────────────
-
 func (s *Store) LoadSetupProgress() (model.SetupProgress, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1086,34 +892,15 @@ func (s *Store) DeleteSetupProgress() error {
 	return err
 }
 
-// ── Meta ───────────────────────────────────────────────────────────
-
 func (s *Store) GetMeta(key string) (string, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.data.Meta == nil {
-		return "", false, nil
-	}
-	v, ok := s.data.Meta[key]
-	if !ok {
-		return "", false, nil
-	}
-	return v, true, nil
+	return s.getEntry(&s.data.Meta, key)
 }
 
 func (s *Store) SetMeta(key, value string) error {
-	s.mu.Lock()
-	if s.data.Meta == nil {
-		s.data.Meta = map[string]string{}
-	}
-	s.data.Meta[key] = value
-	err := s.saveGlobal()
-	s.mu.Unlock()
-	return err
+	return s.setEntry(&s.data.Meta, key, value)
 }
 
-// CleanupStaleFields видаляє застарілі поля з shaurma.json,
-// які більше не використовуються (customPacks, installState).
+// CleanupStaleFields видаляє застарілі поля з shaurma.json.
 func (s *Store) CleanupStaleFields() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1122,8 +909,6 @@ func (s *Store) CleanupStaleFields() {
 	if err != nil {
 		return
 	}
-	// Швидкий вихід: на кожному старті файл уже чистий — не парсимо весь
-	// shaurma.json ще раз (його вже розібрав Open) заради порожнього результату.
 	if !strings.Contains(string(data), `"customPacks"`) && !strings.Contains(string(data), `"installState"`) {
 		return
 	}
@@ -1148,7 +933,6 @@ func (s *Store) CleanupStaleFields() {
 		_ = os.Rename(tmpPath, s.globalPath)
 		log.Printf("store: очищено застарілі поля з %s", s.globalPath)
 	}
-	// Видаляємо застарілий custom-packs.json ( дані тепер в instance.json)
 	cfgDir := filepath.Dir(s.globalPath)
 	cpPath := filepath.Join(cfgDir, "custom-packs.json")
 	if err := os.Remove(cpPath); err == nil {
@@ -1156,19 +940,13 @@ func (s *Store) CleanupStaleFields() {
 	}
 }
 
-// ── МІГРАЦІЯ З SQLite ──────────────────────────────────────────────
-
 // MigrateFromSQLiteIfAvailable конвертує shaurma.db → shaurma.json + instance.json.
-// Після успішної конвертації АБО якщо JSON вже є з даними — .db ВИДАЛЯЄТЬСЯ.
 func (s *Store) MigrateFromSQLiteIfAvailable(configDir string) {
-	// Шукаємо shaurma.db в configDir
 	dbPath := filepath.Join(configDir, "shaurma.db")
 	if _, err := os.Stat(dbPath); err != nil {
-		return // БД немає — нічого робити
+		return
 	}
 
-	// Перевіряємо: якщо shaurma.json вже є з даними — конвертація не потрібна,
-	// але стару БД все одно видаляємо.
 	if _, err := os.Stat(s.globalPath); err == nil {
 		if raw, rerr := os.ReadFile(s.globalPath); rerr == nil && len(raw) > 10 {
 			log.Printf("store: shaurma.json вже існує — видаляємо застару БД")
@@ -1198,7 +976,7 @@ func (s *Store) removeDBFiles(dbPath string) {
 	}
 }
 
-// migrateFromDB читає ВСІ дані з SQLite і пише в JSON.
+// migrateFromDB читає всі дані з SQLite і пише в JSON.
 func (s *Store) migrateFromDB(dbPath string) error {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -1207,47 +985,39 @@ func (s *Store) migrateFromDB(dbPath string) error {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 
-	// Settings
 	if raw, ok, _ := sqliteStr(db, `SELECT value FROM settings WHERE id = 1`); ok {
 		s.data.Settings = raw
 	}
 
-	// Minecraft defaults
 	if raw, ok, _ := sqliteStr(db, `SELECT value FROM minecraft_defaults WHERE id = 1`); ok {
 		s.data.MinecraftDefaults = raw
 	}
 
-	// Accounts
 	if acc, err := sqliteAccounts(db); err == nil && len(acc) > 0 {
 		s.data.Accounts = acc
 	}
 
-	// Playtime → переносимо в per-instance JSON
 	if pt, err := sqlitePlaytime(db); err == nil && len(pt) > 0 {
 		for id, seconds := range pt {
 			s.migratePlaytimeToInstance(id, seconds)
 		}
 	}
 
-	// Playtime sessions
 	if sessions, err := sqliteSessions(db); err == nil && len(sessions) > 0 {
 		s.data.PlaytimeSessions = sessions
 	}
 
-	// Instance configs → per-instance JSON файли
 	if cfgs, err := sqliteInstanceConfigs(db); err == nil {
 		for id, cfg := range cfgs {
 			if cfg.ID == "" {
 				cfg.ID = id
 			}
-			// Пишемо в per-instance JSON
 			if err := s.saveInstanceConfig(cfg); err != nil {
 				log.Printf("store: конвертація instance %s: %v", id, err)
 			}
 		}
 	}
 
-	// Setup progress
 	if raw, ok, _ := sqliteStr(db, `SELECT value FROM setup_progress WHERE id = 1`); ok {
 		var p model.SetupProgress
 		if json.Unmarshal([]byte(raw), &p) == nil && p.Step > 0 {
@@ -1255,86 +1025,68 @@ func (s *Store) migrateFromDB(dbPath string) error {
 		}
 	}
 
-	// Meta
 	if meta, err := sqliteStrMap(db, `SELECT key, value FROM app_meta`); err == nil {
 		s.data.Meta = meta
 	}
 
-	// Builds registry
 	if builds, err := sqliteBuildsRegistry(db); err == nil {
 		s.data.BuildsRegistry = builds
 	}
 
-	// Custom packs → custom-packs.json (file-based)
 	if packs, err := sqliteStrMap(db, `SELECT id, data FROM custom_packs`); err == nil && len(packs) > 0 {
 		for id, rawJSON := range packs {
-			// Копіюємо metadata в instance.json (виконується далі в MigrateCustomPacksToInstance)
 			_ = id
 			_ = rawJSON
 		}
-		// Записуємо в custom-packs.json через atomicfile
 		if err := s.writeCustomPacksJSON(packs); err != nil {
 			log.Printf("store: конвертація custom_packs: %v", err)
 		}
 	}
 
-	// Gallery meta
 	if gallery, err := sqliteGalleryMeta(db); err == nil {
 		s.data.GalleryMeta = gallery
 	}
 
-	// Shortcuts
 	if shortcuts, err := sqliteStrMap(db, `SELECT pack_id, lnk_name FROM shortcuts`); err == nil {
 		s.data.Shortcuts = shortcuts
 	}
 
-	// AI cache
 	if ai, err := sqliteAICache(db); err == nil {
 		s.data.AICache = ai
 	}
 
-	// Install state → install-state/<packID>.json файли
 	if state, err := sqliteStrMap(db, `SELECT pack_id, data FROM install_state`); err == nil && len(state) > 0 {
 		_ = s.writeInstallStateJSON(state)
 	}
 
-	// Wardrobe presets
 	if wp, err := sqliteStrMap(db, `SELECT account_id, data FROM wardrobe_presets`); err == nil {
 		s.data.WardrobePresets = wp
 	}
 
-	// Export settings
 	if es, err := sqliteStrMap(db, `SELECT pack_id, data FROM export_settings`); err == nil {
 		s.data.ExportSettings = es
 	}
 
-	// Duplicate settings
 	if ds, err := sqliteStrMap(db, `SELECT pack_id, data FROM duplicate_settings`); err == nil {
 		s.data.DuplicateSettings = ds
 	}
 
-	// Записуємо все в shaurma.json
 	if err := s.saveGlobal(); err != nil {
 		return err
 	}
 
-	// Витягуємо PackOrder/PackPinned/PackFolders з settings → .build-layout.json
 	s.migrateLayoutFromSettings()
 
-	// Копіюємо іконки/фони та метадані з custom_packs в instance.json
 	s.migrateAssetPaths(db)
 
 	return nil
 }
 
 // writeCustomPacksJSON записує custom packs з map[id]json в custom-packs.json.
-// Використовується при міграції з SQLite: дані одразу пишуться в файл,
-// а НЕ в globalData (bo CustomPacks прибрано з globalData).
 func (s *Store) writeCustomPacksJSON(packs map[string]string) error {
 	if len(packs) == 0 {
 		return nil
 	}
-	// Формат custom-packs.json — масив об'єктів.
 	type packEntry struct {
 		ID   string          `json:"id"`
 		Rest json.RawMessage `json:"-"`
@@ -1354,8 +1106,7 @@ func (s *Store) writeCustomPacksJSON(packs map[string]string) error {
 	return atomicfile.WriteJSONAtomic(cpPath, list)
 }
 
-// writeInstallStateJSON записує install state з map[packID]json в
-// install-state/<packID>.json файли.
+// writeInstallStateJSON записує install state з map[packID]json в install-state/<packID>.json файли.
 func (s *Store) writeInstallStateJSON(states map[string]string) error {
 	if len(states) == 0 {
 		return nil
@@ -1376,8 +1127,7 @@ func (s *Store) writeInstallStateJSON(states map[string]string) error {
 	return nil
 }
 
-// migrateLayoutFromSettings витягує PackOrder/PackPinned/PackFolders з settings
-// JSON і пише в .build-layout.json (поруч із installations).
+// migrateLayoutFromSettings витягує PackOrder/PackPinned/PackFolders з settings JSON і пише в .build-layout.json.
 func (s *Store) migrateLayoutFromSettings() {
 	if s.data.Settings == "" || s.instancesDir == "" {
 		return
@@ -1405,9 +1155,7 @@ func (s *Store) migrateLayoutFromSettings() {
 	}
 }
 
-// migrateAssetPaths копіює іконки/фони зі старих шляхів custom_packs
-// поруч із instance.json (якщо файли ще є на диску) та записує
-// метадані збірки (MCVersion, Loader, Color...) в instance.json.
+// migrateAssetPaths копіює іконки/фони зі старих шляхів custom_packs поруч із instance.json.
 func (s *Store) migrateAssetPaths(db *sql.DB) {
 	if s.instancesDir == "" {
 		return
@@ -1423,7 +1171,6 @@ func (s *Store) migrateAssetPaths(db *sql.DB) {
 		if err := rows.Scan(&id, &raw); err != nil {
 			continue
 		}
-		// Повний запис з custom_packs (всі метадані)
 		var pack struct {
 			Name           string `json:"name"`
 			Description    string `json:"description"`
@@ -1452,8 +1199,6 @@ func (s *Store) migrateAssetPaths(db *sql.DB) {
 		if icfg.ID == "" {
 			icfg.ID = id
 		}
-		// Заповнюємо метадані збірки (тільки якщо порожні — не перезаписуємо
-		// зміни користувача)
 		if icfg.Name == "" {
 			icfg.Name = pack.Name
 		}
@@ -1476,14 +1221,12 @@ func (s *Store) migrateAssetPaths(db *sql.DB) {
 			icfg.Source = pack.Source
 		}
 
-		// Копіюємо іконку та записуємо відносний шлях
 		if pack.IconPath != "" {
 			if copyFileToDir(pack.IconPath, filepath.Join(instDir, "icon.png")) {
 				icfg.IconPath = "icon.png"
 				log.Printf("store: іконка %s → %s", pack.IconPath, filepath.Join(instDir, "icon.png"))
 			}
 		}
-		// Копіюємо фон та записуємо відносний шлях
 		if pack.BackgroundPath != "" {
 			if copyFileToDir(pack.BackgroundPath, filepath.Join(instDir, "background.png")) {
 				icfg.BackgroundPath = "background.png"
@@ -1491,7 +1234,6 @@ func (s *Store) migrateAssetPaths(db *sql.DB) {
 			}
 		}
 
-		// Записуємо instance.json
 		data, _ := json.MarshalIndent(icfg, "", "  ")
 		tmpPath := instPath + ".tmp"
 		if err := os.WriteFile(tmpPath, data, 0644); err == nil {
@@ -1500,8 +1242,7 @@ func (s *Store) migrateAssetPaths(db *sql.DB) {
 	}
 }
 
-// MigrateCustomPacksToInstance переносить метадані збірок з custom-packs.json
-// в окремі instance.json файли. Викликається при старті після openStore.
+// MigrateCustomPacksToInstance переносить метадані збірок з custom-packs.json в окремі instance.json файли.
 func (s *Store) MigrateCustomPacksToInstance() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1510,12 +1251,11 @@ func (s *Store) MigrateCustomPacksToInstance() {
 		return
 	}
 
-	// Читаємо custom packs з custom-packs.json (файл).
 	cfgDir := filepath.Dir(s.globalPath)
 	cpPath := filepath.Join(cfgDir, "custom-packs.json")
 	cpData, err := os.ReadFile(cpPath)
 	if err != nil {
-		return // Файл не існує — нічого мігрувати
+		return
 	}
 	var packsList []json.RawMessage
 	if json.Unmarshal(cpData, &packsList) != nil || len(packsList) == 0 {
@@ -1557,7 +1297,6 @@ func (s *Store) MigrateCustomPacksToInstance() {
 			icfg.ID = id
 		}
 
-		// Заповнюємо тільки порожні поля (не перезаписуємо зміни користувача)
 		if icfg.Name == "" {
 			icfg.Name = pack.Name
 		}
@@ -1580,7 +1319,6 @@ func (s *Store) MigrateCustomPacksToInstance() {
 			icfg.Source = pack.Source
 		}
 
-		// Копіюємо іконку
 		if pack.IconPath != "" && icfg.IconPath == "" {
 			if copyFileToDir(pack.IconPath, filepath.Join(instDir, "icon.png")) {
 				icfg.IconPath = "icon.png"
@@ -1592,7 +1330,6 @@ func (s *Store) MigrateCustomPacksToInstance() {
 			}
 		}
 
-		// Записуємо instance.json
 		_ = os.MkdirAll(instDir, 0755)
 		data, _ := json.MarshalIndent(icfg, "", "  ")
 		tmpPath := instPath + ".tmp"
@@ -1614,7 +1351,6 @@ func (s *Store) migratePlaytimeToInstance(id string, seconds int64) {
 		return
 	}
 	instPath := filepath.Join(baseDir, id, InstanceFileName)
-	// Читаємо існуючий instance.json або створюємо новий
 	var cfg model.InstanceConfig
 	if raw, err := os.ReadFile(instPath); err == nil {
 		_ = json.Unmarshal(raw, &cfg)
@@ -1631,12 +1367,7 @@ func (s *Store) migratePlaytimeToInstance(id string, seconds int64) {
 	}
 }
 
-// MigratePlaytimeSessionsToInstances переносить старі сесії зі спільного
-// shaurma.json.playtimeSessions у playtimeSessions КОЖНОГО instance.json
-// (групування за InstanceID) — одноразово, при відкритті Store. Записи
-// без InstanceID (биті/дуже старі дані) пропускаються — переносити
-// нікуди. Після успішного перенесення старий масив очищається, щоб дані
-// не жили одночасно у двох місцях.
+// MigratePlaytimeSessionsToInstances переносить старі сесії зі спільного shaurma.json.playtimeSessions у playtimeSessions кожного.
 func (s *Store) MigratePlaytimeSessionsToInstances() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1719,10 +1450,7 @@ func copyFileToDir(src, dst string) bool {
 	return os.WriteFile(dst, data, 0644) == nil
 }
 
-// ── АВТО-ВИЯВЛЕННЯ ЗБІРОК ─────────────────────────────────────────
-
-// RefreshKnownShaurmaIDs оновлює кеш відомих Shaurma ID з поточного
-// BuildsRegistry (викликається після міграції з SQLite).
+// RefreshKnownShaurmaIDs оновлює кеш відомих Shaurma ID з поточного BuildsRegistry.
 func (s *Store) RefreshKnownShaurmaIDs() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1734,9 +1462,7 @@ func (s *Store) RefreshKnownShaurmaIDs() {
 	}
 }
 
-// ScanAndRegisterInstances сканує instancesDir та shaurma_packs/ на
-// наявність папок з .minecraft/. Для кожної знайденої збірки без
-// instance.json — створює конфіг за замовчуванням і реєструє в buildsRegistry.
+// ScanAndRegisterInstances сканує instancesDir та shaurma_packs/ на наявність папок з .minecraft/.
 func (s *Store) ScanAndRegisterInstances() int {
 	if s.instancesDir == "" {
 		return 0
@@ -1745,7 +1471,6 @@ func (s *Store) ScanAndRegisterInstances() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Set для швидкого пошуку вже наявних в registry
 	knownIDs := map[string]bool{}
 	for _, e := range s.data.BuildsRegistry {
 		knownIDs[e.ID] = true
@@ -1753,7 +1478,6 @@ func (s *Store) ScanAndRegisterInstances() int {
 
 	registered := 0
 	var toNormalize []string
-	// Скануємо дві теки: installations/ (кастомні) та installations/shaurma_packs/
 	dirs := []string{s.instancesDir}
 	shaurmaDir := filepath.Join(s.instancesDir, "shaurma_packs")
 	if fi, err := os.Stat(shaurmaDir); err == nil && fi.IsDir() {
@@ -1773,13 +1497,10 @@ func (s *Store) ScanAndRegisterInstances() int {
 			id := e.Name()
 			instDir := filepath.Join(scanDir, id)
 
-			// Ігноруємо службові папки (.download, .tmp тощо)
 			if strings.HasPrefix(id, ".") {
 				continue
 			}
 
-			// Якщо це installations/ і папка вже є в shaurma_packs/ — пропускаємо
-			// (міграція перенесла збірку, але стара папка лишилась).
 			if scanDir == s.instancesDir {
 				duplicate := filepath.Join(shaurmaDir, id)
 				if _, err := os.Stat(duplicate); err == nil {
@@ -1787,17 +1508,15 @@ func (s *Store) ScanAndRegisterInstances() int {
 				}
 			}
 
-			// Перевіряємо наявність instance.json АБО .minecraft папки
 			cfgPath := filepath.Join(instDir, InstanceFileName)
 			mcDir := filepath.Join(instDir, ".minecraft")
 			hasInstanceJSON := fileExists(cfgPath)
 			hasMC := dirExists(mcDir)
 
 			if !hasInstanceJSON && !hasMC {
-				continue // Не збірка — просто папка
+				continue
 			}
 
-			// Створюємо instance.json з дефолтами якщо його немає
 			if !hasInstanceJSON {
 				cfg := model.InstanceConfig{ID: id, Name: id, Loader: "vanilla"}
 				data, _ := json.MarshalIndent(cfg, "", "  ")
@@ -1806,15 +1525,7 @@ func (s *Store) ScanAndRegisterInstances() int {
 				toNormalize = append(toNormalize, cfgPath)
 			}
 
-			// Додаємо в buildsRegistry якщо ще немає
 			if !knownIDs[id] {
-				// Визначаємо Kind: ПЕРШОЧЕРГОВО за тим, у якій теці фізично
-				// лежить збірка (scanDir == shaurmaDir → "shaurma") — це
-				// надійне джерело правди, бо саме лаунчер сам кладе збірку
-				// в shaurma_packs/ при встановленні з офіційного каталогу.
-				// knownShaurmaIDs — лише fallback для нетипових шляхів
-				// (напр. якщо колись installationsDir сканується без
-				// підпапки shaurma_packs/).
 				kind := "custom"
 				if scanDir == shaurmaDir {
 					kind = "shaurma"
@@ -1833,9 +1544,6 @@ func (s *Store) ScanAndRegisterInstances() int {
 		}
 	}
 
-	// Без цього кроку люди, хто вже зіткнувся з регресією, лишились би з
-	// невірним записом назавжди (гілка реєстрації нових ID більше не
-	// зачіпає вже наявні в registry).
 	fixed := 0
 	if _, err := os.Stat(shaurmaDir); err == nil {
 		shaurmaOnDisk := map[string]bool{}
@@ -1870,9 +1578,7 @@ func (s *Store) ScanAndRegisterInstances() int {
 	return registered
 }
 
-// Кожен файл перечитується під s.mu — так само, як і решта записів
-// instance.json, тож паралельне збереження конфігу збірки не буде
-// перезаписане застарілим вмістом.
+// Кожен файл перечитується під s.mu.
 func (s *Store) normalizeInstanceFiles(paths []string) {
 	defer func() { _ = recover() }()
 	for _, cfgPath := range paths {
@@ -1899,8 +1605,6 @@ func (s *Store) normalizeInstanceFiles(paths []string) {
 		s.mu.Unlock()
 	}
 }
-
-// ── Build Layout (sidebar sorting) ───────────────────────────────
 
 func (s *Store) loadBuildLayout() BuildLayout {
 	if s.instancesDir == "" {
@@ -1947,8 +1651,6 @@ func (s *Store) SaveBuildLayout(layout BuildLayout) error {
 	return err
 }
 
-// ── UI State («останнє вікно») ───────────────────────────────────
-
 func (s *Store) loadUIState() UIState {
 	if s.instancesDir == "" {
 		return UIState{}
@@ -1986,22 +1688,13 @@ func (s *Store) GetUIState() UIState {
 	return s.loadUIState()
 }
 
-// SaveUIState зберігає «останнє вікно» користувача. Пишеться часто
-// (кожен скрол/перемикання вкладки) — file write з .tmp+rename той
-// самий, що й для BuildLayout, тому кожен запис лишається атомарним
-// навіть при частих викликах.
+// SaveUIState зберігає «останнє вікно» користувача.
 func (s *Store) SaveUIState(st UIState) error {
 	s.mu.Lock()
 	err := s.saveUIState(st)
 	s.mu.Unlock()
 	return err
 }
-
-// ── Закладки браузера контенту ────────────────────────────────────
-// .bookmarks.json, окремо від shaurma.json — той самий принцип, що для
-// UIState/BuildLayout: закладки читаються/пишуться незалежно від
-// головного файлу налаштувань і не змушують його перезаписуватись при
-// кожному кліку на зірочку.
 
 func (s *Store) bookmarksPath() string {
 	return filepath.Join(s.instancesDir, BookmarksFileName)
@@ -2027,27 +1720,19 @@ func (s *Store) saveBookmarksData(d BookmarksData) error {
 	return atomicfile.WriteJSONAtomic(s.bookmarksPath(), d)
 }
 
-// GetBookmarksData повертає всі закладки та колекції одним знімком —
-// внутрішній хелпер для App-методів, що читають обидва списки разом
-// (напр. розділ «Збережено» у браузері контенту показує і те, і те).
+// GetBookmarksData повертає всі закладки та колекції одним знімком.
 func (s *Store) GetBookmarksData() BookmarksData {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.loadBookmarksData()
 }
 
-// bookmarkKey — унікальний ключ закладки/запису колекції: (source,
-// projectId) для звичайної закладки, (source, projectId, collectionId)
-// для запису всередині колекції — той самий проєкт МОЖЕ одночасно бути
-// і окремою закладкою, і частиною кількох колекцій.
+// bookmarkKey — унікальний ключ закладки/запису колекції.
 func bookmarkKey(b Bookmark) string {
 	return b.Source + "|" + b.ProjectID + "|" + b.CollectionID
 }
 
-// AddBookmark додає закладку (CollectionID="") або запис колекції
-// (CollectionID=ID колекції). Ідемпотентно: повторний виклик з тим самим
-// (source, projectId, collectionId) оновлює існуючий запис (напр. нову
-// versionId), а не створює дублікат.
+// AddBookmark додає закладку (CollectionID="") або запис колекції (CollectionID=ID колекції).
 func (s *Store) AddBookmark(b Bookmark) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2059,8 +1744,6 @@ func (s *Store) AddBookmark(b Bookmark) error {
 	replaced := false
 	for i, existing := range d.Bookmarks {
 		if bookmarkKey(existing) == key {
-			// Зберігаємо оригінальний AddedAt — «додано» не повинно
-			// зсуватись наперед лише тому, що юзер оновив версію запису.
 			b.AddedAt = existing.AddedAt
 			d.Bookmarks[i] = b
 			replaced = true
@@ -2073,8 +1756,7 @@ func (s *Store) AddBookmark(b Bookmark) error {
 	return s.saveBookmarksData(d)
 }
 
-// RemoveBookmark прибирає закладку/запис колекції за (source, projectId,
-// collectionId). collectionId="" — звичайна закладка-зірочка.
+// RemoveBookmark прибирає закладку/запис колекції за (source, projectId, collectionId).
 func (s *Store) RemoveBookmark(source, projectID, collectionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2091,8 +1773,7 @@ func (s *Store) RemoveBookmark(source, projectID, collectionID string) error {
 	return s.saveBookmarksData(d)
 }
 
-// IsBookmarked — чи є (source, projectId) серед звичайних закладок
-// (CollectionID=""). Використовується для зірочки на картці браузера.
+// IsBookmarked — чи є (source, projectId) серед звичайних закладок (CollectionID="").
 func (s *Store) IsBookmarked(source, projectID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2105,8 +1786,7 @@ func (s *Store) IsBookmarked(source, projectID string) bool {
 	return false
 }
 
-// SaveCollection створює нову колекцію (Collection.ID порожній —
-// генерується) або оновлює наявну (ID вже є серед d.Collections).
+// SaveCollection створює нову колекцію.
 func (s *Store) SaveCollection(c Collection) (Collection, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2140,9 +1820,7 @@ func (s *Store) SaveCollection(c Collection) (Collection, error) {
 	return c, nil
 }
 
-// DeleteCollection видаляє колекцію і ВСІ її записи (Bookmark з тим
-// самим CollectionID) — групу не можна лишити «осиротілою» з записами,
-// що вказують на неіснуючий ID.
+// DeleteCollection видаляє колекцію і всі її записи (Bookmark з тим самим CollectionID).
 func (s *Store) DeleteCollection(collectionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2166,12 +1844,7 @@ func (s *Store) DeleteCollection(collectionID string) error {
 	return s.saveBookmarksData(d)
 }
 
-// ── Історія пошукових запитів браузера контенту ─────────────────────────
-
-// maxSearchHistoryEntries — межа розміру файлу історії. Найновіші
-// записи лишаються, найстаріші відкидаються при перевищенні — «останні
-// пошукові запити» за визначенням обмежені, необмежений журнал ніхто не
-// просив і він лише роздував би файл роками використання лаунчера.
+// maxSearchHistoryEntries — межа розміру файлу історії.
 const maxSearchHistoryEntries = 30
 
 func (s *Store) searchHistoryPath() string {
@@ -2198,8 +1871,7 @@ func (s *Store) saveSearchHistoryData(d SearchHistoryData) error {
 	return atomicfile.WriteJSONAtomic(s.searchHistoryPath(), d)
 }
 
-// GetSearchHistory повертає історію, НАЙНОВІШІ ЗАПИСИ ПЕРШИМИ — фронтенд
-// рендерить список як є, без додаткового сортування.
+// GetSearchHistory повертає історію, найновіші записи першими.
 func (s *Store) GetSearchHistory() []SearchHistoryEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2209,13 +1881,7 @@ func (s *Store) GetSearchHistory() []SearchHistoryEntry {
 	return out
 }
 
-// AddSearchHistory записує успішний пошуковий запит (той, що дав хоч
-// один результат). Дедуплікує за (query normalized, projectType) —
-// повторний ідентичний пошук піднімає ІСНУЮЧИЙ запис угору (оновлює
-// SearchedAt/ResultCount) замість створення дубліката: інакше гравець,
-// що шукає «шейдери» щотижня, мав би десяток однакових рядків у списку
-// замість одного актуального. Порожній query ігнорується — «Рекомендовані»
-// (пошук без введеного тексту) не засмічує історію.
+// AddSearchHistory записує успішний пошуковий запит (той, що дав хоч один результат).
 func (s *Store) AddSearchHistory(query, projectType string, resultCount int) error {
 	q := strings.TrimSpace(query)
 	if q == "" || resultCount <= 0 {
@@ -2229,11 +1895,10 @@ func (s *Store) AddSearchHistory(query, projectType string, resultCount int) err
 	entries := d.Entries[:0]
 	for _, e := range d.Entries {
 		if strings.ToLower(e.Query) == qLower && e.ProjectType == projectType {
-			continue // існуючий запис для цієї пари — прибираємо, додамо оновлений нижче
+			continue
 		}
 		entries = append(entries, e)
 	}
-	// Новий/оновлений запис — на початок (найновіший перший).
 	entries = append([]SearchHistoryEntry{{
 		Query:       q,
 		ProjectType: projectType,
@@ -2248,8 +1913,7 @@ func (s *Store) AddSearchHistory(query, projectType string, resultCount int) err
 	return s.saveSearchHistoryData(d)
 }
 
-// RemoveSearchHistoryEntry прибирає один запис історії («х» на рядку
-// списку — гравець може вручну приховати конкретний запит).
+// RemoveSearchHistoryEntry прибирає один запис історії.
 func (s *Store) RemoveSearchHistoryEntry(query, projectType string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2278,7 +1942,7 @@ func (s *Store) saveGlobalLocked() error {
 	if !s.isEmptyData(s.data) {
 		s.backupBeforeWrite()
 	}
-	data, err := s.marshalGlobal() // компактно; токени акаунтів шифруються (account_secrets.go)
+	data, err := s.marshalGlobal()
 	if err != nil {
 		return err
 	}
@@ -2288,8 +1952,6 @@ func (s *Store) saveGlobalLocked() error {
 	}
 	return os.Rename(tmpPath, s.globalPath)
 }
-
-// ── Допоміжні ────────────────────────────────────────────────────
 
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
@@ -2301,8 +1963,7 @@ func dirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// randomHex повертає n випадкових байтів у hex-кодуванні — для коротких
-// ID (напр. Collection.ID), той самий підхід, що custompack.randomHex.
+// randomHex повертає n випадкових байтів у hex-кодуванні.
 func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)

@@ -2,28 +2,6 @@
 
 package main
 
-// webview_memory_windows.go — керування цільовим рівнем пам'яті WebView2.
-//
-// ПРОБЛЕМА. Під час роботи Chromium (WebView2) нарощує кеші: декодовані
-// картинки, скомпільований JS, текстури, дрібні аренові алокатори. Назад ОС
-// він їх сам не віддає — тому в Диспетчері завдань «лаунчер ~400 МБ і не
-// зменшується», навіть коли користувач давно нічого не робить. Go-хіп тут ні
-// до чого: це нативна частина процесу.
-//
-// ЩО РОБИМО. ICoreWebView2_19::MemoryUsageTargetLevel (WebView2 Runtime
-// 1.0.1823+) — офіційний спосіб сказати рушію «зараз пам'ять важливіша за
-// швидкість»: він скидає кеші й повертає пам'ять ОС, скрипти при цьому НЕ
-// зупиняються (на відміну від TrySuspend, що заморожує JS і зламало б події
-// game:exit/чат у треї). Рівень Low виставляє backend (webview_memory.go), коли
-// вікно неактивне, сховане в трей або користувач бездіяльний; Normal — як тільки
-// користувач повернувся.
-//
-// ЧОМУ ЧЕРЕЗ reflect. Wails v3 не експортує ні ICoreWebView2, ні Chromium
-// (пакет internal), а сам цей виклик потрібен лише тут. Версія Wails закріплена
-// в go.mod, тому ми читаємо приватні поля impl.chromium.webview за іменем. Якщо
-// після оновлення Wails структура зміниться, функція просто нічого не зробить
-// (жодних паник — все під recover), а лаунчер працює як раніше.
-
 import (
 	"log"
 	"reflect"
@@ -36,9 +14,6 @@ import (
 )
 
 const (
-	// Позиції методів у vtable ICoreWebView2_19 (порядок з WebView2.idl:
-	// IUnknown(3) + ICoreWebView2..._18 = 119 слотів, далі get/put
-	// MemoryUsageTargetLevel).
 	vtblQueryInterface              = 0
 	vtblRelease                     = 2
 	vtblPutMemoryUsageTargetLevel   = 120
@@ -65,13 +40,11 @@ type comGUID struct {
 
 var (
 	wv2MemMu          sync.Mutex
-	wv2MemLow         bool // останній успішно виставлений рівень
-	wv2MemUnsupported bool // runtime/структура не підтримує — більше не пробуємо
+	wv2MemLow         bool
+	wv2MemUnsupported bool
 )
 
 // setWebviewMemoryLevel виставляє рівень пам'яті WebView2 головного вікна.
-// Безпечно викликати з будь-якого потоку: сама робота йде в UI-потоці (COM
-// WebView2 — STA). Повторні виклики з тим самим рівнем ігноруються.
 func setWebviewMemoryLevel(win *application.WebviewWindow, low bool) {
 	if win == nil {
 		return
@@ -92,7 +65,6 @@ func setWebviewMemoryLevel(win *application.WebviewWindow, low bool) {
 func applyWebviewMemoryLevel(win *application.WebviewWindow, low bool) {
 	wv := coreWebView2Of(win)
 	if wv == nil {
-		// WebView ще не створений — це не «непідтримується», спробуємо пізніше.
 		return
 	}
 	var out unsafe.Pointer
@@ -109,7 +81,7 @@ func applyWebviewMemoryLevel(win *application.WebviewWindow, low bool) {
 	hr = comCall(out, vtblPutMemoryUsageTargetLevel, level)
 	comCall(out, vtblRelease)
 	if hr != 0 {
-		return // спробуємо ще раз при наступній зміні стану
+		return
 	}
 	wv2MemMu.Lock()
 	wv2MemLow = low
@@ -138,9 +110,7 @@ func comCall(obj unsafe.Pointer, slot int, args ...uintptr) uintptr {
 	return r
 }
 
-// coreWebView2Of дістає вказівник на ICoreWebView2 із
-// WebviewWindow.impl.(*windowsWebviewWindow).chromium.webview. nil — якщо
-// будь-який крок відсутній (вікно ще не ініціалізоване, інша версія Wails).
+// coreWebView2Of дістає вказівник на ICoreWebView2 із WebviewWindow.impl.(*windowsWebviewWindow).chromium.webview.
 func coreWebView2Of(win *application.WebviewWindow) (p unsafe.Pointer) {
 	defer func() {
 		if recover() != nil {

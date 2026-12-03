@@ -8,10 +8,7 @@ import (
 	"testing"
 )
 
-// TestVersionFilesResponseIsObjectNotArray фіксує формат відповіді POST
-// /version_files: Modrinth повертає ОБ'ЄКТ {hash: version}, а не масив версій.
-// TestLatestVersionsByHashesFilteredSendsVersionTypes фіксує логіку каналу
-// релізів як у Modrinth App: для release-only має йти version_types=["release"].
+// TestVersionFilesResponseIsObjectNotArray фіксує формат відповіді POST /version_files.
 func TestLatestVersionsByHashesFilteredSendsVersionTypes(t *testing.T) {
 	var gotTypes []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,9 +41,6 @@ func TestLatestVersionsByHashesFilteredSendsVersionTypes(t *testing.T) {
 	}
 }
 
-// TestLatestVersionsByHashesFilteredFallsBackWithoutVersionTypes — старіший
-// проксі/бекенд може відкинути version_types; перевірка не повинна падати,
-// вона повторює запит без фільтра.
 func TestLatestVersionsByHashesFilteredFallsBackWithoutVersionTypes(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +66,6 @@ func TestLatestVersionsByHashesFilteredFallsBackWithoutVersionTypes(t *testing.T
 }
 
 func TestVersionFilesResponseIsObjectNotArray(t *testing.T) {
-	// Реальна форма відповіді Modrinth /version_files.
 	raw := []byte(`{
 		"aabbccsha512hash": {
 			"id": "v1",
@@ -86,13 +79,11 @@ func TestVersionFilesResponseIsObjectNotArray(t *testing.T) {
 		}
 	}`)
 
-	// Старий (баг) спосіб — має провалитись на об'єкті.
 	var arr []mrVersion
 	if err := json.Unmarshal(raw, &arr); err == nil {
 		t.Fatal("очікували помилку unmarshal у масив — Modrinth повертає об'єкт, не масив")
 	}
 
-	// Правильний спосіб — має спрацювати.
 	var obj map[string]mrVersion
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		t.Fatalf("unmarshal у map мав спрацювати: %v", err)

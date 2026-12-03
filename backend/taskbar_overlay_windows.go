@@ -2,16 +2,6 @@
 
 package main
 
-// taskbar_overlay_windows.go — бейдж непрочитаних повідомлень на іконці лаунчера в панелі завдань
-// (ITaskbarList3::SetOverlayIcon): червоний кружок із числом, як у Discord/Telegram.
-//
-// ЧОМУ З backend.dll, а не з shell: shell.exe «назавжди незмінний» (див. taskbar_windows.go), а
-// backend.dll живе в тому самому процесі й уже вміє знаходити HWND головного вікна та кликати
-// ITaskbarList3. Команда window_op("main", "badge:N") лишається для майбутньої оболонки, але
-// нинішня її ігнорує — тому без цього файлу число в панелі завдань не з'являлось ніколи.
-//
-// Іконка малюється в пам'яті (кружок + піксельні цифри 3×5), без шрифтів і зовнішніх залежностей.
-
 import (
 	"fmt"
 	"math"
@@ -40,7 +30,7 @@ var (
 	procDestroyIcon        = user32overlay.NewProc("DestroyIcon")
 )
 
-const overlaySize = 32 // 32×32: Windows сама зменшує до 16 при 100% масштабі й лишає чіткість на HiDPI
+const overlaySize = 32
 
 // iconInfo — ICONINFO (fIcon BOOL, hotspot, маска, колір).
 type iconInfo struct {
@@ -88,7 +78,6 @@ func overlayLabel(n int) string {
 func renderOverlayBGRA() []byte {
 	const size = overlaySize
 	px := make([]byte, size*size*4)
-	// Червоний кружок зі згладженим краєм.
 	const cx, cy, radius = float64(size)/2 - 0.5, float64(size)/2 - 0.5, float64(size)/2 - 0.5
 	const r, g, b = 239, 68, 68
 	for y := 0; y < size; y++ {
@@ -125,7 +114,7 @@ func renderOverlayLabel(bitmap uintptr, label string) error {
 	}
 	font, _, _ := procCreateFont.Call(
 		uintptr(uint32(-height)), 0, 0, 0, 700, 0, 0, 0,
-		1, 0, 0, 4 /*ANTIALIASED_QUALITY*/, 0, 0,
+		1, 0, 0, 4, 0, 0,
 	)
 	if font == 0 {
 		return fmt.Errorf("CreateFontW")
@@ -136,11 +125,11 @@ func renderOverlayLabel(bitmap uintptr, label string) error {
 		return fmt.Errorf("SelectObject(font)")
 	}
 	defer procSelectObject.Call(dc, oldFont)
-	procSetBkMode.Call(dc, 1 /*TRANSPARENT*/)
+	procSetBkMode.Call(dc, 1)
 	procSetTextColor.Call(dc, 0x00FFFFFF)
 	text, _ := syscall.UTF16PtrFromString(label)
 	rect := struct{ left, top, right, bottom int32 }{0, 0, overlaySize, overlaySize}
-	flags := uintptr(0x1 | 0x4 | 0x20) // DT_CENTER | DT_VCENTER | DT_SINGLELINE
+	flags := uintptr(0x1 | 0x4 | 0x20)
 	if drawn, _, _ := procDrawText.Call(dc, uintptr(unsafe.Pointer(text)), uintptr(len(label)), uintptr(unsafe.Pointer(&rect)), flags); drawn == 0 {
 		return fmt.Errorf("DrawTextW")
 	}
@@ -156,7 +145,7 @@ func makeOverlayIcon(n int) (uintptr, error) {
 		height: -overlaySize, planes: 1, bitCount: 32, imageSize: uint32(len(px)),
 	}}
 	var dibBits unsafe.Pointer
-	color, _, _ := procCreateDIBSection.Call(0, uintptr(unsafe.Pointer(&bmi)), 0 /*DIB_RGB_COLORS*/, uintptr(unsafe.Pointer(&dibBits)), 0, 0)
+	color, _, _ := procCreateDIBSection.Call(0, uintptr(unsafe.Pointer(&bmi)), 0, uintptr(unsafe.Pointer(&dibBits)), 0, 0)
 	if color == 0 {
 		return 0, fmt.Errorf("CreateDIBSection(color)")
 	}
@@ -176,7 +165,7 @@ func makeOverlayIcon(n int) (uintptr, error) {
 	for i, a := range alpha {
 		dibPixels[i*4+3] = a
 	}
-	mask := make([]byte, overlaySize*overlaySize/8) // усе 0: видимість задає альфа кольорової частини
+	mask := make([]byte, overlaySize*overlaySize/8)
 	hmask, _, _ := procCreateBitmap.Call(overlaySize, overlaySize, 1, 1, uintptr(unsafe.Pointer(&mask[0])))
 	if hmask == 0 {
 		return 0, fmt.Errorf("CreateBitmap(mask)")
@@ -191,17 +180,15 @@ func makeOverlayIcon(n int) (uintptr, error) {
 }
 
 // setTaskbarOverlay показує бейдж із числом n на іконці лаунчера (n <= 0 — прибирає).
-// Повертає false, якщо не вдалось (вікна ще немає, COM недоступний) — викликач спробує знову пізніше.
 func setTaskbarOverlay(n int) bool {
 	if safeModeActive() {
-		return true // безпечний режим: COM не чіпаємо (як і прогрес), повторювати немає сенсу
+		return true
 	}
 	hwnd := mainWindowHwnd()
 	if hwnd == 0 {
 		launchlog.Warn("TaskbarBadge", "головне вікно не знайдено (n=%d)", n)
 		return false
 	}
-	// Та сама вимога, що й в updateTaskbarProgress: CoInitialize → виклики → Release на ОДНОМУ OS-потоці.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	iface, coOwned, err := newTaskbarIface()
@@ -226,7 +213,7 @@ func setTaskbarOverlay(n int) bool {
 		launchlog.Warn("TaskbarBadge", "створення іконки: %v", err)
 		return false
 	}
-	defer procDestroyIcon.Call(hicon) // панель завдань тримає власну копію
+	defer procDestroyIcon.Call(hicon)
 	desc, _ := syscall.UTF16PtrFromString("Непрочитані повідомлення: " + strconv.Itoa(n))
 	ok := logOverlayErr(iface.setOverlayIcon(hwnd, hicon, desc))
 	if ok {

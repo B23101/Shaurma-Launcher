@@ -16,11 +16,7 @@ func TestOtherChannel(t *testing.T) {
 	}
 }
 
-// TestCleanupOtherEditionExe_RemovesOtherExe — сценарій із багу: в
-// installDir лишився .exe ІНШОЇ редакції (перевстановили shaurma поверх
-// base чи навпаки в ту саму теку). cleanupOtherEditionExe має прибрати
-// саме його (і .previous/.new артефакти), не чіпаючи .exe ПОТОЧНОЇ
-// редакції чи довільні спільні файли (JSON, backend.dll-аналог).
+// TestCleanupOtherEditionExe_RemovesOtherExe — сценарій із багу.
 func TestCleanupOtherEditionExe_RemovesOtherExe(t *testing.T) {
 	dir := t.TempDir()
 
@@ -39,14 +35,12 @@ func TestCleanupOtherEditionExe_RemovesOtherExe(t *testing.T) {
 
 	cleanupOtherEditionExe(dir, ChannelShaurma, Callbacks{})
 
-	// Чужий .exe і його артефакти заміни — мають зникнути.
 	for _, p := range []string{otherExe, otherExePrevious, otherExeNew} {
 		if _, err := os.Stat(p); err == nil {
 			t.Errorf("cleanupOtherEditionExe мав видалити %s, але файл лишився", p)
 		}
 	}
 
-	// Свій .exe і спільні файли (JSON, компоненти) — НЕ повинні чіпатись.
 	for _, p := range []string{currentExe, sharedJSON, sharedComponent} {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("cleanupOtherEditionExe не мав чіпати %s, але файл зник: %v", p, err)
@@ -54,9 +48,6 @@ func TestCleanupOtherEditionExe_RemovesOtherExe(t *testing.T) {
 	}
 }
 
-// TestCleanupOtherEditionExe_NoOtherEdition — якщо в теці лежить лише
-// .exe поточної редакції (звичайна робота без перемикання) — функція не
-// повинна нічого видаляти й не падати.
 func TestCleanupOtherEditionExe_NoOtherEdition(t *testing.T) {
 	dir := t.TempDir()
 	currentExe := filepath.Join(dir, launcherExeName(ChannelBase))

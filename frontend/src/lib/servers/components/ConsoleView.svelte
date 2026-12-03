@@ -1,13 +1,11 @@
 <script lang="ts" module>
-  // ── Термінал-логи сервера ─────────────────────────────────────────────
-  // Той самий візуальний словник, що в GameConsole (сторінка збірки): рядок
-  // = .line з .l-ts (час) + .l-lvl (INFO/WARN/ERR/SYS) + .l-msg, підсвітка
-  // знайденого через <mark>, шрифт/кольори/перенос рядків — з налаштувань
-  // консолі (consoleFontSize/consoleInfoColor/.../consoleWrap).
+  import { highlightMatch, levelLabel } from '../../launch/consoleText'
+  // Той самий візуальний словник, що в GameConsole (сторінка збірки): рядок = .line з .l-ts (час) + .l-lvl (INFO/WARN/ERR/SYS) +.
   export type LogLine = { id: number; time: string; level: string; text: string }
 </script>
 
 <script lang="ts">
+  import { escapeHtml } from '../../ui/html'
   import { tip as launcherTip } from '../../friends/tooltip'
 
   import { App } from '../../wails'
@@ -33,7 +31,6 @@
   let termEl: HTMLDivElement | undefined = $state()
   let atBottom = $state(true)
 
-  // ── Налаштування консолі (ті самі поля, що читає GameConsole) ──
   let consoleFontSize = $state(12)
   let consoleWrap = $state(false)
   let colorInfo = $state('#8fd3ff')
@@ -51,35 +48,8 @@
     }).catch(() => {})
   })
 
-  function escapeHtml(s: string): string {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-  }
 
-  // Підсвітка збігів пошуку — та сама реалізація, що в GameConsole
-  // (регістронезалежний пошук по вже екранованому тексту). Пошук іде по
-  // СИРОМУ тексті, а кожен шматок екранується окремо.
-  function highlight(text: string): string {
-    if (!search) return escapeHtml(text)
-    const q = search.toLowerCase()
-    const lower = text.toLowerCase()
-    if (lower.length !== text.length) return escapeHtml(text)
-    let out = ''
-    let i = 0
-    let idx = lower.indexOf(q)
-    while (idx !== -1) {
-      out += escapeHtml(text.slice(i, idx)) + '<mark>' + escapeHtml(text.slice(idx, idx + q.length)) + '</mark>'
-      i = idx + q.length
-      idx = lower.indexOf(q, i)
-    }
-    return out + escapeHtml(text.slice(i))
-  }
 
-  function levelLabel(lvl: string): string {
-    if (lvl === 'error') return 'ERR'
-    if (lvl === 'warn') return 'WARN'
-    if (lvl === 'system') return 'SYS'
-    return 'INFO'
-  }
 
   function levelColor(lvl: string): string {
     if (lvl === 'error') return colorError
@@ -88,8 +58,6 @@
     return colorInfo
   }
 
-  // Толерантність «ми внизу»: 48px покриває fractional zoom/округлення,
-  // коли scrollTop формально не дотягується до scrollHeight.
   const BOTTOM_SLACK = 48
 
   const filtered = $derived.by(() => {
@@ -102,9 +70,6 @@
     return result
   })
 
-  // ── Віртуалізація ──────────────────────────────────────────────────────
-  // Рендериться лише видиме вікно (висота рядка фіксована — 22px), а решту
-  // заміщають відступи. У режимі переносу рядків висота змінна.
   const ROW = 22
   const VIRT_MIN = 150
   const OVERSCAN = 40
@@ -143,16 +108,6 @@
     return el.scrollHeight - el.clientHeight - el.scrollTop <= BOTTOM_SLACK
   }
 
-  // ── «Ми внизу» (sticky bottom) ─────────────────────────────────────────
-  // Скрол-подія сама по собі НЕ означає «користувач пішов угору»: таку ж
-  // подію викликає наш автоскрол і scroll-anchoring браузера (коли на капі
-  // буфера зверху відсікаються старі рядки). Якби така подія
-  // переводила atBottom у false, при ДУЖЕ великому потоці логів консоль
-  // «відклеювалась» б від дна. Тому:
-  //   • явні дії користувача (wheel/touch/клавіші/повзунок) фіксуємо
-  //     окремо — ЛИШЕ вони можуть поставити паузу;
-  //   • скролі у вікні після оновлення логу вважаємо наслідком контенту
-  //     чи нашого автоскролу — стан не чіпаємо.
   let userIntentAt = 0
   let contentChangedAt = 0
   const USER_INTENT_WINDOW_MS = 150
@@ -168,13 +123,9 @@
   function onScroll() {
     if (!termEl) return
     scheduleWindow()
-    // Уже внизу (наш автоскрол довів) — фіксуємо «слідуємо за дном».
     if (isNearBottom(termEl)) { setAtBottom(true); return }
     const now = performance.now()
-    // Свідомо піднялись вгору (wheel/дотик/клавіші/повзунок) — пауза.
     if (now - userIntentAt < USER_INTENT_WINDOW_MS) { setAtBottom(false); return }
-    // Скрол стався відразу після оновлення логу (наш автоскрол або
-    // anchoring) — це НЕ рішення користувача: лишаємось «внизу».
     if (now - contentChangedAt < CONTENT_WINDOW_MS) return
     setAtBottom(false)
   }
@@ -186,15 +137,8 @@
     setAtBottom(true)
   }
 
-  // Сигнал «з'явився новий рядок», що працює І на капі буфера:
-  // filtered.length після CONSOLE_MAX_LINES постійний (8000) — ефект, що
-  // залежить лише від нього, на довгому потоці більше не спрацьовував.
-  // id монотонний (seq у useServerConsole), тож змінюється на КОЖЕН новий
-  // рядок незалежно від обрізки старих зверху.
   const lastLineId = $derived(filtered.length ? filtered[filtered.length - 1].id : -1)
 
-  // Автоскрол — ТУТ, а не в батьківському компоненті: рішення «ми внизу»
-  // і сама прокрутка живуть в одному місці.
   $effect(() => {
     void lastLineId
     void filter
@@ -208,10 +152,6 @@
 
 <div class="cv-wrap" class:wrap={consoleWrap}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <!-- Обробники на скрол-контейнері — це ДЕТЕКЦІЯ НАМІРУ користувача
-       (wheel/touch/pointer/клавіші) для sticky-bottom автоскролу, а не
-       інтерактивний контент: div не може бути «інтерактивним» за ARIA, тож
-       правило вимкнено свідомо. role="log" — семантика консолі. -->
   <div
     class="cv-term"
     role="log"
@@ -239,15 +179,13 @@
           <div class="line {line.level}" style="color:{levelColor(line.level)}">
             <span class="l-ts">{line.time}</span>
             <span class="l-lvl">{levelLabel(line.level)}</span>
-            <span class="l-msg">{@html highlight(line.text)}</span>
+            <span class="l-msg">{@html highlightMatch(line.text, search)}</span>
           </div>
         {/each}
       </div>
     {/if}
   </div>
 
-  <!-- Повернення до кінця логу: показуємо лише коли користувач пішов
-       вгору (тоді автоскрол навмисно на паузі). -->
   {#if !atBottom}
     <button class="cv-tobottom" onclick={scrollToBottom} use:launcherTip={t('servers.console.toBottom')}>
       <i class="ti ti-arrow-down"></i> {t('servers.console.toBottomShort')}
@@ -258,14 +196,11 @@
 <style>
   .cv-wrap { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; padding: 10px 12px 0; }
 
-  /* Термінал: як .gc-term у GameConsole — вертикальний скрол для рядків і
-     горизонтальний для дуже довгих (у wrap-режимі — без горизонтального). */
   .cv-term {
     flex: 1; min-height: 0; min-width: 0;
     overflow-y: auto; overflow-x: auto;
     padding: 10px 14px;
     font-family: var(--font-mono); font-size: 12px;
-    /* «Картка» терміналу — як .gc-term у консолі збірки. */
     border-radius: 14px; border: 1px solid var(--border);
     background: color-mix(in srgb, var(--bg-app) 72%, var(--bg-panel));
     box-shadow: inset 0 1px 0 rgba(255,255,255,.035), 0 10px 30px rgba(0,0,0,.18);
@@ -275,8 +210,6 @@
   .cv-term::-webkit-scrollbar-thumb { background: var(--hover-strong); border-radius: 6px; }
   .cv-term::-webkit-scrollbar-thumb:hover { background: var(--border-hi); }
 
-  /* Рядок логу: рівно одна висота рядка, без переносу (як у Prism) —
-     довгі рядки йдуть горизонтальним скролом контейнера. */
   .line {
     display: flex; gap: 10px; align-items: baseline;
     white-space: pre; line-height: 22px;
@@ -297,7 +230,6 @@
   .line .l-msg { flex: 1; min-width: 0; }
   .line .l-msg :global(mark) { background: rgba(var(--orange-rgb), .4); color: #fff; border-radius: 2px; }
 
-  /* Перенос довгих рядків (налаштування consoleWrap, як у Prism/GameConsole) */
   .cv-wrap.wrap .line {
     white-space: pre-wrap; word-break: break-word;
     height: auto; align-items: flex-start;

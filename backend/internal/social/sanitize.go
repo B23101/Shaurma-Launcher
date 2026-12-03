@@ -6,9 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-// Керуючі символи, нульова ширина і bidi-override (U+202E тощо). Тим
-// підміняють текст в інтерфейсі («Pack» → «kcaP», невидимі частини назви).
-// Той самий набір, що HIDDEN_CHARS_RE у worker/friends.js.
+// Керуючі символи, нульова ширина і bidi-override (U+202E тощо).
 func isHidden(r rune) bool {
 	switch {
 	case r <= 0x1f, r >= 0x7f && r <= 0x9f:
@@ -25,12 +23,7 @@ func isHidden(r rune) bool {
 	return false
 }
 
-// CleanMessage — як CleanText, але ЗБЕРІГАЄ переноси рядків (\n). Для тіла чат-
-// повідомлень: картки «поділитися збіркою/сервером» і посилання на моди тримають
-// маркер в ОСТАННЬОМУ рядку, а CleanText вирізав усі \n (вони <= 0x1f), тож
-// маркер зливався з текстом і картка в чаті показувалась сирим текстом.
-// \r\n і \r нормалізуються до \n; табуляція та інші керуючі символи — як і раніше
-// вирізаються.
+// CleanMessage — як CleanText, але зберігає переноси рядків (\n).
 func CleanMessage(s string, maxRunes int) string {
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "")
@@ -51,8 +44,7 @@ func CleanMessage(s string, maxRunes int) string {
 	return out
 }
 
-// CleanText вирізає приховані символи, обрізає пробіли й обмежує довжину в
-// СИМВОЛАХ (не байтах). Недійсний UTF-8 замінюється, а не пропускається.
+// CleanText вирізає приховані символи, обрізає пробіли й обмежує довжину в символах (не байтах).
 func CleanText(s string, maxRunes int) string {
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "")
@@ -77,8 +69,7 @@ func CleanText(s string, maxRunes int) string {
 // accountIDRe — дзеркало isValidAccountId у worker/friends.js.
 var accountIDRe = regexp.MustCompile(`^[0-9a-f-]{8,64}$`)
 
-// ValidAccountID — чи схожий рядок на accountId. Не доводить існування, лише
-// відсікає сміття ДО того, як ми покладемо його в URL чи тіло запиту.
+// ValidAccountID — чи схожий рядок на accountId.
 func ValidAccountID(s string) bool { return accountIDRe.MatchString(s) }
 
 var colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -91,8 +82,7 @@ func SanitizeColor(s string) string {
 	return ""
 }
 
-// inviteIDRe — id інвайту (crypto.randomUUID() на Worker). Перевіряємо перед
-// вставкою в шлях, щоб «../» чи «?x=» ніколи не потрапили в URL.
+// inviteIDRe — id інвайту (crypto.randomUUID() на Worker).
 var inviteIDRe = regexp.MustCompile(`^[0-9a-fA-F-]{8,64}$`)
 
 func ValidInviteID(s string) bool { return inviteIDRe.MatchString(s) }
@@ -106,7 +96,7 @@ func SanitizeStatus(s string) string {
 	return ""
 }
 
-// SanitizePrivacyValue перевіряє значення за білим списком.
+// inSet перевіряє значення за білим списком.
 func inSet(v string, allowed ...string) bool {
 	for _, a := range allowed {
 		if v == a {
@@ -116,8 +106,7 @@ func inSet(v string, allowed ...string) bool {
 	return false
 }
 
-// NormalizePrivacy підставляє дефолт у кожне поле, значення якого не з
-// білого списку (напр. Worker віддав щось несподіване).
+// NormalizePrivacy підставляє дефолт у кожне поле, значення якого не з білого списку.
 func NormalizePrivacy(p Privacy) Privacy {
 	d := DefaultPrivacy()
 	if !inSet(p.ShowStatusTo, "everyone", "friends", "nobody") {
@@ -135,8 +124,7 @@ func NormalizePrivacy(p Privacy) Privacy {
 	return p
 }
 
-// ValidatePrivacy — сувора перевірка введення користувача (на відміну від
-// NormalizePrivacy, що м'яко лагодить дані ззовні).
+// ValidatePrivacy — сувора перевірка введення користувача.
 func ValidatePrivacy(p Privacy) error {
 	if !inSet(p.ShowStatusTo, "everyone", "friends", "nobody") ||
 		!inSet(p.ShowServerTo, "everyone", "friends", "nobody") ||

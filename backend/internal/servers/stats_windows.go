@@ -18,8 +18,6 @@ func getProcessCPU(pid int) time.Duration {
 	return getProcessCPUWindows(pid)
 }
 
-// processMemoryCounters — підмножина полів PROCESS_MEMORY_COUNTERS
-// (psapi.h), нам потрібен лише WorkingSetSize (RSS).
 type processMemoryCounters struct {
 	cb                         uint32
 	PageFaultCount             uint32
@@ -33,13 +31,7 @@ type processMemoryCounters struct {
 	PeakPagefileUsage          uintptr
 }
 
-// getProcessRAMWindows повертає RSS (working set) процесу в МБ через
-// прямий виклик WinAPI GetProcessMemoryInfo — БЕЗ спавну tasklist.exe.
-//
-// Кожен такий spawn — це нове консольне вікно (яке блимає, якщо не
-// приховане) і зайві мілісекунди на створення процесу.
-// GetProcessMemoryInfo — та сама інформація напряму з ядра, без жодного
-// дочірнього процесу.
+// getProcessRAMWindows повертає RSS (working set) процесу в МБ через прямий виклик WinAPI GetProcessMemoryInfo.
 func getProcessRAMWindows(pid int) int64 {
 	const processQueryLimitedInformation = 0x1000
 	const processVMRead = 0x0010
@@ -71,17 +63,10 @@ func getProcessRAMWindows(pid int) int64 {
 		return 0
 	}
 
-	return int64(counters.WorkingSetSize) / 1024 / 1024 // байти → МБ
+	return int64(counters.WorkingSetSize) / 1024 / 1024
 }
 
-// getProcessCPUWindows повертає сукупний CPU time процесу через прямий
-// виклик WinAPI GetProcessTimes — БЕЗ спавну жодного дочірнього процесу.
-//
-// Старт PowerShell коштує 200–800 мс і без прапорця приховування
-// відкривав власне консольне вікно, яке щосекунди блимало на екрані
-// користувача — саме ці "консолі, що вилазять". GetProcessTimes — те
-// саме, що робить PowerShell під капотом, але напряму через syscall, без
-// вікна й майже миттєво (мікросекунди замість сотень мілісекунд).
+// getProcessCPUWindows повертає сукупний CPU time процесу через прямий виклик WinAPI GetProcessTimes.
 func getProcessCPUWindows(pid int) time.Duration {
 	const processQueryLimitedInformation = 0x1000
 
@@ -112,10 +97,9 @@ func getProcessCPUWindows(pid int) time.Duration {
 		return 0
 	}
 
-	// FILETIME — 100-наносекундні інтервали.
 	kernelTicks := int64(kernelT.HighDateTime)<<32 | int64(kernelT.LowDateTime)
 	userTicks := int64(userT.HighDateTime)<<32 | int64(userT.LowDateTime)
 	totalTicks := kernelTicks + userTicks
 
-	return time.Duration(totalTicks * 100) // × 100 нс → наносекунди
+	return time.Duration(totalTicks * 100)
 }

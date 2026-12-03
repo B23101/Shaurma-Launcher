@@ -1,14 +1,5 @@
 package main
 
-// ai_agent_tools_ext.go — розширений набір MCP-інструментів ШІ-агента:
-// сервери, налаштування лаунчера, логи й краші, версії модів, авторемонт,
-// конфіги збірок, дублювання збірок для безпечних експериментів.
-//
-// Межі (див. також ai_agent_api.go): жодного видалення збірок/модів/серверів/світів,
-// жодного відновлення світів, жодних акаунтів/токенів/ключів, жодних рядків-команд
-// (pre/post-launch, wrapper, env) і шляхів у налаштуваннях лаунчера. Усе, що
-// пише на диск, — лише для текстових конфігів із білого списку й з резервною копією.
-
 import (
 	"encoding/json"
 	"errors"
@@ -50,7 +41,7 @@ func aiConfigExtOK(name string) bool {
 	return false
 }
 
-// aiLogFileOK — лише logs/*.log(.gz не читаємо) і crash-reports/*.txt.
+// aiLogPath — лише logs/*.log(.gz не читаємо) і crash-reports/*.txt.
 func aiLogPath(a *App, packID, name string) (string, error) {
 	if packID == "" {
 		return "", errPackID()
@@ -114,7 +105,6 @@ func aiPackFile(a *App, packID, rel string, write bool) (string, error) {
 }
 
 func init() {
-	// ═══ Загальний стан ═══
 	regTool(aiTool{
 		name: "get_overview", desc: "Короткий огляд лаунчера: версія, чи йде гра, збірки, сервери та їх стан. Починайте розмову з цього виклику.",
 		run: func(a *App, g argMap) (any, error) {
@@ -136,7 +126,6 @@ func init() {
 		},
 	})
 
-	// ═══ Налаштування лаунчера ═══
 	regTool(aiTool{
 		name: "list_launcher_settings", desc: "Схема налаштувань лаунчера (ключ, тип, опис, допустимі значення) і поточні значення. Змінювати можна лише безпечні типи (bool/int/select/…).",
 		run: func(a *App, g argMap) (any, error) {
@@ -208,7 +197,7 @@ func init() {
 					return nil, errors.New("значення не входить до options")
 				}
 				val = raw
-			default: // accent, language, color
+			default:
 				if len(raw) > 64 || strings.ContainsAny(raw, "\r\n<>\"'") {
 					return nil, errors.New("недопустиме значення")
 				}
@@ -245,14 +234,13 @@ func init() {
 	regTool(aiTool{
 		name: "ensure_java", desc: "Завантажити/підготувати Java для лаунчера, якщо її немає.",
 		write: true,
-		run:   func(a *App, g argMap) (any, error) { return "ok", a.EnsureJava() },
+		run:   func(a *App, g argMap) (any, error) { return "ok", a.ensureJava() },
 	})
 	regTool(aiTool{
 		name: "get_storage_suggestions", desc: "Підказки щодо звільнення місця (невикористані версії, бібліотеки). Лише перегляд.",
 		run: func(a *App, g argMap) (any, error) { return a.GetStorageSuggestions(), nil },
 	})
 
-	// ═══ Логи, краші, авторемонт ═══
 	regTool(aiTool{
 		name: "list_log_files", desc: "Файли логів і крашів збірки: logs/*.log та crash-reports (нові першими).",
 		props: map[string]string{"pack_id": "id збірки"}, required: []string{"pack_id"},
@@ -409,7 +397,6 @@ func init() {
 		},
 	})
 
-	// ═══ Моди: версії, залежності, відкат ═══
 	regTool(aiTool{
 		name: "get_mod_versions", desc: "Доступні версії встановленого мода (для оновлення, відкату чи пошуку сумісної).",
 		props:    map[string]string{"pack_id": "id збірки", "file_name": "файл мода з list_mods", "mc_version": "версія Minecraft", "loader": "лоадер"},
@@ -500,7 +487,6 @@ func init() {
 		},
 	})
 
-	// ═══ Збірки: оновлення, експерименти, оптимізація ═══
 	regTool(aiTool{
 		name: "duplicate_build", desc: "Зробити копію збірки для безпечних експериментів (оновлення модів, нові версії) — оригінал не чіпається.",
 		props: map[string]string{"source_id": "id збірки-джерела", "new_name": "назва копії"}, required: []string{"source_id"}, write: true,
@@ -648,7 +634,6 @@ func init() {
 		},
 	})
 
-	// ═══ Сервери ═══
 	regTool(aiTool{
 		name: "list_servers", desc: "Усі сервери Minecraft лаунчера (id, ядро, версія, порт, RAM).",
 		run: func(a *App, g argMap) (any, error) { return a.ListServers() },

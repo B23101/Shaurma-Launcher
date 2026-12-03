@@ -21,8 +21,7 @@ func get(t *testing.T, u string) (int, string) {
 	return resp.StatusCode, string(b)
 }
 
-// Google і Microsoft ходять на ОДИН redirect_uri; callback віддає код, а сторінка
-// опитує статус і отримує підсумок, який лаунчер виставив через Finish.
+// Google і Microsoft ходять на один redirect_uri.
 func TestLoopbackCallbackAndOutcome(t *testing.T) {
 	s, err := Callback.Begin("st123", "google")
 	if err != nil {
@@ -36,7 +35,6 @@ func TestLoopbackCallbackAndOutcome(t *testing.T) {
 	}
 	root := strings.TrimSuffix(base, "/auth")
 
-	// чужий state — ігнорується, вхід не завершується
 	if code, _ := get(t, root+"/auth?state=bad&code=x"); code != http.StatusBadRequest {
 		t.Fatalf("bad state: %d", code)
 	}
@@ -55,7 +53,6 @@ func TestLoopbackCallbackAndOutcome(t *testing.T) {
 		t.Fatalf("result: %+v", r)
 	}
 
-	// pending → done(registered)
 	_, body := get(t, root+"/auth/status?state=st123")
 	var o Outcome
 	_ = json.Unmarshal([]byte(body), &o)
@@ -68,7 +65,6 @@ func TestLoopbackCallbackAndOutcome(t *testing.T) {
 	if o.Phase != "done" || !o.Registered || o.Licensed || o.Nickname != "Steve_1" || o.Provider != "google" {
 		t.Fatalf("підсумок: %+v", o)
 	}
-	// статус із чужим state недоступний
 	if code, _ := get(t, root+"/auth/status?state=zzz"); code != http.StatusGone {
 		t.Fatalf("status bad state: %d", code)
 	}
@@ -106,8 +102,8 @@ func TestLoopbackReplaceSession(t *testing.T) {
 	}
 	defer s2.Close()
 	time.Sleep(50 * time.Millisecond)
-	s1.Finish(Outcome{Phase: "done"}) // no-op
-	s1.Close()                        // не повинен закрити s2
+	s1.Finish(Outcome{Phase: "done"})
+	s1.Close()
 	if code, _ := get(t, "http://localhost:29111/auth/status?state=b"); code != 200 {
 		t.Fatalf("s2 мав лишитись живим: %d", code)
 	}

@@ -1,14 +1,4 @@
-// bridge_client.go — ЄДИНЕ місце в backend.dll, де є cgo-виклики
-// колбеків shell'а. Решта коду (console_window.go, tray_menu.go і всі
-// інші перенесені файли) кличуть прості Go-функції звідси
-// (bridgeWindowCreate, bridgeWindowOp, ...) і НЕ знають про cgo/C
-// взагалі — так само, як зараз вони не знають про internal влаштування
-// application.Get().
-//
-// Кожна публічна функція тут — дзеркало одного поля BridgeCallbacks
-// з bridge.h (v2). Компілюється лише в межах backend.dll (той самий
-// принцип, що invoke_emit у прототипі: cgo не викликає Go function
-// pointer напряму, тому C-хелпер у преамбулі).
+// bridge_client.go — єдине місце в backend.dll, де є cgo-виклики колбеків shell'а.
 package main
 
 /*
@@ -88,8 +78,6 @@ func setBridgeCallbacks(cb unsafe.Pointer) {
 	bridgeCallbacks = (*C.BridgeCallbacks)(cb)
 }
 
-// bridgeCallbacksVersion — версія структури колбеків, яку передав shell
-// (щоб dll знала, які поля безпечно читати).
 func bridgeCallbacksVersion() int {
 	if bridgeCallbacks == nil {
 		return 0
@@ -100,8 +88,6 @@ func bridgeCallbacksVersion() int {
 func cstr(s string) *C.char { return C.CString(s) }
 
 func freeCstr(s *C.char) { C.free(unsafe.Pointer(s)) }
-
-// ---- Generic window API ---------------------------------------------
 
 type windowSize struct {
 	W int `json:"w"`
@@ -173,8 +159,6 @@ func bridgeWindowIsVisible(id string) bool {
 	return C.call_window_is_visible(bridgeCallbacks, cid) != 0
 }
 
-// ---- Tray -------------------------------------------------------------
-
 func bridgeTraySet(iconPNGBase64, tooltip, menuJSON string) {
 	if bridgeCallbacks == nil {
 		return
@@ -193,9 +177,7 @@ func bridgeTrayDestroy() {
 	C.call_tray_destroy(bridgeCallbacks)
 }
 
-// ---- Dialogs / browser / quit ----------------------------------------
-
-// dialogOptions — формат options_json для діалогів (див. bridge.h).
+// dialogOptions — формат options_json для діалогів.
 type dialogOptions struct {
 	Title       string `json:"title"`
 	Directories bool   `json:"directories"`
@@ -206,8 +188,7 @@ type dialogOptions struct {
 	} `json:"filters"`
 }
 
-// bridgeDialogOpenFile відкриває діалог вибору ОДНОГО файлу/теки.
-// Повертає шлях або "" при скасуванні.
+// bridgeDialogOpenFile відкриває діалог вибору одного файлу/теки.
 func bridgeDialogOpenFile(title string, directories bool, filters map[string][]string) string {
 	if bridgeCallbacks == nil {
 		return ""
@@ -230,8 +211,7 @@ func bridgeDialogOpenFile(title string, directories bool, filters map[string][]s
 	return C.GoString(cres)
 }
 
-// bridgeDialogOpenFiles відкриває діалог вибору КІЛЬКОХ файлів.
-// Повертає список шляхів (може бути порожнім при скасуванні).
+// bridgeDialogOpenFiles відкриває діалог вибору кількох файлів.
 func bridgeDialogOpenFiles(title string, filters map[string][]string) []string {
 	if bridgeCallbacks == nil || bridgeCallbacksVersion() < 2 {
 		return nil
@@ -257,7 +237,6 @@ func bridgeDialogOpenFiles(title string, filters map[string][]string) []string {
 }
 
 // bridgeDialogSaveFile відкриває діалог збереження файлу.
-// Повертає шлях або "" при скасуванні.
 func bridgeDialogSaveFile(title, defaultName string, filters map[string][]string) string {
 	if bridgeCallbacks == nil || bridgeCallbacksVersion() < 2 {
 		return ""
@@ -296,8 +275,7 @@ func bridgeAppQuit() {
 	C.call_app_quit(bridgeCallbacks)
 }
 
-// bridgePhaseComplete — updater.dll: роботу завершено, shell може
-// переходити до backend.dll (див. bridge.h v2).
+// bridgePhaseComplete — updater.dll: роботу завершено, shell може переходити до backend.dll.
 func bridgePhaseComplete() {
 	if bridgeCallbacks == nil || bridgeCallbacksVersion() < 2 {
 		return
@@ -305,15 +283,6 @@ func bridgePhaseComplete() {
 	C.call_phase_complete(bridgeCallbacks)
 }
 
-// bridgeRunUpdater — backend.dll просить shell перейти у фазу оновлення
-// (ручне оновлення з налаштувань, див. bridge.h v2: run_updater).
-// Shell вивантажує backend, завантажує updater.dll з finalize=true —
-// апдейтер встановлює оновлення БЕЗУМОВНО, незалежно від вимкненого
-// автооновлення (це саме той випадок «ручне оновлення»).
-//
-// Повертає помилку, якщо колбек недоступний (shell старого формату чи
-// backend_init ще не викликався) — викликач (App.UpdateNow) має показати
-// зрозумілу помилку замість «мовчки нічого не сталося».
 func bridgeRunUpdater() error {
 	if bridgeCallbacks == nil {
 		return fmt.Errorf("run_updater недоступний: bridge не ініціалізований")
@@ -324,8 +293,6 @@ func bridgeRunUpdater() error {
 	C.call_run_updater(bridgeCallbacks)
 	return nil
 }
-
-// ---- Events (той самий канал, що зараз a.emit) ------------------------
 
 func bridgeEmit(event string, dataJSON string) {
 	if bridgeCallbacks == nil {

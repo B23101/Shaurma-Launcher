@@ -18,8 +18,7 @@ func (tester) GetFail() (string, error) { return "", errors.New("boom") }
 func (tester) Void()                    {}
 func (tester) OnlyError() error         { return nil }
 
-// TestExtractResults — регресія на баг «(T, error) з nil error повертає
-// null».
+// TestExtractResults — регресія на баг «(T, error) з nil error повертає null».
 func TestExtractResults(t *testing.T) {
 	bt := tester{}
 	v := reflect.ValueOf(bt)
@@ -31,8 +30,6 @@ func TestExtractResults(t *testing.T) {
 		{"GetAppDir", "C:/test/dir"},
 		{"GetNumbers", []int{1, 2, 3}},
 		{"GetBool", true},
-		// Типізований nil-слайс: JSON-маршалінг дасть null (що й очікує
-		// фронтенд). Головне — результат НЕ має бути затертий untyped nil.
 		{"GetNilList", []string(nil)},
 	}
 	for _, c := range cases {
@@ -46,20 +43,17 @@ func TestExtractResults(t *testing.T) {
 		}
 	}
 
-	// Метод з помилкою: errVal має заповнитись, result не важливий.
 	out := v.MethodByName("GetFail").Call(nil)
 	res, err := ExtractResults(out)
 	if err == nil {
 		t.Errorf("GetFail: очікували помилку, отримали result=%#v", res)
 	}
 
-	// (error) з nil: помилки немає, результату немає — теж без паніки.
 	out = v.MethodByName("OnlyError").Call(nil)
 	if _, err := ExtractResults(out); err != nil {
 		t.Errorf("OnlyError: несподівана помилка: %v", err)
 	}
 
-	// () — порожній виклик.
 	out = v.MethodByName("Void").Call(nil)
 	if _, err := ExtractResults(out); err != nil {
 		t.Errorf("Void: несподівана помилка: %v", err)

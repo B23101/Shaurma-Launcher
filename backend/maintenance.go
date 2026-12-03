@@ -1,32 +1,11 @@
 // maintenance.go — бот-прибиральник (garbage collector) лаунчера.
-//
-// Запускається фоном при старті (ServiceStartup → startMaintenance) і
-// періодично (раз на годину) чистить дані, які накопичуються і нікому не
-// потрібні, щоб база даних і кеш не роздувались:
-//
-//   - ШІ-кеш браузера контенту (browser_ai_cache): переклади/відгуки, які
-//     не показувались 30 днів — видаляються (переклад/відгук генеруються
-//     заново при наступному відкритті);
-//   - install_state: стан збірок, яких більше немає в реєстрі встановлених
-//     (видалені/фантомні) — стан-сирота. Стан завершених (StageComplete)
-//     збірок НЕ чіпаємо: його Files — це кеш хешів, який дозволяє наступному
-//     запуску гри не хешувати всі файли збірки заново;
-//   - ярлики збірок: видалений .lnk → прибираємо запис і .ico; зниклу
-//     іконку/змінений exe — відновлюємо (RepairShortcuts);	//   - аватари в cache: файли, які не відкривались 30 днів — це кеш, вони
-//     відновлюються автоматично при наступному показі. Скіни гардеробу
-//     (.shaurm/skins) НЕ чіпаються — це постійні дані користувача;
-//   - gallery_meta: метадані скріншотів, чиї файли вже видалені з диска
-//     (скріншот стерли у .minecraft/screenshots) — запис-сирота.
-//
-// Все ідемпотентно і безпечно: помилки лише логуються, видалення не
-// чіпає жодних «живих» даних.
 package main
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"log"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
 	"strings"
 	"time"
 
@@ -34,10 +13,7 @@ import (
 	"shaurma-launcher-backend/internal/store"
 )
 
-// AI-кеш: переклади і відгуки живуть 3 дні (користувач: «ШІ у базу даних
-// з очищенням, якщо воно більше 3 днів»). Старі відповіді генеруються
-// заново при наступному відкритті проєкту — кеш лишається «свіжим», а
-// застаріле не накопичується в БД.
+// AI-кеш: переклади і відгуки живуть 3 дні (користувач: «ШІ у базу даних з очищенням, якщо воно більше 3 днів»).
 const aiCacheTTL = 3 * 24 * time.Hour
 
 // maintenanceInt — період між проходами прибиральника.
@@ -46,12 +22,10 @@ const maintenanceInt = 1 * time.Hour
 // textureCacheTTL — «свіжість» закешованих текстур голів/скінів.
 const textureCacheTTL = 30 * 24 * time.Hour
 
-// startMaintenance запускає фоновий цикл прибиральника: перший прохід —
-// одразу після старту (щоб щойно мігрована БД не почала зі сміття), далі —
-// кожну годину. Goroutine завершується разом із процесом.
+// startMaintenance запускає фоновий цикл прибиральника.
 func (a *App) startMaintenance() {
 	go func() {
-		defer crashguard.Recover("maintenance.go:52")
+		defer crashguard.Recover("startMaintenance")
 		a.runMaintenance()
 		ticker := time.NewTicker(maintenanceInt)
 		defer ticker.Stop()
@@ -63,11 +37,10 @@ func (a *App) startMaintenance() {
 
 // runMaintenance виконує один прохід прибирання.
 func (a *App) runMaintenance() {
-	// File cleanup does not require an open database.
 	a.cleanupInstallDirGarbage()
 	st := a.cfg.Store()
 	if st == nil {
-		return // БД недоступна — прибирати нічого
+		return
 	}
 	a.cleanupAICache(st)
 	a.cleanupInstallState(st)
@@ -79,20 +52,10 @@ func (a *App) runMaintenance() {
 	a.cleanupExpiredTempMods()
 }
 
-// installDirGarbageTTL — вік, після якого службові файли апдейтера в теці
-// встановлення вважаються сміттям: .previous (backup перед заміною), .part
-// (недокачане), .new (відкладене довстановлення), <shell>~ (відкладений
-// self-update exe). Свіжі файли (активне оновлення або ще не застосоване
-// довстановлення) НЕ чіпаються.
+// installDirGarbageTTL — вік, після якого службові файли апдейтера в теці встановлення вважаються сміттям.
 const installDirGarbageTTL = 7 * 24 * time.Hour
 
-// cleanupInstallDirGarbage прибирає з теки встановлення (ConfigDir — та сама,
-// де лежить launcher-version.json, backend.dll тощо) службові файли
-// апдейтера, які накопичуються після оновлень: *.previous (backup перед
-// заміною файлу — якщо оновлення давно застосовано, backup не потрібен),
-// *.part (обірвані завантаження), *.new (відкладені довстановлення, які
-// shell не застосував), <shell>~ (старий exe після self-update). Свіжі
-// (молодші TTL) лишаються — це активний процес оновлення.
+// cleanupInstallDirGarbage прибирає з теки встановлення.
 func (a *App) cleanupInstallDirGarbage() {
 	dir := a.cfg.ConfigDir()
 	entries, err := os.ReadDir(dir)
@@ -142,14 +105,8 @@ func (a *App) cleanupAICache(st *store.Store) {
 	}
 }
 
-// cleanupInstallState прибирає стан встановлення ЗБІРОК, ЯКИХ БІЛЬШЕ НЕМАЄ
-// в реєстрі встановлених (видалені/фантомні) — стан-сирота. Стан завершеної
-// збірки (StageComplete) не чіпаємо: його Files — це кеш хешів, що дозволяє
-// наступному запуску не хешувати всі файли збірки заново (видалення
-// призвело б до повної перевірки кожної збірки при кожному запуску).
+// cleanupInstallState прибирає стан встановлення збірок.
 func (a *App) cleanupInstallState(st *store.Store) {
-	// InstallState тепер зберігається в install-state/<packID>.json
-	// (sync.StateStore), тому чистимо через нього.
 	syncStore := a.syncStateStore()
 	removed := syncStore.CleanupOrphaned(func() map[string]bool {
 		active := make(map[string]bool)
@@ -163,10 +120,7 @@ func (a *App) cleanupInstallState(st *store.Store) {
 	}
 }
 
-// cleanupExportSettings прибирає export_settings для видалених збірок —
-// той самий принцип «стан-сирота», що cleanupInstallState вище: якщо
-// packID немає в реєстрі встановлених, збережені параметри останнього
-// експорту цій збірці більше ніколи не знадобляться.
+// cleanupExportSettings прибирає export_settings для видалених збірок.
 func (a *App) cleanupExportSettings(st *store.Store) {
 	keys, err := st.LoadAllExportSettingsKeys()
 	if err != nil {
@@ -186,8 +140,6 @@ func (a *App) cleanupExportSettings(st *store.Store) {
 	}
 }
 
-// cleanupDuplicateSettings — той самий принцип, що cleanupExportSettings
-// вище, для duplicate_settings (pack_id тут — збірка-ДЖЕРЕЛО дублювання).
 func (a *App) cleanupDuplicateSettings(st *store.Store) {
 	keys, err := st.LoadAllDuplicateSettingsKeys()
 	if err != nil {
@@ -207,19 +159,14 @@ func (a *App) cleanupDuplicateSettings(st *store.Store) {
 	}
 }
 
-// cleanupShortcutIcons — обслуговування ярликів: прибирає записи/іконки
-// ярликів, чиї .lnk користувач видалив, і ВІДНОВЛЮЄ ті, в яких зникла
-// іконка або змінився exe лаунчера (див. RepairShortcuts).
+// cleanupShortcutIcons — обслуговування ярликів.
 func (a *App) cleanupShortcutIcons() {
-	if n := a.RepairShortcuts(); n > 0 {
+	if n := a.repairShortcuts(); n > 0 {
 		log.Printf("maintenance: відновлено ярликів: %d", n)
 	}
 }
 
-// cleanupCacheTextures видаляє з cache/avatars файли, що не відкривались
-// textureCacheTTL (кеш голів відновлюється автоматично). Скіни гардеробу
-// НЕ входять у цей список: вони живуть у .shaurm/skins як постійні дані
-// користувача і не є кешем.
+// cleanupCacheTextures видаляє з cache/avatars файли.
 func (a *App) cleanupCacheTextures() {
 	cutoff := time.Now().Add(-textureCacheTTL)
 	for _, dir := range []string{
@@ -250,12 +197,7 @@ func (a *App) cleanupCacheTextures() {
 	}
 }
 
-// Wardrobe textures are permanent user data. Never garbage-collect them from
-// a metadata snapshot: saving a preset or a failed database read can leave it incomplete.
-
-// cleanupGalleryOrphans прибирає метадані галереї для скріншотів, файли
-// яких уже видалені з диска (<inst>/<packID>/.minecraft/screenshots).
-// Галерея тепер зберігається в instance.json кожної збірки.
+// cleanupGalleryOrphans прибирає метадані галереї для скріншотів.
 func (a *App) cleanupGalleryOrphans(_ *store.Store) {
 	if a.customPacks == nil {
 		return
@@ -279,22 +221,7 @@ func (a *App) cleanupGalleryOrphans(_ *store.Store) {
 	}
 }
 
-// cleanupExpiredTempMods обробляє тимчасові моди («становлення на
-// строк»), чий строк уже настав: видаляє файл повністю (Action="delete")
-// або вимикає його (Action="disable", перейменування на .jar.disabled —
-// той самий механізм, що звичайне вимкнення з менеджера модів). Прохід
-// іде по ВСІХ збірках одразу (AllPacksWithTempMods — один виклик замість
-// List()+GetTempMods у циклі, див. коментар на цьому методі).
-//
-// Порядок обробки в межах однієї збірки важливий: спершу застосовуються
-// всі прострочені записи (видалення/вимкнення файлів), і лише ПОТІМ —
-// одним повторним скануванням — перевіряється, чи «осиротілі» залежності
-// (AddedByDependency=true, чий RequiredBy щойно прибрано) усе ще
-// потрібні ЯКОМУСЬ іншому модові, що лишився увімкненим. Без цього
-// порядку залежність, підтягнута ЛИШЕ заради видаленого мода, лишалась
-// би в mods/ назавжди (тимчасова мітка на самій залежності знята НЕ
-// буде, доки хтось явно не приберe РЕШТУ, а RequiredBy вказує вже на
-// неіснуючий файл).
+// cleanupExpiredTempMods обробляє тимчасові моди («становлення на строк»), чий строк уже настав.
 func (a *App) cleanupExpiredTempMods() {
 	if a.customPacks == nil {
 		return
@@ -305,7 +232,7 @@ func (a *App) cleanupExpiredTempMods() {
 
 	for packID, entries := range byPack {
 		modsDir := a.instanceModsDir(packID)
-		var expiredParents []string // FileName головних (не-залежність) модів, що спрацювали цим проходом
+		var expiredParents []string
 
 		for fileName, e := range entries {
 			if now.Before(e.ExpiresAt) {
@@ -332,25 +259,17 @@ func (a *App) cleanupExpiredTempMods() {
 	}
 }
 
-// applyExpiredTempMod застосовує дію (видалити/вимкнути) до ОДНОГО
-// простроченого запису і знімає його мітку з Pack.TempMods незалежно від
-// результату видалення файлу — файл, якого вже немає на диску. Повертає
-// true, якщо запис оброблено (для підрахунку в лозі й для вирішення, чи
-// запускати cleanupOrphanedTempDeps).
+// applyExpiredTempMod застосовує дію.
 func (a *App) applyExpiredTempMod(packID, modsDir, fileName string, e custompack.TempModEntry) bool {
 	var err error
 	switch e.Action {
 	case "delete":
 		err = a.modMgr.DeleteMod(modsDir, fileName)
-	default: // "disable" і будь-яке невідоме значення — безпечніший шлях
+	default:
 		err = a.modMgr.DisableMod(modsDir, fileName)
 	}
 	if err != nil && !os.IsNotExist(err) {
 		log.Printf("maintenance: тимчасовий мод %s (%s, збірка %s): %v", fileName, e.Action, packID, err)
-		// Не повертаємось — мітку все одно знімаємо нижче: помилка
-		// перейменування/видалення файлу не повинна означати, що
-		// прибиральник намагатиметься те саме щогодини нескінченно без
-		// жодного логу про причину (лог уже написано рядком вище).
 	}
 	if rmErr := a.customPacks.RemoveTempMod(packID, fileName); rmErr != nil {
 		log.Printf("maintenance: зняття мітки тимчасового мода %s (збірка %s): %v", fileName, packID, rmErr)
@@ -358,12 +277,7 @@ func (a *App) applyExpiredTempMod(packID, modsDir, fileName string, e custompack
 	return true
 }
 
-// cleanupOrphanedTempDeps перевіряє залежності, підтягнуті ЛИШЕ заради
-// щойно прибраних головних модів (expiredParents), і прибирає ті з них,
-// яких не потребує БІЛЬШЕ ЖОДЕН із модів, що лишились у збірці. Один
-// повторний скан модів (ПІСЛЯ того, як головні прострочені моди вже
-// прибрані з диска) — щоб бачити актуальний стан mods/, а не той, що був
-// до видалення.
+// cleanupOrphanedTempDeps перевіряє залежності.
 func (a *App) cleanupOrphanedTempDeps(packID, modsDir string, expiredParents []string) {
 	remaining := a.customPacks.GetTempMods(packID)
 	if len(remaining) == 0 {
@@ -378,7 +292,6 @@ func (a *App) cleanupOrphanedTempDeps(packID, modsDir string, expiredParents []s
 	if err != nil {
 		return
 	}
-	// modID → ще потрібен ЯКИМОСЬ модом, що лишився на диску.
 	stillNeeded := map[string]bool{}
 	for _, m := range all {
 		for _, dep := range m.DependsOn {
@@ -388,7 +301,7 @@ func (a *App) cleanupOrphanedTempDeps(packID, modsDir string, expiredParents []s
 
 	for fileName, e := range remaining {
 		if !e.AddedByDependency || !expiredSet[e.RequiredBy] {
-			continue // не осиротіла залежність саме цього проходу
+			continue
 		}
 		var modID string
 		var provides []string
@@ -406,10 +319,8 @@ func (a *App) cleanupOrphanedTempDeps(packID, modsDir string, expiredParents []s
 			}
 		}
 		if needed {
-			continue // хтось інший, хто лишився, досі має цей modId у DependsOn
+			continue
 		}
-		// Нікому більше не потрібна — застосовуємо ту саму дію, що була
-		// би застосована для неї самої (успадковану дію запису).
 		if a.applyExpiredTempMod(packID, modsDir, fileName, e) {
 			log.Printf("maintenance: прибрано осиротілу залежність %s (збірка %s)", fileName, packID)
 		}

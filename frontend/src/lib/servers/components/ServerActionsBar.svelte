@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Кнопки керування сервером (Старт/Стоп/Kill) ──────────────────────
   import { t } from '../../i18n.svelte'
 
   let {
@@ -10,7 +9,6 @@
     onStart = () => {},
     onStop = () => {},
     onKill = () => {},
-    // Сервер друга: лише ті дії, на які є право; Kill — ніколи.
     canStart = true,
     canStop = true,
     canKill = true,

@@ -1,15 +1,4 @@
-// Package launchlog — структурований лог лаунчера у стилі:
-//
-//	[2026-08-13 23:35:13.196] [info]  (App)                         Starting (pid 1288)
-//
-// Формат: [дата час.мс] [рівень] (компонент)                       повідомлення
-//
-// Особливості:
-//   - Пише одночасно у файл (logs/launcher.log) і stderr
-//   - Ротація при старті: launcher.log → .1 → .2 → .3 (старі видаляються)
-//   - Рівні: debug / info / warn / error
-//   - Thread-safe (один mutex на всіх)
-//   - Глобальний singleton: Init один раз, далі Info/Warn/Error/Debug
+// Package launchlog — структурований лог лаунчера у стилі:.
 package launchlog
 
 import (
@@ -55,8 +44,6 @@ var (
 )
 
 // Init ініціалізує глобальний логер.
-// logsDir — тека де зберігати launcher.log.
-// level — мінімальний рівень (LevelDebug = все).
 func Init(logsDir string, level Level) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -70,7 +57,6 @@ func Init(logsDir string, level Level) error {
 
 	logPath := filepath.Join(logsDir, "launcher.log")
 
-	// Ротація: .log → .log.1 → .log.2 → .log.3 (максимум 3 старих)
 	for i := 2; i >= 1; i-- {
 		src := fmt.Sprintf("%s.%d", logPath, i)
 		dst := fmt.Sprintf("%s.%d", logPath, i+1)
@@ -79,7 +65,6 @@ func Init(logsDir string, level Level) error {
 	}
 	_ = os.Rename(logPath, logPath+".1")
 
-	// Закриваємо попередній файл якщо є
 	if logFile != nil {
 		_ = logFile.Close()
 		logFile = nil
@@ -123,7 +108,6 @@ func write(level Level, component, msg string) {
 	now := time.Now()
 	ms := now.UnixMilli() % 1000
 	ts := now.Format("2006-01-02 15:04:05") + fmt.Sprintf(".%03d", ms)
-	// Вирівнюємо компонент у дужках до 30 символів (як у прикладі)
 	comp := "(" + component + ")"
 	if len(comp) < 30 {
 		comp = comp + strings.Repeat(" ", 30-len(comp))
@@ -133,8 +117,6 @@ func write(level Level, component, msg string) {
 		_, _ = io.WriteString(w, line)
 	}
 }
-
-// --- Logger — логер конкретного компонента ---
 
 // Logger прив'язаний до одного компонента (назви в дужках).
 type Logger struct {
@@ -157,8 +139,6 @@ func (l *Logger) Error(msg string, args ...any) {
 	write(LevelError, l.component, fmt.Sprintf(msg, args...))
 }
 
-// --- Глобальні хелпери для швидкого логування ---
-
 func Debug(component, msg string, args ...any) {
 	write(LevelDebug, component, fmt.Sprintf(msg, args...))
 }
@@ -172,12 +152,7 @@ func Error(component, msg string, args ...any) {
 	write(LevelError, component, fmt.Sprintf(msg, args...))
 }
 
-// --- CallerComponent — автовизначення компонента зі стеку ---
-
-// CallerComponent повертає Logger, де ім'я компонента береться автоматично
-// з назви пакету caller'а. Зручно для library-коду.
-//
-// Приклад: у пакеті internal/auth → компонент "Auth".
+// CallerComponent повертає Logger, де ім'я компонента береться автоматично з назви пакету caller'а.
 func CallerComponent() *Logger {
 	pc, _, _, ok := runtime.Caller(1)
 	if !ok {
@@ -187,7 +162,6 @@ func CallerComponent() *Logger {
 	if fn == nil {
 		return Component("Unknown")
 	}
-	// "shaurma-launcher-backend/internal/auth.(*Authenticator).Login" → "auth"
 	name := fn.Name()
 	parts := strings.Split(name, "/")
 	last := parts[len(parts)-1]
@@ -198,7 +172,6 @@ func CallerComponent() *Logger {
 	case "":
 		pkg = "Unknown"
 	default:
-		// capitalize
 		pkg = strings.ToUpper(pkg[:1]) + pkg[1:]
 	}
 	return Component(pkg)

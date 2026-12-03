@@ -10,10 +10,6 @@ import (
 	"testing"
 )
 
-// TestResolveLibraryArtifactFabricFormat — meta.fabricmc.net віддає libraries
-// БЕЗ downloads, лише name + url репозиторію. resolveLibraryArtifact має
-// побудувати Path і URL через maven-координати (gradlePath), інакше
-// fabric-loader.jar ніколи не качається → KnotClient не знайдено.
 func TestResolveLibraryArtifactFabricFormat(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -34,13 +30,11 @@ func TestResolveLibraryArtifactFabricFormat(t *testing.T) {
 			wantURL:  "https://maven.fabricmc.net/org/ow2/asm/asm/9.7.1/asm-9.7.1.jar",
 		},
 		{
-			// Класифікатор (4-й сегмент) — додається до імені jar.
 			name:     "net.fabricmc:sponge-mixin:0.15.4+mixin.0.8.7",
 			url:      "https://maven.fabricmc.net/",
 			wantPath: "net/fabricmc/sponge-mixin/0.15.4+mixin.0.8.7/sponge-mixin-0.15.4+mixin.0.8.7.jar",
 		},
 		{
-			// Без url — фолбек на Maven Central.
 			name:     "org.slf4j:slf4j-api:2.0.9",
 			url:      "",
 			wantPath: "org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar",
@@ -61,8 +55,6 @@ func TestResolveLibraryArtifactFabricFormat(t *testing.T) {
 	}
 }
 
-// TestResolveLibraryArtifactAlreadyHasDownloads — бібліотека з повним
-// downloads.artifact (ванилла/Forge формат) не змінюється.
 func TestResolveLibraryArtifactAlreadyHasDownloads(t *testing.T) {
 	lib := LibraryJSON{
 		Name: "net.minecraft:client:1.20.5",
@@ -118,11 +110,8 @@ func containsPath(cp, want string) bool {
 	return false
 }
 
-// TestBuildClassPathIncludesResolvedLoaderJar — loader jar, який ensureLibraries
-// записав у vjson.Libraries через maven-фолбек, має потрапити на класшлях.
 func TestBuildClassPathIncludesResolvedLoaderJar(t *testing.T) {
 	baseDir := t.TempDir()
-	// Створюємо meta-файли ланцюга: loader наслідує ванилла.
 	parentDir := filepath.Join(baseDir, "versions", "1.20.5")
 	writeJSON(t, filepath.Join(parentDir, "1.20.5.json"), VersionJSON{
 		ID:           "1.20.5",
@@ -150,7 +139,6 @@ func TestBuildClassPathIncludesResolvedLoaderJar(t *testing.T) {
 	})
 
 	vjson := loadTestVersion(t, filepath.Join(loaderDir, "fabric-loader-0.16.9-1.20.5.json"))
-	// Імітуємо те, що робить ensureLibraries: резолвимо артефакт у масиві.
 	for i := range vjson.Libraries {
 		resolveLibraryArtifact(&vjson.Libraries[i])
 	}
@@ -160,18 +148,13 @@ func TestBuildClassPathIncludesResolvedLoaderJar(t *testing.T) {
 	if !containsPath(cp, want) {
 		t.Errorf("класшлях не містить loader jar %q\nкласшлях: %s", want, cp)
 	}
-	// Батьківська бібліотека теж має бути присутня.
 	parentLib := filepath.Join(baseDir, "libraries", "com", "mojang", "logging", "1.0.0", "logging-1.0.0.jar")
 	if !containsPath(cp, parentLib) {
 		t.Errorf("класшлях не містить батьківську бібліотеку %q", parentLib)
 	}
 }
 
-// TestBuildClassPathDedupesLibraryAcrossChain -- регресійний тест на баг
-// "IllegalStateException: Duplicate key ...gson-2.10.1.jar" при запуску
-// Forge/NeoForge: якщо одна й та сама бібліотека (за maven-координатами
-// groupId:artifactId) описана і у vanilla-батьківському version.json, і у
-// forge-нащадку -- у classpath має потрапити РІВНО ОДИН шлях до jar.
+// TestBuildClassPathDedupesLibraryAcrossChain -- регресійний тест на баг "IllegalStateException.
 func TestBuildClassPathDedupesLibraryAcrossChain(t *testing.T) {
 	baseDir := t.TempDir()
 	gsonArtifact := Artifact{Path: "com/google/code/gson/gson/2.10.1/gson-2.10.1.jar", URL: "https://x"}
@@ -229,9 +212,7 @@ func TestBuildClassPathDedupesLibraryAcrossChain(t *testing.T) {
 	}
 }
 
-// TestBuildClassPathKeepsNewerLibraryVersion -- якщо батько й нащадок
-// вказують РІЗНІ версії однієї бібліотеки, на класшлях має потрапити
-// новіша версія, а не обидві.
+// TestBuildClassPathKeepsNewerLibraryVersion -- якщо батько й нащадок вказують різні версії однієї бібліотеки.
 func TestBuildClassPathKeepsNewerLibraryVersion(t *testing.T) {
 	baseDir := t.TempDir()
 
@@ -275,17 +256,7 @@ func TestBuildClassPathKeepsNewerLibraryVersion(t *testing.T) {
 	}
 }
 
-// TestBuildClassPathOldFormatNatives -- регресійний тест на баг, що ламав
-// запуск Forge/NeoForge 1.20.1-: ОЛД-формат version.json декларує кожен
-// natives-classifier ОКРЕМИМ записом ("org.lwjgl:lwjgl:3.3.1:natives-windows"),
-// а не через downloads.classifiers. Колишній дедуп за "group:artifact" стирав
-// основний jar (module org.lwjgl) на користь останнього natives-варіанту —
-// класшлях лишався без lwjgl-3.3.1.jar, і BootstrapLauncher падав з
-// "Module org.lwjgl not found, required by org.lwjgl.natives". Тепер:
-//   · основний jar обов'язково на класшляху;
-//   · на класшляху РІВНО ОДИН natives-джар — той, що відповідає поточній
-//     платформі (всі natives декларують module org.lwjgl.natives, тож кілька
-//     одразу = "duplicate module").
+// TestBuildClassPathOldFormatNatives -- регресійний тест на баг, що ламав запуск Forge/NeoForge 1.20.1.
 func TestBuildClassPathOldFormatNatives(t *testing.T) {
 	baseDir := t.TempDir()
 
@@ -328,8 +299,6 @@ func TestBuildClassPathOldFormatNatives(t *testing.T) {
 		t.Errorf("класшлях не містить основний lwjgl-3.3.1.jar (module org.lwjgl): %s", cp)
 	}
 
-	// Чужі платформи (natives-linux/natives-osx) не мають потрапляти на
-	// класшлях на жодній платформі.
 	for _, other := range []string{"natives-linux", "natives-osx"} {
 		bad := filepath.Join(baseDir, "libraries", "org", "lwjgl", "lwjgl", "3.3.1", "lwjgl-3.3.1-"+other+".jar")
 		if containsPath(cp, bad) {
@@ -337,7 +306,6 @@ func TestBuildClassPathOldFormatNatives(t *testing.T) {
 		}
 	}
 
-	// На класшляху має бути РІВНО ОДИН natives-джар поточної платформи.
 	var nativeJars int
 	for _, p := range strings.Split(cp, string(os.PathListSeparator)) {
 		if strings.Contains(p, "lwjgl-3.3.1-natives-") {
@@ -349,15 +317,14 @@ func TestBuildClassPathOldFormatNatives(t *testing.T) {
 	}
 }
 
-// TestLibraryKeyIncludesClassifier -- дедуп-ключ бібліотеки має розрізняти
-// основний jar і його classifier-варіанти ОЛД-формату.
+// TestLibraryKeyIncludesClassifier -- дедуп-ключ бібліотеки має розрізняти основний jar і його classifier-варіанти олд-формату.
 func TestLibraryKeyIncludesClassifier(t *testing.T) {
 	cases := map[string]string{
-		"org.lwjgl:lwjgl:3.3.1":                              "org.lwjgl:lwjgl",
-		"org.lwjgl:lwjgl:3.3.1:natives-windows":              "org.lwjgl:lwjgl:natives-windows",
-		"org.lwjgl:lwjgl:3.3.1:natives-windows-x86":          "org.lwjgl:lwjgl:natives-windows-x86",
-		"com.google.code.gson:gson:2.10.1":                   "com.google.code.gson:gson",
-		"org.ow2.asm:asm:9.7.1:fatjar":                       "org.ow2.asm:asm:fatjar",
+		"org.lwjgl:lwjgl:3.3.1":                     "org.lwjgl:lwjgl",
+		"org.lwjgl:lwjgl:3.3.1:natives-windows":     "org.lwjgl:lwjgl:natives-windows",
+		"org.lwjgl:lwjgl:3.3.1:natives-windows-x86": "org.lwjgl:lwjgl:natives-windows-x86",
+		"com.google.code.gson:gson:2.10.1":          "com.google.code.gson:gson",
+		"org.ow2.asm:asm:9.7.1:fatjar":              "org.ow2.asm:asm:fatjar",
 	}
 	for name, want := range cases {
 		if got := libraryKey(name); got != want {
@@ -366,16 +333,7 @@ func TestLibraryKeyIncludesClassifier(t *testing.T) {
 	}
 }
 
-// TestBuildClassPathKeepsNonNativesClassifier -- регресійний тест на баг, що
-// ламав запуск Forge 1.20.1: фільтр ОЛД-форматних natives викидав з класшляху
-// БУДЬ-ЯКУ бібліотеку з classifier, а не лише "natives-*". Зокрема
-// "net.minecraftforge:mergetool:1.1.5:api" (classifier "api") — єдиний джар,
-// що несе net.minecraftforge.api.distmarker.OnlyIn. Без нього ModLauncher
-// падає "ClassNotFoundException: ...OnlyIn" → RuntimeDistCleaner не
-// вантажиться → "InvalidLauncherSetupException: Invalid Services found fml"
-// / "Dist Cleaner is missing, we need this to run". Тепер:
-//   · класифікатори типу "api" обов'язково лишаються на класшляху;
-//   · natives-фільтрація чужих платформ, як і раніше, працює.
+// TestBuildClassPathKeepsNonNativesClassifier -- регресійний тест на баг, що ламав запуск Forge 1.20.1.
 func TestBuildClassPathKeepsNonNativesClassifier(t *testing.T) {
 	baseDir := t.TempDir()
 
@@ -414,21 +372,18 @@ func TestBuildClassPathKeepsNonNativesClassifier(t *testing.T) {
 	vjson := loadTestVersion(t, filepath.Join(loaderDir, "1.20.1-forge-47.4.10.json"))
 	cp := BuildClassPath(baseDir, vjson, "1.20.1-forge-47.4.10")
 
-	// mergetool-api.jar — не natives, має БУТИ на класшляху (там OnlyIn).
 	apiJar := filepath.Join(baseDir, "libraries", "net", "minecraftforge", "mergetool", "1.1.5", "mergetool-1.1.5-api.jar")
 	if !containsPath(cp, apiJar) {
 		t.Errorf("класшлях не містить mergetool-1.1.5-api.jar (net.minecraftforge.api.distmarker.OnlyIn): %s", cp)
 	}
 
-	// Чужий natives (natives-linux) все ще не має потрапляти на класшлях.
 	bad := filepath.Join(baseDir, "libraries", "org", "lwjgl", "lwjgl", "3.3.1", "lwjgl-3.3.1-natives-linux.jar")
 	if containsPath(cp, bad) {
 		t.Errorf("класшлях містить чужий natives-linux: %s", cp)
 	}
 }
 
-// TestNativesClassifierMatches -- natives-classifier поточної платформи має
-// збігатись, а всі решта — ні (щоб на класшлях не потрапляли чужі платформи).
+// TestNativesClassifierMatches -- natives-classifier поточної платформи має збігатись, а всі решта.
 func TestNativesClassifierMatches(t *testing.T) {
 	base := nativesBaseKey()
 	if base == "" {
@@ -437,7 +392,6 @@ func TestNativesClassifierMatches(t *testing.T) {
 	if !nativesClassifierMatches(base) {
 		t.Errorf("основний natives %q має збігатись з поточною платформою", base)
 	}
-	// На кожній ОС хоч чужі платформи, хоч чужа архітектура — не збігаються.
 	others := map[string]bool{"natives-linux": true, "natives-osx": true, "natives-windows": true, "natives-windows-x86": true, "natives-windows-arm64": true}
 	delete(others, base)
 	switch runtime.GOARCH {
@@ -453,8 +407,7 @@ func TestNativesClassifierMatches(t *testing.T) {
 	}
 }
 
-// writeZipJar створює мінімальний валідний zip (як справжній клиєнтський
-// jar Minecraft) з одним файлом-маркером.
+// writeZipJar створює мінімальний валідний zip (як справжній клиєнтський jar Minecraft) з одним файлом-маркером.
 func writeZipJar(t *testing.T, path, marker string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -501,9 +454,7 @@ func readZipMarker(t *testing.T, path string) string {
 	return ""
 }
 
-// writeForgeChain створює тестовий ланцюг Forge 1.20.1: ванилла-батько з
-// jar на диску і лоадер-профіль без власного jar (як у реального
-// install_profile — downloads.client порожній).
+// writeForgeChain створює тестовий ланцюг Forge 1.20.1.
 func writeForgeChain(t *testing.T, baseDir string) *VersionJSON {
 	t.Helper()
 	parentDir := filepath.Join(baseDir, "versions", "1.20.1")
@@ -522,15 +473,7 @@ func writeForgeChain(t *testing.T, baseDir string) *VersionJSON {
 	return loadTestVersion(t, filepath.Join(loaderDir, "1.20.1-forge-47.4.10.json"))
 }
 
-// TestEnsureLoaderClientJarCopiesVanillaJar -- регресійний тест на
-// "java.lang.module.ResolutionException: Modules minecraft and _1._20._1
-// export package net.minecraft.data": у Forge 1.20.1 install версійний jar
-// versions/<loader-id>/<loader-id>.jar не створюється (downloads.client
-// порожній), тому на класшлях падав ванилла versions/1.20.1/1.20.1.jar.
-// bootstraplauncher не знаходить його в -DignoreList (там
-// ${version_name}.jar = 1.20.1-forge-47.4.10.jar) і робить з нього
-// автоматичний модуль _1._20._1 → split-package з модулем гри minecraft.
-// ensureLoaderClientJar має наповнити лоадер-jar копією клієнта ванилла.
+// TestEnsureLoaderClientJarCopiesVanillaJar -- регресійний тест на "java.lang.module.ResolutionException.
 func TestEnsureLoaderClientJarCopiesVanillaJar(t *testing.T) {
 	baseDir := t.TempDir()
 	vjson := writeForgeChain(t, baseDir)
@@ -543,8 +486,7 @@ func TestEnsureLoaderClientJarCopiesVanillaJar(t *testing.T) {
 	}
 }
 
-// TestEnsureLoaderClientJarKeepsExistingJar -- якщо jar версії-лоадера вже
-// існує (напр. NeoForge качає його через downloads.client), не перезаписуємо.
+// TestEnsureLoaderClientJarKeepsExistingJar -- якщо jar версії-лоадера вже існує, не перезаписуємо.
 func TestEnsureLoaderClientJarKeepsExistingJar(t *testing.T) {
 	baseDir := t.TempDir()
 	vjson := writeForgeChain(t, baseDir)
@@ -558,8 +500,7 @@ func TestEnsureLoaderClientJarKeepsExistingJar(t *testing.T) {
 	}
 }
 
-// TestEnsureLoaderClientJarSkipsVanilla -- для ванилла-версії (без
-// InheritsFrom) ensureLoaderClientJar — no-op.
+// TestEnsureLoaderClientJarSkipsVanilla -- для ванилла-версії (без InheritsFrom) ensureLoaderClientJar — no-op.
 func TestEnsureLoaderClientJarSkipsVanilla(t *testing.T) {
 	baseDir := t.TempDir()
 	vjson := &VersionJSON{ID: "1.20.1", MainClass: "net.minecraft.client.main.Main"}
@@ -571,16 +512,11 @@ func TestEnsureLoaderClientJarSkipsVanilla(t *testing.T) {
 	}
 }
 
-// TestBuildClassPathUsesLoaderJarForForge -- коли лоадер-jar існує (після
-// ensureLoaderClientJar), BuildClassPath кладе НА КЛАСШЛЯХ саме його
-// (versions/<loader-id>/<loader-id>.jar — збігається з ${version_name}.jar
-// у -DignoreList), а не ванилла versions/1.20.1/1.20.1.jar, який ставав
-// конфліктним автоматичним модулем _1._20._1.
+// TestBuildClassPathUsesLoaderJarForForge -- коли лоадер-jar існує (після ensureLoaderClientJar).
 func TestBuildClassPathUsesLoaderJarForForge(t *testing.T) {
 	baseDir := t.TempDir()
 	vjson := writeForgeChain(t, baseDir)
 
-	// Те саме, що робить launcher.go для Forge-бутстрапу.
 	ensureLoaderClientJar(baseDir, vjson)
 	cp := BuildClassPath(baseDir, vjson, "1.20.1-forge-47.4.10")
 

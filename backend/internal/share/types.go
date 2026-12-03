@@ -1,34 +1,4 @@
-// Package share — передача збірки або локального сервера від одного гравця до
-// іншого.
-//
-// Модель «pull»: ВІДПРАВНИК піднімає локальний HTTP-сервер (Host) на 127.0.0.1 і
-// відкриває його друзям через P2P-тунель (той самий механізм, що тимчасові
-// запрошення), ОДЕРЖУВАЧ сам підключається й качає (Downloader). Хост нічого не
-// ініціює, тож ACL «гість → хост» достатньо.
-//
-// Пакет навмисно залежить лише від стандартної бібліотеки: логіка передачі
-// перевіряється тестами окремо від лаунчера й P2P.
-//
-// Протокол (усе під заголовком X-Share-Key — ключ одного одержувача):
-//
-//	GET  /v1/manifest          список файлів (шлях, розмір, sha256)
-//	GET  /v1/file?i=N          один файл, підтримує Range (докачування)
-//	POST /v1/bundle {"i":[…]}  партія дрібних файлів одним tar-потоком (без
-//	                           тимчасових файлів на диску відправника)
-//	POST /v1/progress          одержувач повідомляє, скільки ПІДТВЕРДЖЕНО, швидкість
-//	                           і фінальний стан (done | error + reason | cancelled)
-//	POST /v1/decline           одержувач відмовився
-//	GET  /v1/preview           той самий маніфест для перегляду ДО прийняття: стан
-//	                           одержувача не змінює (новіші відправники; старі — 404)
-//
-// Файл маніфесту може мати src — ту саму річ на CDN Modrinth (знайдено відправником за
-// sha1). Одержувач качає такі файли напряму з cdn.modrinth.com паралельно з P2P і звіряє
-// з sha256 маніфесту; будь-який збій — той самий файл через P2P. Старі одержувачі src
-// ігнорують. src не входить у Manifest.ID (вміст від нього не залежить).
-//
-// Закритий доступ — 410 Gone із заголовком X-Share-Reason (код Reason*), щоб
-// одержувач показав точну причину, а не загальне «доступ закрито». Старі
-// відправники заголовка не шлють — тоді причина ReasonAccess.
+// Package share — передача збірки або локального сервера від одного гравця до іншого.
 package share
 
 import (
@@ -48,41 +18,34 @@ const (
 	KindBuild  = "build"
 	KindServer = "server"
 
-	// HeaderKey — ключ одержувача (видається відправником, їде в зашифрованому чаті).
 	HeaderKey = "X-Share-Key"
 
-	// BigFileThreshold — файли від цього розміру качаються окремо (з Range),
-	// дрібніші групуються в tar-партії.
 	BigFileThreshold = 8 << 20
-	// Ліміти партії.
-	BundleMaxBytes = 24 << 20
-	BundleMaxFiles = 1500
+	BundleMaxBytes   = 24 << 20
+	BundleMaxFiles   = 1500
 
 	MaxFiles      = 200_000
 	MaxTotalBytes = int64(256) << 30
 	MaxPathLen    = 400
 	MaxRecipients = 3
 
-	// HeaderReason — причина 410 Gone (див. Reason*).
 	HeaderReason = "X-Share-Reason"
 )
 
-// Коди причин завершення передачі. Їх бачать обидві сторони (RecipientState.Reason,
-// Progress.Reason), а UI перекладає код у текст, тож це стабільний контракт між
-// версіями лаунчера (невідомий код показується як ReasonError).
+// Коди причин завершення передачі.
 const (
-	ReasonDeclined          = "declined"           // одержувач відмовився
-	ReasonCancelledSender   = "cancelled_sender"   // відправник скасував (усім або одному)
-	ReasonCancelledReceiver = "cancelled_receiver" // одержувач зупинив прийом
-	ReasonSenderOffline     = "sender_offline"     // відправник зник із мережі / закрив лаунчер
-	ReasonReceiverOffline   = "receiver_offline"   // одержувач зник посеред передачі й не повернувся
-	ReasonTimeout           = "timeout"            // одержувач так і не прийняв вчасно
-	ReasonIntegrity         = "integrity"          // файл не пройшов перевірку sha256
-	ReasonDiskFull          = "disk_full"          // бракує місця на диску одержувача
-	ReasonChanged           = "changed"            // збірку змінили після надсилання
-	ReasonAccess            = "access_closed"      // доступ закрито (причина невідома)
-	ReasonError             = "error"              // інша помилка
-	ReasonInterrupted       = "interrupted"        // лаунчер цієї сторони закрився/впав посеред передачі
+	ReasonDeclined          = "declined"
+	ReasonCancelledSender   = "cancelled_sender"
+	ReasonCancelledReceiver = "cancelled_receiver"
+	ReasonSenderOffline     = "sender_offline"
+	ReasonReceiverOffline   = "receiver_offline"
+	ReasonTimeout           = "timeout"
+	ReasonIntegrity         = "integrity"
+	ReasonDiskFull          = "disk_full"
+	ReasonChanged           = "changed"
+	ReasonAccess            = "access_closed"
+	ReasonError             = "error"
+	ReasonInterrupted       = "interrupted"
 )
 
 // KnownReason — чи код причини відомий цій версії.
@@ -104,26 +67,22 @@ func CleanReason(r string) string {
 	return ReasonError
 }
 
-// FileEntry — один файл передачі. Шлях завжди з '/' і відносний.
+// FileEntry — один файл передачі.
 type FileEntry struct {
-	Path   string `json:"p"`
-	Size   int64  `json:"s"`
-	SHA256 string `json:"h"`
-	// Src — де ще лежить цей самий файл (необов'язково, див. опис пакета).
-	Src *FileSource `json:"src,omitempty"`
+	Path   string      `json:"p"`
+	Size   int64       `json:"s"`
+	SHA256 string      `json:"h"`
+	Src    *FileSource `json:"src,omitempty"`
 }
 
 // FileSource — публічне джерело файлу (зараз лише Modrinth).
 type FileSource struct {
-	// Modrinth — id проєкту, Version — id версії (для переходу в браузер контенту й іконки).
 	Modrinth string `json:"mr"`
 	Version  string `json:"mv,omitempty"`
-	// URL — пряме посилання на файл; дозволено лише https://cdn.modrinth.com/…
-	URL string `json:"u"`
+	URL      string `json:"u"`
 }
 
-// CDNHost — єдиний хост, з якого одержувач качає файли напряму. Обмеження важливе:
-// інакше ворожий маніфест змусив би лаунчер ходити на довільні адреси (витік IP, SSRF).
+// CDNHost — єдиний хост, з якого одержувач качає файли напряму.
 const CDNHost = "cdn.modrinth.com"
 
 var modrinthIDRe = regexp.MustCompile(`^[A-Za-z0-9]{1,24}$`)
@@ -147,19 +106,15 @@ func (s *FileSource) Valid() bool {
 
 // Manifest — повний опис того, що передається.
 type Manifest struct {
-	V    int    `json:"v"`
-	Kind string `json:"kind"`
-	Name string `json:"name"`
-	// Meta — довільні поля для лаунчера (версія MC, лоадер, ядро сервера, RAM…).
-	// Рушій їх не інтерпретує.
+	V          int               `json:"v"`
+	Kind       string            `json:"kind"`
+	Name       string            `json:"name"`
 	Meta       map[string]string `json:"meta,omitempty"`
 	Files      []FileEntry       `json:"files"`
 	TotalBytes int64             `json:"total"`
 }
 
-// ID — стабільний ідентифікатор ВМІСТУ (kind + відсортований список шлях/розмір/хеш).
-// Та сама збірка без змін → той самий ID, тож недокачана передача продовжується
-// навіть після нової сесії; змінена збірка → інший ID, старі шматки не змішуються.
+// ID — стабільний ідентифікатор вмісту (kind + відсортований список шлях/розмір/хеш).
 func (m *Manifest) ID() string {
 	files := make([]FileEntry, len(m.Files))
 	copy(files, m.Files)
@@ -172,8 +127,7 @@ func (m *Manifest) ID() string {
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }
 
-// blockedExt — розширення, яким не місце в збірці/сервері (дзеркало sync.blockedExt:
-// пакет свідомо без залежностей). Відправник такі файли пропускає, одержувач відхиляє.
+// blockedExt — розширення, яким не місце в збірці/сервері.
 var blockedExt = map[string]bool{
 	".exe": true, ".com": true, ".scr": true, ".pif": true, ".msi": true, ".msp": true,
 	".bat": true, ".cmd": true, ".ps1": true, ".psm1": true, ".psd1": true,
@@ -191,8 +145,7 @@ func IsBlockedName(rel string) bool {
 	return blockedExt[strings.ToLower(rel[i:])]
 }
 
-// reservedNames — імена пристроїв Windows: файл «con.txt» чи «nul» не можна ні створити,
-// ні видалити звичайними засобами, а «com1» відкриває порт. Порівнюємо без розширення.
+// reservedNames — імена пристроїв Windows.
 var reservedNames = map[string]bool{
 	"con": true, "prn": true, "aux": true, "nul": true, "conin$": true, "conout$": true,
 	"com1": true, "com2": true, "com3": true, "com4": true, "com5": true, "com6": true, "com7": true, "com8": true, "com9": true,
@@ -210,13 +163,11 @@ func isReservedName(part string) bool {
 // ErrUnsafePath — шлях із маніфесту небезпечний.
 var ErrUnsafePath = errors.New("небезпечний шлях у передачі")
 
-// ValidateRelPath — шлях із мережі вважається ворожим: без виходу за теку,
-// абсолютних шляхів, дисків, NTFS-потоків, '\\' та порожніх сегментів.
+// ValidateRelPath — шлях із мережі вважається ворожим.
 func ValidateRelPath(rel string) error {
 	if rel == "" || len(rel) > MaxPathLen {
 		return fmt.Errorf("%w: порожній або задовгий шлях", ErrUnsafePath)
 	}
-	// Керівні символи та <>:"|?* Windows не дозволяє в іменах (':' ловимо нижче окремо).
 	if strings.ContainsAny(rel, "\\<>\"|?*") || strings.IndexFunc(rel, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
 		return fmt.Errorf("%w: недозволений символ у %q", ErrUnsafePath, rel)
 	}
@@ -287,7 +238,6 @@ func (m *Manifest) Validate() error {
 		if f.Src != nil && !f.Src.Valid() {
 			return fmt.Errorf("некоректне джерело файлу %q", f.Path)
 		}
-		// Нечутливо до регістру: на Windows два шляхи, що різняться регістром, — один файл.
 		k := strings.ToLower(f.Path)
 		if _, dup := seen[k]; dup {
 			return fmt.Errorf("дубль шляху в маніфесті: %q", f.Path)

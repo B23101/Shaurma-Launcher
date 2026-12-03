@@ -1,18 +1,16 @@
 package prefs
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"encoding/json"
 	"testing"
 )
 
 // seedJSON створює shaurma.json з налаштуваннями.
-// Settings — це JSON-рядок (не об'єкт), як у реальному shaurma.json.
 func seedJSON(t *testing.T, settingsJSON string) string {
 	t.Helper()
 	dir := t.TempDir()
-	// settings має бути JSON-рядком (рядок у JSON), тому кодуємо його.
 	encoded, _ := json.Marshal(settingsJSON)
 	data := []byte(`{"settings":` + string(encoded) + `}`)
 	if err := os.WriteFile(filepath.Join(dir, JSONFileName), data, 0644); err != nil {
@@ -70,7 +68,6 @@ func TestRawReadsLanguage(t *testing.T) {
 }
 
 func TestLoadFromOldDB(t *testing.T) {
-	// Тест фолбеку: якщо shaurma.json немає, а shaurma.db є — читає з БД.
 	dir := t.TempDir()
 	seedDB(t, dir, `{"autoUpdate":false,"updateChannel":"beta"}`)
 	p := Load(dir)

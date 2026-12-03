@@ -12,12 +12,11 @@ import (
 	"strings"
 )
 
-// Pending files are executable code. Their accompanying proof contains the
-// original signed CDN bytes, so restart verification also works offline.
+// Pending files are executable code.
 func verifyPendingComponent(dir, name string) error {
 	if !manifestSigEnabled() && rootKeys == "" {
 		return nil
-	} // explicit development builds only
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -32,9 +31,6 @@ func verifyPendingComponent(dir, name string) error {
 	}
 	proofFile, err := root.Open(name + ".new.proof")
 	if os.IsNotExist(err) {
-		// Upgrade from an older updater: it did not save proofs. Authenticate
-		// its pending bytes against a currently signed CDN manifest. Offline,
-		// leave the installed version intact and retry on the next launch.
 		return verifyLegacyPendingComponent(dir, name)
 	}
 	if err != nil {

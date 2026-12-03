@@ -1,45 +1,26 @@
 package social
 
-// chatcrypto.go — E2E-менеджер чату: зв'язка ключів акаунта + шифрування/розшифрування.
-//
-// «Простий» режим: приватний ключ чату лежить на сервері у зашифрованому конверті й не залежить від
-// жодного пристрою. Новий ПК, вихід з пристроїв, перевстановлення ОС історію не ламають.
-//
-// Інваріанти, заради яких цей файл написано так обережно (одна помилка тут = стерті чати):
-//  1. Новий пристрій СПЕРШУ питає сервер про наявний ключ і лише на «ключа нема» створює свій.
-//     Мережева/серверна помилка НІКОЛИ не привід генерувати новий ключ.
-//  2. Спадковий ключ пристрою (identity.json) не видаляється й не перезаписується: він лишається
-//     у зв'язці як «legacy» — ним ще розшифровуються старі повідомлення.
-//  3. Кожна заміна файлу зв'язки спершу архівується.
-//  4. Розшифрування пробує УСІ версії ключів (свої × ключі співрозмовника), а не лише поточні.
-//  5. До отримання ключа чат не пише (ErrKeysPending) — «про всяк випадок» нічого не ротується.
-
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"context"
 	"encoding/base64"
 	"errors"
 	"os"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sync"
 	"time"
 )
 
 var (
-	// ErrKeysPending — ключів чату ще нема й дізнатись про них не вдалось (сервер/мережа). Спробуємо знову.
-	ErrKeysPending = errors.New("social:keys_pending")
-	// ErrKeysNeedRecovery — ключ цього акаунта лишився на іншому пристрої, якого тут нема. Нову пару
-	// створюємо ЛИШЕ за явним рішенням користувача (ResetKeys): стара історія тоді нечитабельна.
+	ErrKeysPending      = errors.New("social:keys_pending")
 	ErrKeysNeedRecovery = errors.New("social:keys_need_recovery")
-	// ErrDeviceRevoked — цей пристрій вилучено з акаунта.
-	ErrDeviceRevoked = errors.New("social:device_revoked")
+	ErrDeviceRevoked    = errors.New("social:device_revoked")
 
-	// Відповіді сервера ключів (KeyServer) — абстракція над VPS.
 	ErrRemoteNoKey       = errors.New("social:remote_no_key")
 	ErrRemoteDisabled    = errors.New("social:remote_disabled")
 	ErrRemoteUnavailable = errors.New("social:remote_unavailable")
 )
 
-// RemoteKey — версія ключа з сервера. Обидва ключі — стандартний base64 (32 байти).
+// RemoteKey — версія ключа з сервера.
 type RemoteKey struct {
 	Version   int
 	PublicB64 string
@@ -58,8 +39,7 @@ type RemoteConflict struct{ Keys *RemoteKeys }
 
 func (e *RemoteConflict) Error() string { return "social:remote_conflict" }
 
-// KeyServer — серверне сховище конвертів. Помилки: ErrRemoteNoKey (ключа нема), ErrRemoteDisabled
-// (сервер не вміє/вимкнено), ErrRemoteUnavailable (тимчасово), *RemoteConflict, ErrDeviceRevoked.
+// KeyServer — серверне сховище конвертів.
 type KeyServer interface {
 	GetKeys(ctx context.Context) (*RemoteKeys, error)
 	PutKey(ctx context.Context, version int, publicB64, secretB64 string) (*RemoteKeys, error)
@@ -74,16 +54,16 @@ const (
 
 // KeyStatus — що показати користувачу про ключі чату.
 type KeyStatus struct {
-	State    string `json:"state"`    // ready | pending | need_recovery
-	Managed  bool   `json:"managed"`  // ключ зберігає сервер
-	Versions int    `json:"versions"` // скільки версій у зв'язці
-	Offline  bool   `json:"offline"`  // працюємо з локального кешу, сервер недоступний
+	State    string `json:"state"`
+	Managed  bool   `json:"managed"`
+	Versions int    `json:"versions"`
+	Offline  bool   `json:"offline"`
 }
 
 const (
 	histTTL        = 10 * time.Minute
-	peerTTL        = 15 * time.Second // як довго вірити кешу публічного ключа співрозмовника
-	peerRefreshGap = 5 * time.Second  // не частіше за раз на 5 с перечитувати ключі одного друга після невдачі
+	peerTTL        = 15 * time.Second
+	peerRefreshGap = 5 * time.Second
 	resyncMinGap   = 30 * time.Second
 	remoteTimeout  = 20 * time.Second
 )
@@ -93,8 +73,7 @@ type peerHist struct {
 	fetched time.Time
 }
 
-// ChatCrypto зв'язує зв'язку ключів із реєстром публічних ключів Worker. Приватні ключі не віддаються
-// назовні; спільні секрети кешуються (по одному на співрозмовника).
+// ChatCrypto зв'язує зв'язку ключів із реєстром публічних ключів Worker.
 type ChatCrypto struct {
 	ks     *KeyStore
 	ring   *Keyring
@@ -102,22 +81,22 @@ type ChatCrypto struct {
 	remote KeyServer
 	ownID  func() string
 
-	initMu sync.Mutex // серіалізує Init/sync/Rotate (мережа під ним, але не під mu)
+	initMu sync.Mutex
 
 	mu         sync.Mutex
 	loaded     bool
-	keys       []ringKey // [0] — поточний
+	keys       []ringKey
 	state      string
 	managed    bool
 	offline    bool
 	needsSync  bool
 	lastResync time.Time
-	peers      map[string]SharedKey // співрозмовник → shared(поточний мій, поточний його)
-	peerPub    map[string]PublicKey // його поточний публічний ключ
-	peerAt     map[string]time.Time // коли peers/peerPub для співрозмовника отримано
-	peerRetry  map[string]time.Time // коли востаннє примусово перечитували його ключі
-	localMode  bool                 // сервер ключів вимкнено → ключ лише локальний
-	pairs      map[string]SharedKey // "myPub|peerPub" → shared (повільний шлях)
+	peers      map[string]SharedKey
+	peerPub    map[string]PublicKey
+	peerAt     map[string]time.Time
+	peerRetry  map[string]time.Time
+	localMode  bool
+	pairs      map[string]SharedKey
 	hist       map[string]peerHist
 }
 
@@ -130,7 +109,7 @@ func NewChatCrypto(ks *KeyStore, client *Client) *ChatCrypto {
 	return c
 }
 
-// WithKeyServer вмикає серверні конверти. ownID — мій accountId (для звірки з опублікованим ключем).
+// WithKeyServer вмикає серверні конверти.
 func (c *ChatCrypto) WithKeyServer(r KeyServer, ownID func() string) *ChatCrypto {
 	c.remote, c.ownID = r, ownID
 	return c
@@ -147,10 +126,7 @@ func (c *ChatCrypto) Status() KeyStatus {
 	return KeyStatus{State: st, Managed: c.managed, Versions: len(c.keys), Offline: c.offline}
 }
 
-// ── ініціалізація ────────────────────────────────────────────────────────
-
-// Init завантажує зв'язку ключів (за потреби питає сервер). Ідемпотентно.
-// nil + Status()!=ready — ключі недоступні, але розшифровувати наявним можна (need_recovery).
+// Init завантажує зв'язку ключів (за потреби питає сервер).
 func (c *ChatCrypto) Init() error {
 	c.mu.Lock()
 	ok := c.loaded
@@ -172,8 +148,7 @@ func (c *ChatCrypto) Init() error {
 	return c.syncLocked()
 }
 
-// Resync перечитує ключі з сервера (не частіше за resyncMinGap). Викликається після невдалого
-// розшифрування (інший пристрій міг ротувати ключ) і для повернення з offline-режиму.
+// Resync перечитує ключі з сервера (не частіше за resyncMinGap).
 func (c *ChatCrypto) Resync() {
 	if c.remote == nil {
 		return
@@ -203,7 +178,7 @@ func (c *ChatCrypto) loadLegacy() (*ringKey, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err // пошкоджений файл — НЕ генеруємо новий ключ
+		return nil, err
 	}
 	return &ringKey{version: 0, kind: kindLegacy, pub: pub, sec: sec, created: time.Now().UnixMilli()}, nil
 }
@@ -226,19 +201,17 @@ func (c *ChatCrypto) initLocalOnly() error {
 	return nil
 }
 
-// initLocalGuarded — сервер ключів вимкнено, а пристрій працює з локальним ключем. НЕ створюємо новий
-// ключ мовчки, якщо друзям уже опубліковано ІНШИЙ: інакше новий пристрій затре чужий (старого
-// пристрою) ключ, і співрозмовники шифруватимуть у нікуди.
+// initLocalGuarded — сервер ключів вимкнено, а пристрій працює з локальним ключем.
 func (c *ChatCrypto) initLocalGuarded(legacy *ringKey) error {
 	c.mu.Lock()
 	c.localMode = true
 	c.mu.Unlock()
 	if legacy != nil {
-		return c.initLocalOnly() // свій ключ уже є — працюємо як раніше
+		return c.initLocalOnly()
 	}
 	published, found, perr := c.publishedKey()
 	if perr != nil {
-		return ErrKeysPending // не знаємо, що опубліковано — нічого не створюємо
+		return ErrKeysPending
 	}
 	if found && published != (PublicKey{}) {
 		c.setKeys(nil, KeysNeedRecovery, false, false)
@@ -259,7 +232,7 @@ func (c *ChatCrypto) setKeys(keys []ringKey, state string, managed, offline bool
 	c.mu.Unlock()
 }
 
-// syncLocked — головна логіка. Викликати під initMu.
+// syncLocked — головна логіка.
 func (c *ChatCrypto) syncLocked() error {
 	legacy, err := c.loadLegacy()
 	if err != nil {
@@ -278,7 +251,7 @@ func (c *ChatCrypto) syncLocked() error {
 	case errors.Is(err, ErrRemoteNoKey):
 		return c.noServerKey(ctx, legacy, ring)
 	case errors.Is(err, ErrRemoteDisabled):
-		return c.initLocalGuarded(legacy) // сервер не керує ключами — як до оновлення, але без затирання
+		return c.initLocalGuarded(legacy)
 	case errors.Is(err, ErrDeviceRevoked):
 		return err
 	default:
@@ -303,7 +276,7 @@ func decodeRemote(rk *RemoteKeys) ([]ringKey, error) {
 		var sec SecretKey
 		copy(sec[:], raw)
 		if d, ok := publicFromSecret(sec); !ok || d != pub {
-			return nil, ErrRemoteUnavailable // сервер віддав суперечливу пару — не вірити
+			return nil, ErrRemoteUnavailable
 		}
 		out = append(out, ringKey{version: k.Version, kind: kindServer, pub: pub, sec: sec, created: k.CreatedAt})
 	}
@@ -334,7 +307,7 @@ func (c *ChatCrypto) adopt(rk *RemoteKeys, legacy *ringKey, ring *keyringFile, e
 	if ring != nil {
 		for _, e := range ring.Entries {
 			if k, ok := e.key(); ok {
-				addLegacy(k) // старі server-версії, яких сервер уже не віддає, теж не губимо
+				addLegacy(k)
 			}
 		}
 	}
@@ -347,15 +320,13 @@ func (c *ChatCrypto) adopt(rk *RemoteKeys, legacy *ringKey, ring *keyringFile, e
 	for _, k := range ordered {
 		f.Entries = append(f.Entries, k.entry())
 	}
-	// Кеш на диск — best-effort: чат працює й без нього (ключі є на сервері).
 	_ = c.ring.Save(f)
 	c.setKeys(ordered, KeysReady, true, false)
 	return nil
 }
 
-// noServerKey — сервер каже «ключа нема». Тут І ТІЛЬКИ ТУТ можна вирішувати, чи створювати ключ.
+// noServerKey — сервер каже «ключа нема».
 func (c *ChatCrypto) noServerKey(ctx context.Context, legacy *ringKey, ring *keyringFile) error {
-	// (1) Сервер втратив дані, а локально є server-версії — повертаємо їх по порядку.
 	if ring != nil {
 		var srv []keyringEntry
 		for _, e := range ring.Entries {
@@ -367,14 +338,12 @@ func (c *ChatCrypto) noServerKey(ctx context.Context, legacy *ringKey, ring *key
 			return c.reupload(ctx, srv, legacy, ring)
 		}
 	}
-	// (2) Який ключ зараз опубліковано друзям?
 	published, found, perr := c.publishedKey()
 	if perr != nil {
-		return c.offlineFallback(legacy, ring) // не знаємо — нічого не створюємо
+		return c.offlineFallback(legacy, ring)
 	}
 	switch {
 	case !found:
-		// Ніхто ще нічого не публікував: безпечно взяти спадковий ключ або створити перший.
 		if legacy != nil {
 			return c.uploadFirst(ctx, *legacy, legacy, ring)
 		}
@@ -384,11 +353,8 @@ func (c *ChatCrypto) noServerKey(ctx context.Context, legacy *ringKey, ring *key
 		}
 		return c.uploadFirst(ctx, ringKey{kind: kindServer, pub: pub, sec: sec, created: time.Now().UnixMilli()}, nil, ring)
 	case legacy != nil && legacy.pub == published:
-		// Міграція: цей пристрій тримає саме той ключ, яким користуються друзі.
 		return c.uploadFirst(ctx, *legacy, legacy, ring)
 	default:
-		// Друзі шифрують на ключ, якого тут нема (він на іншому пристрої). Новий ключ створимо лише за
-		// явним рішенням користувача; доти чат не пише, а наявні (спадкові) ключі лише читають.
 		var keys []ringKey
 		if legacy != nil {
 			keys = append(keys, *legacy)
@@ -423,7 +389,7 @@ func (c *ChatCrypto) uploadFirst(ctx context.Context, k ringKey, legacy *ringKey
 	case err == nil:
 		return c.adopt(rk, legacy, ring, k)
 	case errors.As(err, &cf):
-		return c.adopt(cf.Keys, legacy, ring, k) // інший пристрій випередив — беремо його, свій лишаємо для читання
+		return c.adopt(cf.Keys, legacy, ring, k)
 	case errors.Is(err, ErrDeviceRevoked):
 		return err
 	default:
@@ -450,8 +416,7 @@ func (c *ChatCrypto) reupload(ctx context.Context, entries []keyringEntry, legac
 	return c.adopt(last, legacy, ring)
 }
 
-// offlineFallback — сервер недоступний. Є локальні ключі → працюємо з них і пробуємо пізніше.
-// Нічого нема → ErrKeysPending: НЕ генеруємо новий ключ «на всяк випадок».
+// offlineFallback — сервер недоступний.
 func (c *ChatCrypto) offlineFallback(legacy *ringKey, ring *keyringFile) error {
 	var keys []ringKey
 	cur := 0
@@ -481,10 +446,7 @@ func (c *ChatCrypto) offlineFallback(legacy *ringKey, ring *keyringFile) error {
 	return nil
 }
 
-// ── ротація / скидання ───────────────────────────────────────────────────
-
-// Rotate створює нову версію ключа чату (після «Це не я» / екстреної ротації). version=0 → наступна.
-// Інший пристрій встиг першим — усиновлюємо його версію.
+// Rotate створює нову версію ключа чату (після «Це не я» / екстреної ротації).
 func (c *ChatCrypto) Rotate(version int) error {
 	if c.remote == nil {
 		return ErrNotSupported
@@ -534,15 +496,13 @@ func (c *ChatCrypto) adoptFromRotation(rk *RemoteKeys) error {
 	if err != nil {
 		return err
 	}
-	// Поточні в пам'яті теж не губимо.
 	c.mu.Lock()
 	extra := append([]ringKey(nil), c.keys...)
 	c.mu.Unlock()
 	return c.adopt(rk, legacy, ring, extra...)
 }
 
-// ResetKeys — користувач свідомо погодився почати чат «з чистого аркуша» (стан need_recovery):
-// створюється версія 1. Стара історія, зашифрована втраченим ключем, лишиться нечитабельною.
+// ResetKeys — користувач свідомо погодився почати чат «з чистого аркуша» (стан need_recovery).
 func (c *ChatCrypto) ResetKeys() error {
 	if c.remote == nil {
 		return ErrNotSupported
@@ -555,7 +515,7 @@ func (c *ChatCrypto) ResetKeys() error {
 	if st != KeysNeedRecovery {
 		return ErrBadInput
 	}
-	if local { // сервер ключів вимкнено: нова локальна пара (стара історія нечитабельна)
+	if local {
 		if err := c.initLocalOnly(); err != nil {
 			return err
 		}
@@ -581,9 +541,7 @@ func (c *ChatCrypto) ResetKeys() error {
 	return c.uploadFirst(ctx, ringKey{kind: kindServer, pub: pub, sec: sec, created: time.Now().UnixMilli()}, legacy, ring)
 }
 
-// ── публікація, шифрування, розшифрування ────────────────────────────────
-
-// PublicKeyB64 — поточний публічний ключ (base64). Порожньо, якщо ключів немає.
+// PublicKeyB64 — поточний публічний ключ (base64).
 func (c *ChatCrypto) PublicKeyB64() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -593,8 +551,7 @@ func (c *ChatCrypto) PublicKeyB64() string {
 	return EncodePublicKey(c.keys[0].pub)
 }
 
-// PublishOwnKey: якщо ключ керує сервер — він сам публікує публічну частину разом із конвертом;
-// інакше (старий сервер) публікуємо як раніше. Відмова key_managed — не помилка.
+// PublishOwnKey: якщо ключ керує сервер — він сам публікує публічну частину разом із конвертом.
 func (c *ChatCrypto) PublishOwnKey() error {
 	if err := c.Init(); err != nil {
 		return err
@@ -645,12 +602,10 @@ func (c *ChatCrypto) sharedWith(accountID string) (SharedKey, error) {
 		return sk, nil
 	}
 
-	// Кеш прострочений: ключ друга міг змінитись (новий пристрій, ротація) — без перечитування ми б
-	// шифрували на старий ключ, і друг бачив би «зашифровано старим ключем».
 	pub, err := c.client.FetchPeerPublicKey(accountID)
 	if err != nil {
 		if ok {
-			return sk, nil // мережа лягла — лишаємось на кеші, краще за відмову
+			return sk, nil
 		}
 		return SharedKey{}, err
 	}
@@ -664,13 +619,9 @@ func (c *ChatCrypto) sharedWith(accountID string) (SharedKey, error) {
 }
 
 // plainNonce — позначка «простого» режиму в полі nonce: поле ciphertext тоді містить base64(UTF-8 текст).
-// Це рівно 24 символи std-base64 — проходить перевірки Worker (24..40) і VPS без жодних змін на сервері.
-// Повідомлення без цієї позначки — старі E2E (NaCl box), їх лише читаємо.
 var plainNonce = base64.StdEncoding.EncodeToString([]byte("shaurma-plain-v1"))
 
-// EncryptFor готує текст до відправки. «Простий» режим: жодних ключів пристроїв — ні новий пристрій,
-// ні втрата старого, ні перевстановлення ОС не можуть зробити чат нечитабельним. Захист у дорозі —
-// TLS (WSS) до VPS; на самих пристроях нічого не шифрується й не губиться.
+// EncryptFor готує текст до відправки.
 func (c *ChatCrypto) EncryptFor(accountID, text string) (ciphertextB64, nonceB64 string, err error) {
 	if !ValidAccountID(accountID) {
 		return "", "", ErrBadInput
@@ -685,10 +636,9 @@ func (c *ChatCrypto) EncryptFor(accountID, text string) (ciphertextB64, nonceB64
 	return base64.StdEncoding.EncodeToString([]byte(clean)), plainNonce, nil
 }
 
-// encryptE2E — СТАРИЙ режим (NaCl box, ключі пристроїв). Нові повідомлення так не шифруються;
-// лишено для сумісності та тестів читання історії.
+// encryptE2E — старий режим (NaCl box, ключі пристроїв).
 func (c *ChatCrypto) encryptE2E(accountID, text string) (ciphertextB64, nonceB64 string, err error) {
-	clean := CleanMessage(text, MaxPlaintextBytes) // прибирає керуючі/bidi символи
+	clean := CleanMessage(text, MaxPlaintextBytes)
 	if clean == "" {
 		return "", "", ErrBadInput
 	}
@@ -699,7 +649,7 @@ func (c *ChatCrypto) encryptE2E(accountID, text string) (ciphertextB64, nonceB64
 	notReady := c.loaded && c.state == KeysNeedRecovery
 	c.mu.Unlock()
 	if notReady {
-		return "", "", ErrKeysNeedRecovery // не пишемо, поки ключ чату не відновлено
+		return "", "", ErrKeysNeedRecovery
 	}
 	sk, err := c.sharedWith(accountID)
 	if err != nil {
@@ -708,11 +658,9 @@ func (c *ChatCrypto) encryptE2E(accountID, text string) (ciphertextB64, nonceB64
 	return Encrypt(sk, []byte(clean))
 }
 
-// DecryptFrom розшифровує отримане від/для співрозмовника. Спершу швидкий шлях (поточні ключі), далі
-// перебір усіх версій: своїх (поточна, старі, спадкова) × його (поточна + історія).
-// Нічого не підійшло → ErrCryptoDecryptFail (UI покаже «зашифровано старим ключем»).
+// DecryptFrom розшифровує отримане від/для співрозмовника.
 func (c *ChatCrypto) DecryptFrom(accountID, ciphertextB64, nonceB64 string) (string, error) {
-	if nonceB64 == plainNonce { // «простий» режим: ключів не треба
+	if nonceB64 == plainNonce {
 		if len(ciphertextB64) > maxCiphertextB64Len {
 			return "", ErrCryptoDecryptFail
 		}
@@ -733,7 +681,6 @@ func (c *ChatCrypto) DecryptFrom(accountID, ciphertextB64, nonceB64 string) (str
 	if !ValidAccountID(accountID) {
 		return "", ErrBadInput
 	}
-	// Швидкий шлях тільки якщо поточний ключ придатний до відправки/читання.
 	if sk, err := c.sharedWith(accountID); err == nil {
 		if pt, e := Decrypt(sk, ciphertextB64, nonceB64); e == nil {
 			return string(pt), nil
@@ -744,8 +691,6 @@ func (c *ChatCrypto) DecryptFrom(accountID, ciphertextB64, nonceB64 string) (str
 	if pt, ok := c.decryptSlow(accountID, ciphertextB64, nonceB64, keys); ok {
 		return pt, nil
 	}
-	// Можливо, ключ співрозмовника змінився, а наш кеш застарів: перечитуємо його ключі (з обмеженням
-	// частоти) і пробуємо ще раз, перш ніж здатись.
 	if c.refreshPeer(accountID) {
 		if sk, err := c.sharedWith(accountID); err == nil {
 			if pt, e := Decrypt(sk, ciphertextB64, nonceB64); e == nil {
@@ -756,7 +701,7 @@ func (c *ChatCrypto) DecryptFrom(accountID, ciphertextB64, nonceB64 string) (str
 			return pt, nil
 		}
 	}
-	{ // можливо, інший пристрій ротував ключ — підтягнемо нову версію
+	{
 		_f := c.Resync
 		go func() {
 			defer crashguard.Recover("c.Resync")
@@ -766,8 +711,7 @@ func (c *ChatCrypto) DecryptFrom(accountID, ciphertextB64, nonceB64 string) (str
 	return "", ErrCryptoDecryptFail
 }
 
-// refreshPeer скидає кеш ключів співрозмовника. false — вже перечитували щойно (не довбемо сервер
-// на кожне нечитабельне повідомлення зі списку).
+// refreshPeer скидає кеш ключів співрозмовника.
 func (c *ChatCrypto) refreshPeer(accountID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -790,7 +734,7 @@ func (c *ChatCrypto) peerKeys(accountID string) []PublicKey {
 	if !ok || time.Since(h.fetched) > histTTL {
 		keys, err := c.client.FetchPeerKeyHistory(accountID)
 		if err != nil {
-			keys = nil // історії нема (старий сервер/мережа) — лишається поточний
+			keys = nil
 		}
 		h = peerHist{keys: keys, fetched: time.Now()}
 		c.mu.Lock()
@@ -833,7 +777,7 @@ func (c *ChatCrypto) decryptSlow(accountID, ct, nonce string, keys []ringKey) (s
 	return "", false
 }
 
-// Forget стерти спільні секрети співрозмовника (напр. після видалення друга).
+// Forget стерти спільні секрети співрозмовника.
 func (c *ChatCrypto) Forget(accountID string) {
 	c.mu.Lock()
 	delete(c.peers, accountID)

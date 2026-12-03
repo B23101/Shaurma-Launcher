@@ -7,27 +7,26 @@ import (
 	"testing"
 )
 
-// SanitizeServerFolder має ЗБЕРІГАТИ кирилицю та пробіли — це головна
-// причина, чому це не slugify.
+// SanitizeServerFolder має зберігати кирилицю та пробіли — це головна причина, чому це не slugify.
 func TestSanitizeServerFolderKeepsCyrillicAndSpaces(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"Мій Сервер", "Мій Сервер"},
 		{"Сервер з друзями", "Сервер з друзями"},
-		{"Мій   Сервер", "Мій Сервер"},          // подвійні пробіли згортаються
-		{"  Хвіст  ", "Хвіст"},                  // обрізаємо краї
-		{"Мій/Сервер", "МійСервер"},             // слеш — заборонено у Windows
-		{"a\\b:c*d?e\"f<g>h|i", "abcdefghi"},    // решта заборонених
-		{"test.", "test"},                       // кінцева крапка заборонена
-		{"", "server"},                          // порожньо → дефолт
+		{"Мій   Сервер", "Мій Сервер"},
+		{"  Хвіст  ", "Хвіст"},
+		{"Мій/Сервер", "МійСервер"},
+		{"a\\b:c*d?e\"f<g>h|i", "abcdefghi"},
+		{"test.", "test"},
+		{"", "server"},
 		{"   ", "server"},
 		{"<||||>", "server"},
-		{"Файл.txt", "Файл.txt"},                 // внутрішня крапка — ок
-		{"Мій Сервер (v2)", "Мій Сервер (v2)"},   // дужки/пробіли — ок
-		{"CON", "srv-CON"},                       // службове ім'я Windows
+		{"Файл.txt", "Файл.txt"},
+		{"Мій Сервер (v2)", "Мій Сервер (v2)"},
+		{"CON", "srv-CON"},
 		{"nul", "srv-nul"},
 		{"com1", "srv-com1"},
 		{"Збірка-2026_01", "Збірка-2026_01"},
-		{"сервер🚀тест", "сервер-тест"},          // емодзі → дефіс
+		{"сервер🚀тест", "сервер-тест"},
 	}
 	for _, c := range cases {
 		if got := SanitizeServerFolder(c.in); got != c.want {
@@ -36,9 +35,7 @@ func TestSanitizeServerFolderKeepsCyrillicAndSpaces(t *testing.T) {
 	}
 }
 
-// Довжина: Windows обмежує ім'я файлу/теки 255 символами, а лаунчер ще
-// додає всередину .shaurma/server.json — довгу назву треба безпечно зрізати,
-// інакше CreateServer падає з незрозумілою помилкою ОС.
+// Довжина: Windows обмежує ім'я файлу/теки 255 символами, а лаунчер ще додає всередину .shaurma/server.json.
 func TestSanitizeServerFolderTrimsLongNames(t *testing.T) {
 	long := strings.Repeat("я", 400)
 	got := SanitizeServerFolder(long)
@@ -57,7 +54,6 @@ func TestCheckServerFolder(t *testing.T) {
 		t.Fatalf("вільний ID розпізнано невірно: %+v", res)
 	}
 
-	// Створюємо теку сервера з server.json — ID стає зайнятим.
 	dir := filepath.Join(dataDir, "servers", "Мій Сервер")
 	if err := os.MkdirAll(filepath.Join(dir, ".shaurma"), 0755); err != nil {
 		t.Fatal(err)
@@ -75,9 +71,7 @@ func TestCheckServerFolder(t *testing.T) {
 	}
 }
 
-// RenameServerFolder має фізично перейменувати теку і оновити Dir у
-// server.json — інакше всі похідні шляхи (світи, моди, properties) ведуть
-// у неіснуючу теку.
+// RenameServerFolder має фізично перейменувати теку і оновити Dir у server.json.
 func TestRenameServerFolder(t *testing.T) {
 	dataDir := t.TempDir()
 	api := NewAPI(dataDir, nil, nil)
@@ -103,7 +97,6 @@ func TestRenameServerFolder(t *testing.T) {
 		t.Fatal("стара тека лишилась на диску")
 	}
 
-	// Store сканує теки: після rename сервер має знаходитись за новим Dir.
 	reloaded := NewStore(dataDir)
 	got, ok := reloaded.GetNoErr("srv1")
 	if !ok {
@@ -113,7 +106,6 @@ func TestRenameServerFolder(t *testing.T) {
 		t.Fatalf("після перезавантаження Dir = %q, хотіли %q", got.Dir, newDir)
 	}
 
-	// Зайнятий ID — відмова, а не злиття двох серверів в одну теку.
 	other := &Server{ID: "srv2", Name: "Другий", Dir: filepath.Join(dataDir, "servers", "Захаровано")}
 	if err := api.store.Save(other); err != nil {
 		t.Fatal(err)
@@ -122,14 +114,12 @@ func TestRenameServerFolder(t *testing.T) {
 		t.Fatal("rename у зайнятий ID мав провалитись")
 	}
 
-	// Порожній ID — відмова.
 	if _, err := api.RenameServerFolder("srv1", "   "); err == nil {
 		t.Fatal("порожній ID мав провалитись")
 	}
 }
 
-// CreateServer з власним ID: тека має називатись саме так (з кирилицею), а
-// повторний ID — відхилятись.
+// CreateServer з власним ID: тека має називатись саме так (з кирилицею), а повторний ID — відхилятись.
 func TestCreateServerUsesCustomFolderID(t *testing.T) {
 	dataDir := t.TempDir()
 	api := NewAPI(dataDir, nil, nil)
@@ -156,8 +146,7 @@ func TestCreateServerUsesCustomFolderID(t *testing.T) {
 	}
 }
 
-// Без власного ID тека виводиться з назви і зберігає кирилицю (регресія до
-// slugify, який робив із будь-якої кириличної назви «server»).
+// Без власного ID тека виводиться з назви і зберігає кирилицю.
 func TestCreateServerDerivesFolderFromCyrillicName(t *testing.T) {
 	dataDir := t.TempDir()
 	api := NewAPI(dataDir, nil, nil)

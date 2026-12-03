@@ -10,19 +10,16 @@ import (
 // Фази двофазного оновлення (§8.3).
 const (
 	PhaseNone      = ""
-	PhaseSwapped   = "swapped"   // файли замінено, чекаємо підтвердження від backend
-	PhaseCommitted = "committed" // нова версія стартувала, старе прибрано
+	PhaseSwapped   = "swapped"
+	PhaseCommitted = "committed"
 )
 
-// State — update-state.json. Пишеться атомарно (tmp + fsync + rename): обрив
-// живлення на будь-якому кроці закінчується продовженням або відкатом.
+// State — update-state.json.
 type State struct {
 	HighestSeen   string `json:"highest_seen_version,omitempty"`
 	KeysetVersion int64  `json:"keyset_version,omitempty"`
-	// Keyset/KeysetSig — найновіший прийнятий набір ключів (кеш, перевіряється
-	// root при кожному читанні — файлу на диску не довіряємо).
-	Keyset    []byte `json:"keyset,omitempty"`
-	KeysetSig string `json:"keyset_sig,omitempty"`
+	Keyset        []byte `json:"keyset,omitempty"`
+	KeysetSig     string `json:"keyset_sig,omitempty"`
 
 	CertSecured    bool   `json:"cert_secured,omitempty"`
 	MigrationState string `json:"migration_state,omitempty"`
@@ -34,10 +31,7 @@ type State struct {
 	Attempts        int       `json:"attempts,omitempty"`
 	SwappedAt       time.Time `json:"swapped_at,omitempty"`
 
-	// FailedVersion — версія, з якої вже відкочувались: повторно її не ставимо
-	// (інакше вічне коло «оновив → не стартує → відкат → оновив»).
-	FailedVersion string `json:"failed_version,omitempty"`
-	// DeferredSince — коли сервер уперше сказав «пізніше» для DeferredVersion.
+	FailedVersion   string    `json:"failed_version,omitempty"`
 	DeferredVersion string    `json:"deferred_version,omitempty"`
 	DeferredSince   time.Time `json:"deferred_since,omitempty"`
 }
@@ -107,8 +101,7 @@ func loadHealth(dir string) *Health {
 	return &h
 }
 
-// MarkHealthy — викликає backend, коли версія стартувала (ініціалізація
-// пройшла). Окрема експортована функція, щоб контракт був в одному місці.
+// MarkHealthy — викликає backend, коли версія стартувала (ініціалізація пройшла).
 func MarkHealthy(dir, version string) error {
 	data, _ := json.Marshal(Health{Version: version, At: now()})
 	return writeFileAtomic(filepath.Join(dir, HealthFileName), data, 0o644)

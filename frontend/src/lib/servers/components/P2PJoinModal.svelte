@@ -1,20 +1,10 @@
 <script lang="ts">
-  // ── «Грати через P2P»: вибір збірки для P2P-адреси ─────────────────────
-  // Модалка для ДВОХ дій з адресою P2P-кімнати (спільної або запрошення):
-  //   1. Запустити обрану збірку з ПРЯМИМ підключенням через цю адресу
-  //      (App.LaunchInstanceOnServer — гра одразу відкриває цей сервер);
-  //   2. Додати адресу у СПИСОК СЕРВЕРІВ збірки ТИМЧАСОВО
-  //      (App.AddTempPackServer). Лаунчер пам'ятає, що запис тимчасовий, і
-  //      прибирає його сам, коли доступу немає (App.SyncTempPackServers) —
-  //      саме тому такий сервер у списку позначений міткою.
-  //
-  // Навіщо кнопка запуску.
   import { App } from '../../wails'
   import { t } from '../../i18n.svelte'
-  import { toast } from '../../toast.svelte'
-  import UiModal from '../../UiModal.svelte'
+  import { toast } from '../../ui/toast.svelte'
+  import UiModal from '../../ui/UiModal.svelte'
   import '../../settings/settings.css'
-  import PackPicker, { type PackPickerItem, type PackRow, type PackFolderRow } from '../../PackPicker.svelte'
+  import PackPicker, { type PackPickerItem, type PackRow, type PackFolderRow } from '../../packs/PackPicker.svelte'
   import type { Build, PackFolder, BuildView, ServerPing } from '../../types'
 
   let {
@@ -35,11 +25,8 @@
   let loading = $state(true)
   let busy = $state('')
   let query = $state('')
-  // Яку саме дію виконуємо: гра одразу чи додати у список збірки.
   let mode = $state<'play' | 'add'>('play')
 
-  // Дані для PackPicker: той самий порядок збірок і папок, що в sidebar
-  // (закріплені → порядок з layout → нові), усі збірки з id.
   const picker = $derived.by(() => {
     const rowById = new Map<string, PackRow>()
     for (const b of builds) {
@@ -109,9 +96,7 @@
       onclose()
     } catch (e: any) {
       if (/already running/i.test(String(e?.message ?? e))) {
-        // Збірка вже грає: не лякаємо англійською помилкою, а копіюємо IP —
-        // його лишається вставити в «Пряме підключення» у відкритій грі.
-        try { await App.CopyToClipboard(address) } catch { /* нічого */ }
+        try { await App.CopyToClipboard(address) } catch { }
         toast(`«${b.name}» уже запущена — IP ${address} скопійовано. Вставте його в «Пряме підключення» в грі`, 'info')
         onclose()
       } else {

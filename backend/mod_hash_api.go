@@ -4,15 +4,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
 	"strings"
 	"time"
 
 	"shaurma-launcher-backend/internal/modstore"
 )
-
-// «Хешування» модів старих збірок (налаштування hashOldPacks, за замовчуванням
-// вимкнено). Див. internal/modstore: лише Modrinth-впізнані моди, вміст файлів
-// не змінюється, решта лишається як є.
 
 const hashOldPacksAge = 30 * 24 * time.Hour
 
@@ -21,6 +18,7 @@ func (a *App) modStoreDir() string { return filepath.Join(a.cfg.CacheDir(), "mod
 // startModHashJob запускає фонову перевірку: через 3 хв після старту і далі раз на 12 год.
 func (a *App) startModHashJob() {
 	go func() {
+		defer crashguard.Recover("startModHashJob")
 		time.Sleep(3 * time.Minute)
 		for {
 			a.runModHashPass()
@@ -68,7 +66,7 @@ func (a *App) runModHashPass() {
 			res, err := modstore.HashDir(a.modStoreDir(), modsDir, known)
 			if err != nil {
 				log.Printf("mod-hash %s: %v", e.Name(), err)
-				return // мережа недоступна — спробуємо наступного разу
+				return
 			}
 			if res.Hashed > 0 {
 				log.Printf("mod-hash %s: захешовано %d, заощаджено ~%d КБ", e.Name(), res.Hashed, res.Saved/1024)

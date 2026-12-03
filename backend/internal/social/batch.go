@@ -6,16 +6,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"sync/atomic"
 	"time"
 )
 
-// batchOffUntil — до цього моменту (unix ms) мікс-запит не пробуємо: вузол його не знає (404).
-var batchOffUntil atomic.Int64
-
-// RefreshBundle — друзі + вхідні запити (+ приватність) ОДНИМ HTTP-запитом /friends/batch.
-// Кожна частина розбирається тим самим кодом, що й окремий запит (ті самі перевірки).
-// Старий вузол без /friends/batch → прозоро по одному запиту.
+// RefreshBundle — друзі + вхідні запити (+ приватність) одним HTTP-запитом /friends/batch.
 func (c *Client) RefreshBundle(withPrivacy bool) (friends []Friend, invites []Invite, priv Privacy, ferr, ierr, perr error) {
 	paths := []string{"/friends/list", "/friends/invites"}
 	if withPrivacy {
@@ -51,7 +45,7 @@ func (c *Client) batch(paths []string) (Requester, error) {
 	if c == nil || c.do == nil {
 		return nil, ErrNotLoggedIn
 	}
-	if time.Now().UnixMilli() < batchOffUntil.Load() {
+	if time.Now().UnixMilli() < c.batchOffUntil.Load() {
 		return nil, errBatchUnsupported
 	}
 	if c.budget != nil && !c.budget.Allow() {
@@ -68,7 +62,7 @@ func (c *Client) batch(paths []string) (Requester, error) {
 		return nil, errBatchUnsupported
 	}
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
-		batchOffUntil.Store(time.Now().Add(10 * time.Minute).UnixMilli())
+		c.batchOffUntil.Store(time.Now().Add(10 * time.Minute).UnixMilli())
 		return nil, errBatchUnsupported
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -83,7 +77,7 @@ func (c *Client) batch(paths []string) (Requester, error) {
 	got := map[string]batchItem{}
 	for i, it := range out.R {
 		if it.Path != paths[i] || it.Status < 100 || it.Status > 599 {
-			return nil, errBatchUnsupported // відповідь не на те, що питали — не довіряємо
+			return nil, errBatchUnsupported
 		}
 		got[it.Path] = it
 	}

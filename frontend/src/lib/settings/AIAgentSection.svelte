@@ -1,13 +1,9 @@
 <script lang="ts">
-  // AIAgentSection.svelte — розділ «ШІ-агент» у налаштуваннях: підключення,
-  // дрібні права за категоріями, поведінка (порт, час блокування, плашка).
-  // Розмітка — ті самі картки/рядки (.st-*), що й в інших розділах, тож пошук
-  // налаштувань знаходить кожен параметр за якорем data-setting-key.
 
   import { onMount } from 'svelte'
   import { t } from '../i18n.svelte'
   import { App } from '../wails'
-  import { toast, confirmDialog } from '../toast.svelte'
+  import { toast, confirmDialog } from '../ui/toast.svelte'
   import SCard from './SCard.svelte'
 
   type Status = {
@@ -41,7 +37,6 @@
   let portDraft = $state('')
   let lockDraft = $state('')
 
-  // Категорії прав: id → іконка. Тексти — st.x.aiPerm<Id> (+ `.d`).
   const permIcon: Record<string, string> = {
     mods: 'ti-package', buildSettings: 'ti-adjustments', create: 'ti-sparkles', deleteOwn: 'ti-trash',
     style: 'ti-palette', launch: 'ti-player-play', snapshots: 'ti-shield-check', servers: 'ti-server', launcherSettings: 'ti-settings',
@@ -107,7 +102,6 @@
   })
 </script>
 
-<!-- ── Підключення ──────────────────────────────────────────────────── -->
 <SCard icon="ti-robot" tone="orange" title={t('st.c.aiConnection')} desc={t('st.c.aiConnection.d')}>
   <div class="st-row" data-setting-key="x:aiEnable">
     <div class="st-row-text">
@@ -196,7 +190,6 @@
   {/if}
 </SCard>
 
-<!-- ── Права ────────────────────────────────────────────────────────── -->
 <SCard icon="ti-shield-lock" tone="green" title={t('st.c.aiPerms')} desc={t('st.c.aiPerms.d')}>
   <div class="st-row stack" data-setting-key="x:aiPreset">
     <div class="st-row-text">
@@ -245,7 +238,6 @@
   {/each}
 </SCard>
 
-<!-- ── Коли питати ──────────────────────────────────────────────────── -->
 <SCard icon="ti-message-question" tone="yellow" title={t('st.c.aiAsk')} desc={t('st.c.aiAsk.d')}>
   {#each status?.askOrder ?? [] as key (key)}
     <div class="st-row" data-setting-key={`x:aiAsk${key[0].toUpperCase()}${key.slice(1)}`}>
@@ -262,7 +254,6 @@
   {/each}
 </SCard>
 
-<!-- ── Поведінка ────────────────────────────────────────────────────── -->
 <SCard icon="ti-adjustments" tone="blue" title={t('st.c.aiBehavior')}>
   <div class="st-row" data-setting-key="x:aiIndicator">
     <div class="st-row-text">

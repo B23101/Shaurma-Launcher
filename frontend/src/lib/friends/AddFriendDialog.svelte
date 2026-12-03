@@ -1,15 +1,10 @@
 <script lang="ts">
-  // ── «Додати друга» ──────────────────────────────────────────────────────
-  // Модалка замість панелі, що розсувала список. Три способи: підказка за
-  // ніком / @handle, точний @handle або ID, посилання-запрошення (вставлене).
-  // Нік не унікальний — додати «наосліп» за ним не можна, лише вибрати зі
-  // списку підказок. Область результатів має сталу висоту: вікно не стрибає.
   import { useFriendsStore, clean, initialOf } from './FriendsStore.svelte'
   import { App } from '../wails'
-  import { toast } from '../toast.svelte'
+  import { toast } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
   import { parseFriendLink } from './friendLink'
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import FAvatar from './FAvatar.svelte'
   import type { SocialUserHit } from '../types'
 
@@ -32,7 +27,6 @@
     else { input = ''; hits = []; searched = ''; searching = false }
   })
 
-  // Підказки (префіксний пошук) з debounce; застарілі відповіді відкидаємо.
   $effect(() => {
     const q = query
     if (!open || q.length < 2 || parseFriendLink(input) || target?.kind === 'id') { hits = []; searched = ''; searching = false; return }
@@ -132,7 +126,6 @@
   .ad-ld { color: var(--orange) !important; }
   .ad-send { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; height: 42px; padding: 0 18px; border-radius: 14px; }
 
-  /* Стала висота: результати з'являються без зсуву вікна. */
   .ad-res { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; min-height: 176px; max-height: 232px; overflow-y: auto; }
   .ad-hit { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; height: 50px; padding: 0 10px 0 0; box-sizing: border-box; border-radius: 12px; transition: background-color .12s; animation: ad-in .2s var(--ff-ease) both; }
   .ad-hit:hover, .ad-hit:focus-within { background: var(--hover); }

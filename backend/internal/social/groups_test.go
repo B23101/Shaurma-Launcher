@@ -14,7 +14,6 @@ func TestGroupOpRejectsUnknown(t *testing.T) {
 		t.Fatalf("невідома операція: %v", err)
 	}
 	if _, err := p.GroupOp("send", map[string]any{"type": "evil"}); err != ErrGroupOp {
-		// без з'єднання ErrNotConnected теж допустимо, але службове поле не має проходити
 		if err != ErrNotConnected {
 			t.Fatalf("службове поле: %v", err)
 		}
@@ -70,11 +69,10 @@ func TestGroupResultResolvesRequest(t *testing.T) {
 	if r.code != "forbidden" {
 		t.Fatalf("код нормалізується: %q", r.code)
 	}
-	// Невідомий reqId — ігнорується без паніки.
 	p.handleGroupFrame("group_result", []byte(`{"type":"group_result","reqId":"nope"}`))
 }
 
-// Регресія: group_message несе "message" ОБ'ЄКТОМ.
+// Регресія: group_message несе "message" ОБ'єктом.
 func TestGroupMessageFrameParsesIntoInEvent(t *testing.T) {
 	frame := []byte(`{"type":"group_message","message":{"id":7,"groupId":"g` + strings.Repeat("a", 32) + `","from":"x","kind":"text","body":"hi","ts":1}}`)
 	var ev inEvent

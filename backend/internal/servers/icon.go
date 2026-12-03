@@ -11,31 +11,28 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/imagemime"
 	"strings"
 	"sync"
 	"time"
 
-	_ "golang.org/x/image/webp" // підтримка webp
+	_ "golang.org/x/image/webp"
 
 	"shaurma-launcher-backend/internal/imageconvert"
 )
 
 // SetServerIcon записує іконку сервера (server-icon.png 64×64).
-// Приймає base64 data URL (data:image/png;base64,...) або чистий base64.
 func SetServerIcon(serverDir, imageDataBase64 string) (string, error) {
-	// Декодуємо base64.
 	raw, mimeType, err := decodeBase64Image(imageDataBase64)
 	if err != nil {
 		return "", fmt.Errorf("декодування base64: %w", err)
 	}
 
-	// Декодуємо зображення.
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return "", fmt.Errorf("декодування зображення (%s): %w", mimeType, err)
 	}
 
-	// Resize до 64×64 (NearestNeighbor — працює без x/image/draw).
 	resized := image.NewRGBA(image.Rect(0, 0, 64, 64))
 	srcBounds := img.Bounds()
 	for y := 0; y < 64; y++ {
@@ -46,7 +43,6 @@ func SetServerIcon(serverDir, imageDataBase64 string) (string, error) {
 		}
 	}
 
-	// Записуємо як PNG.
 	iconPath := filepath.Join(serverDir, "server-icon.png")
 	f, err := os.Create(iconPath)
 	if err != nil {
@@ -61,16 +57,13 @@ func SetServerIcon(serverDir, imageDataBase64 string) (string, error) {
 	return toDataURL(resized), nil
 }
 
-// iconCache кешує data-URL іконки сервера за (шлях, mtime) — список
-// серверів (ListServers → toView) перечитується раз на кілька секунд,
-// поки хоч один сервер запущений, і без кешу кожне оновлення читало б
-// PNG з диска + робило png.Decode + base64 для кожного сервера.
 type iconCacheEntry struct {
 	mtime time.Time
 	data  string
 }
 
-var iconCache sync.Map // serverDir → iconCacheEntry
+// iconCache кешує data-URL іконки сервера за (шлях, mtime).
+var iconCache sync.Map
 
 // GetServerIcon читає server-icon.png і повертає data URL (з кешем за mtime).
 func GetServerIcon(serverDir string) (string, error) {
@@ -108,27 +101,16 @@ func ResetServerIcon(serverDir string) error {
 	return os.Remove(filepath.Join(serverDir, "server-icon.png"))
 }
 
-// ── Іконка ЛАУНЧЕРА (окремо від протокольної server-icon.png) ───────────
-//
-// SetServerIcon/GetServerIcon вище працюють з server-icon.png — файлом,
-// який читає ігровий клієнт Minecraft у списку серверів (64×64, жорсткий
-// формат). Для картки/сайдбару ЛАУНЧЕРА це не годиться: 64×64 милить на
-// великих екранах, а сам файл має лишатись протокольним. Тому для UI
-// лаунчера — окремий файл у <serverDir>/.shaurma/launcher-icon.<ext>:
-// копіюємо вихідний файл як є (як custompack.copyAssetInto — без
-// примусового ресайзу), щоб іконка не втрачала якість.
+// SetServerIcon/GetServerIcon вище працюють з server-icon.png.
 const (
 	shaurmaDirName   = ".shaurma"
 	launcherIconBase = "launcher-icon"
 )
 
-// launcherIconExts — розширення, які приймаємо для лаунчер-іконки. Порядок
-// має значення лише як fallback-детект, коли LauncherIconPath порожній.
+// launcherIconExts — розширення, які приймаємо для лаунчер-іконки.
 var launcherIconExts = []string{".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
-// SetLauncherIcon копіює обраний користувачем файл-зображення у
-// <serverDir>/.shaurma/launcher-icon.<ext> і повертає ВІДНОСНИЙ шлях
-// (лише ім'я файлу) для збереження в Server.LauncherIconPath.
+// SetLauncherIcon копіює обраний користувачем файл-зображення у <serverDir>/.shaurma/launcher-icon.<ext> і повертає відносний шлях.
 func SetLauncherIcon(serverDir, srcPath string) (string, error) {
 	if strings.TrimSpace(srcPath) == "" {
 		return "", fmt.Errorf("не вказано шлях до іконки")
@@ -141,9 +123,6 @@ func SetLauncherIcon(serverDir, srcPath string) (string, error) {
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		return "", fmt.Errorf("створення .shaurma: %w", err)
 	}
-	// Прибираємо попередній файл з ІНШИМ розширенням, щоб не плодити
-	// launcher-icon.png + launcher-icon.jpg одночасно (фіксоване ім'я, як
-	// icon.* у збірках: повторне редагування заміняє, а не додає).
 	for _, e := range launcherIconExts {
 		if e != ext {
 			_ = os.Remove(filepath.Join(targetDir, launcherIconBase+e))
@@ -163,28 +142,22 @@ func SetLauncherIcon(serverDir, srcPath string) (string, error) {
 	if _, err := io.Copy(out, in); err != nil {
 		return "", fmt.Errorf("копіювання іконки: %w", err)
 	}
-	// Анімований GIF з loop-count=1 «грає один раз і зупиняється» —
-	// нормалізуємо на нескінченний цикл (той самий фікс, що у збірках).
 	if ext == ".gif" {
 		imageconvert.NormalizeGIFLoopInfinite(dst)
 	}
 	return launcherIconBase + ext, nil
 }
 
-// launcherIconCache кешує data URL лаунчер-іконки за (шлях, mtime, size) —
-// ListServers перечитується раз на кілька секунд, поки хоч один сервер
-// запущений; без кешу це було б base64-кодування файлу на кожен запит.
 type launcherIconCacheEntry struct {
 	mtime time.Time
 	size  int64
 	data  string
 }
 
-var launcherIconCache sync.Map // abs path → launcherIconCacheEntry
+// launcherIconCache кешує data URL лаунчер-іконки за (шлях, mtime, size).
+var launcherIconCache sync.Map
 
 // GetLauncherIcon читає лаунчер-іконку сервера і повертає data URL.
-// relPath — Server.LauncherIconPath; якщо порожній, намагаємось угадати
-// launcher-icon.<ext> (напр. після ручного копіювання файлу).
 func GetLauncherIcon(serverDir, relPath string) (string, error) {
 	path := ""
 	if relPath != "" {
@@ -217,7 +190,7 @@ func GetLauncherIcon(serverDir, relPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dataURL := "data:" + mimeForExt(filepath.Ext(path)) + ";base64," + base64.StdEncoding.EncodeToString(data)
+	dataURL := "data:" + imagemime.ByExt(path, "image/png") + ";base64," + base64.StdEncoding.EncodeToString(data)
 	launcherIconCache.Store(path, launcherIconCacheEntry{mtime: info.ModTime(), size: info.Size(), data: dataURL})
 	return dataURL, nil
 }
@@ -238,24 +211,7 @@ func ResetLauncherIcon(serverDir string) error {
 	return nil
 }
 
-// mimeForExt повертає MIME-тип для розширення файлу іконки.
-func mimeForExt(ext string) string {
-	switch strings.ToLower(ext) {
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".webp":
-		return "image/webp"
-	case ".gif":
-		return "image/gif"
-	case ".bmp":
-		return "image/bmp"
-	default:
-		return "image/png"
-	}
-}
-
 // PresetIcons — вбудовані пресет-іконки (кольорові квадрати з символами).
-// Повертає мапу ім'я → data URL.
 func PresetIcons() map[string]string {
 	presets := map[string]color.RGBA{
 		"grass":    {R: 95, G: 159, B: 53, A: 255},
@@ -285,16 +241,13 @@ func PresetIcons() map[string]string {
 	return out
 }
 
-// ── допоміжні ──────────────────────────────────────────────────────────
-
 func decodeBase64Image(dataURL string) (raw []byte, mimeType string, err error) {
-	// data:image/png;base64,XXXX або просто XXXX
 	if strings.HasPrefix(dataURL, "data:") {
 		parts := strings.SplitN(dataURL, ",", 2)
 		if len(parts) != 2 {
 			return nil, "", fmt.Errorf("невалідний data URL")
 		}
-		header := parts[0] // data:image/png;base64
+		header := parts[0]
 		idx := strings.Index(header, ":")
 		if idx >= 0 {
 			mimeType = header[idx+1:]

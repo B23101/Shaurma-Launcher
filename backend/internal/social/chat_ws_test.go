@@ -10,10 +10,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-// TestChatEventJSONKeys фіксує WIRE-формат подій емісії (App.emit →
-// json.Marshal). Фронтенд (SocialChatAck/... у types.ts) читає camelCase:
-// втрата json-тегів на цих структурах ламає ack — повідомлення доходить,
-// але UI через 15 с показує «не надіслано». Тест ловить саме це.
+// TestChatEventJSONKeys фіксує WIRE-формат подій емісії (App.emit → json.Marshal).
 func TestChatEventJSONKeys(t *testing.T) {
 	cases := []struct {
 		name string
@@ -46,9 +43,7 @@ func TestChatEventJSONKeys(t *testing.T) {
 	}
 }
 
-// TestChatOverSameSocket перевіряє, що чат іде ТИМ САМИМ WS-з'єднанням, що й
-// presence: вихідні кадри ставляться в чергу, вхідні доставляються в колбеки,
-// а події від не-друзів відкидаються.
+// TestChatOverSameSocket перевіряє, що чат іде тим самим WS-з'єднанням, що й presence.
 func TestChatOverSameSocket(t *testing.T) {
 	h := newWSHarness(t)
 	friend, me := "aaaa1111", "bbbb2222"
@@ -83,7 +78,6 @@ func TestChatOverSameSocket(t *testing.T) {
 	}
 	defer pc.Stop()
 
-	// Чекаємо hello, щоб сокет точно був піднятий.
 	waitFor(t, "hello", func() bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -91,7 +85,6 @@ func TestChatOverSameSocket(t *testing.T) {
 	})
 	pc.SetFriends([]string{friend})
 
-	// Вихідний кадр: send_message.
 	if err := pc.SendChatMessage(chatID, "Y2lwaGVy", "bm9uY2U", "msg-1"); err != nil {
 		t.Fatalf("SendChatMessage: %v", err)
 	}
@@ -100,7 +93,6 @@ func TestChatOverSameSocket(t *testing.T) {
 		t.Fatalf("кадр send_message некоректний: %v", f)
 	}
 
-	// Вхідні кадри від ДРУГА доставляються.
 	send := func(m string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -149,7 +141,6 @@ func TestChatOverSameSocket(t *testing.T) {
 		t.Fatal("server_invite_incoming не доставлено")
 	}
 
-	// Вхідні кадри від НЕ-друга ігноруються.
 	send(`{"type":"new_message","chatId":"` + chatID + `","from":"cccc3333","bodyType":"text","ciphertext":"x","nonce":"nn","ts":9,"id":10}`)
 	select {
 	case m := <-gotMsg:
@@ -180,13 +171,11 @@ func TestSendChatValidation(t *testing.T) {
 	}
 }
 
-// Кілька пристроїв: кадри device_revoked / device_added / devices_changed / chat_read_elsewhere і
-// ехо власного повідомлення з іншого мого пристрою.
+// Кілька пристроїв.
 func TestPresenceMultiDeviceFrames(t *testing.T) {
 	h := newWSHarness(t)
 	me, friend := "bbbb2222", "aaaa1111"
 	chatID := friend + "_" + me
-	// JWT без підпису перевірки: AccountIDFromJWT читає лише sub.
 	jwt := fakeJWT(me)
 
 	msgs := make(chan IncomingMessage, 4)
@@ -210,7 +199,6 @@ func TestPresenceMultiDeviceFrames(t *testing.T) {
 	waitFor(t, "hello", func() bool { h.mu.Lock(); defer h.mu.Unlock(); return len(h.hellos) == 1 })
 	pc.SetFriends([]string{friend})
 
-	// Ехо МОГО повідомлення (from = я) у діалозі з другом — приймаємо.
 	h.push(t, `{"type":"new_message","chatId":"`+chatID+`","from":"`+me+`","bodyType":"text","ciphertext":"c","nonce":"nn","ts":5,"id":8}`)
 	select {
 	case m := <-msgs:
@@ -220,7 +208,6 @@ func TestPresenceMultiDeviceFrames(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("ехо власного повідомлення не доставлено")
 	}
-	// …але «ехо» від імені стороннього акаунта чи в чужому діалозі — ні.
 	h.push(t, `{"type":"new_message","chatId":"cccc3333_dddd4444","from":"`+me+`","bodyType":"text","ciphertext":"c","nonce":"nn","ts":5,"id":9}`)
 	select {
 	case m := <-msgs:
@@ -253,7 +240,6 @@ func TestPresenceMultiDeviceFrames(t *testing.T) {
 		t.Fatal("chat_read_elsewhere не доставлено")
 	}
 
-	// device_revoked: колбек + зупинка перепідключення (стан Off, без нових hello).
 	h.push(t, `{"type":"device_revoked","deviceId":"dv-me","reason":"user"}`)
 	select {
 	case r := <-revoked:
@@ -279,8 +265,6 @@ func fakeJWT(sub string) string {
 	return b(`{"alg":"HS256"}`) + "." + b(`{"sub":"`+sub+`"}`) + "." + b("sig")
 }
 
-// p2p_host_revoked: власник забрав у співхоста роль хоста — колбек отримує адресу й причину,
-// кадр без адреси ігнорується.
 func TestPresenceP2PHostRevokedFrame(t *testing.T) {
 	h := newWSHarness(t)
 	me := "bbbb2222"
@@ -297,7 +281,7 @@ func TestPresenceP2PHostRevokedFrame(t *testing.T) {
 	defer pc.Stop()
 	waitFor(t, "hello", func() bool { h.mu.Lock(); defer h.mu.Unlock(); return len(h.hellos) == 1 })
 
-	h.push(t, `{"type":"p2p_host_revoked","reason":"kicked"}`) // без адреси
+	h.push(t, `{"type":"p2p_host_revoked","reason":"kicked"}`)
 	select {
 	case e := <-got:
 		t.Fatalf("кадр без адреси не має доходити: %+v", e)

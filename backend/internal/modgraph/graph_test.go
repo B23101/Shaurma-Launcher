@@ -82,11 +82,9 @@ func TestFabricRequiredOptionalAndMissing(t *testing.T) {
 
 func TestProvidesAndJarInJar(t *testing.T) {
 	dir := t.TempDir()
-	// fabric-api «закриває» fabric-networking-api-v1 через provides
 	writeJar(t, dir, "fabric-api.jar", map[string]string{"fabric.mod.json": fabricJSON(map[string]any{
 		"id": "fabric-api", "provides": []string{"fabric-networking-api-v1"},
 	})})
-	// вкладений jar з cloth-config
 	var inner bytes.Buffer
 	zw := zip.NewWriter(&inner)
 	w, _ := zw.Create("fabric.mod.json")
@@ -267,8 +265,6 @@ func TestMTimeAndPackages(t *testing.T) {
 
 func TestSinytraConnectorWrapper(t *testing.T) {
 	dir := t.TempDir()
-	// Connector: зовнішній jar без метаданих, сам мод — вкладений jar з
-	// MANIFEST.MF → Embedded-Dependencies-Mod.
 	var inner bytes.Buffer
 	zw := zip.NewWriter(&inner)
 	w, _ := zw.Create("META-INF/mods.toml")

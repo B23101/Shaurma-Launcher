@@ -13,9 +13,7 @@ import (
 
 var skinFileNameRE = regexp.MustCompile(`[^\p{L}\p{N}_\- ]+`)
 
-// ExportWardrobeSkinPNG зберігає PNG скіна (data URL, як його показує гардероб) у файл, який
-// обере користувач. Приймаємо лише справжній PNG скіна 64×64 або 64×32 — довільні байти з
-// фронтенду на диск не пишемо. Повертає шлях або "" (скасовано).
+// ExportWardrobeSkinPNG зберігає PNG скіна (data URL, як його показує гардероб) у файл, який обере користувач.
 func (a *App) ExportWardrobeSkinPNG(dataURL, name string) (string, error) {
 	const prefix = "data:image/png;base64,"
 	if !strings.HasPrefix(dataURL, prefix) || len(dataURL) > 200<<10 {

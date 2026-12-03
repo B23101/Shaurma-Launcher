@@ -2,14 +2,6 @@
 
 package main
 
-// bridge_host_windows.go — завантаження backend.dll/updater.dll і виклики
-// чотирьох експортованих функцій (bridge.h) через ЧИСТИЙ syscall, без cgo
-// (shell.exe збирається з CGO_ENABLED=0, як і старий wails-білд).
-//
-// Модулі (backend.dll і updater.dll) реалізують ОДИН І ТОЙ САМИЙ контракт —
-// тому shell завантажує будь-який з них через той самий dllModule і не знає,
-// хто саме зараз підвантажений (Bridge.swap лише підміняє вказівники).
-
 import (
 	"fmt"
 	"runtime"
@@ -22,10 +14,10 @@ import (
 // dllModule — завантажена DLL-модуль з адресами чотирьох функцій контракту.
 type dllModule struct {
 	handle   syscall.Handle
-	init     uintptr // int  backend_init(char* configJSON, void* callbacks)
-	invoke   uintptr // char* backend_invoke(char* method, char* argsJSON)
-	shutdown uintptr // void  backend_shutdown()
-	free     uintptr // void  backend_free(char* s)
+	init     uintptr
+	invoke   uintptr
+	shutdown uintptr
+	free     uintptr
 }
 
 // loadModule завантажує DLL і резолвить чотири обов'язкові символи.
@@ -51,7 +43,7 @@ func loadModule(path string) (*dllModule, error) {
 	return m, nil
 }
 
-// initModule кличе backend_init(configJSON, &callbacks). Повертає 0 при успіху.
+// initModule кличе backend_init(configJSON, &callbacks).
 func (m *dllModule) initModule(configJSON string, cbs *bridgeCallbacksC) int {
 	cfg, cfgKeep := cstrPtr(configJSON)
 	defer runtime.KeepAlive(cfgKeep)
@@ -59,9 +51,7 @@ func (m *dllModule) initModule(configJSON string, cbs *bridgeCallbacksC) int {
 	return int(r)
 }
 
-// invokeModule кличе backend_invoke(method, argsJSON) і повертає рядок-результат
-// ({"ok":..,"result":..}|{"ok":..,"error":..}), звільняючи пам'ять DLL через
-// backend_free. Порожній рядок — якщо DLL повернула NULL або не завантажена.
+// invokeModule кличе backend_invoke.
 func (m *dllModule) invokeModule(method, argsJSON string) string {
 	if m == nil || m.invoke == 0 {
 		return `{"ok":false,"error":"модуль не завантажено"}`
@@ -88,16 +78,14 @@ func (m *dllModule) shutdownModule() {
 	}
 }
 
-// allocCString виділяє пам'ять під NUL-завершений рядок (VirtualAlloc) для
-// значень, які DLL звільняє через колбек free_string (bridge.h). Звільняється
-// у cbFreeString через VirtualFree.
+// allocCString виділяє пам'ять під NUL-завершений рядок (VirtualAlloc) для значень.
 func allocCString(s string) uintptr {
 	b := append([]byte(s), 0)
 	mem, err := windows.VirtualAlloc(0, uintptr(len(b)), memCommit|memReserve, pageReadWrite)
 	if err != nil {
 		return 0
 	}
-	dst := unsafe.Slice((*byte)(unsafe.Pointer(mem)), len(b))
+	dst := unsafe.Slice((*byte)(foreignPtr(mem)), len(b))
 	copy(dst, b)
 	return mem
 }
@@ -109,11 +97,7 @@ func freeCString(p uintptr) {
 	}
 }
 
-// ---- bridgeCallbacksC: дзеркало BridgeCallbacks (bridge.h v2) ------------
-//
-// Layout ідентичний C-структурі на amd64: uint32 (struct_version) + 4 байти
-// паддингу + по 8 байт на кожен вказівник функції. Кожне поле — код
-// trampoline від syscall.NewCallback (працює без cgo на windows/amd64).
+// Layout ідентичний C-структурі на amd64.
 type bridgeCallbacksC struct {
 	structVersion    uint32
 	_pad             uint32
@@ -129,11 +113,11 @@ type bridgeCallbacksC struct {
 	browserOpenURL   uintptr
 	appQuit          uintptr
 	freeString       uintptr
-	dialogOpenFiles  uintptr // v2
-	dialogSaveFile   uintptr // v2
-	windowSetMinSize uintptr // v2
-	phaseComplete    uintptr // v2
-	runUpdater       uintptr // v2
+	dialogOpenFiles  uintptr
+	dialogSaveFile   uintptr
+	windowSetMinSize uintptr
+	phaseComplete    uintptr
+	runUpdater       uintptr
 }
 
 var bridgeCB bridgeCallbacksC
@@ -161,8 +145,6 @@ func initCallbacks() {
 		runUpdater:       syscall.NewCallback(cbRunUpdater),
 	}
 }
-
-// ---- Win32 константи для VirtualAlloc/VirtualFree ------------------------
 
 const (
 	memCommit     = 0x1000

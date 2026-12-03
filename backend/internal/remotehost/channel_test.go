@@ -43,15 +43,12 @@ func TestDirectChannelEndToEnd(t *testing.T) {
 	r.srv.state = "running"
 	r.srv.tail = []Line{{ID: 1, L: "info", X: "історія"}}
 
-	// лічильник VPS-кадрів
 	cn := &countingNet{}
 	r.host.d.Net = cn
 	r.client.Net = cn
 
-	// ключ каналу власника: його реєструє лаунчер у VPS, а VPS вкладає в мандат
 	hostPub, hostPriv, _ := ed25519.GenerateKey(nil)
 
-	// мандат VPS на p2p_open, прив'язаний до одноразового ключа друга
 	eph, _ := remotechan.NewEphemeral()
 	vpsPub, vpsPriv, _ := ed25519.GenerateKey(nil)
 	md := social.RemoteMandate{V: 1, Owner: ownerID, Friend: friendID, Srv: srvID, Op: remotechan.OpP2POpen, Req: "req-p2p-0001", Caps: "ce",
@@ -114,12 +111,10 @@ func TestDirectChannelEndToEnd(t *testing.T) {
 		t.Fatalf("через VPS пішло %d кадрів, у прямому режимі має бути 0", cn.count())
 	}
 
-	// Власник знімає право локально → сесія закривається і в каналі.
 	_ = r.store.SetGrantFull(ownerID, srvID, friendID, remotectl.Rights{Start: true}, r.now.UnixMilli())
 	r.host.Flush()
 	eventually(t, "кінець сесії", func() bool { return r.ev.ended() })
 
-	// Порушення протоколу рве канал: сміття замість конверта.
 	_ = cliConn.Send([]byte("not json"))
 	eventually(t, "канал закрито", func() bool { return !r.client.HasChannel(ownerID, srvID) })
 }

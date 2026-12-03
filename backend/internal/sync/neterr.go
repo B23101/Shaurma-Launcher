@@ -6,10 +6,7 @@ import (
 	"strings"
 )
 
-// NetError — класифікована мережева помилка. IsNoInternet=true означає
-// "мережі взагалі немає" (DNS не резолвиться, network unreachable, немає
-// route to host) — на відміну від тимчасового збою сервера (5xx, timeout
-// одного запиту), яке ретраїться мовчки. Це розрізнення дає UI сказати прямо «немає інтернету».
+// NetError — класифікована мережева помилка.
 type NetError struct {
 	IsNoInternet bool
 	Err          error
@@ -24,12 +21,7 @@ func (e *NetError) Error() string {
 
 func (e *NetError) Unwrap() error { return e.Err }
 
-// classifyNetErr обгортає помилку транспорту й визначає, чи це "немає
-// інтернету взагалі", чи щось інше (тимчасовий збій, який має ретраїтись
-// мовчки). Правило: DNS-помилки, "network is unreachable", "no route to
-// host" і "connection refused" НА РІВНІ DialContext — це відсутність
-// мережі. Timeout однієї операції чи розрив уже встановленого з'єднання
-// (EOF, reset) — це вже НЕ "немає інтернету", а тимчасовий збій.
+// classifyNetErr обгортає помилку транспорту й визначає.
 func classifyNetErr(err error) error {
 	if err == nil {
 		return nil
@@ -60,8 +52,7 @@ func classifyNetErr(err error) error {
 	return &NetError{IsNoInternet: false, Err: err}
 }
 
-// IsNoInternet — зручний хелпер: чи класифікована помилка як "немає
-// інтернету взагалі" (а не тимчасовий збій сервера/CDN).
+// IsNoInternet — зручний хелпер.
 func IsNoInternet(err error) bool {
 	var ne *NetError
 	if errors.As(err, &ne) {

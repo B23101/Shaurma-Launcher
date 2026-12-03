@@ -21,7 +21,7 @@ type memoryStatusEx struct {
 }
 
 var (
-	modkernel32             = windows.NewLazySystemDLL("kernel32.dll")
+	modkernel32              = windows.NewLazySystemDLL("kernel32.dll")
 	procGlobalMemoryStatusEx = modkernel32.NewProc("GlobalMemoryStatusEx")
 )
 

@@ -8,10 +8,7 @@ import (
 	"testing"
 )
 
-// ── Кеш мета-відповідей (TTL 30 хв, docs/dev/LOADER_VALIDATION.md) ──────────────
-
-// TestLoaderValidatorFetchCache — повторний fetch тієї ж URL не йде в
-// мережу: успішна відповідь кешується, друга спроба береться з кешу.
+// TestLoaderValidatorFetchCache — повторний fetch тієї ж URL не йде в мережу.
 func TestLoaderValidatorFetchCache(t *testing.T) {
 	var mu sync.Mutex
 	requests := 0
@@ -42,9 +39,7 @@ func TestLoaderValidatorFetchCache(t *testing.T) {
 	mu.Unlock()
 }
 
-// TestLoaderValidatorFetchCacheNoNegativeCache — НЕвдалі відповіді (404)
-// не кешуються: повторний fetch знову йде в мережу (тимчасовий збій не
-// «заморожує» валідацію на 30 хв).
+// TestLoaderValidatorFetchCacheNoNegativeCache — НЕвдалі відповіді (404) не кешуються.
 func TestLoaderValidatorFetchCacheNoNegativeCache(t *testing.T) {
 	var mu sync.Mutex
 	requests := 0
@@ -70,9 +65,6 @@ func TestLoaderValidatorFetchCacheNoNegativeCache(t *testing.T) {
 	mu.Unlock()
 }
 
-// TestLoaderValidatorValidationUsesCachedList — дві валідації РІЗНИХ версій
-// того самого Minecraft користуються ОДНИМ закешованим списком версій:
-// список качається один раз, друга валідація не йде в мережу.
 func TestLoaderValidatorValidationUsesCachedList(t *testing.T) {
 	old := fabricMetaURLs
 	defer func() { fabricMetaURLs = old }()
@@ -106,8 +98,6 @@ func TestLoaderValidatorValidationUsesCachedList(t *testing.T) {
 }
 
 // TestLoaderValidatorFabric перевіряє валідацію версій Fabric.
-// Тестуємо як існуючі версії (мають пройти), так і неіснуючі (мають впасти
-// з детальною помилкою).
 func TestLoaderValidatorFabric(t *testing.T) {
 	validator := NewLoaderValidator()
 
@@ -149,7 +139,7 @@ func TestLoaderValidatorFabric(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validator.ValidateLoaderVersion("fabric", tt.mcVersion, tt.loaderVersion)
-			
+
 			if tt.shouldPass {
 				if err != nil {
 					t.Errorf("очікували успіх, отримали помилку: %v", err)
@@ -192,7 +182,7 @@ func TestLoaderValidatorQuilt(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validator.ValidateLoaderVersion("quilt", tt.mcVersion, tt.loaderVersion)
-			
+
 			if tt.shouldPass && err != nil {
 				t.Errorf("очікували успіх, отримали помилку: %v", err)
 			}
@@ -239,7 +229,7 @@ func TestLoaderValidatorForge(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validator.ValidateLoaderVersion("forge", tt.mcVersion, tt.loaderVersion)
-			
+
 			if tt.shouldPass {
 				if err != nil {
 					t.Errorf("очікували успіх, отримали помилку: %v", err)
@@ -277,9 +267,6 @@ func TestLoaderValidatorNeoForge(t *testing.T) {
 			loaderVersion: "99.99.99",
 			shouldPass:    false,
 		},
-		// РЕГРЕСІЙНИЙ ТЕСТ бага 1.20.1: NeoForge для 1.20.1 нумерується
-		// 47.1.x (без префікса "20.1."), стара префіксна хевристика
-		// повертала порожній список і NeoForge не встановлювався.
 		{
 			name:          "NeoForge 1.20.1 (47.1.x) має бути валідним",
 			mcVersion:     "1.20.1",
@@ -297,7 +284,7 @@ func TestLoaderValidatorNeoForge(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validator.ValidateLoaderVersion("neoforge", tt.mcVersion, tt.loaderVersion)
-			
+
 			if tt.shouldPass && err != nil {
 				t.Errorf("очікували успіх, отримали помилку: %v", err)
 			}
@@ -308,8 +295,7 @@ func TestLoaderValidatorNeoForge(t *testing.T) {
 	}
 }
 
-// TestLoaderValidatorForge1201 перевіряє, що Forge 1.20.1 валідується
-// через Prism-meta (recommended прапорець 47.4.10), а не префіксно.
+// TestLoaderValidatorForge1201 перевіряє.
 func TestLoaderValidatorForge1201(t *testing.T) {
 	validator := NewLoaderValidator()
 
@@ -340,20 +326,16 @@ func TestLoaderValidatorVanilla(t *testing.T) {
 }
 
 // TestLoaderValidatorErrorMessages перевіряє якість повідомлень про помилки.
-// Prism Launcher показує детальні помилки з переліком доступних версій —
-// перевіряємо, що наш валідатор робить те саме.
 func TestLoaderValidatorErrorMessages(t *testing.T) {
 	validator := NewLoaderValidator()
 
-	// Тест неіснуючої версії Fabric — має показати доступні версії
 	err := validator.ValidateLoaderVersion("fabric", "1.20.1", "99.99.99")
 	if err == nil {
 		t.Fatal("очікували помилку для неіснуючої версії")
 	}
 
 	errMsg := err.Error()
-	
-	// Перевіряємо наявність ключових елементів у повідомленні
+
 	requiredParts := []string{
 		"Fabric",
 		"1.20.1",
@@ -370,13 +352,11 @@ func TestLoaderValidatorErrorMessages(t *testing.T) {
 }
 
 // TestLoaderValidatorFallback перевіряє роботу fallback URLs.
-// Якщо основний URL недоступний — має спробувати резервні.
 func TestLoaderValidatorFallback(t *testing.T) {
 	t.Skip("Тест для інтеграційного тестування з мережею")
-	
+
 	validator := NewLoaderValidator()
 
-	// Навіть якщо один з URLs недоступний, валідація має працювати
 	err := validator.ValidateLoaderVersion("fabric", "1.20.1", "recommended")
 	if err != nil {
 		t.Errorf("валідація має працювати через fallback URLs: %v", err)

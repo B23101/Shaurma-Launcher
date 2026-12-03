@@ -1,24 +1,15 @@
 package jvmargs
 
-// Єдине місце для правок списків. Усі порівняння — без урахування регістру
-// (рядки тут у нижньому регістрі).
-
-// blockedPrefixes — рівень A: класи аргументів, які виконують код, вантажать
-// довільні файли або перенаправляють завантаження/логи. Співпадіння за
-// ПРЕФІКСОМ (тож «-javaagent» ловить і «-javaagent:x.jar»).
+// blockedPrefixes — рівень A.
 var blockedPrefixes = []string{
-	// агенти й хуки виконання коду
 	"-javaagent", "-agentlib", "-agentpath", "-xrun", "-xbootclasspath",
 	"-xx:onerror", "-xx:onoutofmemoryerror", "-xx:abortvmonexception",
 	"-xx:vmoptionsfile", "-xx:flightrecorderoptions", "-xx:startflightrecording",
 	"-xx:flags=", "-xx:compilecommandfile", "-xx:replaydatafile",
-	// шляхи завантаження класів/модулів
 	"--class-path", "--module-path", "--upgrade-module-path", "--patch-module",
 	"--module=",
-	// файли на диску, які пише/читає JVM
 	"-xx:heapdumppath", "-xx:errorfile", "-xx:logfile", "-xlog", "-xloggc",
 	"-xshare:", "-xx:sharedarchivefile",
-	// перенаправлення завантаження та конфігурації
 	"-djava.library.path", "-djava.class.path", "-djava.ext.dirs",
 	"-djava.endorsed.dirs", "-dsun.boot", "-djdk.module",
 	"-dlog4j.configurationfile", "-dlog4j.configuration", "-dlog4j2.configurationfile",
@@ -74,8 +65,7 @@ func init() {
 // allowedValueFlags — рівень B: -XX:Name=value (значення: число або розмір).
 var allowedValueFlags = map[string]bool{}
 
-// allowedProps — рівень B: -Dname=value. Значення за замовчуванням
-// [A-Za-z0-9._-]{0,64}; для винятків є окремі шаблони в propValueRelaxed.
+// allowedProps — рівень B: -Dname=value.
 var allowedProps = map[string]bool{
 	"file.encoding": true, "sun.stdout.encoding": true, "sun.stderr.encoding": true,
 	"stdout.encoding": true, "stderr.encoding": true, "native.encoding": true,

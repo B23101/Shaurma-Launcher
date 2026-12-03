@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,26 +9,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"shaurma-launcher-backend/internal/crashguard"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Єдиний loopback-сервер для ВСІХ входів через браузер (Microsoft і Google).
-//
-// Різні порти ламали Google: «Помилка 400: redirect_uri_mismatch» — Google приймає лише
-// redirect_uri, що точно збігається із зареєстрованим. Тепер ОДИН порт і ОДИН шлях для обох:
-//
-// http://localhost:29111/auth
-//
-// Саме цей URI (один раз) треба додати в «Authorized redirect URIs» клієнта Google
-// (Google Cloud Console → Credentials). У Microsoft він уже зареєстрований.
-//
-// Сервер НЕ закривається одразу після отримання коду: сторінка, яку бачить користувач у
-// браузері, опитує /auth/status і показує ПІДСУМОК входу — «вхід виконано» чи «реєстрацію
-// завершено» (з переліком можливостей нового акаунта). Підсумок лаунчер повідомляє через
-// Session.Finish; після цього сервер доживає ще кілька секунд (щоб сторінка встигла його
-// забрати) і закривається.
+// Єдиний loopback-сервер для всіх входів через браузер (Microsoft і Google).
 const (
 	CallbackPort = 29111
 	CallbackPath = "/auth"
@@ -43,10 +29,10 @@ func CallbackRedirectURI() string {
 
 // Скільки живе сесія на кожному етапі (таймер перезапускається при зміні етапу).
 const (
-	waitBrowserTTL = 5 * time.Minute  // чекаємо, поки користувач пройде вхід у браузері
-	finishingTTL   = 6 * time.Minute  // код отримано, лаунчер завершує вхід
-	needNickTTL    = 20 * time.Minute // чекаємо нік у лаунчері (як signInTTL)
-	doneGrace      = 30 * time.Second // підсумок готовий — даємо сторінці його забрати
+	waitBrowserTTL = 5 * time.Minute
+	finishingTTL   = 6 * time.Minute
+	needNickTTL    = 20 * time.Minute
+	doneGrace      = 30 * time.Second
 )
 
 // CallbackResult — те, що прийшло на /auth: код авторизації або помилка.
@@ -57,18 +43,13 @@ type CallbackResult struct {
 
 // Outcome — підсумок входу для сторінки в браузері.
 type Outcome struct {
-	// Phase: "pending" (код отримано, завершуємо) | "need_nick" (треба нік у лаунчері) |
-	// "done" | "error".
-	Phase    string `json:"phase"`
-	Provider string `json:"provider,omitempty"` // "google" | "microsoft"
-	// Registered — створено НОВИЙ акаунт Шаурми (реєстрація). false — це просто вхід
-	// в уже наявний акаунт.
+	Phase      string `json:"phase"`
+	Provider   string `json:"provider,omitempty"`
 	Registered bool   `json:"registered"`
 	Licensed   bool   `json:"licensed"`
 	Nickname   string `json:"nickname,omitempty"`
-	// Warning — вхід вдався, але не все пройшло гладко (напр. акаунт Шаурми не створено).
-	Warning string `json:"warning,omitempty"`
-	Message string `json:"message,omitempty"` // phase=error
+	Warning    string `json:"warning,omitempty"`
+	Message    string `json:"message,omitempty"`
 }
 
 // Session — один вхід (одне відкриття браузера).
@@ -85,7 +66,7 @@ type Session struct {
 	timer   *time.Timer
 }
 
-// Result — канал, у який потрапляє код (або помилка) з браузера. Буфер 1.
+// Result — канал, у який потрапляє код (або помилка) з браузера.
 func (s *Session) Result() <-chan CallbackResult { return s.result }
 
 // Cancel — скасування з лаунчера: будить того, хто чекає на Result, і закриває сервер.
@@ -100,8 +81,7 @@ func (s *Session) Cancel() {
 	s.Close()
 }
 
-// Finish повідомляє підсумок входу сторінці в браузері. Безпечно викликати з nil-сесії та
-// для вже закритої/заміненої сесії (тоді нічого не робить).
+// Finish повідомляє підсумок входу сторінці в браузері.
 func (s *Session) Finish(o Outcome) {
 	if s == nil {
 		return
@@ -183,19 +163,16 @@ func (l *Loopback) Begin(state, provider string) (*Session, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc(CallbackPath, l.handleCallback)
 	mux.HandleFunc(statusPath, l.handleStatus)
-	// Будь-який інший шлях (браузер тягне /favicon.ico) — миттєва порожня відповідь.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	srv := &http.Server{
-		Handler: mux,
-		// Без цього напіввідкрите з'єднання тримало б горутину сервера вічно.
+		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	l.listeners, l.srv, l.cur = lns, srv, s
 	for _, ln := range lns {
 		ln := ln
-		// Локальна копія srv: closeLocked може обнулити l.srv до старту горутини.
 		go func() { _ = srv.Serve(ln) }()
 	}
 	return s, nil
@@ -223,9 +200,8 @@ func (l *Loopback) closeLocked() {
 	}
 	l.listeners = nil
 	if old != nil {
-		// Заміна сесії: позначаємо стару закритою (її Finish/Close далі — no-op) і гасимо таймер.
 		go func(s *Session) {
-			defer crashguard.Recover("loopback.go:227")
+			defer crashguard.Recover("closeLocked")
 			s.mu.Lock()
 			s.closed = true
 			if s.timer != nil {
@@ -250,7 +226,7 @@ func (l *Loopback) session(state string) *Session {
 func (l *Loopback) handleCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	s := l.session(q.Get("state"))
-	if s == nil { // чужий/повторний/застарілий запит — ігноруємо, вхід не чіпаємо
+	if s == nil {
 		http.Error(w, "bad state", http.StatusBadRequest)
 		return
 	}
@@ -281,7 +257,7 @@ func (l *Loopback) handleCallback(w http.ResponseWriter, r *http.Request) {
 			s.resetTimerLocked(finishingTTL)
 			s.mu.Unlock()
 		}
-		select { // non-blocking: Cancel міг уже покласти «скасовано» в буфер
+		select {
 		case s.result <- res:
 		default:
 		}
@@ -307,16 +283,7 @@ func (l *Loopback) handleStatus(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(o)
 }
 
-// bindLocalServer відкриває порт CallbackPort ОДРАЗУ НА ДВОХ loopback-адресах: 127.0.0.1 та
-// [::1].
-//
-// "localhost" у redirect_uri на сучасних системах резолвиться і в ::1, і в 127.0.0.1, причому
-// браузери часто пробують ::1 ПЕРШИМ. Якби сервер слухав лише 127.0.0.1, перше з'єднання
-// впиралось би в «connection refused» (у гіршому разі — таймаут). IPv6-listener НЕ обов'язковий
-// (у системах без IPv6 bind на [::1] просто впаде); обов'язковий лише 127.0.0.1.
-//
-// Порт один, тож коротко повторюємо спробу: попередній listener міг бути закритий долі секунди
-// тому, і ОС ще не віддала порт.
+// bindLocalServer відкриває порт CallbackPort одразу НА двох loopback-адресах: 127.0.0.1 та [::1].
 func bindLocalServer() ([]net.Listener, error) {
 	var lastErr error
 	for attempt := 0; attempt < 10; attempt++ {
@@ -334,9 +301,7 @@ func bindLocalServer() ([]net.Listener, error) {
 	return nil, fmt.Errorf("порт %d для входу зайнятий іншою програмою — закрийте її і повторіть вхід (%v)", CallbackPort, lastErr)
 }
 
-// resultPage — сторінка, яку бачить користувач у браузері після входу. Спершу «Завершуємо вхід…»,
-// далі опитує /auth/status і малює підсумок: вхід / реєстрація (з можливостями акаунта) / помилка.
-// Увесь динамічний текст вставляється через textContent — жодного innerHTML з даних.
+// resultPage — сторінка, яку бачить користувач у браузері після входу.
 const resultPage = `<!DOCTYPE html>
 <html lang="uk">
 <head>

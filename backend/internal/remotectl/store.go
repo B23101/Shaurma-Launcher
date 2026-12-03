@@ -1,14 +1,4 @@
-// Package remotectl — права друзів на ВІДДАЛЕНИЙ запуск/зупинку серверів власника.
-//
-// Це ОСТАТОЧНИЙ рубіж захисту.
-//
-// Принципи:
-//   - за замовчуванням нікому нічого не дозволено (нема запису = нема доступу);
-//   - права прив'язані до accountId власника (інший акаунт Shaurma у лаунчері має свої права);
-//   - право привʼязане до ДРУЖБИ: якщо друга видалили і додали знову, старий дозвіл не
-//     воскресає (перевірка Grant.Added проти Friend.Since);
-//   - кожна спроба (дозволена чи ні) пишеться в журнал — власник бачить, хто що пробував;
-//   - ліміти частоти — на друга, на сервер і загальні.
+// Package remotectl — права друзів на віддалений запуск/зупинку серверів власника.
 package remotectl
 
 import (
@@ -27,7 +17,7 @@ const (
 	MaxServers             = 12
 	MaxGrantsPerServer     = 40
 	MaxAudit               = 300
-	staleSkewMs            = 5 * 60 * 1000 // допуск розсинхрону годинників при перевірці «дозвіл старіший за дружбу»
+	staleSkewMs            = 5 * 60 * 1000
 	minGapSameServer       = 3 * time.Second
 	maxPerFriendPerMin     = 10
 	maxGlobalPerMin        = 30
@@ -43,20 +33,19 @@ const (
 	OpConsoleOpen  = "console_open"
 	OpConsoleExec  = "console_exec"
 	OpConsoleClose = "console_close"
-	// P2P-тунель сервера: увімкнути — за правом запуску, вимкнути — за правом зупинки.
-	OpP2POn  = "p2p_on"
-	OpP2POff = "p2p_off"
+	OpP2POn        = "p2p_on"
+	OpP2POff       = "p2p_off"
 )
 
 // Коди відмов (стабільні — фронтенд перекладає за ними).
 const (
-	CodeDisabled    = "disabled"     // власник призупинив усі віддалені дії
-	CodeNotFriend   = "not_friend"   // відправник уже не друг
-	CodeNotAllowed  = "not_allowed"  // немає запису/права (не розрізняємо — щоб не підказувати)
-	CodeRateLimited = "rate_limited" // надто часто
+	CodeDisabled    = "disabled"
+	CodeNotFriend   = "not_friend"
+	CodeNotAllowed  = "not_allowed"
+	CodeRateLimited = "rate_limited"
 	CodePlayers     = "players_online"
-	CodeBadCommand  = "bad_command" // команда порожня/задовга/з керуючими символами
-	CodePrivileged  = "privileged"  // команда з «привілейованого» списку, а власник цього не дозволив
+	CodeBadCommand  = "bad_command"
+	CodePrivileged  = "privileged"
 )
 
 var (
@@ -66,24 +55,18 @@ var (
 )
 
 type Grant struct {
-	Start bool `json:"start"`
-	Stop  bool `json:"stop"`
-	// Console — дивитись консоль; Exec — виконувати в ній команди (діє лише разом з Console).
-	Console bool `json:"console,omitempty"`
-	Exec    bool `json:"exec,omitempty"`
-	// Network — лише для проксі: запуск/зупинка (як Start/Stop вище) діє й
-	// на кожен сервер його мережі. Консоль серверів мережі не успадковується.
+	Start   bool  `json:"start"`
+	Stop    bool  `json:"stop"`
+	Console bool  `json:"console,omitempty"`
+	Exec    bool  `json:"exec,omitempty"`
 	Network bool  `json:"network,omitempty"`
-	Added   int64 `json:"added"` // unix ms, коли власник видав право
+	Added   int64 `json:"added"`
 }
 
 type Policy struct {
-	// AllowStopWithPlayers=false (за замовчуванням): друг не може зупинити сервер, поки на ньому
-	// грають люди. Захист «від дурня»: випадково вимкнути сервер посеред чужої гри.
-	AllowStopWithPlayers bool `json:"allowStopWithPlayers"`
-	// AllowPrivileged=false (за замовчуванням): друг не може в консолі видавати op/deop/whitelist/save-off.
-	AllowPrivileged bool             `json:"allowPrivileged,omitempty"`
-	Grants          map[string]Grant `json:"grants"`
+	AllowStopWithPlayers bool             `json:"allowStopWithPlayers"`
+	AllowPrivileged      bool             `json:"allowPrivileged,omitempty"`
+	Grants               map[string]Grant `json:"grants"`
 }
 
 type AuditEntry struct {
@@ -93,8 +76,8 @@ type AuditEntry struct {
 	Server string `json:"server"`
 	Name   string `json:"name,omitempty"`
 	Op     string `json:"op"`
-	Result string `json:"result"`        // ok | accepted | один із Code* | start_failed | …
-	Cmd    string `json:"cmd,omitempty"` // для console_exec: що саме виконано (обрізано)
+	Result string `json:"result"`
+	Cmd    string `json:"cmd,omitempty"`
 }
 
 type ownerData struct {
@@ -112,11 +95,9 @@ type Store struct {
 	mu   sync.Mutex
 	data fileData
 
-	// Лише в пам'яті: частота дозволених команд.
-	lastOK map[string]time.Time // friend|server → час
+	lastOK map[string]time.Time
 	perMin map[string][]time.Time
-	// nets — мережі проксі (SetNetworks): право Network на проксі діє на сервери мережі.
-	nets NetworkResolver
+	nets   NetworkResolver
 }
 
 // Open відкриває (або створює порожнє) сховище в <dataDir>/.shaurma/remote_access.json.
@@ -155,8 +136,6 @@ func (s *Store) owner(id string) *ownerData {
 	return o
 }
 
-// ── Перегляд ──────────────────────────────────────────────────────────────
-
 type GrantView struct {
 	AccountID string `json:"accountId"`
 	Start     bool   `json:"start"`
@@ -165,15 +144,13 @@ type GrantView struct {
 	Exec      bool   `json:"exec"`
 	Network   bool   `json:"network"`
 	Added     int64  `json:"added"`
-	// Via — ID проксі, через мережу якого успадковано право (у Shared).
-	Via string `json:"via,omitempty"`
+	Via       string `json:"via,omitempty"`
 }
 
-// NetworkResolver — мережі проксі (servers): ними право Network на проксі
-// поширюється на його сервери.
+// NetworkResolver — мережі проксі (servers): ними право Network на проксі поширюється на його сервери.
 type NetworkResolver interface {
-	Parents(serverID string) []string // проксі, у мережах яких є сервер
-	Members(proxyID string) []string  // сервери мережі проксі
+	Parents(serverID string) []string
+	Members(proxyID string) []string
 }
 
 // SetNetworks підключає мережі проксі (nil — без успадкування).
@@ -216,9 +193,7 @@ func (s *Store) View(owner string) View {
 	return v
 }
 
-// Shared — що публікувати на VPS: сервери, де є хоч одне право. Порожньо, якщо призупинено.
-// Право Network на проксі додає його сервери мережі з успадкованими запуском/зупинкою
-// (власне право друга на такому сервері має пріоритет).
+// Shared — що публікувати на VPS: сервери, де є хоч одне право.
 func (s *Store) Shared(owner string) []ServerView {
 	v := s.View(owner)
 	if v.Paused {
@@ -268,11 +243,9 @@ func (s *Store) Shared(owner string) []ServerView {
 	return out
 }
 
-// ── Зміни ─────────────────────────────────────────────────────────────────
-
 func validID(s string) bool { return s != "" && len(s) <= 64 }
 
-// SetGrant задає права друга на сервері. start=stop=false — забрати право.
+// SetGrant задає права друга на сервері.
 func (s *Store) SetGrant(owner, serverID, friendID string, start, stop bool, nowMs int64) error {
 	return s.SetGrantFull(owner, serverID, friendID, Rights{Start: start, Stop: stop}, nowMs)
 }
@@ -280,7 +253,7 @@ func (s *Store) SetGrant(owner, serverID, friendID string, start, stop bool, now
 // Rights — повний набір прав друга на сервері.
 type Rights struct{ Start, Stop, Console, Exec, Network bool }
 
-// SetGrantFull задає всі права друга. Exec без Console скидається (команди «наосліп» заборонені).
+// SetGrantFull задає всі права друга.
 func (s *Store) SetGrantFull(owner, serverID, friendID string, r Rights, nowMs int64) error {
 	r.Exec = r.Exec && r.Console
 	start, stop := r.Start, r.Stop
@@ -356,7 +329,7 @@ func (s *Store) SetPaused(owner string, v bool) error {
 	return s.save()
 }
 
-// RemoveFriend забирає ВСІ права друга на всіх серверах. Повертає, скільки прав прибрано.
+// RemoveFriend забирає всі права друга на всіх серверах.
 func (s *Store) RemoveFriend(owner, friendID string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -392,8 +365,7 @@ func (s *Store) RemoveServer(owner, serverID string) error {
 	return s.save()
 }
 
-// ForgetServer забуває сервер у ВСІХ акаунтів цього лаунчера (сервер видалено: він спільний для
-// всіх акаунтів). Повертає true, якщо щось прибрано.
+// ForgetServer забуває сервер у всіх акаунтів цього лаунчера (сервер видалено: він спільний для всіх акаунтів).
 func (s *Store) ForgetServer(serverID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -411,7 +383,6 @@ func (s *Store) ForgetServer(serverID string) bool {
 }
 
 // RenameServer переносить права на новий id сервера (id = ім'я теки, його можна змінити).
-// Якщо новий id уже має запис — його не перезаписуємо (старий просто зникає).
 func (s *Store) RenameServer(oldID, newID string) bool {
 	if !validID(oldID) || !validID(newID) || oldID == newID {
 		return false
@@ -436,8 +407,6 @@ func (s *Store) RenameServer(oldID, newID string) bool {
 }
 
 // GrantedOnThisLauncher — чи цей лаунчер (акаунт owner на ньому) видав friendID доступ до serverID.
-// Так буває, коли в одному лаунчері кілька акаунтів Shaurma: «сервер друга» — це насправді
-// локальний сервер, і показувати його як віддалений не треба.
 func (s *Store) GrantedOnThisLauncher(owner, friendID, serverID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -449,18 +418,14 @@ func (s *Store) GrantedOnThisLauncher(owner, friendID, serverID string) bool {
 	return ok
 }
 
-// ── Авторизація ───────────────────────────────────────────────────────────
-
 type Decision struct {
-	Allowed bool
-	Code    string // порожній, якщо Allowed
-	// AllowStopWithPlayers — політика сервера (потрібна викликачу для дії stop).
+	Allowed              bool
+	Code                 string
 	AllowStopWithPlayers bool
 	AllowPrivileged      bool
 }
 
-// Authorize вирішує, чи можна друга friendID допустити до дії op на сервері. Не виконує дію.
-// isFriend/friendSince — актуальні дані зі СПИСКУ ДРУЗІВ лаунчера (не з мережевого кадру).
+// Authorize вирішує, чи можна друга friendID допустити до дії op на сервері.
 func (s *Store) Authorize(owner, friendID, serverID, op string, isFriend bool, friendSince int64, now time.Time) Decision {
 	deny := func(code string) Decision { return Decision{Code: code} }
 	switch op {
@@ -468,7 +433,6 @@ func (s *Store) Authorize(owner, friendID, serverID, op string, isFriend bool, f
 	default:
 		return deny(CodeNotAllowed)
 	}
-	// p2p_on/p2p_off — те саме право, що запуск/зупинка (і так само успадковується з проксі).
 	needStart := op == OpStart || op == OpP2POn
 	needStop := op == OpStop || op == OpP2POff
 	s.mu.Lock()
@@ -491,7 +455,6 @@ func (s *Store) Authorize(owner, friendID, serverID, op string, isFriend bool, f
 	}
 	inherited := false
 	if !ok && (needStart || needStop) && s.nets != nil {
-		// Сервер мережі проксі: запуск/зупинка за правом Network на проксі.
 		for _, proxyID := range s.nets.Parents(serverID) {
 			pp := o.Servers[proxyID]
 			if pp == nil {
@@ -506,10 +469,9 @@ func (s *Store) Authorize(owner, friendID, serverID, op string, isFriend bool, f
 	if !ok {
 		return deny(CodeNotAllowed)
 	}
-	// Дозвіл старіший за теперішню дружбу = друга видаляли й додали знову: право недійсне.
 	if friendSince > 0 && g.Added+staleSkewMs < friendSince {
 		if inherited {
-			return deny(CodeNotAllowed) // чистить саме право на проксі, при його перевірці
+			return deny(CodeNotAllowed)
 		}
 		delete(p.Grants, friendID)
 		if len(p.Grants) == 0 && !p.AllowStopWithPlayers {
@@ -523,7 +485,6 @@ func (s *Store) Authorize(owner, friendID, serverID, op string, isFriend bool, f
 		(op == OpConsoleExec && !(g.Console && g.Exec)) {
 		return deny(CodeNotAllowed)
 	}
-	// Консоль — часта подія (набір тексту): свої стелі, не ті, що для запуску/зупинки.
 	if op == OpConsoleOpen || op == OpConsoleExec || op == OpConsoleClose {
 		lim, key := 20, "c:"+friendID
 		if op == OpConsoleExec {
@@ -543,7 +504,6 @@ func (s *Store) Authorize(owner, friendID, serverID, op string, isFriend bool, f
 		return Decision{Allowed: true, AllowStopWithPlayers: p.AllowStopWithPlayers, AllowPrivileged: p.AllowPrivileged}
 	}
 
-	// Частота — лише для ДОЗВОЛЕНИХ дій (відмови й так нічого не роблять).
 	key := friendID + "|" + serverID
 	if last, ok := s.lastOK[key]; ok && now.Sub(last) < minGapSameServer {
 		return deny(CodeRateLimited)
@@ -566,8 +526,6 @@ func (s *Store) Authorize(owner, friendID, serverID, op string, isFriend bool, f
 	s.lastOK[key] = now
 	return Decision{Allowed: true, AllowStopWithPlayers: p.AllowStopWithPlayers}
 }
-
-// ── Журнал ────────────────────────────────────────────────────────────────
 
 func (s *Store) AddAudit(owner string, e AuditEntry) {
 	s.mu.Lock()
@@ -623,8 +581,7 @@ func (s *Store) SetAllowPrivileged(owner, serverID string, v bool) error {
 	return s.save()
 }
 
-// privilegedCommands — видача прав і керування доступом: op/deop/whitelist, вимкнення автозбереження,
-// плагіни прав (LuckPerms, PermissionsEx…) і «sudo» (команда від імені гравця, який може бути оператором).
+// privilegedCommands — видача прав і керування доступом.
 var privilegedCommands = map[string]bool{
 	"op": true, "deop": true, "whitelist": true, "save-off": true,
 	"lp": true, "luckperms": true, "perm": true, "perms": true, "permissions": true, "pex": true,
@@ -636,17 +593,12 @@ var stopCommands = map[string]bool{"stop": true, "restart": true, "end": true, "
 
 // Command — розібрана команда консолі.
 type Command struct {
-	Text string // очищений текст без початкового «/»
-	Verb string // перше слово в нижньому регістрі
-	// IsStop — команда зупиняє сервер: її треба авторизувати як дію stop (право Stop, політика гравців),
-	// а не як звичайну команду консолі. Інакше право Exec обходило б право Stop.
+	Text   string
+	Verb   string
 	IsStop bool
 }
 
-// CheckCommand очищує й класифікує команду друга. Відхиляє порожні, задовгі й такі, що містять
-// керуючі символи (LF, CR, NUL…): через них в один рядок можна було б «заховати» кілька команд.
-// Обгортка «execute … run <команда>» класифікується за вкладеною командою: інакше
-// «execute run stop» обходив би право Stop, а «execute run op X» — заборону привілейованих.
+// CheckCommand очищує й класифікує команду друга.
 func CheckCommand(raw string, allowPrivileged bool) (Command, string) {
 	t := raw
 	for _, r := range t {
@@ -673,8 +625,6 @@ func CheckCommand(raw string, allowPrivileged bool) (Command, string) {
 		}
 	}
 	classify(c.Verb)
-	// Кожне слово після «run» у ланцюжку execute може бути вкладеною командою. Перевіряємо ВСІ
-	// такі місця (а не лише перше): хибна тривога лише суворіша, пропуск — дірка.
 	if c.Verb == "execute" {
 		for i := 1; i+1 < len(words); i++ {
 			if lower(words[i]) == "run" {
@@ -751,8 +701,7 @@ func indexByte(s string, c byte) int {
 	return -1
 }
 
-// HasConsole — чи ЗАРАЗ у друга є право на перегляд консолі (без лімітів частоти й побічних ефектів).
-// Викликається для вже відкритих сесій: власник міг зняти право або поставити паузу.
+// HasConsole — чи зараз у друга є право на перегляд консолі (без лімітів частоти й побічних ефектів).
 func (s *Store) HasConsole(owner, friendID, serverID string, isFriend bool, friendSince int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

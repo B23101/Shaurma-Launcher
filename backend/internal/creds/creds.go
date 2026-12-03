@@ -1,11 +1,4 @@
 // Package creds — облікові дані запитів лаунчера до старого worker (CDN).
-//
-// Міст R1 і старі збірки несуть вшитий токен каналу (X-Shaurma-Token).
-// Єдиний лаунчер (R2) токена не має (план «Єдиний лаунчер», §6): він
-// позначає себе X-Shaurma-Client-Gen: 2, а після активації додає
-// короткоживучий X-Shaurma-Entitlement, який видає новий worker. Усі місця,
-// що ходять на старий worker, ставлять заголовки лише через Apply — тож
-// перехід не розмазаний по коду.
 package creds
 
 import (
@@ -13,7 +6,7 @@ import (
 	"sync/atomic"
 )
 
-// Заголовки. Strip прибирає секретні при редиректі на чужий хост.
+// Заголовки.
 const (
 	HeaderToken       = "X-Shaurma-Token"
 	HeaderEntitlement = "X-Shaurma-Entitlement"
@@ -39,8 +32,7 @@ func Entitlement() string {
 	return ""
 }
 
-// Apply ставить облікові дані: вшитий токен (якщо є), інакше ознаку єдиного
-// лаунчера і, після активації, токен доступу.
+// Apply ставить облікові дані.
 func Apply(h http.Header, legacyToken string) {
 	if legacyToken != "" {
 		h.Set(HeaderToken, legacyToken)

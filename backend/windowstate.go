@@ -10,34 +10,17 @@ import (
 	"shaurma-launcher-backend/internal/atomicfile"
 )
 
-// ── Персистенція стану головного вікна ──────────────────────────────────
-// Розмір, позиція, максимізація та повноекранний режим вікна лаунчера
-// зберігаються у window-state.json (в теці конфіга) і відновлюються при
-// наступному запуску.
-//
-// ПЕРЕНЕСЕННЯ (нова архітектура): хуки подій вікна (resize/move/maximise/
-// fullscreen) тепер реєструє shell.exe на СВОЄМУ головному вікні, бо він
-// ним володіє. Вони шлють події через __dispatch:
-//   - "window:state"      — стан змінився, backend оновлює in-memory стан
-//     і планує відкладений запис (debounce ~600мс);
-//   - "window:ready:main" — webview готовий, backend повертає збережений
-//     стан для відновлення (розмір/позиція/максимізація).
-//
-// SaveWindowPosition, як і раніше, викликається фронтендом через JS
-// (window.screenX/Y) при кожному move.
-
 type windowState struct {
 	Width      int  `json:"width"`
 	Height     int  `json:"height"`
 	X          int  `json:"x"`
 	Y          int  `json:"y"`
-	HasPos     bool `json:"hasPos"` // чи є збережена позиція (false = центрувати)
+	HasPos     bool `json:"hasPos"`
 	Maximised  bool `json:"maximised"`
 	Fullscreen bool `json:"fullscreen"`
 }
 
-// Мінімальні розміри вікна (мають збігатися з WebviewWindowOptions.MinWidth
-// /MinHeight у shell/main.go) — збережені розміри менші за них ігноруємо.
+// Мінімальні розміри вікна (мають збігатися з WebviewWindowOptions.MinWidth /MinHeight у shell/main.go).
 const winMinW, winMinH = 960, 640
 
 var (
@@ -47,11 +30,6 @@ var (
 )
 
 func (a *App) windowStatePath() string {
-	// Вікно запускається ДО старту бази даних, тому стан вікна фізично не
-	// може жити в SQLite — це єдиний виняток із правила «все в БД». Файл
-	// лежить у теці ПРОГРАМИ (ConfigDir, біля exe), а не в папці даних
-	// .shaurm: стан вікна — не «дані користувача», а налаштування самого
-	// лаунчера, і він має переживати перенесення папки даних.
 	return filepath.Join(a.cfg.ConfigDir(), "window-state.json")
 }
 
@@ -64,23 +42,13 @@ func (a *App) loadWindowState() windowState {
 	if json.Unmarshal(data, &st) != nil || st.Width < winMinW || st.Height < winMinH {
 		return windowState{Width: 1024, Height: 640}
 	}
-	// Верхня межа — лише захист від сміття у файлі (зміна конфігурації
-	// моніторів, побитий JSON). Колишній clamp 1920x1080 прибрано: він
-	// ламав користувачів 1440p/4K — вікно, розтягнуте на пів екрана,
-	// після перезапуску стискалось до 1920x1080 і разом з відновленою
-	// позицією виглядало як «лаунчер відкрився криво». Реальну верхню
-	// межу і так накладає віконний менеджер.
 	if st.Width > 16000 || st.Height > 16000 {
 		return windowState{Width: 1024, Height: 640}
 	}
 	return st
 }
 
-// onWindowActive — подія "window:active" від shell: головне вікно
-// отримало/втратило активацію (WM_ACTIVATE, див. shell/window_exec.go).
-// Пересилаємо на фронтенд: там правило «вікно неактивне → анімації на
-// паузу» спирається на цю НАТИВНУ подію, бо document.hasFocus() у
-// WebView2 не стає false при деактивації вікна (WebView тримає фокус).
+// onWindowActive — подія "window:active" від shell.
 func (a *App) onWindowActive(dataJSON string) {
 	var st struct {
 		Active bool `json:"active"`
@@ -88,44 +56,31 @@ func (a *App) onWindowActive(dataJSON string) {
 	if err := json.Unmarshal([]byte(dataJSON), &st); err != nil {
 		return
 	}
-	// Другий споживач цієї події — віджет сповіщень у трей
-	// (notify_window.go): поки головне вікно активне, користувач і так бачить
-	// застосунок, і тост був би лише шумом.
 	setNotifyMainWindowActive(st.Active)
-	// Третій споживач: статус друзям «відійшов», коли вікно довго неактивне.
 	a.socialWindowActive(st.Active)
-	// Четвертий: пам'ять WebView2 (webview_memory.go) — неактивне вікно
-	// притискаємо, активне повертаємо до Normal.
 	webviewMemoryWindowActive(st.Active)
-	// П'ятий: бейдж непрочитаного в панелі завдань після пересоздання кнопки (taskbar_badge_shaurma.go).
 	if st.Active {
 		go a.taskbarBadgeReapply()
 	}
 	a.emit("window:active", map[string]any{"active": st.Active})
 }
 
-// onShellWindowState — подія "window:state" від shell: розмір/позиція/
-// стан вікна змінились. Зберігає значення в пам'ять і планує відкладений
-// запис на диск (debounce — resize шле багато подій).
+// onShellWindowState — подія "window:state" від shell: розмір/позиція/ стан вікна змінились.
 func (a *App) onShellWindowState(dataJSON string) {
 	var st windowState
 	if err := json.Unmarshal([]byte(dataJSON), &st); err != nil {
 		return
 	}
 	winStateMu.Lock()
-	// Розгорнуте або повноекранне вікно: зберігаємо ЛИШЕ сам стан
-	// розгортання, а width/height (і позицію) лишаємо останні «віконні».
-	// Коли вікно розгорнуте, win.Size() повертає розмір ЕКРАНА — якщо
-	// його зберегти, після перезапуску «віконний» розмір зникне і вікно
-	// відкриється на весь екран. Це різні величини: повний розмір ≠
-	// розмір вікна. Реальний віконний розмір прийде окремою подією
-	// WindowUnMaximise/WindowUnFullscreen з maximised=false.
 	if st.Maximised || st.Fullscreen {
 		winStateLast.Maximised = st.Maximised
 		winStateLast.Fullscreen = st.Fullscreen
 	} else {
-		// hasPos приходить від shell (window_exec.go: sendWindowState) і
-		// означає «віконний менеджер реально повідомив позицію».
+		// Розмір згорнутого / ще не показаного вікна — не справжній: лишаємо останній нормальний.
+		if st.Width < winMinW || st.Height < winMinH || st.Width > 16000 || st.Height > 16000 {
+			winStateMu.Unlock()
+			return
+		}
 		if !st.HasPos {
 			st.X, st.Y, st.HasPos = winStateLast.X, winStateLast.Y, winStateLast.HasPos
 		}
@@ -136,12 +91,7 @@ func (a *App) onShellWindowState(dataJSON string) {
 	a.emitWindowUIState()
 }
 
-// emitWindowUIState шле фронтенду поточний стан вікна (розгорнуте /
-// повноекранне) подією "window:ui-state". Фронтенд оновлює за нею кнопку
-// «На весь розмір» (іконка square/copy) — інакше вона показує стан НЕ
-// розгорнутого вікна навіть коли вікно реально на весь екран (напр.
-// після рестарту лаунчера з розгорнутою сесією або розгортання через
-// заголовок вікна / двоклік).
+// emitWindowUIState шле фронтенду поточний стан вікна (розгорнуте / повноекранне) подією "window:ui-state".
 func (a *App) emitWindowUIState() {
 	winStateMu.Lock()
 	st := winStateLast
@@ -152,27 +102,16 @@ func (a *App) emitWindowUIState() {
 	})
 }
 
-// shellWindowReadyState — подія "window:ready:main" від shell: webview
-// готовий, нативне вікно вже існує — повертаємо збережений стан, щоб
-// shell застосував розмір/позицію/максимізацію/повноекранний режим.
-// Додатково одразу шлемо фронтенду поточний стан: після відновлення
-// розгорнутого вікна кнопка має одразу показувати «згорнути до вікна»,
-// а не чекати наступної події resize.
+// shellWindowReadyState — подія "window:ready:main" від shell.
 func (a *App) shellWindowReadyState(id string) string {
-	_ = id // наразі єдине головне вікно — "main"
+	_ = id
 	st := a.loadWindowState()
 	a.emitWindowUIState()
 	b, _ := json.Marshal(st)
 	return string(b)
 }
 
-// GetWindowUIState повертає поточний стан вікна (розгорнуте/повноекранне)
-// як {maximised, fullscreen}. Фронтенд опитує його при старті ПІСЛЯ
-// підписки на події: подія "window:ui-state" могла прийти раніше за
-// підписку (відновлення розгорнутого вікна shell робить на
-// WindowRuntimeReady — до onMount фронтенду), і кнопка «На весь розмір»
-// лишилась би з неправильним станом. Якщо in-memory стан ще не наповнений
-// подіями shell — читаємо збережений стан з диска.
+// GetWindowUIState повертає поточний стан вікна (розгорнуте/повноекранне) як {maximised, fullscreen}.
 func (a *App) GetWindowUIState() map[string]bool {
 	winStateMu.Lock()
 	st := winStateLast
@@ -183,12 +122,8 @@ func (a *App) GetWindowUIState() map[string]bool {
 	return map[string]bool{"maximised": st.Maximised, "fullscreen": st.Fullscreen}
 }
 
-// SaveWindowPosition — викликається фронтендом через JS, передає screenX/Y
-// вікна браузера. Це надійніший спосіб отримати позицію вікна, ніж
-// платформо-залежне window API.
+// SaveWindowPosition — викликається фронтендом через JS, передає screenX/Y вікна браузера.
 func (a *App) SaveWindowPosition(x, y int) {
-	// ЗАХИСТ (Linux/WebKitGTK): window.screenX/screenY там не дають
-	// реальних екранних координат вікна і типово повертають 0.
 	if x == 0 && y == 0 {
 		return
 	}
@@ -223,9 +158,7 @@ func (a *App) scheduleWindowStateSave() {
 	winStateMu.Unlock()
 }
 
-// saveWindowStateOnExit — фінальне збереження перед завершенням процесу
-// (backend_shutdown). Записує останній відомий стан (shell встиг надіслати
-// "window:state" на останньому resize, тож дані свіжі).
+// saveWindowStateOnExit — фінальне збереження перед завершенням процесу (backend_shutdown).
 func (a *App) saveWindowStateOnExit() {
 	a.saveWindowStateNow()
 }

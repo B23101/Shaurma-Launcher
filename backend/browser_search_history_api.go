@@ -2,18 +2,12 @@ package main
 
 import "time"
 
-// ── Історія пошукових запитів браузера контенту ─────────────────────────
-// Останні запити, які ДАЛИ РЕЗУЛЬТАТ (див. store.SearchHistoryEntry) —
-// гравець бачить. Дані живуть у .search-history.json (internal/store), той
-// самий принцип, що й закладки: окремо від shaurma.json, не прив'язано до
-// конкретної збірки.
-
 // SearchHistoryItem — один запис історії для фронтенду.
 type SearchHistoryItem struct {
 	Query       string `json:"query"`
 	ProjectType string `json:"projectType"`
 	ResultCount int    `json:"resultCount"`
-	SearchedAt  string `json:"searchedAt"` // RFC3339
+	SearchedAt  string `json:"searchedAt"`
 }
 
 // GetSearchHistory повертає історію пошуку, найновіші записи першими.
@@ -35,12 +29,7 @@ func (a *App) GetSearchHistory() []SearchHistoryItem {
 	return out
 }
 
-// AddSearchHistory записує пошуковий запит, що дав результат. Викликається
-// з фронтенду (ContentBrowser.svelte) ЛИШЕ коли пошук реально завершився
-// з непорожньою видачею — не на кожен символ під час набору і не для
-// запитів без результату (див. store.AddSearchHistory: порожній query чи
-// resultCount<=0 ігноруються і на боці Store теж, це друга лінія захисту,
-// не єдина — про всяк випадок, якщо фронтенд колись викличе інакше).
+// AddSearchHistory записує пошуковий запит, що дав результат.
 func (a *App) AddSearchHistory(query, projectType string, resultCount int) error {
 	st := a.bookmarksStore()
 	if st == nil {

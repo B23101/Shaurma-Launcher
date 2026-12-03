@@ -23,8 +23,6 @@ func archName(goarch string) string {
 }
 
 // collect — не-Windows fallback: повертає лише кількість ядер.
-// Launcher орієнтований на Windows, цей варіант існує щоб код
-// компілювався на інших ОС.
 func collect(dir string) model.SystemInfo {
 	info := model.SystemInfo{CPUCount: runtime.NumCPU()}
 	info.Platform = runtime.GOOS

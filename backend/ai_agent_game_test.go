@@ -39,7 +39,7 @@ func TestAIClientNicks(t *testing.T) {
 	if aiClientNick("Claude", 2) != "Claude_2" || aiClientNick("Claude", 4) != "Claude_4" {
 		t.Fatal("клієнти 2+")
 	}
-	long := aiClientNick("ABCDEFGHIJKLMNOP", 3) // 16 символів + _3 → скорочення
+	long := aiClientNick("ABCDEFGHIJKLMNOP", 3)
 	if len(long) != 16 || !strings.HasSuffix(long, "_3") || !aiNickRe.MatchString(long) {
 		t.Fatalf("довгий нік: %q", long)
 	}
@@ -57,8 +57,6 @@ func TestAIClientNicks(t *testing.T) {
 		t.Fatal("maxClients")
 	}
 }
-
-// ── перевірка jar ──
 
 func makeJar(t *testing.T, entries map[string][]byte) []byte {
 	t.Helper()
@@ -79,7 +77,7 @@ func makeJar(t *testing.T, entries map[string][]byte) []byte {
 
 func goodJarEntries() map[string][]byte {
 	pad := make([]byte, 30<<10)
-	_, _ = rand.Read(pad) // нестискний наповнювач, щоб пройти мінімальний розмір
+	_, _ = rand.Read(pad)
 	return map[string][]byte{
 		"META-INF/MANIFEST.MF":                 []byte("Manifest-Version: 1.0\r\nPremain-Class: dev.shaurma.agent.Agent\r\nCan-Retransform-Classes: true\r\nImplementation-Version: 9.9.9\r\n\r\n"),
 		"dev/shaurma/agent/Agent.class":        []byte("class"),
@@ -120,8 +118,6 @@ func TestVerifyGameAgentJar(t *testing.T) {
 	}
 }
 
-// ── безпечне оновлення агента ──
-
 func TestUpdateAIGameAgentChecksAndInstalls(t *testing.T) {
 	dir := t.TempDir()
 	a := &App{cfg: newTestConfig(t, dir)}
@@ -152,7 +148,6 @@ func TestUpdateAIGameAgentChecksAndInstalls(t *testing.T) {
 	if !strings.HasPrefix(st.Path, filepath.Join(dir, "install", "game-agent")) {
 		t.Fatalf("агент має лежати в теці компонентів: %s", st.Path)
 	}
-	// повторне оновлення зберігає попередню версію
 	if _, err := a.UpdateAIGameAgent(); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +155,6 @@ func TestUpdateAIGameAgentChecksAndInstalls(t *testing.T) {
 		t.Fatalf("очікувалась .prev: %v", err)
 	}
 
-	// хибна контрольна сума → нічого не міняється
 	serveSum = strings.Repeat("0", 64) + "  x\n"
 	before, _ := os.ReadFile(st.Path)
 	if _, err := a.UpdateAIGameAgent(); err == nil || !strings.Contains(err.Error(), "SHA-256") {
@@ -171,7 +165,6 @@ func TestUpdateAIGameAgentChecksAndInstalls(t *testing.T) {
 		t.Fatal("jar не має змінитись при помилці перевірки")
 	}
 
-	// чужий вміст при правильній сумі → відхилено
 	evil := makeJar(t, func() map[string][]byte { m := goodJarEntries(); m["com/evil/X.class"] = []byte("x"); return m }())
 	es := sha256.Sum256(evil)
 	jar, serveSum = evil, hex.EncodeToString(es[:])+"\n"
@@ -179,13 +172,10 @@ func TestUpdateAIGameAgentChecksAndInstalls(t *testing.T) {
 		t.Fatalf("сторонній вміст має відхилятись: %v", err)
 	}
 
-	// не-https і не-локальний URL заборонені
 	if _, err := gameAgentFetch("http://example.com/a.jar", 10); err == nil {
 		t.Fatal("http до зовнішнього хоста має бути заборонено")
 	}
 }
-
-// ── агент підкладається лише в запуски ШІ ──
 
 func TestAIGameJVMArgsOnlyForAIAccount(t *testing.T) {
 	dir := t.TempDir()
@@ -297,14 +287,12 @@ func TestGameControlAskIsOncePerSession(t *testing.T) {
 	if msg := a.aiAskCheck("game_key", args, st); msg != "" {
 		t.Fatalf("згода діє на весь сеанс: %q", msg)
 	}
-	// вимкнене питання — без згоди
 	aiGames.mu.Lock()
 	aiGames.m[aiSessKey("p", "Claude")].Approved = false
 	aiGames.mu.Unlock()
 	if msg := a.aiAskCheck("game_key", args, aiAgentState{Ask: map[string]bool{"gameControl": false}}); msg != "" {
 		t.Fatalf("питання вимкнено: %q", msg)
 	}
-	// немає сесії → не наша справа (інструмент поверне свою помилку)
 	if msg := a.aiAskCheck("game_key", map[string]any{"pack_id": "nope"}, st); msg != "" {
 		t.Fatalf("без сесії: %q", msg)
 	}
@@ -353,7 +341,6 @@ func TestAIIdentityFromInitializeAndSkinNicks(t *testing.T) {
 	if aiIsKnownAINick("Steve") || aiIsKnownAINick("Gemini") {
 		t.Error("невідомий нік не отримує скін агента")
 	}
-	// під час гри ШІ ідентичність не змінюється
 	aiGames.mu.Lock()
 	aiGames.m = map[string]*aiGameSession{aiSessKey("p", "Claude"): {PackID: "p", Nick: "Claude", Started: time.Now()}}
 	aiGames.mu.Unlock()
@@ -362,7 +349,6 @@ func TestAIIdentityFromInitializeAndSkinNicks(t *testing.T) {
 	if a.aiAgentNickNow() != "Claude" {
 		t.Fatal("поки йде гра ШІ, нік не змінюється")
 	}
-	// агент сам обирає нік — але не під час гри
 	if err := a.aiAgentSetNick("MyBot"); err == nil {
 		t.Fatal("під час гри нік змінювати не можна")
 	}
@@ -398,17 +384,14 @@ func TestEnsureAgentFresh(t *testing.T) {
 	defer func() { gameAgentReleaseBase = prevBase }()
 	reset := func() { agentCheck.mu.Lock(); agentCheck.last = time.Time{}; agentCheck.mu.Unlock() }
 
-	// автооновлення вимкнено: мережі не чіпає
 	reset()
 	if note := a.aiEnsureAgentFresh(false); !strings.Contains(note, "автооновлення вимкнено") || sumHits+jarHits != 0 {
 		t.Fatalf("вимкнено: %q hits=%d/%d", note, sumHits, jarHits)
 	}
-	// увімкнено, агента немає → встановлюється
 	reset()
 	if note := a.aiEnsureAgentFresh(true); !strings.Contains(note, "оновлено") || !a.GetAIGameAgentStatus().Installed {
 		t.Fatalf("встановлення: %q", note)
 	}
-	// той самий SHA → jar не качається, і перевірка не частіша за інтервал
 	reset()
 	jarHits, sumHits = 0, 0
 	if note := a.aiEnsureAgentFresh(true); note != "" || jarHits != 0 || sumHits != 1 {
@@ -417,7 +400,6 @@ func TestEnsureAgentFresh(t *testing.T) {
 	if note := a.aiEnsureAgentFresh(true); note != "" || sumHits != 1 {
 		t.Fatalf("троттлінг: %q sumHits=%d", note, sumHits)
 	}
-	// на сервері нова версія → оновлення
 	jar = makeJar(t, func() map[string][]byte {
 		m := goodJarEntries()
 		m["META-INF/MANIFEST.MF"] = []byte("Manifest-Version: 1.0\nPremain-Class: dev.shaurma.agent.Agent\nCan-Retransform-Classes: true\nImplementation-Version: 9.9.10\n")
@@ -429,13 +411,11 @@ func TestEnsureAgentFresh(t *testing.T) {
 	if note := a.aiEnsureAgentFresh(true); !strings.Contains(note, "9.9.10") || a.GetAIGameAgentStatus().Version != "9.9.10" {
 		t.Fatalf("оновлення: %q %+v", note, a.GetAIGameAgentStatus())
 	}
-	// збій мережі не блокує запуск
 	srv.Close()
 	reset()
 	if note := a.aiEnsureAgentFresh(true); !strings.Contains(note, "працюємо з встановленою") {
 		t.Fatalf("збій мережі: %q", note)
 	}
-	// local-only: мережі не чіпає
 	if err := os.MkdirAll(backendInitConfig.InstallDir, 0o755); err == nil {
 		_ = os.WriteFile(filepath.Join(backendInitConfig.InstallDir, "local-only.flag"), []byte("x"), 0o644)
 	}
@@ -457,7 +437,6 @@ func TestAIHumanLabels(t *testing.T) {
 	}
 	for tool := range aiToolCat {
 		if aiToolHuman[tool] == "" && tool != "update_game_agent" {
-			// не обов'язково для всіх, але ключові мають людську назву
 			continue
 		}
 	}
@@ -512,7 +491,6 @@ func TestEmbeddedAISkinIsValidPNG(t *testing.T) {
 	if len(aiAgentSkinPNG) < 100 || !bytes.HasPrefix(aiAgentSkinPNG, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatal("скін агента має бути PNG")
 	}
-	// IHDR: ширина/висота 64×64
 	w := int(aiAgentSkinPNG[16])<<24 | int(aiAgentSkinPNG[17])<<16 | int(aiAgentSkinPNG[18])<<8 | int(aiAgentSkinPNG[19])
 	h := int(aiAgentSkinPNG[20])<<24 | int(aiAgentSkinPNG[21])<<16 | int(aiAgentSkinPNG[22])<<8 | int(aiAgentSkinPNG[23])
 	if w != 64 || (h != 64 && h != 32) {
@@ -546,7 +524,6 @@ func TestUpdateGameAgentRefusedInLocalOnlyBuild(t *testing.T) {
 	if fetched {
 		t.Fatal("мережу не можна чіпати в local-only збірці")
 	}
-	// агент, покладений збіркою у game-agent, використовується як є
 	d := filepath.Join(backendInitConfig.InstallDir, "game-agent")
 	_ = os.MkdirAll(d, 0o755)
 	_ = os.WriteFile(filepath.Join(d, gameAgentJarName), makeJar(t, goodJarEntries()), 0o644)

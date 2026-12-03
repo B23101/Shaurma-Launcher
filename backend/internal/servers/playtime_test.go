@@ -38,11 +38,11 @@ func TestReadPlayerPlaytimes(t *testing.T) {
 		`[{"name":"Steve","uuid":"11111111-1111-1111-1111-111111111111","expiresOn":"x"}]`)
 	st := filepath.Join(dir, "mapa", "stats")
 	write(t, filepath.Join(st, "11111111-1111-1111-1111-111111111111.json"),
-		`{"stats":{"minecraft:custom":{"minecraft:play_time":72000}}}`) // 1 год
+		`{"stats":{"minecraft:custom":{"minecraft:play_time":72000}}}`)
 	write(t, filepath.Join(st, "22222222-2222-2222-2222-222222222222.json"),
-		`{"stats":{"minecraft:custom":{"minecraft:play_time":24000}}}`) // 20 хв, нік невідомий
+		`{"stats":{"minecraft:custom":{"minecraft:play_time":24000}}}`)
 	write(t, filepath.Join(st, "33333333-3333-3333-3333-333333333333.json"),
-		`{"stats":{}}`) // нуль → пропуск
+		`{"stats":{}}`)
 
 	got := ReadPlayerPlaytimes(dir)
 	if len(got) != 2 {

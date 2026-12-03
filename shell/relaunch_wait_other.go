@@ -7,9 +7,7 @@ import (
 	"syscall"
 )
 
-// processAlive — не-Windows fallback (як backend/process_health_other.go):
-// сигнал 0 до процесу. Якщо процес живий — сигнал «доставляється» без
-// помилки; інакше os.FindProcess/Signal повертає помилку (ESRCH).
+// processAlive — не-Windows fallback (як backend/process_health_other.go): сигнал 0 до процесу.
 func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false

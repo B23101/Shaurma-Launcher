@@ -3,6 +3,7 @@ package modstore
 import (
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/fsutil"
 	"testing"
 )
 
@@ -23,7 +24,7 @@ func TestHashDirDedupesKnownOnly(t *testing.T) {
 	known := func(hs []string) (map[string]bool, error) {
 		out := map[string]bool{}
 		for _, h := range hs {
-			s, _ := fileSHA1(filepath.Join(b, "x.jar"))
+			s, _ := fsutil.SHA1File(filepath.Join(b, "x.jar"))
 			if h == s {
 				out[h] = true
 			}

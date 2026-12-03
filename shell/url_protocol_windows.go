@@ -10,13 +10,6 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// Схема shaurma:// (запрошення в друзі з сайту) реєструється установлювачем
-// (installer/installer.iss, [Registry]). Але лаунчер, який оновився сам через
-// вбудоване оновлення, установлювач не запускає — у старих установках схеми
-// немає, і браузер не пропонує «Відкрити Shaurma Launcher?». Тому під час
-// запуску лаунчер відновлює ті самі ключі в HKCU (без прав адміністратора).
-// Пишемо лише свої ключі й лише коли вони відсутні або ведуть на інший exe.
-
 const urlProtocolKey = `Software\Classes\shaurma`
 
 func urlProtocolCommand(exe string) string {

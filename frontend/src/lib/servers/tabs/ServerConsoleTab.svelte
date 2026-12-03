@@ -1,20 +1,11 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Вкладка "Консоль" сторінки сервера ───────────────────────────────
-  // Обгортка навколо ConsoleView + ConsoleInput. Буфер логів і підписка
-  // на server:line/server:status/server:install-progress живуть у хуку
-  // useServerConsole — цей файл лише малює toolbar/термінал/інпут і
-  // тримає локальний UI-стан (фільтр, пошук, ШІ-аналіз крашу).
-  //
-  // remoteServer — ця сама вкладка для сервера друга: рядки й команди йдуть
-  // через віддалений канал (remoteServers.svelte.ts), а дії, яких у друга
-  // нема (окреме вікно, ШІ-аналіз, гравці), приховано.
   import { App } from '../../wails'
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { t } from '../../i18n.svelte'
-  import PagedConsole from '../../PagedConsole.svelte'
-  import type { ConsolePage } from '../../consolePage'
+  import PagedConsole from '../../launch/PagedConsole.svelte'
+  import type { ConsolePage } from '../../launch/consolePage'
   import ConsoleView from '../components/ConsoleView.svelte'
   import ConsoleInput from '../components/ConsoleInput.svelte'
   import { useServerConsole } from '../hooks/useServerConsole.svelte'
@@ -26,35 +17,20 @@
   let {
     serverId = '',
     serverColor = 'var(--orange)',
-    autoStart = false,
-    // standalone — ця сама консоль у ОКРЕМОМУ вікні (ServerConsoleWindow):
-    // тут немає банера сторінки сервера, тож кнопки Старт/Стоп/Kill —
-    // ЄДИНЕ місце, де їх видно. У вбудованій вкладці вони навмисно
-    // приховані (дублювали банер і лише заплутували — «нащо кнопки
-    // запуску в розділі, коли поруч банер з тими самими»).
     standalone = false,
-    // preflight — «розумний аналізатор» перед стартом (див.
-    // ServerPreflightModal): повертає false, якщо людина скасувала запуск
-    // або аналізатор знайшов блокер. Пусто/null = стартувати одразу
-    // (окреме вікно консолі працює без модалки — там її ніде показати).
-    preflight = null,
     remoteServer = null,
   }: {
     serverId?: string
     serverColor?: string
-    autoStart?: boolean
     standalone?: boolean
-    preflight?: (() => Promise<boolean>) | null
     remoteServer?: RemoteServer | null
   } = $props()
 
-  // Режим фіксований на час монтування (сторінка перемонтовує вкладку за ключем).
   const isRemote = !!untrack(() => remoteServer)
   const console_ = isRemote ? null : useServerConsole(() => serverId)
 
-  // ── Віддалена консоль (сервер друга) ──
   const remoteMine = $derived(!!remoteServer && remote.consoleFor?.ownerId === remoteServer.ownerId && remote.consoleFor?.id === remoteServer.id)
-  let remoteCleared = $state(0) // «Очистити» в друга — локально ховаємо вже показане
+  let remoteCleared = $state(0)
   const remoteLines = $derived<LogLine[]>(remoteMine
     ? remote.lines.slice(remoteCleared).map(l => ({ id: l.i, time: l.t, level: l.l, text: l.x }))
     : [])
@@ -72,14 +48,12 @@
   $effect(() => { App.GetSettings().then(s => { consoleSettings = s }).catch(() => {}) })
   const loadPage = (offset: number, limit: number, level: string, query: string, after: number) =>
     App.GetServerConsolePage(serverId, offset, limit, level, query, after)
-  const lines = $derived(isRemote ? remoteLines : console_!.lines)
   const status = $derived(isRemote ? (remoteServer?.state || 'stopped') : console_!.status)
   const installProgress = $derived(console_?.installProgress ?? null)
   const canSend = $derived(!isRemote || (!!remoteServer?.canExec && !remote.ended))
-  function addLine(level: string, text: string) { console_?.addLine(level, text) }
   function clearLines() {
     if (isRemote) remoteCleared = remote.lines.length
-    else { clearedAfter = pageStats.lastId; console_!.clear() }
+    else clearedAfter = pageStats.lastId
   }
 
   let filter = $state<'all' | 'info' | 'warn' | 'error'>('all')
@@ -90,65 +64,28 @@
 
   const installing = $derived(status === 'installing')
   const running = $derived(status === 'running')
-  const errorCount = $derived(isRemote ? lines.filter(l => l.level === 'error').length : pageStats.errors)
-  const warnCount = $derived(isRemote ? lines.filter(l => l.level === 'warn').length : pageStats.warnings)
+  const errorCount = $derived(isRemote ? remoteLines.filter(l => l.level === 'error').length : pageStats.errors)
+  const warnCount = $derived(isRemote ? remoteLines.filter(l => l.level === 'warn').length : pageStats.warnings)
 
-  // Автоскрол живе всередині ConsoleView (він сам знає, чи користувач
-  // унизу, і сам тримає «прилипання» до дна). Тут лише передаємо розмір
-  // шрифту — і жодних requestAnimationFrame з батька.
 
-  // autoStart — сторінка щойно відкрилась одразу після створення сервера
-  // з увімкненою опцією «Створити й одразу запустити» — стартуємо самі,
-  // щойно бачимо, що сервер ще stopped.
-  //
-  // ВАЖЛИВО: чекаємо console_.statusLoaded, а не лише console_.status
-  // === 'stopped' — доки реальний статус не прийшов з бекенду
-  // (GetServerStatus), хук показує ДЕФОЛТНЕ значення "stopped", яке НЕ
-  // означає, що сервер справді зупинений. Без цієї перевірки автостарт
-  // міг спрацювати ще раз для вже запущеного сервера (напр. якщо
-  // сторінку відкрили повторно, поки автозапуск з попереднього разу ще
-  // триває) — бекенд тоді відповідає помилкою "сервер вже запущено".
-  let autoStartFired = false
-  $effect(() => {
-    if (autoStart && !autoStartFired && serverId && console_?.statusLoaded && status === 'stopped') {
-      autoStartFired = true
-      startServer()
-    }
-  })
-
-  // starting — захист від подвійного натискання/подвійного виклику:
-  // поки попередній App.StartServer ще не відповів, повторні виклики
-  // (кнопка "Старт" ще раз, або автостарт) ігноруються замість того,
-  // щоб бекенд повертав "сервер вже запущено".
   let starting = false
   async function startServer() {
     if (starting || running || installing) return
-    // Аналізатор перед стартом: людина бачить порт/RAM/Java/EULA/диск і
-    // вирішує — продовжити чи ні (можна ще й «більше не показувати»).
-    if (preflight) {
-      let ok = false
-      try { ok = await preflight() } catch { ok = true }
-      if (!ok) return
-    }
     starting = true
-    try { addLine('system', t('servers.console.sysStarting')); await App.StartServer(serverId) }
-    catch (e: any) { addLine('error', `[ERROR] ${e}`); toast(String(e), 'error') }
+    try { await App.StartServer(serverId) }
+    catch (e) { toast(String(e), 'error') }
     finally { starting = false }
   }
   async function stopServer() {
-    try { addLine('system', t('servers.console.sysStopping')); await App.StopServer(serverId, true) }
-    catch (e: any) { addLine('error', `[ERROR] ${e}`) }
+    try { await App.StopServer(serverId, true) }
+    catch (e) { toast(String(e), 'error') }
   }
   async function killServer() {
-    // Kill доступний і під час starting/installing (саме тоді він єдиний
-    // спосіб зупинити сервер, що «завис» на встановленні ядра/Java).
     try { await App.StopServer(serverId, false) }
-    catch (e: any) { addLine('error', `[ERROR] ${e}`) }
+    catch (e) { toast(String(e), 'error') }
   }
 
-  // Кнопка «у вікні»: у вбудованій вкладці відкриває/фокусує окреме
-  // вікно консолі САМЕ цього сервера (як у збірках); у standalone-режимі
-  // кнопки немає — це вже те вікно.
+  // Кнопка «у вікні»: у вбудованій вкладці відкриває/фокусує окреме вікно консолі саме цього сервера (як у збірках); у.
   function toggleWindow() {
     App.ToggleServerConsoleWindow(serverId).catch((e: any) => toast(String(e), 'error'))
   }
@@ -156,8 +93,7 @@
   function sendCmd(cmd: string) {
     if (!running || !canSend) return
     if (isRemote) { void remoteSend(cmd); return }
-    addLine('system', `> ${cmd}`)
-    App.SendServerCommand(serverId, cmd).catch((e: any) => addLine('error', `[ERROR] ${e}`))
+    App.SendServerCommand(serverId, cmd).catch(e => toast(String(e), 'error'))
   }
 
   async function analyzeCrash() {
@@ -172,7 +108,7 @@
   }
 
   async function copyAll() {
-    const all = isRemote ? lines : (await App.GetServerConsoleSnapshot(serverId)).filter(l => l.id > clearedAfter)
+    const all = isRemote ? remoteLines : (await App.GetServerConsoleSnapshot(serverId)).filter(l => l.id > clearedAfter)
     const text = all.map(l => `[${l.time}] [${l.level.toUpperCase()}] ${l.text}`).join('\n')
     navigator.clipboard.writeText(text).catch(() => {})
     toast(t('servers.console.copied'), 'success')
@@ -189,11 +125,9 @@
 </script>
 
 <div class="sct" class:standalone style="--pcol:{serverColor}">
-  <!-- Toolbar: рівні, пошук, дії. Стиль такий самий, що в GameConsole. -->
   <div class="sct-tools">
-    <!-- Фільтри-пігулки як .fchip у GameConsole: нейтральні, без кольорових точок (OLED). -->
     <div class="gc-seg" role="tablist">
-      <button class="fchip" class:active={filter === 'all'} onclick={() => filter = 'all'}>{t('servers.console.all')} <span class="fchip-n">{isRemote ? lines.length : pageStats.count}</span></button>
+      <button class="fchip" class:active={filter === 'all'} onclick={() => filter = 'all'}>{t('servers.console.all')} <span class="fchip-n">{isRemote ? remoteLines.length : pageStats.count}</span></button>
       <button class="fchip" class:active={filter === 'info'} onclick={() => filter = 'info'}>Info</button>
       <button class="fchip fc-warn" class:active={filter === 'warn'} onclick={() => filter = 'warn'}>Warn <span class="fchip-n">{warnCount}</span></button>
       <button class="fchip fc-err" class:active={filter === 'error'} onclick={() => filter = 'error'}>Errors <span class="fchip-n">{errorCount}</span></button>
@@ -206,9 +140,6 @@
       {/if}
     </div>
     <div class="sct-right">
-      <!-- Старт/Стоп/Kill — ЛИШЕ в окремому вікні (тут немає банера
-           сторінки, який ними керує). У вбудованій вкладці вони зайві:
-           ті самі кнопки є на банері сервера. -->
       {#if standalone}
         {#if running}
           <button class="btn btn-ghost btn-sm" onclick={stopServer}><i class="ti ti-player-stop"></i> {t('servers.console.stop')}</button>
@@ -263,7 +194,7 @@
 
   {#if isRemote}
   <ConsoleView
-    {lines}
+    lines={remoteLines}
     {filter}
     {search}
     emptyIcon={running ? 'ti-terminal' : 'ti-server-off'}
@@ -274,18 +205,6 @@
       wrap={consoleSettings.consoleWrap} fontSize={consoleSettings.consoleFontSize}
       colorInfo={consoleSettings.consoleInfoColor} colorWarn={consoleSettings.consoleWarnColor} colorError={consoleSettings.consoleErrorColor}
       onStats={(p: ConsolePage) => { pageStats = { count: p.count, errors: p.errors, warnings: p.warnings, lastId: p.lastId } }} />
-    <!-- Локальні рядки (команди, «Запуск сервера…», помилки старту): їх нема в
-         буфері бекенду, тож PagedConsole їх не показує — малюємо окремо, у стилі консолі. -->
-    {#if lines.length > 0}
-      <div class="sct-local" style="font-size:{consoleSettings.consoleFontSize}px">
-        {#each lines as line (line.id)}
-          <div class="sct-local-line"
-               style="color:{line.level === 'error' ? consoleSettings.consoleErrorColor : line.level === 'warn' ? consoleSettings.consoleWarnColor : line.level === 'system' ? 'var(--text-dim)' : consoleSettings.consoleInfoColor}">
-            <span class="sct-local-ts">{line.time}</span><span class="sct-local-msg">{line.text}</span>
-          </div>
-        {/each}
-      </div>
-    {/if}
   {/if}
 
   {#if aiState !== 'idle' && aiText}
@@ -305,16 +224,12 @@
 </div>
 
 <style>
-  /* width:100% + min-width:0 — консоль у вкладці мусить займати ВСЮ
-     ширину контейнера: раніше flex-ланцюг міг стискати її по контенту
-     (довгі рядки з word-break розтягували «тіньову» мінімальну ширину). */
   .sct {
     display: flex; flex-direction: column; height: 100%; width: 100%;
     min-width: 0; min-height: 0;
     background: var(--bg-panel); border-radius: 14px; overflow: hidden;
     border: 1px solid var(--border);
   }
-  /* Окреме вікно: без картки-рамки — консоль на все вікно, як .gc.standalone. */
   .sct.standalone {
     border: none; border-radius: 0;
     background:
@@ -323,7 +238,6 @@
       var(--bg-app);
   }
 
-  /* Тулбар — той самий словник, що .gc-tools у GameConsole. */
   .sct-tools {
     display: flex; align-items: center; gap: 6px; padding: 9px 14px;
     border-bottom: 1px solid var(--border); flex-wrap: wrap;
@@ -379,14 +293,6 @@
   .sct-install-fill { height: 100%; border-radius: 2px; background: var(--pcol, var(--orange)); transition: width .3s ease; }
   .sct-install-fill.sct-install-indet { width: 40%; animation: sct-install-slide 1.8s ease-in-out infinite; }
   @keyframes sct-install-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
-
-  .sct-local {
-    max-height: 96px; overflow: auto; flex-shrink: 0; padding: 6px 14px;
-    border-top: 1px solid var(--border); font-family: var(--font-mono);
-    user-select: text; -webkit-user-select: text;
-  }
-  .sct-local-line { display: flex; gap: 10px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .sct-local-ts { opacity: .5; flex-shrink: 0; user-select: none; -webkit-user-select: none; }
 
   .sct-ai {
     border-top: 1px solid var(--border); padding: 10px 12px;

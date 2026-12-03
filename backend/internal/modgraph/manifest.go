@@ -1,18 +1,4 @@
 // Package modgraph — граф залежностей модів за маніфестами всередині jar.
-//
-// Порт логіки «дерева залежностей» з Nivora Launcher (mod_dependencies.py):
-// читаємо fabric.mod.json, quilt.mod.json, META-INF/(neoforge.)mods.toml та
-// mcmod.info БЕЗ мережі, тож граф будується і для локальних модів. Сам
-// лоадер, гра та Java (minecraft, fabricloader, java…) відфільтровані як шум.
-//
-// Розширення відносно Nivora (потрібні, щоб не показувати хибних «відсутніх»):
-//   - враховуються "provides" (Fabric API закриває десятки під-ID);
-//   - враховуються вкладені jar (jar-in-jar: META-INF/jars, META-INF/jarjar);
-//   - вимкнені моди (*.jar.disabled) не задовольняють залежності, але
-//     підказується, що залежність лише вимкнена.
-//
-// Пакет не залежить від решти лаунчера (лише stdlib), тож тестується окремо
-// і використовується і графом, і рушієм авто-починки (internal/autorepair).
 package modgraph
 
 import (
@@ -26,18 +12,13 @@ import (
 )
 
 const (
-	// maxManifestBytes — ліміт розміру одного маніфесту (захист від zip-бомб).
-	maxManifestBytes = 256 * 1024
-	// maxNestedJars / maxNestedJarBytes — обмеження на jar-in-jar.
+	maxManifestBytes  = 256 * 1024
 	maxNestedJars     = 160
 	maxNestedJarBytes = 12 * 1024 * 1024
-	// maxPackages — скільки пакетів класів мода запам'ятовуємо (для зведення
-	// стека помилки до конкретного jar).
-	maxPackages = 64
+	maxPackages       = 64
 )
 
-// NoiseIDs — ідентифікатори, які завжди «є» (лоадер, гра, Java) і ніколи не
-// лежать у mods/ окремим jar; у графі й діагностиці вони ігноруються.
+// NoiseIDs — ідентифікатори, які завжди «є» (лоадер, гра, Java) і ніколи не лежать у mods/ окремим jar.
 var NoiseIDs = map[string]bool{
 	"minecraft": true, "fabricloader": true, "fabric-loader": true, "fabric_loader": true,
 	"quilt_loader": true, "quilt-loader": true, "quiltloader": true, "quilt_base": true,
@@ -54,31 +35,22 @@ type Dependency struct {
 
 // Manifest — розібрані метадані одного jar.
 type Manifest struct {
-	ModID   string `json:"modId"`
-	Name    string `json:"name"`
-	Version string `json:"version"`
-	// Description — короткий опис мода з маніфесту (для підказки в дереві).
-	Description string `json:"description,omitempty"`
-	// Loader — лоадер основного маніфесту: fabric | quilt | forge | neoforge.
-	Loader string `json:"loader"`
-	// Loaders — усі лоадери, формати яких присутні в jar (мульти-лоадерні моди).
+	ModID        string       `json:"modId"`
+	Name         string       `json:"name"`
+	Version      string       `json:"version"`
+	Description  string       `json:"description,omitempty"`
+	Loader       string       `json:"loader"`
 	Loaders      []string     `json:"loaders"`
 	Dependencies []Dependency `json:"dependencies"`
 	Breaks       []string     `json:"breaks,omitempty"`
-	// Provides — додаткові mod-ID, які цей jar теж закриває (fabric "provides").
-	Provides []string `json:"provides,omitempty"`
-	// Embedded — mod-ID вкладених jar (jar-in-jar), які теж доступні грі.
-	Embedded []string `json:"embedded,omitempty"`
-	// MixinConfigs — *.mixins.json у корені jar (імена в нижньому регістрі).
-	MixinConfigs []string `json:"mixinConfigs,omitempty"`
-	// Packages — перші 3 сегменти пакетів класів (для зіставлення зі стеком).
-	Packages []string `json:"packages,omitempty"`
-	// Corrupted — jar не відкривається як zip-архів.
-	Corrupted bool `json:"corrupted"`
+	Provides     []string     `json:"provides,omitempty"`
+	Embedded     []string     `json:"embedded,omitempty"`
+	MixinConfigs []string     `json:"mixinConfigs,omitempty"`
+	Packages     []string     `json:"packages,omitempty"`
+	Corrupted    bool         `json:"corrupted"`
 }
 
-// ReadJar відкриває jar і повертає його маніфест. Ніколи не панікує: для
-// пошкодженого файлу повертає Manifest{Corrupted: true}.
+// ReadJar відкриває jar і повертає його маніфест.
 func ReadJar(path string) Manifest {
 	zr, err := zip.OpenReader(path)
 	if err != nil {
@@ -120,7 +92,6 @@ func readArchive(zr *zip.Reader, withNested bool) Manifest {
 		m.Packages = append(m.Packages, p)
 	}
 
-	// Лоадери за наявними форматами.
 	if files["fabric.mod.json"] != nil {
 		loaders["fabric"] = true
 	}
@@ -139,7 +110,6 @@ func readArchive(zr *zip.Reader, withNested bool) Manifest {
 		}
 	}
 
-	// Пріоритет, як у mods.Manager: TOML > Fabric > Quilt > mcmod.info.
 	parsers := []struct {
 		name   string
 		parser func([]byte) *Manifest
@@ -194,8 +164,6 @@ func readArchive(zr *zip.Reader, withNested bool) Manifest {
 			continue
 		}
 		im := readArchive(inner, false)
-		// Обгортка без власних метаданих (Sinytra Connector): сам мод — це
-		// вкладений jar з Embedded-Dependencies-Mod у MANIFEST.MF.
 		if m.ModID == "" && im.ModID != "" && embedPath != "" && f.Name == embedPath {
 			m.ModID, m.Name, m.Version, m.Description = im.ModID, im.Name, im.Version, im.Description
 			m.Loader, m.Loaders = im.Loader, im.Loaders
@@ -210,8 +178,7 @@ func readArchive(zr *zip.Reader, withNested bool) Manifest {
 	return m
 }
 
-// embeddedModPath — шлях вкладеного jar-мода з MANIFEST.MF
-// (Embedded-Dependencies-Mod) або "", якщо такого ключа немає.
+// embeddedModPath — шлях вкладеного jar-мода з MANIFEST.MF (Embedded-Dependencies-Mod) або "".
 func embeddedModPath(files map[string]*zip.File) string {
 	f := files["META-INF/MANIFEST.MF"]
 	if f == nil {
@@ -242,8 +209,6 @@ func readMember(f *zip.File) []byte {
 	}
 	return data
 }
-
-// ── fabric.mod.json ──────────────────────────────────────────────────────
 
 func constraintText(v any) string {
 	switch x := v.(type) {
@@ -290,8 +255,6 @@ func parseFabric(raw []byte) *Manifest {
 	m.Breaks = sortedKeys(v.Breaks)
 	return m
 }
-
-// ── quilt.mod.json ───────────────────────────────────────────────────────
 
 func parseQuilt(raw []byte) *Manifest {
 	var v struct {
@@ -341,8 +304,6 @@ func parseQuilt(raw []byte) *Manifest {
 	return m
 }
 
-// ── META-INF/mods.toml та neoforge.mods.toml ─────────────────────────────
-
 var (
 	tomlSectionRe = regexp.MustCompile(`(?m)^\s*\[\[?[\w.\-"]+\]?\]\s*$`)
 	tomlModsRe    = regexp.MustCompile(`(?m)^\s*\[\[mods\]\]\s*$`)
@@ -356,8 +317,7 @@ var (
 	tomlMandRe    = regexp.MustCompile(`(?m)^\s*mandatory\s*=\s*(\w+)`)
 )
 
-// sectionBody повертає текст від заголовка (loc — індекси збігу) до наступного
-// заголовка секції.
+// sectionBody повертає текст від заголовка (loc — індекси збігу) до наступного заголовка секції.
 func sectionBody(text string, loc []int) string {
 	rest := text[loc[1]:]
 	if next := tomlSectionRe.FindStringIndex(rest); next != nil {
@@ -419,8 +379,6 @@ func parseTOML(raw []byte) *Manifest {
 	return m
 }
 
-// ── mcmod.info ───────────────────────────────────────────────────────────
-
 var mcmodIDRe = regexp.MustCompile(`^([A-Za-z][\w.\-]*)`)
 
 func parseMcmod(raw []byte) *Manifest {
@@ -430,7 +388,6 @@ func parseMcmod(raw []byte) *Manifest {
 		Version         string   `json:"version"`
 		UseDependencies []string `json:"useDependencies"`
 	}
-	// mcmod.info — або масив, або {"modList":[...]}.
 	var list []struct {
 		ModID           string   `json:"modid"`
 		Name            string   `json:"name"`
@@ -470,8 +427,6 @@ func parseMcmod(raw []byte) *Manifest {
 	}
 	return m
 }
-
-// ── допоміжне ────────────────────────────────────────────────────────────
 
 func clip(s string, n int) string {
 	if len(s) <= n {

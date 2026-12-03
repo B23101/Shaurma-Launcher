@@ -1,5 +1,4 @@
-// ТІ САМІ вектори, що в Go: backend/internal/social/bio_test.go і vps/internal/accounts/profile_test.go.
-// [назва, вхід, очікуваний вихід, ok]
+// ТІ самі вектори, що в Go: backend/internal/social/bio_test.go і vps/internal/accounts/profile_test.go.
 const rep = (s: string, n: number) => s.repeat(n)
 export const BIO_VECTORS: [string, string, string, boolean][] = [
   ['звичайний', 'Люблю шаурму', 'Люблю шаурму', true],

@@ -2,12 +2,6 @@
 
 package main
 
-// crash_dialog_windows.go — showStartupCrashDialog для Windows: нативний
-// MessageBox через golang.org/x/sys/windows. НЕ залежить від WebView2 чи
-// Wails runtime — критично, бо паніка в main() може статись ДО того, як
-// той runtime встиг піднятись, тобто showFatalError (яка створює
-// Wails-вікно) тут ще не спрацює.
-
 import (
 	"fmt"
 

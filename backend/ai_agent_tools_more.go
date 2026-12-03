@@ -1,12 +1,5 @@
 package main
 
-// ai_agent_tools_more.go — ще інструменти ШІ-агента: шляхи, міграція модів між
-// збірками, знімки світів з позначкою автора, аналітика й розміри, стиль збірки,
-// сортування й групування, мережа проксі (Velocity) та файли серверів.
-//
-// Ті самі межі, що й в ai_agent_api.go: нічого не видаляється (розформування
-// папки лише прибирає групування, самі збірки лишаються), жодних акаунтів/ключів.
-
 import (
 	"encoding/json"
 	"errors"
@@ -59,7 +52,6 @@ func aiPinned(a *App) []string {
 }
 
 func init() {
-	// ═══ Вхід у світ / на сервер при запуску (для тестів продуктивності) ═══
 	regTool(aiTool{
 		name: "list_build_worlds", desc: "Одиночні світи збірки (теки saves/) — з них можна обрати світ для автовходу.",
 		props: map[string]string{"pack_id": "id збірки"}, required: []string{"pack_id"},
@@ -107,7 +99,6 @@ func init() {
 		},
 	})
 
-	// ═══ Шляхи ═══
 	regTool(aiTool{
 		name: "get_build_paths", desc: "Де на диску лежить збірка: коренева тека, .minecraft, mods, config, saves, logs, crash-reports, resourcepacks, shaderpacks.",
 		props: map[string]string{"pack_id": "id збірки"}, required: []string{"pack_id"},
@@ -143,7 +134,6 @@ func init() {
 		},
 	})
 
-	// ═══ Міграція модів між збірками ═══
 	regTool(aiTool{
 		name: "migrate_mods", desc: "Перенести моди з однієї збірки в іншу з підбором сумісних версій під версію MC і лоадер цілі. Спершу dry_run=true (за замовч.): показує, що знайдено / не знайдено / вже є.",
 		props:    map[string]string{"source_id": "збірка-джерело", "target_id": "збірка-ціль", "dry_run": "(bool) true — лише звіт, нічого не ставити"},
@@ -216,7 +206,6 @@ func init() {
 		},
 	})
 
-	// ═══ Знімки світів і бекапи (з автором) ═══
 	regTool(aiTool{
 		name: "list_world_snapshots", desc: "Знімки світів збірки: назва, дата, розмір і хто створив (user чи ШІ-агент).",
 		props: map[string]string{"pack_id": "id збірки"}, required: []string{"pack_id"},
@@ -269,7 +258,6 @@ func init() {
 		},
 	})
 
-	// ═══ Аналітика та розміри ═══
 	regTool(aiTool{
 		name: "get_playtime_analytics", desc: "Аналітика ігрового часу за періодами (7 днів, тижні, місяці, роки), сесії, топ збірок. Показує, якими збірками справді користуються.",
 		props: map[string]string{"account_name": "нік гравця (порожньо — усі)"},
@@ -292,7 +280,6 @@ func init() {
 		},
 	})
 
-	// ═══ Стиль збірки ═══
 	regTool(aiTool{
 		name: "set_build_style", desc: "Оформлення кастомної збірки: назва, опис, колір картки (#RRGGBB), іконка-пресет Tabler (напр. ti-sword, ti-flame, ti-cpu). Передавайте лише змінювані поля.",
 		props:    map[string]string{"pack_id": "id збірки", "name": "нова назва", "description": "опис", "color": "#RRGGBB", "icon": "ti-… пресет"},
@@ -341,7 +328,6 @@ func init() {
 		},
 	})
 
-	// ═══ Сортування й групування ═══
 	regTool(aiTool{
 		name: "get_build_layout", desc: "Порядок збірок у списку, закріплені та папки (групи) збірок.",
 		run: func(a *App, g argMap) (any, error) {
@@ -370,7 +356,7 @@ func init() {
 			for _, v := range a.GetBuilds() {
 				rows = append(rows, row{v.Build.ID, strings.ToLower(v.Build.Name), v.Build.MCVersion})
 			}
-			cmp := func(x, y row) int { // -1, 0, 1 у зростальному порядку
+			cmp := func(x, y row) int {
 				switch by {
 				case "playtime":
 					return cmpInt64(play[x.id], play[y.id])
@@ -500,7 +486,6 @@ func init() {
 		},
 	})
 
-	// ═══ Проксі-мережа (Velocity) і файли серверів ═══
 	regTool(aiTool{
 		name: "network_get", desc: "Мережа проксі (Velocity): сам проксі, учасники-сервери з ролями, зовнішні сервери, налаштування.",
 		props: map[string]string{"proxy_id": "id сервера-проксі"}, required: []string{"proxy_id"},

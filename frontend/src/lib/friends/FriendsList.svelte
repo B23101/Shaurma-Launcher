@@ -1,10 +1,6 @@
 <script lang="ts">
   import { tip as launcherTip } from './tooltip'
 
-  // ── Ліва панель (макет «месенджер»): картка 275px ─────────────────────────
-  // Зверху — пошук і амброва кнопка «+» (меню: додати друга / створити групу).
-  // Далі — банер «Запити в друзі», блок груп, роздільник і друзі. Знизу —
-  // футер «Приватність». Запити відкриваються тут же, в тій самій колонці.
   import { useFriendsStore } from './FriendsStore.svelte'
   import { t } from '../i18n.svelte'
   import { tip } from './tooltip'
@@ -38,19 +34,16 @@
     const people = [...s.filtered, ...s.otherChats.filter((f) => !q || f.nickname.toLowerCase().includes(q))]
     return people.map((f) => ({ key: 'friend:' + f.accountId, name: f.nickname, time: s.activity[f.accountId] || toMs(f.since), friend: f })).sort(byTime)
   })
-  // Порядок «останніх активних» береться з локального кешу ОДРАЗУ (restoreActivity), мережа лише уточнює.
   $effect(() => { void s.me; void gs.me; s.restoreActivity(); gs.restoreActivity() })
   $effect(() => { s.syncActivity([...s.st.friends, ...s.otherChats].map(f => f.accountId)) })
   let waited = $state(false)
   onMount(() => { const id = setTimeout(() => (waited = true), 2500); return () => clearTimeout(id) })
   const orderReady = $derived(waited || (s.activityReady && (gs.loaded ? gs.activityReady || gs.groups.length === 0 : false)))
 
-  // Історію групи вантажимо наперед (наведення з невеликою затримкою або натискання).
   let hoverT: ReturnType<typeof setTimeout> | undefined
   const hoverGroup = (id: string) => { clearTimeout(hoverT); hoverT = setTimeout(() => gs.prefetch(id), 120) }
   const leaveGroup = () => clearTimeout(hoverT)
 
-  // Захист від «клікнув одне — відкрилось інше».
   let pressedKey = ''
   const rowKey = (e: Event) => (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-chat-key]')?.dataset.chatKey ?? ''
   function rememberPress(e: PointerEvent) { pressedKey = rowKey(e) }
@@ -60,16 +53,13 @@
     pressedKey = ''
   }
 
-  // Меню «+»
   let menuOpen = $state(false)
   function onWinDown(e: PointerEvent) { if (menuOpen && !(e.target as HTMLElement | null)?.closest('.fl-add-wrap')) menuOpen = false }
   function onWinKey(e: KeyboardEvent) { if (e.key === 'Escape') menuOpen = false }
 
-  // Запити
   const reqCount = $derived(s.st.invites.length + gs.invites.length)
   const reqPreview = $derived(s.st.invites.length ? s.st.invites.map((i) => clean(i.fromNickname)).join(', ') : t('friends.requests.empty'))
   const inRequests = $derived(s.listTab === 'requests')
-  // Один спільний список (як у Telegram): групи й особисті чати разом, за часом останньої активності.
   const allRows = $derived<ChatRow[]>([...groupRows, ...friendRows].sort(byTime))
   const hasAnyChat = $derived(allRows.length > 0)
 </script>
@@ -181,8 +171,6 @@
 </aside>
 
 <style>
-  /* Ліва панель — самостійна картка 275px (як у макеті): рамка, радіус 16,
-     пошук + «+» зверху, список, футер. Без рейки, табів, фільтрів і ресайзу. */
   .fl { --fl-bg: var(--bg-panel); position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
     background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-lg, 16px); overflow: visible; }
   .fl-top { position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
@@ -215,7 +203,6 @@
   .fl-sh i { font-size: 13px; }
   .fl-sh span { margin-left: auto; font: 700 var(--fs-min)/1 var(--font-mono); letter-spacing: 0; }
 
-  /* Банер «Запити в друзі» — перший елемент списку. */
   .fl-req { display: flex; align-items: center; gap: 10px; width: 100%; flex: 0 0 auto; padding: 10px; margin-bottom: 3px; border-radius: 12px; cursor: pointer; text-align: left; color: var(--text);
     background: rgba(var(--orange-rgb), .08); border: 1px solid rgba(var(--orange-rgb), .25); transition: background .15s, border-color .15s; }
   .fl-req:hover { background: rgba(var(--orange-rgb), .14); border-color: rgba(var(--orange-rgb), .4); }
@@ -231,7 +218,6 @@
   .fl-back i { font-size: 15px; color: var(--orange); }
   .fl-back span:not(.fl-count) { flex: 1; text-align: left; }
 
-  /* Рядок групи — така ж геометрія, як і в друга. */
   .fl-group { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid transparent; border-radius: 12px; background: transparent; color: var(--text); text-align: left; cursor: pointer; transition: background .12s, border-color .12s; }
   .fl-group:hover { background: var(--hover); }
   .fl-group.active { background: rgba(var(--orange-rgb), .12); border-color: rgba(var(--orange-rgb), .3); }
@@ -245,7 +231,6 @@
   .fl-skel { height: 50px; flex: 0 0 auto; border-radius: 12px; background: var(--bg-card); opacity: .6; animation: fl-skel 1.2s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
   @keyframes fl-skel { 50% { opacity: .25; } }
 
-  /* Футер: «Приватність» + дві іконки (оновити зі станом зʼєднання, сповіщення). */
   .fl-foot { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; padding: 8px; border-top: 1px solid var(--border); background: rgba(0, 0, 0, .12); border-radius: 0 0 var(--r-lg, 16px) var(--r-lg, 16px); }
   .fl-priv { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid transparent; border-radius: 11px; background: transparent; cursor: pointer; color: var(--text-mute); font: 500 12.5px var(--font-ui); transition: background .15s, color .15s, border-color .15s; }
   .fl-priv:hover { background: var(--hover); border-color: var(--border); color: var(--orange); }

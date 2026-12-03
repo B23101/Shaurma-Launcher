@@ -18,48 +18,42 @@ import (
 
 // WorldInfo — інформація про світ.
 type WorldInfo struct {
-	Name     string    `json:"name"`     // level-name або ім'я папки
-	Path     string    `json:"path"`     // абсолютний шлях
-	SizeMB   float64   `json:"sizeMB"`   // розмір
-	Modified time.Time `json:"modified"` // час останньої зміни
+	Name     string    `json:"name"`
+	Path     string    `json:"path"`
+	SizeMB   float64   `json:"sizeMB"`
+	Modified time.Time `json:"modified"`
+	Active   bool      `json:"active"`
 }
 
 // BackupInfo — інформація про бекап.
 type BackupInfo struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	SizeMB  float64   `json:"sizeMB"`
-	Created time.Time `json:"created"`
-	World   string    `json:"world"` // який світ
-	// Files — скільки файлів усередині архіву (для UI: «1 234 файли»).
-	// Рахується при створенні бекапу; 0 = невідомо (старий архів).
-	Files int `json:"files,omitempty"`
-	// Auto — бекап створено автоматично (таймером/при зупинці), а не кнопкою.
-	Auto bool `json:"auto,omitempty"`
-	// CreatedBy — хто створив копію, якщо це ШІ-агент (позначку ставить App; порожньо = користувач/авто).
-	CreatedBy string `json:"createdBy,omitempty"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	SizeMB    float64   `json:"sizeMB"`
+	Created   time.Time `json:"created"`
+	World     string    `json:"world"`
+	Files     int       `json:"files,omitempty"`
+	Auto      bool      `json:"auto,omitempty"`
+	CreatedBy string    `json:"createdBy,omitempty"`
 }
 
 // BackupProgress — стан створення бекапу для UI (прогрес-бар).
 type BackupProgress struct {
-	World string `json:"world"`
-	// Stage: preparing (рахуємо файли) | packing (пишемо zip) | done | error.
+	World   string `json:"world"`
 	Stage   string `json:"stage"`
-	Files   int    `json:"files"`   // усього файлів у світі
-	Done    int    `json:"done"`    // уже запаковано файлів
-	Percent int    `json:"percent"` // 0-100, -1 = невідомо
+	Files   int    `json:"files"`
+	Done    int    `json:"done"`
+	Percent int    `json:"percent"`
 	Message string `json:"message"`
-	Path    string `json:"path,omitempty"` // шлях готового zip
+	Path    string `json:"path,omitempty"`
 	Error   string `json:"error,omitempty"`
-	// Auto — бекап створено автоматично (таймер, зупинка/старт сервера).
-	Auto bool `json:"auto,omitempty"`
+	Auto    bool   `json:"auto,omitempty"`
 }
 
 // ListWorlds повертає список світів сервера.
 func ListWorlds(serverDir string) []WorldInfo {
 	var worlds []WorldInfo
 
-	// Читаємо level-name з server.properties (за замовч. "world").
 	levelName := "world"
 	data, err := os.ReadFile(filepath.Join(serverDir, "server.properties"))
 	if err == nil {
@@ -72,7 +66,8 @@ func ListWorlds(serverDir string) []WorldInfo {
 		}
 	}
 
-	// Знаходимо всі папки-світи (з region/ або DIM-).
+	activeName := readLevelName(serverDir)
+
 	entries, err := os.ReadDir(serverDir)
 	if err != nil {
 		return worlds
@@ -83,7 +78,6 @@ func ListWorlds(serverDir string) []WorldInfo {
 		}
 		name := e.Name()
 		dirPath := filepath.Join(serverDir, name)
-		// Перевірка чи це світ: має region/ або DIM* або level.dat
 		if isWorldDir(dirPath) {
 			size := dirSizeMB(dirPath)
 			modTime := dirModTime(dirPath)
@@ -92,11 +86,11 @@ func ListWorlds(serverDir string) []WorldInfo {
 				Path:     dirPath,
 				SizeMB:   size,
 				Modified: modTime,
+				Active:   name == activeName,
 			})
 		}
 	}
 
-	// level-name першим.
 	sort.Slice(worlds, func(i, j int) bool {
 		if worlds[i].Name == levelName {
 			return true
@@ -123,19 +117,7 @@ func CreateBackup(serverDir, worldName, backupsDir string) (string, error) {
 	return CreateBackupWithProgress(serverDir, worldName, backupsDir, false, nil)
 }
 
-// CreateBackupWithProgress створює бекап світу у zip і, якщо передано
-// onProgress, звітує про кожен крок: скільки файлів у світі, скільки вже
-// запаковано, скільки відсотків. Викликається і кнопкою «Створити бекап»,
-// і авто-бекапом (таймер, зупинка/старт сервера) — щоб у UI було видно
-// прогрес, а не «тишу» на десятки секунд.
-//
-// ВАЖЛИВО про знімок «на гарячу»: якщо сервер працює, світ копіюється як є.
-// Це свідомий компроміс — гра сама періодично скидає чанки на диск, а
-// зупиняти сервер заради бекапу гірше. Для бекапу під час роботи гравець
-// може виконати save-all у консолі; бекап при зупинці робиться ВЖЕ після
-// зупинки процесу, тож там знімок консистентний.
-// auto — бекап створено автоматично (таймер/зупинка/старт); прапорець іде
-// і в події прогресу, і в метафайл, щоб UI позначив копію як авто.
+// CreateBackupWithProgress створює бекап світу у zip і, якщо передано onProgress, звітує про кожен крок.
 func CreateBackupWithProgress(serverDir, worldName, backupsDir string, auto bool, onProgress func(BackupProgress)) (string, error) {
 	report := func(p BackupProgress) {
 		p.Auto = auto
@@ -161,20 +143,12 @@ func CreateBackupWithProgress(serverDir, worldName, backupsDir string, auto bool
 		return "", err
 	}
 
-	// Рахуємо файли заздалегідь (один прохід) — і щоб мати знаменник для
-	// відсотків, і щоб коректно показати «preparing» на великому світі.
 	entries := collectZipEntries(worldDir)
 	report(BackupProgress{
 		World: worldName, Stage: "packing", Files: len(entries), Done: 0,
 		Percent: 0, Message: fmt.Sprintf("Пакування %d файлів…", len(entries)),
 	})
 
-	// Ім'я бекапу: worldname-20260823-181035.zip
-	//
-	// Секундна точність означає, що два бекапи в одну секунду (напр. ручна
-	// кнопка одразу після авто-бекапу) дали б ОДНЕ ім'я — і другий zip мовчки
-	// перезаписав би перший. Тому додаємо числовий суфікс, поки ім'я зайняте; і
-	// одночасно прибираємо старі метафайли з тим самим ID (вони б «залипли»).
 	timestamp := time.Now().Format("20060102-150405")
 	backupName := fmt.Sprintf("%s-%s.zip", worldName, timestamp)
 	backupPath := filepath.Join(backupsDir, backupName)
@@ -193,7 +167,7 @@ func CreateBackupWithProgress(serverDir, worldName, backupsDir string, auto bool
 			pct = done * 100 / total
 		}
 		if pct == lastPct {
-			return // не спамимо подіями на кожен дрібний файл
+			return
 		}
 		lastPct = pct
 		report(BackupProgress{
@@ -201,7 +175,6 @@ func CreateBackupWithProgress(serverDir, worldName, backupsDir string, auto bool
 			Percent: pct, Message: fmt.Sprintf("Пакування… %d/%d", done, total),
 		})
 	}); err != nil {
-		// Битий zip не має лежати в теці бекапів і вводити в оману списком.
 		_ = os.Remove(backupPath)
 		report(BackupProgress{World: worldName, Stage: "error", Files: len(entries), Percent: -1, Error: err.Error()})
 		return "", err
@@ -232,9 +205,15 @@ func ListBackups(serverDir, worldName, backupsDir string) []BackupInfo {
 			continue
 		}
 		name := e.Name()
-		// Фільтруємо за worldName якщо вказано.
-		if worldName != "" && !strings.HasPrefix(name, worldName+"-") {
-			continue
+		if worldName != "" {
+			id := strings.TrimSuffix(name, ".zip")
+			if reBackupDateSuffix.MatchString(id) {
+				if worldFromBackupID(id, "") != worldName {
+					continue
+				}
+			} else if !strings.HasPrefix(name, worldName+"-") {
+				continue
+			}
 		}
 
 		info, _ := e.Info()
@@ -251,10 +230,7 @@ func ListBackups(serverDir, worldName, backupsDir string) []BackupInfo {
 			Name:    name,
 			SizeMB:  sizeMB,
 			Created: created,
-			// Світ = частина імені ДО дати: у світу може бути дефіс у назві
-			// ("my-world-20260823-181035"), тож відрізаємо саме суфікс-дату,
-			// а не перший дефіс.
-			World: worldFromBackupID(id, worldName),
+			World:   worldFromBackupID(id, worldName),
 		}
 		if meta, err := readBackupMeta(backupsDir, id); err == nil {
 			bi.Files = meta.Files
@@ -263,7 +239,6 @@ func ListBackups(serverDir, worldName, backupsDir string) []BackupInfo {
 		backups = append(backups, bi)
 	}
 
-	// Найновіші першими.
 	sort.Slice(backups, func(i, j int) bool {
 		return backups[i].Created.After(backups[j].Created)
 	})
@@ -271,9 +246,7 @@ func ListBackups(serverDir, worldName, backupsDir string) []BackupInfo {
 	return backups
 }
 
-// backupMeta — супутній файл <id>.meta.json поруч із zip. Потрібен, щоб
-// список бекапів показував кількість файлів і позначку «авто» без
-// розкривання самого архіву (читати zip на кожен рендер — дорого).
+// backupMeta — супутній файл <id>.meta.json поруч із zip.
 type backupMeta struct {
 	Files int  `json:"files"`
 	Auto  bool `json:"auto"`
@@ -295,8 +268,7 @@ func readBackupMeta(backupsDir, backupID string) (backupMeta, error) {
 	return m, nil
 }
 
-// writeBackupMeta — best-effort: відсутність метафайла не робить бекап
-// недійсним, він лише показується без кількості файлів.
+// writeBackupMeta — best-effort.
 func writeBackupMeta(backupsDir, backupID string, files int, auto bool) {
 	data, err := json.Marshal(backupMeta{Files: files, Auto: auto})
 	if err != nil {
@@ -305,15 +277,10 @@ func writeBackupMeta(backupsDir, backupID string, files int, auto bool) {
 	_ = os.WriteFile(backupMetaPath(backupsDir, backupID), data, 0644)
 }
 
-// reBackupDateSuffix — хвіст імені бекапу: дата-час ("20060102-150405") плюс
-// необов'язковий числовий суфікс від колізії в ту саму секунду (-1, -2, …).
+// reBackupDateSuffix — хвіст імені бекапу.
 var reBackupDateSuffix = regexp.MustCompile(`-(\d{8})-(\d{6})(?:-\d+)?$`)
 
-// worldFromBackupID витягує ім'я світу з ідентифікатора бекапу
-// ("world-20260823-181035" → "world", "world-pre-restore-20260823-181035"
-// → "world", "my-world-20260823-181035-2" → "my-world"). Назва світу може сама
-// містити дефіси, тому орієнтуємось саме на хвіст-дату, а не на перший
-// дефіс. Якщо хвіст не розпізнано — повертаємо підказку-аргумент.
+// worldFromBackupID витягує ім'я світу з ідентифікатора бекапу.
 func worldFromBackupID(id, fallback string) string {
 	loc := reBackupDateSuffix.FindStringIndex(id)
 	if loc == nil || loc[0] == 0 {
@@ -335,12 +302,11 @@ func DeleteBackup(backupsDir, backupID string) error {
 	}
 	zipPath := filepath.Join(backupsDir, backupID+".zip")
 	err := os.Remove(zipPath)
-	// Метафайл — необов'язковий: якщо його немає, це не помилка.
 	_ = os.Remove(backupMetaPath(backupsDir, backupID))
 	return err
 }
 
-// DeleteBackupForServer — видалення бекапу КОНКРЕТНОГО сервера.
+// DeleteBackupForServer — видалення бекапу конкретного сервера.
 func DeleteBackupForServer(serverDir, backupID string) error {
 	backupID = filepath.Base(strings.TrimSpace(backupID))
 	if backupID == "" || backupID == "." {
@@ -375,7 +341,6 @@ func RestoreBackup(serverDir, worldName, backupsDir, backupID string) error {
 		return pathErr
 	}
 
-	// Fully extract and validate before touching the user's current world.
 	staged, err := os.MkdirTemp(serverDir, ".shaurma-restore-")
 	if err != nil {
 		return err
@@ -397,7 +362,6 @@ func RestoreBackup(serverDir, worldName, backupsDir, backupID string) error {
 		return fmt.Errorf("бекап має містити лише світ %s", worldName)
 	}
 
-	// Створюємо бекап поточного стану перед відновленням.
 	if _, err := os.Stat(worldDir); err == nil {
 		backupName := fmt.Sprintf("%s-pre-restore-%s.zip", worldName, time.Now().Format("20060102-150405"))
 		preBackup := filepath.Join(backupsDir, backupName)
@@ -423,7 +387,7 @@ func RestoreBackup(serverDir, worldName, backupsDir, backupID string) error {
 	if err := os.Rename(filepath.Join(staged, worldName), worldDir); err != nil {
 		if hadOld {
 			if rollbackErr := os.Rename(old, worldDir); rollbackErr != nil {
-				cleanup = false // Preserve the original if rollback fails; never delete the recovery copy.
+				cleanup = false
 				return fmt.Errorf("відновлення: %v; оригінал збережено в %s: %w", err, old, rollbackErr)
 			}
 		}
@@ -458,18 +422,13 @@ func ImportBackup(backupsDir, zipPath, worldName string) (string, error) {
 	return dest, nil
 }
 
-// ── Хелпери ────────────────────────────────────────────────────────────
-
 func isWorldDir(dir string) bool {
-	// Перевірка на level.dat
 	if _, err := os.Stat(filepath.Join(dir, "level.dat")); err == nil {
 		return true
 	}
-	// Перевірка на region/
 	if _, err := os.Stat(filepath.Join(dir, "region")); err == nil {
 		return true
 	}
-	// Перевірка на DIM* (Anvil)
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if e.IsDir() && strings.HasPrefix(e.Name(), "DIM") {
@@ -513,9 +472,7 @@ type zipEntry struct {
 	rel  string
 }
 
-// collectZipEntries збирає ВСІ файли світу одним проходом. Потрібно, щоб
-// знати загальну кількість (знаменник для відсотків прогресу) ДО початку
-// пакування — інакше «50%» довелось би вигадувати.
+// collectZipEntries збирає всі файли світу одним проходом.
 func collectZipEntries(srcDir string) []zipEntry {
 	var out []zipEntry
 	base := filepath.Dir(srcDir)
@@ -533,9 +490,7 @@ func collectZipEntries(srcDir string) []zipEntry {
 	return out
 }
 
-// zipEntries пише передані файли в zip, повідомляючи про прогрес після
-// кожного файлу. rel/шляхи ті самі, що писав zipDir (відносно батька
-// теки світу), тож unzipTo(filepath.Dir(worldDir)) розпаковує їх як і раніше.
+// zipEntries пише передані файли в zip, повідомляючи про прогрес після кожного файлу.
 func zipEntries(srcDir, destZip string, entries []zipEntry, onFile func(done, total int)) error {
 	f, err := os.Create(destZip)
 	if err != nil {
@@ -553,8 +508,6 @@ func zipEntries(srcDir, destZip string, entries []zipEntry, onFile func(done, to
 		}
 		src, err := os.Open(e.path)
 		if err != nil {
-			// Файл міг зникнути між скануванням і пакуванням (гра сама
-			// чистить старі чанки) — пропускаємо, а не валимо весь бекап.
 			if onFile != nil {
 				onFile(i+1, total)
 			}
@@ -613,7 +566,6 @@ func unzipTo(zipPath, destDir string) error {
 	}
 	defer r.Close()
 
-	// Validate the entire archive before writing any entry.
 	for _, f := range r.File {
 		rel := strings.TrimSuffix(f.Name, "/")
 		if _, err := shsync.SafeJoin(destDir, rel); err != nil {

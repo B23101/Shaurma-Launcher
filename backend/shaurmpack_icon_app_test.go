@@ -1,12 +1,5 @@
 package main
 
-// ── .shaurmpack import відновлює персоналізацію збірки ──────────────────
-// Коли експорт поклав іконку в корінь архіву (ExportOptions.IconFile →
-// icon.png), ImportShaurmpackFile має відновити її в теці нової збірки
-// (IconPath="icon.png"), а колір взяти з маніфесту — інакше при імпорті
-// лаунчер ставив дефолт-пресет (#ff8a00/ti-puzzle) і оригінальний вигляд
-// збірки губився («оригінальна персоналізація не зберігається»).
-
 import (
 	"bytes"
 	"os"
@@ -17,7 +10,6 @@ import (
 )
 
 func TestShaurmpackImportRestoresIconAndColor(t *testing.T) {
-	// 1. Фейкова збірка: один bundled-мод + іконка PNG.
 	gameDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(gameDir, "mods"), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
@@ -47,8 +39,6 @@ func TestShaurmpackImportRestoresIconAndColor(t *testing.T) {
 		t.Fatalf("Export: %v", err)
 	}
 
-	// 2. Імпортуємо в App без власного вибору іконки/кольору (так само, як
-	// фронтенд після детекції: icon='', iconSrcPath='', color='').
 	dir := t.TempDir()
 	a, _ := newTestApp(t, dir, "seed-pack", "1.20.1", struct{ Loader, Version string }{"fabric", "0.15.11"})
 	pack, err := a.ImportShaurmpackFile(archive, "Imported Pack", "", "", "")
@@ -59,13 +49,10 @@ func TestShaurmpackImportRestoresIconAndColor(t *testing.T) {
 		t.Fatalf("порожній ID імпортованої збірки")
 	}
 
-	// 3. Колір — з маніфесту, а не дефолт лаунчера.
 	if pack.Color != "#3b82f6" {
 		t.Errorf("Color = %q, хотіли збережений #3b82f6 (дефолт лаунчера підмінив персоналізацію?)", pack.Color)
 	}
 
-	// 4. Іконка відновлена: IconPath вказує на icon.png у теці збірки,
-	// файл існує і збігається з оригіналом.
 	if pack.IconPath != "icon.png" {
 		t.Errorf("IconPath = %q, хотіли icon.png (іконка збірки не відновлена)", pack.IconPath)
 	}
@@ -84,14 +71,11 @@ func TestShaurmpackImportRestoresIconAndColor(t *testing.T) {
 		t.Errorf("відновлена іконка = %d байт, оригінал = %d байт", len(gotIcon), len(iconBytes))
 	}
 
-	// 5. Контент збірки теж розпаковано (bundled-шлях без мережі).
 	if _, err := os.Stat(filepath.Join(a.cfg.InstancesDir(), pack.ID, ".minecraft", "mods", "sodium.jar")); err != nil {
 		t.Errorf("mods/sodium.jar не розпаковано: %v", err)
 	}
 }
 
-// TestShaurmpackImportUserIconWins — явний вибір користувача (PNG чи пресет)
-// має пріоритет над вбудованою іконкою архіву.
 func TestShaurmpackImportUserIconWins(t *testing.T) {
 	gameDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(gameDir, "mods"), 0755); err != nil {
@@ -116,7 +100,6 @@ func TestShaurmpackImportUserIconWins(t *testing.T) {
 	dir := t.TempDir()
 	a, _ := newTestApp(t, dir, "seed", "1.20.1", struct{ Loader, Version string }{"fabric", "x"})
 
-	// Пресет, обраний користувачем, перебиває вбудовану іконку архіву.
 	pack, err := a.ImportShaurmpackFile(archive, "Preset Pack", "#10b981", "", "ti-castle")
 	if err != nil {
 		t.Fatalf("ImportShaurmpackFile: %v", err)
@@ -127,7 +110,6 @@ func TestShaurmpackImportUserIconWins(t *testing.T) {
 	if pack.IconPath != "" {
 		t.Errorf("IconPath = %q, хотіли порожній (пресет, не PNG)", pack.IconPath)
 	}
-	// Колір користувача теж у пріоритеті над маніфестним.
 	if pack.Color != "#10b981" {
 		t.Errorf("Color = %q, хотіли обраний #10b981", pack.Color)
 	}

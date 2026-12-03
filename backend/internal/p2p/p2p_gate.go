@@ -1,12 +1,4 @@
 // p2p_gate.go — допуск гостей до хоста за квитком вузла (режими доступу friends/accounts/list).
-//
-// Гість (лаунчер) перед хендшейком Minecraft пише преамбулу «SHP2P1 <квиток>\n» у тунель. Хост читає її
-// ПЕРШОЮ і питає вузол POST /p2p/admit. Знати IP:порт недостатньо — квиток видано конкретному акаунту
-// при join і діє 10 хв. Окремо від tinvite_gate.go (SHTI1): та сама ідея, але власна преамбула й таблиця.
-//
-// Хост (P2PGate): кеш відповідей, облік підключених гостей за акаунтом і періодична повторна перевірка.
-// Гість (ticketStore): тримає квиток за адресою й оновлює його заздалегідь, щоб довга гра пережила
-// перепідключення. Файл залежить лише від stdlib — логіку можна перевіряти без tsnet/wails.
 package p2p
 
 import (
@@ -23,22 +15,13 @@ const (
 	p2pPreambleMagic = "SHP2P1 "
 	p2pPreambleLen   = len(p2pPreambleMagic) + 64 + 1
 
-	// p2pTicketTTL — страхова стеля життя квитка на вузлі (реально — поки живий хост/світ) (vps/internal/p2p/tickets.go, ticketTTL).
-	p2pTicketTTL = 24 * time.Hour
-	// p2pTicketRefreshLead — за скільки до кінця гість повторно робить join і міняє квиток.
+	p2pTicketTTL         = 24 * time.Hour
 	p2pTicketRefreshLead = 60 * time.Second
-	// p2pTicketRetry — пауза перед повтором, якщо оновлення квитка не вдалось.
-	p2pTicketRetry = 30 * time.Second
+	p2pTicketRetry       = 30 * time.Second
 
-	// Кеш відповідей admit на хості: позитивні ≤60 с (пінги списку серверів не б'ють по вузлу),
-	// негативні коротко — лише щоб одним квитком не довбили вузол.
-	gateAdmitOKTTL   = 60 * time.Second
-	gateAdmitDenyTTL = 10 * time.Second
-	// gateRecheckEvery — як часто хост перевіряє вже підключених гостей.
-	gateRecheckEvery = 30 * time.Second
-	// gateRecheckMargin — запас до спливу квитка: пізніше admit із ним завжди false, тож «відмова»
-	// там означала б не «доступ забрано», а «квиток протух» (і рвала б будь-яку гру на 10-й хвилині).
-	// Запас більший за gateRecheckEvery і покриває розбіжність годинників.
+	gateAdmitOKTTL    = 60 * time.Second
+	gateAdmitDenyTTL  = 10 * time.Second
+	gateRecheckEvery  = 30 * time.Second
 	gateRecheckMargin = 45 * time.Second
 )
 
@@ -50,8 +33,7 @@ var (
 // P2PPreamble — що гість пише в тунель перед хендшейком.
 func P2PPreamble(ticket string) []byte { return []byte(p2pPreambleMagic + ticket + "\n") }
 
-// readP2PPreamble читає рівно преамбулу (5 с) і повертає квиток. Чужий початок відхиляється одразу після
-// перших байтів magic — клієнт без преамбули (звичайний Minecraft) не чекає таймауту.
+// readP2PPreamble читає рівно преамбулу (5 с) і повертає квиток.
 func readP2PPreamble(c net.Conn) (string, *bufio.Reader, bool) {
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	defer c.SetReadDeadline(time.Time{}) //nolint:errcheck
@@ -71,22 +53,18 @@ func readP2PPreamble(c net.Conn) (string, *bufio.Reader, bool) {
 	return string(m[1]), r, true
 }
 
-// ── хост ──────────────────────────────────────────────────────────────────
-
 // AdmitFunc питає вузол про квиток (виклик admit від імені хоста).
 type AdmitFunc func(ticket string) (AdmitResult, error)
 
 // P2PGate — перевірка квитків на хості (режим доступу != all).
 type P2PGate struct {
 	Admit AdmitFunc
-	// Mode — чинний режим доступу кімнати (friends/list/accounts): від нього залежить, що саме
-	// скаже відхиленому гостю лаунчер (reject.go). nil — загальна відмова.
-	Mode func() string
-	now  func() time.Time // підміняється в тестах
+	Mode  func() string
+	now   func() time.Time
 
 	mu       sync.Mutex
 	cache    map[string]gateVerdict
-	accounts map[string]*gateAccount // акаунт гостя → його підключення
+	accounts map[string]*gateAccount
 }
 
 type gateVerdict struct {
@@ -94,9 +72,7 @@ type gateVerdict struct {
 	until time.Time
 }
 
-// gateAccount — підключення одного акаунта й найсвіжіший квиток, яким він проходив. Перевіряємо саме його:
-// вузол тримає лише 3 останні квитки гостя, тож старий квиток цього з'єднання міг бути витіснений
-// пінгами списку серверів, хоча доступ нікуди не зник.
+// gateAccount — підключення одного акаунта й найсвіжіший квиток, яким він проходив.
 type gateAccount struct {
 	ticket string
 	exp    time.Time
@@ -113,14 +89,13 @@ func (g *P2PGate) clock() time.Time {
 	return time.Now()
 }
 
-// check — рішення за квитком (з кешем). Збій вузла = «не пускати», без кешу.
+// check — рішення за квитком (з кешем).
 func (g *P2PGate) check(ticket string) (AdmitResult, bool) {
 	res, ok, _ := g.checkErr(ticket)
 	return res, ok
 }
 
-// checkErr — те саме, але ще каже, чи відмова спричинена недоступністю вузла
-// (тоді гостю не «вас не пускають», а «спробуйте за хвилину»).
+// checkErr — те саме.
 func (g *P2PGate) checkErr(ticket string) (res AdmitResult, ok, unavailable bool) {
 	now := g.clock()
 	g.mu.Lock()
@@ -147,18 +122,13 @@ func (g *P2PGate) checkErr(ticket string) (res AdmitResult, ok, unavailable bool
 	return res, res.OK, false
 }
 
-// Accept читає преамбулу гостя й питає вузол. ok=false — з'єднання треба закрити (без преамбули, чужий чи
-// протухлий квиток, відмова вузла або його недоступність). Інакше повертає з'єднання для проксіювання
-// (з уже прочитаним bufio) і release, який треба викликати, коли гість від'єднався.
+// Accept читає преамбулу гостя й питає вузол.
 func (g *P2PGate) Accept(c net.Conn) (conn net.Conn, release func(), ok bool) {
 	conn, release, ok, _ = g.AcceptReason(c)
 	return conn, release, ok
 }
 
-// AcceptReason — Accept, що ще й каже, ЧОМУ відмовлено. deny != RejNone лише коли гість пред'явив
-// коректну преамбулу (отже знає протокол і зможе прочитати відповідь): хост тоді надсилає причину
-// кодом (SendHostReject). Без преамбули або з сміттям — тиша, як і раніше: сканерам і чужим клієнтам
-// нічого не відповідаємо.
+// AcceptReason — Accept, що ще й каже, чому відмовлено.
 func (g *P2PGate) AcceptReason(c net.Conn) (conn net.Conn, release func(), ok bool, deny RejectReason) {
 	ticket, r, pok := readP2PPreamble(c)
 	if !pok {
@@ -210,9 +180,7 @@ func (g *P2PGate) track(res AdmitResult, ticket string, c net.Conn) func() {
 	}
 }
 
-// Recheck повторно питає вузол про вже підключених гостей і рве з'єднання тих, кому відмовлено (розірвана
-// дружба, чорний список, зміна режиму). Акаунти, чий квиток уже спливає, пропускаємо (див. gateRecheckMargin),
-// як і збої вузла — мережеве блимання не має виганяти гравців.
+// Recheck повторно питає вузол про вже підключених гостей і рве з'єднання тих.
 func (g *P2PGate) Recheck() {
 	now := g.clock()
 	type job struct{ id, ticket string }
@@ -232,7 +200,7 @@ func (g *P2PGate) Recheck() {
 		}
 		g.mu.Lock()
 		a := g.accounts[j.id]
-		if a == nil || a.ticket != j.ticket { // за цей час з'явився новіший квиток — рішення на наступному проході
+		if a == nil || a.ticket != j.ticket {
 			g.mu.Unlock()
 			continue
 		}
@@ -249,19 +217,16 @@ func (g *P2PGate) Recheck() {
 	}
 }
 
-// ── гість ─────────────────────────────────────────────────────────────────
-
-// ticketStore — квитки допуску гостя за адресою кімнати (з відповіді join). Квиток оновлюється заздалегідь, поки
-// кімната жива, щоб преамбула нового з'єднання (перепідключення посеред довгої гри) не була простроченою.
+// ticketStore — квитки допуску гостя за адресою кімнати (з відповіді join).
 type ticketStore struct {
 	mu sync.Mutex
 	m  map[string]*guestTicket
 
-	refresh func(address string) error // повторний join; успіх сам кличе remember з новим квитком
-	alive   func(address string) bool  // кімната ще жива (інакше квиток не оновлюємо, а забуваємо)
-	stopped func() bool                // сервіс зупинено
+	refresh func(address string) error
+	alive   func(address string) bool
+	stopped func() bool
 
-	ttl, lead, retry time.Duration // підміняються в тестах
+	ttl, lead, retry time.Duration
 }
 
 type guestTicket struct {
@@ -280,8 +245,7 @@ func newTicketStore() *ticketStore {
 
 func ticketKey(address string) string { return strings.ToLower(strings.TrimSpace(address)) }
 
-// remember зберігає квиток із відповіді join і планує його оновлення. Порожній або некоректний квиток
-// (режим all, відповідь без квитка) прибирає збережений: преамбула в гру без гейта зламала б хендшейк.
+// remember зберігає квиток із відповіді join і планує його оновлення.
 func (s *ticketStore) remember(address, ticket string, expiresAtMs int64) {
 	if s == nil {
 		return
@@ -297,8 +261,6 @@ func (s *ticketStore) remember(address, ticket string, expiresAtMs int64) {
 		return
 	}
 	now := time.Now()
-	// Життя рахуємо від моменту отримання (годинники гостя й вузла можуть розходитись); ticketExpiresAt лише
-	// скорочує його, коли вузол каже.
 	life := s.ttl
 	if expiresAtMs > 0 {
 		if d := time.UnixMilli(expiresAtMs).Sub(now); d > 0 && d < life {
@@ -332,7 +294,7 @@ func (s *ticketStore) refreshOne(key string, t *guestTicket) {
 	cur := s.m[key]
 	s.mu.Unlock()
 	if cur != t {
-		return // квиток уже замінено
+		return
 	}
 	if (s.stopped != nil && s.stopped()) || (s.alive != nil && !s.alive(t.address)) {
 		s.mu.Lock()

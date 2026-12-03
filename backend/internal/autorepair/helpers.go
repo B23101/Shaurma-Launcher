@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,7 +43,7 @@ func isWrongLoader(mod modgraph.ModFile, loader string, byID map[string]modgraph
 	}
 	_, connector := byID["connector"]
 	if _, ok := byID["connectormod"]; ok {
-		connector = true // новіші збірки Sinytra Connector
+		connector = true
 	}
 	switch loader {
 	case "fabric":
@@ -50,7 +51,6 @@ func isWrongLoader(mod modgraph.ModFile, loader string, byID map[string]modgraph
 	case "quilt":
 		return !has("fabric", "quilt")
 	case "forge":
-		// Sinytra Connector запускає Fabric-моди на Forge — тоді це не помилка.
 		if connector && has("fabric", "quilt") {
 			return false
 		}
@@ -130,7 +130,6 @@ func crashReportSuspects(report string, mods []modgraph.ModFile) []string {
 	}
 	var out []string
 	for _, f := range unique(files) {
-		// Ванільні/завантажувальні файли не вважаємо винуватцями.
 		if !loaderFileName.MatchString(f) {
 			out = append(out, f)
 		}
@@ -201,7 +200,6 @@ func brokenConfigs(text, gameDir string) []string {
 		rel := strings.TrimLeft(strings.TrimSpace(strings.ReplaceAll(c, "\\", "/")), "/")
 		path := SafeChild(root, rel)
 		if path == "" || !isFile(path) {
-			// Forge пише лише ім'я файлу — шукаємо його в корені config.
 			path = SafeChild(root, filepath.Base(rel))
 			if path == "" || !isFile(path) {
 				continue
@@ -221,8 +219,7 @@ func isFile(p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-// SafeChild повертає root/relative, якщо шлях не виходить за root і не є
-// симлінком; інакше "".
+// SafeChild повертає root/relative, якщо шлях не виходить за root і не є симлінком; інакше "".
 func SafeChild(root, relative string) string {
 	if relative == "" || strings.ContainsRune(relative, 0) || filepath.IsAbs(relative) {
 		return ""
@@ -263,7 +260,7 @@ func evidenceOf(text string, needles []string) []string {
 		for _, n := range lowered {
 			if strings.Contains(l, n) {
 				s := strings.TrimSpace(line)
-				if s != "" && !contains(out, s) {
+				if s != "" && !slices.Contains(out, s) {
 					out = append(out, clipStr(s, 300))
 				}
 				break
@@ -277,7 +274,7 @@ func evidenceOf(text string, needles []string) []string {
 }
 
 func tailEvidence(lines []string) []string {
-	for i := len(lines) - 1; i > maxInt(-1, len(lines)-200); i-- {
+	for i := len(lines) - 1; i > max(-1, len(lines)-200); i-- {
 		if errorWord.MatchString(lines[i]) {
 			var out []string
 			for _, l := range lines[i:minInt(len(lines), i+maxEvidence)] {
@@ -289,7 +286,7 @@ func tailEvidence(lines []string) []string {
 		}
 	}
 	var out []string
-	for _, l := range lines[maxInt(0, len(lines)-maxEvidence):] {
+	for _, l := range lines[max(0, len(lines)-maxEvidence):] {
 		if s := strings.TrimSpace(l); s != "" {
 			out = append(out, clipStr(s, 300))
 		}
@@ -303,15 +300,6 @@ func clipStr(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
-}
-
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 func unique(values []string) []string {
@@ -372,13 +360,6 @@ func paramsEqual(a, b map[string]any) bool {
 	return true
 }
 
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 func minInt(a, b int) int {
 	if a < b {
 		return a
@@ -422,7 +403,7 @@ func versionKey(v string) ([]int, int) {
 }
 
 func cmpNums(a, b []int) int {
-	for i := 0; i < maxInt(len(a), len(b)); i++ {
+	for i := 0; i < max(len(a), len(b)); i++ {
 		var x, y int
 		if i < len(a) {
 			x = a[i]
@@ -449,9 +430,7 @@ func cmpVersion(a, b string) int {
 	return sa - sb
 }
 
-// PickLoaderVersion вибирає версію завантажувача: найновіша стабільна, не
-// нижча за minimum. Списки версій у Fabric/Quilt ідуть від нових до старих, у
-// Forge/NeoForge — навпаки, тому порядок входу не використовується.
+// PickLoaderVersion вибирає версію завантажувача: найновіша стабільна, не нижча за minimum.
 func PickLoaderVersion(choices []string, minimum string) string {
 	var values []string
 	for _, c := range choices {

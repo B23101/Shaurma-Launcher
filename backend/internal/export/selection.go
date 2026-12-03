@@ -4,33 +4,17 @@ import (
 	"strings"
 )
 
-// ── Фільтри включення/виключення (порт Modrinth App ExportSelection) ────
-//
-// Користувач обирає в UI, які папки/файли збірки експортувати. Вибір
-// надсилається списками include (вибрані шляхи) та exclude (вручну зняті
-// прапорці) — аналог Modrinth App export_mrpack.rs: included_paths /
-// excluded_paths, з яких будується дерево правил, а кожен файл/тека
-// перевіряється найглибшим правилом, що його покриває.
-
 // exportSelection — дерево правил вибору (шлях → включити/виключити).
-// Найглибше правило має пріоритет: включив батька, але виключив папку —
-// папка (і все в ній) не експортується.
 type exportSelection struct {
-	include map[string]bool // шлях (Unix '/') → вибраний
+	include map[string]bool
 }
 
-// PathFilter — публічна обгортка над деревом правил вибору: потрібна й
-// mrpack-експорту, і .shaurmpack (ExportOptions.IncludePaths/ExcludePaths).
-// Без неї два формати розуміли б «що я вибрав» по-різному.
-//
-// Немає жодного правила → Includes завжди true (повна збірка; так поводяться
-// виклики без вибору, напр. експорт цілої теки у бандл).
+// PathFilter — публічна обгортка над деревом правил вибору.
 type PathFilter struct {
 	sel *exportSelection
 }
 
-// NewPathFilter будує фільтр за списками вибраних (included) і знятих
-// (excluded) шляхів. Порожні списки → фільтр нічого не виключає.
+// NewPathFilter будує фільтр за списками вибраних (included) і знятих (excluded) шляхів.
 func NewPathFilter(included, excluded []string) *PathFilter {
 	if len(included) == 0 && len(excluded) == 0 {
 		return &PathFilter{}
@@ -65,8 +49,6 @@ func newExportSelection(included, excluded []string) *exportSelection {
 }
 
 // included визначає, чи шлях (файл) має потрапити в експорт.
-// Логіка — як ExportSelection::is_included: йдемо від кореня вглиб,
-// найглибше правило перемагає; без правил — виключено.
 func (s *exportSelection) included(path string) bool {
 	path = normPath(path)
 	if path == "" {
@@ -85,14 +67,10 @@ func (s *exportSelection) included(path string) bool {
 			sel = v
 		}
 	}
-	// Якщо жодне правило не торкнулось шляху — успадковуємо батьківське
-	// рішення (воно вже враховане в sel через цикл); якщо правил немає
-	// зовсім — виключено.
 	return sel
 }
 
-// normPath нормалізує відносний шлях: зворотні слеші → '/', прибирає
-// початкові '/' і «./», порожній рядок = корінь.
+// normPath нормалізує відносний шлях.
 func normPath(p string) string {
 	p = strings.ReplaceAll(p, "\\", "/")
 	p = strings.TrimPrefix(p, "/")

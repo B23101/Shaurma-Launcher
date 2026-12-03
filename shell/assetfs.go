@@ -1,18 +1,5 @@
 package main
 
-// assetfs.go — обслуговування фронтенду з ДИСКА (не з embed!). Це ключова
-// зміна проти оригіналу (//go:embed all:frontend/dist): тепер фронтенд — це
-// окремий компонент (frontend.zip у маніфесті), який installer розпаковує в
-// installDir/frontend/. Тому shell.exe НЕ перекомпілюється, коли змінюється
-// фронтенд. Порядок пошуку (для dev/зібраної структури):
-//
-//	1. <exeDir>/frontend/            — встановлена структура (frontend.zip)
-//	2. <exeDir>/frontend/dist/       — dev: exe лежить поруч з launcher/
-//
-// Додатково віддається віртуальний файл updater-splash.html — мінімальний
-// splash-екран апдейтера (Part 2; окремий updater-frontend.zip з'явиться
-// пізніше за тим самим механізмом, що frontend.zip).
-
 import (
 	"net/http"
 	"os"
@@ -21,37 +8,17 @@ import (
 )
 
 // frontendRoot — тека, з якої обслуговується фронтенд (порожньо = немає).
-//
-// ВАЖЛИВО: тут навмисно використовується exeDir(), а НЕ
-// filepath.Dir(os.Executable()) напряму. На Linux (AppImage) ці два шляхи
-// різні: os.Executable() вказує всередину read-only /tmp/.mount_XXXXXX/,
-// куди updater фізично не може розпакувати frontend.zip (та сама причина,
-// що й у "read-only file system" при завантаженні backend.so/updater.so
-// — див. коментар при exeDir() у exedir_linux.go). installDir, куди
-// install.Apply() розпаковує компонент "frontend" (kind=archive), і тека,
-// з якої тут читається фронтенд, мусять бути ОДНИМ і тим самим шляхом —
-// інакше після першого ж оновлення фронтенду лаунчер продовжить
-// показувати стару (або взагалі відсутню) версію, шукаючи її не там, куди
-// вона реально лягла.
 func frontendRoot() string {
 	dir := exeDir()
-	// Встановлена структура: installDir/frontend/**
 	if st, err := os.Stat(filepath.Join(dir, "frontend")); err == nil && st.IsDir() {
 		return filepath.Join(dir, "frontend")
 	}
-	// Dev-структура: exe у build/bin, dist у frontend/dist поруч.
 	if st, err := os.Stat(filepath.Join(dir, "frontend", "dist")); err == nil && st.IsDir() {
 		return filepath.Join(dir, "frontend", "dist")
 	}
 	return ""
 }
 
-// updaterSplashHTML — мінімальний splash апдейтера (обслуговується як
-// віртуальний файл, коли повного updater-frontend немає). Прогрес іде
-// подіями Wails updater:status / updater:progress — тими самими, що шле
-// апдейтер (updater-backend/main.go: runUpdate) і bootstrap-качка
-// (shell/bootstrap.go). Стиль — базовий лаунчерний: логотип, спінер,
-// статус-рядок і прогрес-бар (старий стиль splash оновлювача).
 const updaterSplashHTML = `<!doctype html>
 <html lang="uk">
 <head>
@@ -133,18 +100,7 @@ const updaterSplashHTML = `<!doctype html>
 </body>
 </html>`
 
-// fatalErrorHTML — віртуальна сторінка помилки: показується, коли критичний
-// компонент (backend.dll/backend.so) не вдалось завантажити.
-//
-// ВАЖЛИВО (кросплатформність): раніше назва компонента ("backend.dll") і
-// назва інсталятора ("setup.exe") були захардкоджені прямо в HTML, тому на
-// Linux користувач бачив текст про backend.dll/setup.exe, навіть якщо
-// реально не завантажився backend.so і перевстановлювати треба інакше
-// (немає setup.exe — є install.sh/пакет). showFatalError передає реальні
-// component/detail рядком, тож сторінка тепер читає їх з query-параметрів
-// URL (?component=...&detail=...&installer=...) і підставляє в текст через
-// JS — сама сторінка лишається статичним asset (без //go:embed шаблонів чи
-// текстової підстановки на боці Go).
+// fatalErrorHTML — віртуальна сторінка помилки.
 const fatalErrorHTML = `<!doctype html>
 <html lang="uk">
 <head>
@@ -192,13 +148,6 @@ const fatalErrorHTML = `<!doctype html>
 </body>
 </html>`
 
-// updaterFrontendRoot — тека повного splash-фронтенду апдейтера
-// (installDir/updater-frontend/**), якщо він встановлений (компонент
-// updater-frontend.zip). Якщо його немає — використовується мінімальний
-// вбудований splash (updaterSplashHTML).
-//
-// Як і у frontendRoot() — навмисно exeDir(), не os.Executable() напряму
-// (той самий read-only-AppImage аргумент).
 func updaterFrontendRoot() string {
 	dir := filepath.Join(exeDir(), "updater-frontend")
 	if st, err := os.Stat(dir); err == nil && st.IsDir() {
@@ -213,12 +162,6 @@ func serveIndex(w http.ResponseWriter, r *http.Request, root string) bool {
 }
 
 // serveFile віддає файл з root, якщо він існує (не тека).
-//
-// НЕ використовуємо http.ServeFile: для шляху, що закінчується на
-// "index.html", ServeFile робить 301-редирект на "./" (вважає index.html
-// «дефолтною сторінкою» теки). У WebView2 це давало зайвий редирект, а
-// тестованому handler-у — нестабільні відповіді. ServeContent віддає файл
-// напряму з коректним Content-Type за розширенням.
 func serveFile(w http.ResponseWriter, r *http.Request, root, rel string) bool {
 	if root == "" {
 		return false
@@ -271,22 +214,7 @@ func mimeTypeFor(path string) string {
 	}
 }
 
-// assetHandler — disk-first asset-сервер для Wails (AssetOptions.Handler),
-// з коренями, визначеними на диску (frontendRoot/updaterFrontendRoot).
-//
-// ВАЖЛИВО про порядок пошуку: основний фронтенд лаунчера (frontend/) і
-// splash апдейтера (updater-frontend/) ОБИДВА містять index.html. Якщо
-// шукати updater-frontend першим для всіх шляхів, головне вікно
-// (URL "index.html") отримало б splash замість фронтенду — користувач
-// бачив би «екран оновлення на 90%» замість головного екрана лаунчера.
-// Тому:
-//
-//	updater-frontend віддається ЛИШЕ для віртуального шляху
-//	"updater-splash.html" (його запитує тільки splash-вікно апдейтера);
-//	для решти шляхів пріоритет у ОСНОВНОГО фронтенду (frontend/), і
-//	лише якщо файлу там немає — фолбек на updater-frontend (асети
-//	splash на кшталт fonts/, icon.png, які splash-сторінка тягне відносно
-//	свого index.html).
+// assetHandler — disk-first asset-сервер для Wails (AssetOptions.Handler).
 func assetHandler() http.Handler {
 	return assetHandlerWithRoots(frontendRoot(), updaterFrontendRoot())
 }
@@ -298,16 +226,11 @@ func assetHandlerWithRoots(feRoot, ueRoot string) http.Handler {
 		if p == "" {
 			p = "index.html"
 		}
-		// Сторінка фатальної помилки (критичний компонент не завантажився,
-		// деталі — у query-параметрах URL, див. showFatalError).
 		if p == "fatal-error.html" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(fatalErrorHTML))
 			return
 		}
-		// Splash апдейтера: повний updater-frontend, якщо встановлений,
-		// інакше — мінімальний вбудований. Це ЄДИНИЙ шлях, який віддає
-		// updater-frontend/index.html — головне вікно його не запитує.
 		if p == "updater-splash.html" {
 			if !serveIndex(w, r, ueRoot) {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -315,12 +238,9 @@ func assetHandlerWithRoots(feRoot, ueRoot string) http.Handler {
 			}
 			return
 		}
-		// Основний фронтенд лаунчера — ПЕРШИМ (index.html з frontend/
-		// для головного вікна, assets/, console.html тощо).
 		if serveFile(w, r, feRoot, p) {
 			return
 		}
-		// Асети повного splash (fonts/, icon.png) — фолбек на updater-frontend.
 		if serveFile(w, r, ueRoot, p) {
 			return
 		}

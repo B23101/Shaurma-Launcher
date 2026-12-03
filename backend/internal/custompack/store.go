@@ -15,8 +15,7 @@ import (
 	"unicode"
 )
 
-// Pack — повний опис кастомної (не-Shaurma) збірки користувача. Джерело
-// правди — файл instance.json у папці збірки (instancesDir/<id>/instance.json).
+// Pack — повний опис кастомної (не-Shaurma) збірки користувача.
 type Pack struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
@@ -25,8 +24,7 @@ type Pack struct {
 	BackgroundPath string `json:"backgroundPath,omitempty"`
 	Icon           string `json:"icon,omitempty"`
 	Color          string `json:"color,omitempty"`
-	// Location — довільна тека збірки (поза installations); порожньо — стандартне місце.
-	Location string `json:"location,omitempty"`
+	Location       string `json:"location,omitempty"`
 
 	MCVersion     string `json:"mcVersion"`
 	Loader        string `json:"loader"`
@@ -44,8 +42,6 @@ type Pack struct {
 
 	MigratedFrom *MigrationOrigin `json:"migratedFrom,omitempty"`
 
-	// SharedFrom — ім'я друга, від якого збірку отримано через «Поділитися»
-	// (позначка походження; для решти збірок порожня).
 	SharedFrom string `json:"sharedFrom,omitempty"`
 
 	ArchivePath string `json:"archivePath,omitempty"`
@@ -60,7 +56,6 @@ type Pack struct {
 
 	BlockedMods []BlockedModInfo `json:"blockedMods,omitempty"`
 
-	// ── Параметри запуску (per-pack override) ──
 	PlaytimeSeconds      int64 `json:"playtimeSeconds,omitempty"`
 	FullscreenOverride   *bool `json:"fullscreenOverride,omitempty"`
 	WindowWidthOverride  int   `json:"windowWidthOverride"`
@@ -76,32 +71,15 @@ type Pack struct {
 	AccountIDOverride   string `json:"accountIDOverride"`
 	LastDisclaimerShown string `json:"lastDisclaimerShown"`
 
-	// ── Галерея (пер-збірка, замість спільного gallery-meta.json) ──
 	GalleryMeta map[string]GalleryEntry `json:"galleryMeta,omitempty"`
 
-	// ── Тимчасові моди («становлення на строк») ──────────────────────
-	// TempMods — моди цієї збірки, на які гравець встановив дату
-	// автоматичного видалення/вимкнення. Ключ мапи — FileName мода (той
-	// самий ідентифікатор, що ModEntry.FileName), бо саме файл на диску є
-	// стабільним ідентифікатором конкретного встановленого мода, а не
-	// projectID (той самий mod міг бути встановлений вручну, без Modrinth/
-	// CurseForge джерела). Стан прострочення обробляється в maintenance.go
-	// (runMaintenance → cleanupExpiredTempMods), а не при кожному
-	// скануванні списку модів — прибирання файлу з диска не повинно
-	// залежати від того, чи відкрита зараз сторінка модів.
 	TempMods map[string]TempModEntry `json:"tempMods,omitempty"`
 
-	// ── Sidebar: чи розгорнута папка, що містить цю збірку ──
 	SidebarFolderOpen bool `json:"sidebarFolderOpen,omitempty"`
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 
-	// Rev — лічильник ревізій запису в instance.json. Росте на кожному
-	// записі. Save порівнює його з диском: якщо знімок Pack застарів (хтось
-	// інший записав новішу ревізію, поки викликач тримав копію), Save НЕ
-	// відкочує вигляд збірки (назва, опис, іконка, колір, фон) до старих
-	// значень.
 	Rev uint64 `json:"rev,omitempty"`
 }
 
@@ -111,41 +89,12 @@ type GalleryEntry struct {
 	Description string `json:"description,omitempty"`
 }
 
-// TempModEntry — один тимчасовий мод: гравець поставив дату, після якої
-// мод автоматично видаляється (або вимикається — залежно від
-// GlobalSettings.TempModsDeleteByDefault/пер-запису Action нижче) з цієї
-// конкретної збірки.
+// TempModEntry — один тимчасовий мод.
 type TempModEntry struct {
-	// ExpiresAt — момент спрацювання (UTC). Порівнюється з time.Now().UTC()
-	// у cleanupExpiredTempMods — не датою без часу, щоб «1 вересня 2026»
-	// однозначно означало опівночі 1 вересня за UTC, а не залежало від
-	// часового поясу машини, на якій запущено перевірку.
-	ExpiresAt time.Time `json:"expiresAt"`
-	// Action — що робити при спрацюванні: "delete" (видалити файл мода
-	// повністю) або "disable" (перейменувати на .jar.disabled, як звичайне
-	// вимкнення з менеджера модів). Порожньо → бере значення з
-	// GlobalSettings.TempModsDeleteByDefault (за замовчуванням — вимикати,
-	// «за замовчуванням вимикаємо», як просив ужиток) — записується явно
-	// в момент встановлення дати, щоб зміна глобальної настройки ПІСЛЯ
-	// того, як гравець уже поставив дату конкретному моду, не змінювала
-	// заднім числом його вже зроблений вибір.
-	Action string `json:"action"`
-	// AddedByDependency — true, якщо цей запис з'явився АВТОМАТИЧНО, бо
-	// мод був підтягнутий як залежність тимчасового мода (той самий
-	// ланцюжок, що встановлення з браузера контенту тягне залежності
-	// разом з основним модом). Такі записи мають ту саму ExpiresAt, що
-	// «батьківський» тимчасовий мод — коли він видаляється/вимикається,
-	// залежності, підтягнуті ЛИШЕ заради нього (не потрібні жодному
-	// іншому увімкненому моду), йдуть тим самим шляхом. Ручні (гравець сам
-	// поставив дату) записи мають AddedByDependency=false і ніколи не
-	// прибираються автоматично як «більше нікому не потрібна залежність».
-	AddedByDependency bool `json:"addedByDependency,omitempty"`
-	// RequiredBy — FileName тимчасового мода, ЗАРАДИ якого цю залежність
-	// було підтягнуто (порожньо для ручних записів). Використовується,
-	// щоб при видаленні батьківського тимчасового мода перевірити, чи
-	// залежність усе ще потрібна ІНШИМ (постійним чи іншим тимчасовим із
-	// пізнішим строком) модам, перш ніж прибирати і її теж.
-	RequiredBy string `json:"requiredBy,omitempty"`
+	ExpiresAt         time.Time `json:"expiresAt"`
+	Action            string    `json:"action"`
+	AddedByDependency bool      `json:"addedByDependency,omitempty"`
+	RequiredBy        string    `json:"requiredBy,omitempty"`
 }
 
 type MigrationOrigin struct {
@@ -176,12 +125,36 @@ type BlockedModInfo struct {
 	Downloaded bool   `json:"downloaded,omitempty"`
 }
 
-// Store — персистентний реєстр кастомних збірок. Джерело правди — файли
-// instance.json у папці кожної збірки (instancesDir/<id>/instance.json).
-// Жодних окремих реєстрів або хабів — дані ТІЛЬКИ в папці збірки.
+// Store — персистентний реєстр кастомних збірок.
 type Store struct {
 	mu           sync.Mutex
 	instancesDir string
+	reserved     func() []string
+}
+
+// SetReservedIDs задає ID, які нова збірка не може отримати (наприклад, ID Шаурма-збірок).
+func (s *Store) SetReservedIDs(fn func() []string) {
+	s.mu.Lock()
+	s.reserved = fn
+	s.mu.Unlock()
+}
+
+// takenIDs — ID власних збірок разом із зарезервованими.
+func (s *Store) takenIDs() map[string]bool {
+	s.mu.Lock()
+	all := s.load()
+	reserved := s.reserved
+	s.mu.Unlock()
+	taken := make(map[string]bool, len(all))
+	for id := range all {
+		taken[id] = true
+	}
+	if reserved != nil {
+		for _, id := range reserved() {
+			taken[id] = true
+		}
+	}
+	return taken
 }
 
 // NewStore створює Store з вказівником на папку installations/.
@@ -203,7 +176,6 @@ func (s *Store) load() map[string]Pack {
 		return out
 	}
 	for _, e := range entries {
-		// Збірка в довільній теці — junction/symlink, який ReadDir не вважає текою.
 		if !e.IsDir() && !(pathlink.IsLink(filepath.Join(s.instancesDir, e.Name())) && isDir(filepath.Join(s.instancesDir, e.Name()))) {
 			continue
 		}
@@ -270,12 +242,7 @@ func (s *Store) Get(id string) (Pack, bool) {
 	return p, ok
 }
 
-// CleanText прибирає з користувацького тексту (назва/опис збірки) символи,
-// якими можна підробити вигляд або зламати формат, куди текст потрапляє далі
-// (логи, ярлики, конфіги): керівні символи (у т.ч. \r, NUL), двоспрямовані
-// керівні Unicode-символи (U+202A–202E, U+2066–2069: підміна порядку тексту),
-// нульової ширини та BOM. multiline=true лишає \n і \t (опис). Текст
-// обрізається до maxRunes символів.
+// CleanText прибирає з користувацького тексту (назва/опис збірки) символи.
 func CleanText(s string, maxRunes int, multiline bool) string {
 	var b strings.Builder
 	n := 0
@@ -301,29 +268,17 @@ func CleanText(s string, maxRunes int, multiline bool) string {
 	return strings.TrimSpace(b.String())
 }
 
-// cleanPackText — єдина точка очищення назви й опису перед записом у Store
-// (Save/Update): покриває створення, імпорт, «Поділитися» і перейменування.
+// cleanPackText — єдина точка очищення назви й опису перед записом у Store (Save/Update).
 func cleanPackText(p *Pack) {
 	p.Name = CleanText(p.Name, 100, false)
 	p.Description = CleanText(p.Description, 2000, true)
 }
 
 // Save створює/оновлює запис збірки в instance.json.
-//
-// Save записує ЦІЛУ структуру, тож для змін поверх наявного запису
-// («прочитав → змінив поле → записав») використовуйте Update: він читає й
-// пише під одним локом і не може затерти чужі зміни. Як страховка для
-// місць, що ще роблять Get→Save, тут діє перевірка ревізії: застарілий
-// знімок (p.Rev < ревізії на диску) не перезаписує вигляд збірки
-// (назва/опис/іконка/колір/фон) — ці поля лишаються з диску, решта полів
-// знімка застосовується як і раніше.
 func (s *Store) Save(p Pack) error {
 	cleanPackText(&p)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Читаємо лише цей один запис, а не всі збірки: Save викликається на
-	// кожному тіку прогресу імпорту, і сканувати всі instance.json щоразу
-	// було марною роботою.
 	prev := s.loadPack(p.ID)
 	if prev.ID == "" {
 		p.CreatedAt = time.Now()
@@ -341,11 +296,7 @@ func (s *Store) Save(p Pack) error {
 	return s.savePack(p)
 }
 
-// Update — атомарна зміна наявної збірки: читання свіжого запису, fn і
-// запис відбуваються під одним м'ютексом, тож жодна паралельна зміна (у
-// тому числі вибір іконки користувачем) не губиться. fn не повинна
-// викликати методи Store (м'ютекс не реентерабельний). Повертає false, якщо
-// збірки немає. Якщо fn повертає помилку — нічого не записується.
+// Update — атомарна зміна наявної збірки.
 func (s *Store) Update(id string, fn func(*Pack) error) (Pack, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -366,11 +317,7 @@ func (s *Store) Update(id string, fn func(*Pack) error) (Pack, bool, error) {
 	return p, true, nil
 }
 
-// RenameAccountRefs переносить прив'язку "запускати саме під акаунтом X"
-// (AccountIDOverride) з oldAccountID на newAccountID в усіх кастомних
-// збірках — виклик при перейменуванні офлайн-акаунта (див.
-// App.RenameOfflineAccount), інакше збірки, прив'язані до старого ID,
-// лишились би прив'язані до вже неіснуючого акаунта.
+// RenameAccountRefs переносить прив'язку "запускати саме під акаунтом X".
 func (s *Store) RenameAccountRefs(oldAccountID, newAccountID string) error {
 	if oldAccountID == "" || newAccountID == "" || oldAccountID == newAccountID {
 		return nil
@@ -417,8 +364,6 @@ func SlugifyName(name string) string {
 	if s == "" {
 		s = "pack"
 	}
-	// Зарезервовані імена пристроїв Windows (CON, NUL, COM1…) не можна
-	// використати як ім'я теки — додаємо підкреслення.
 	base := strings.ToUpper(s)
 	if i := strings.IndexByte(base, '.'); i >= 0 {
 		base = base[:i]
@@ -438,23 +383,20 @@ var windowsReservedNames = map[string]bool{
 // UniqueID повертає slug назви з числовим суфіксом при колізії.
 func (s *Store) UniqueID(name string) string {
 	base := SlugifyName(name)
-	s.mu.Lock()
-	all := s.load()
-	s.mu.Unlock()
-	if _, taken := all[base]; !taken {
+	taken := s.takenIDs()
+	if !taken[base] {
 		return base
 	}
 	for i := 2; i < 1000; i++ {
 		candidate := fmt.Sprintf("%s-%d", base, i)
-		if _, taken := all[candidate]; !taken {
+		if !taken[candidate] {
 			return candidate
 		}
 	}
 	return base + "-" + randomHex(4)
 }
 
-// UniqueIDPackage — package-level функція для генерації унікального ID,
-// що враховує вже зайняті ID з переданого списку (напр., buildsReg.AllIDs()).
+// UniqueIDPackage — package-level функція для генерації унікального ID.
 func UniqueIDPackage(existingIDs []string, name string) string {
 	base := SlugifyName(name)
 	taken := make(map[string]bool, len(existingIDs))
@@ -480,16 +422,14 @@ func (s *Store) UniqueIDAndName(name string) (string, string) {
 	if displayName == "" {
 		displayName = base
 	}
-	s.mu.Lock()
-	all := s.load()
-	s.mu.Unlock()
-	if _, taken := all[base]; !taken {
+	taken := s.takenIDs()
+	if !taken[base] {
 		return base, displayName
 	}
 	for i := 2; i < 1000; i++ {
 		candidate := fmt.Sprintf("%s-%d", base, i)
 		candidateName := fmt.Sprintf("%s (%d)", displayName, i)
-		if _, taken := all[candidate]; !taken {
+		if !taken[candidate] {
 			return candidate, candidateName
 		}
 	}
@@ -523,7 +463,6 @@ func (s *Store) Rename(instancesDir, oldID, newID string) (Pack, error) {
 		return Pack{}, fmt.Errorf("збірку %q не знайдено", oldID)
 	}
 
-	// Перейменовуємо папку
 	oldDir := filepath.Join(instancesDir, oldID)
 	newDir := filepath.Join(instancesDir, newID)
 	if err := os.MkdirAll(filepath.Dir(newDir), 0755); err != nil {
@@ -533,7 +472,6 @@ func (s *Store) Rename(instancesDir, oldID, newID string) (Pack, error) {
 		return Pack{}, fmt.Errorf("перейменування папки: %w", err)
 	}
 
-	// Оновлюємо ID та ремапимо шляхи
 	p.ID = newID
 	p.UpdatedAt = time.Now()
 	remapPath := func(p string) string {
@@ -600,8 +538,6 @@ func (s *Store) RemapAssetPaths(oldBase, newBase string) error {
 	return nil
 }
 
-// ── Галерея (пер-збіркові метадані скріншотів) ──────────────────────────
-
 // GetGallery повертає метадані всіх скріншотів збірки.
 func (s *Store) GetGallery(packID string) map[string]GalleryEntry {
 	s.mu.Lock()
@@ -666,12 +602,7 @@ func (s *Store) RenameGallery(packID, oldName, newName string) error {
 	return nil
 }
 
-// ── Тимчасові моди («становлення на строк») ─────────────────────────────
-
-// GetTempMods повертає копію мапи тимчасових модів збірки (fileName →
-// TempModEntry) — той самий принцип копіювання, що GetGallery, щоб
-// виклик, який тримає результат довше за один запит, не тримав живе
-// посилання на внутрішній стан Store під м'ютексом.
+// GetTempMods повертає копію мапи тимчасових модів збірки (fileName → TempModEntry).
 func (s *Store) GetTempMods(packID string) map[string]TempModEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -698,9 +629,7 @@ func (s *Store) SetTempMod(packID, fileName string, e TempModEntry) error {
 	return s.savePack(p)
 }
 
-// RemoveTempMod знімає тимчасову мітку з файлу мода (мод лишається у
-// збірці як звичайний — «зробити постійним»/скасувати помилково
-// поставлену дату).
+// RemoveTempMod знімає тимчасову мітку з файлу мода.
 func (s *Store) RemoveTempMod(packID, fileName string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -715,12 +644,7 @@ func (s *Store) RemoveTempMod(packID, fileName string) error {
 	return s.savePack(p)
 }
 
-// AllPacksWithTempMods повертає (packID, fileName, TempModEntry) для
-// КОЖНОЇ тимчасової мітки в КОЖНІЙ збірці одразу — для проходу
-// прибиральника (maintenance.go → cleanupExpiredTempMods), якому треба
-// перевірити строки всіх збірок за один прохід, не викликаючи GetTempMods
-// в циклі по List() (що взяло б м'ютекс Store на кожну збірку окремо —
-// цей метод бере його ОДИН РАЗ на весь прохід).
+// AllPacksWithTempMods повертає.
 func (s *Store) AllPacksWithTempMods() map[string]map[string]TempModEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -738,8 +662,6 @@ func (s *Store) AllPacksWithTempMods() map[string]map[string]TempModEntry {
 	}
 	return out
 }
-
-// ── Sidebar folder state ───────────────────────────────────────────────
 
 // GetSidebarFolderOpen повертає стан розгорнутості папки в sidebar.
 func (s *Store) GetSidebarFolderOpen(packID string) bool {
@@ -780,24 +702,6 @@ func samePathWithin(p, base string) bool {
 		return false
 	}
 	return true
-}
-
-func relativeIfAbsolute(p, instanceDir, id string) string {
-	if p == "" {
-		return p
-	}
-	packDir := filepath.Join(instanceDir, id)
-	if !filepath.IsAbs(p) {
-		return p
-	}
-	if !samePathWithin(p, packDir) {
-		return p
-	}
-	rel, err := filepath.Rel(packDir, p)
-	if err != nil {
-		return p
-	}
-	return rel
 }
 
 func randomHex(n int) string {

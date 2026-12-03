@@ -1,8 +1,4 @@
-// lobby.go — HTTP-клієнт лобі-API (Worker /p2p/*), v3: адреса =
-// baseName + випадковий 6-значний суфікс, що одночасно слугує "PIN"-ом
-// (щоб приєднатись, треба знати ПОВНУ адресу, не лише базову назву).
-// Той самий токен-gate (X-Shaurma-Token + User-Agent ShaurmaLauncher/),
-// що й решта запитів лаунчера до воркера.
+// lobby.go — HTTP-клієнт лобі-API (Worker /p2p/*), v3.
 package p2p
 
 import (
@@ -23,10 +19,7 @@ import (
 
 const lobbyUserAgent = "ShaurmaLauncher/2.0 (+p2p)"
 
-// ErrAddressNotFound — lobby відповів 404. Для host-update це означає, що
-// застовбленої адреси в базі більше немає (протухла за 30 днів або її
-// звільнили). Викликач (StartP2PHost) ловить її, щоб АВТОМАТИЧНО зайняти
-// свіжу адресу замість того, щоб показувати гравцю глухий кут.
+// ErrAddressNotFound — lobby відповів 404.
 var ErrAddressNotFound = errors.New("p2p: адресу не знайдено в lobby")
 
 // LobbyClient — тонкий HTTP-клієнт над Worker-ендпоінтами /p2p/*.
@@ -34,13 +27,10 @@ type LobbyClient struct {
 	baseURL string
 	token   string
 	hc      *http.Client
-	// auth — джерело JWT акаунта й HWID пристрою (nil/порожньо = анонімний запит).
-	// На вузлі JWT необов'язковий, але без нього не працюють режими доступу,
-	// співхости, ліміти на акаунт і квитки допуску.
-	auth AuthFunc
+	auth    AuthFunc
 }
 
-// AuthFunc повертає JWT (Bearer) і HWID пристрою. Порожній bearer — запит анонімний.
+// AuthFunc повертає JWT (Bearer) і HWID пристрою.
 type AuthFunc func() (bearer, hwid string)
 
 // WithAuth підключає JWT+HWID до всіх запитів клієнта.
@@ -57,18 +47,14 @@ func NewLobbyClient(baseURL, token string) *LobbyClient {
 	}
 }
 
-// Status — відповідь GET /p2p/status: чи може P2P взагалі працювати на
-// цьому сервері. Потрібен UI, щоб не показувати кнопки, які гарантовано
-// впадуть (немає Headscale — немає P2P).
+// Status — відповідь GET /p2p/status: чи може P2P взагалі працювати на цьому сервері.
 type Status struct {
 	Configured bool   `json:"configured"`
 	RoomDomain string `json:"roomDomain,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 }
 
-// FetchStatus питає worker, чи налаштований Headscale. Помилка мережі НЕ
-// означає «P2P недоступний назавжди» — викликач має трактувати її як
-// «невідомо» і не блокувати фічу через тимчасовий збій.
+// FetchStatus питає worker, чи налаштований Headscale.
 func (c *LobbyClient) FetchStatus(ctx context.Context) (Status, error) {
 	var out Status
 	err := c.doJSON(ctx, http.MethodGet, "/p2p/status", nil, &out)
@@ -77,25 +63,15 @@ func (c *LobbyClient) FetchStatus(ctx context.Context) (Status, error) {
 
 // ClaimResponse — успішна відповідь /p2p/claim.
 type ClaimResponse struct {
-	// Subdomain — ПОВНА адреса разом із випадковим суфіксом, напр.
-	// "prlool-482917". Це і є те, що хост копіює й надсилає друзям —
-	// повний рядок, суфікс приховувати чи ховати не потрібно: він і є
-	// захистом (щоб приєднатись, треба знати його цілком).
 	Subdomain string `json:"subdomain"`
 }
 
-// ClaimAddress застовблює НОВУ адресу на основі базової назви (напр.
-// "prlool") — Worker сам генерує до неї випадковий 6-значний цифровий
-// суфікс і повертає повну унікальну адресу. Кожен виклик створює новий
-// запис (нову адресу); попередні адреси того самого власника (якщо
-// були) просто протухнуть самі за 30-денним cooldown, якщо їх не
-// оновлювати через HostUpdate.
+// ClaimAddress застовблює нову адресу на основі базової назви.
 func (c *LobbyClient) ClaimAddress(ctx context.Context, baseName, ownerSecret string) (ClaimResponse, error) {
 	return c.ClaimAddressAccess(ctx, baseName, ownerSecret, "")
 }
 
-// ClaimAddressAccess — те саме, але з початковим режимом доступу
-// (all/accounts/friends/list; порожньо = типовий для сервера).
+// ClaimAddressAccess — те саме, але з початковим режимом доступу.
 func (c *LobbyClient) ClaimAddressAccess(ctx context.Context, baseName, ownerSecret, access string) (ClaimResponse, error) {
 	var out ClaimResponse
 	req := map[string]string{"baseName": baseName, "ownerSecret": ownerSecret}
@@ -108,55 +84,38 @@ func (c *LobbyClient) ClaimAddressAccess(ctx context.Context, baseName, ownerSec
 
 // HostUpdateRequest — тіло POST /p2p/host-update.
 type HostUpdateRequest struct {
-	Subdomain   string `json:"subdomain"` // повна адреса з суфіксом
-	OwnerSecret string `json:"ownerSecret"`
-	HostIP      string `json:"ip"`
-	HostPort    string `json:"port"`
-	// OwnerName — публічний нік акаунта (для адмінки Pack Manager).
-	OwnerName string `json:"ownerName,omitempty"`
-	// UDPPort — порт голосового моду, який ми тунелюємо ('' = UDP-галочка
-	// знята). HostPort тут саме TCP-порт гри; голосові моди слухають свій.
-	UDPPort  string `json:"udpPort,omitempty"`
-	RoomCode string `json:"roomCode,omitempty"` // діагностичний, гість його не бачить
-	// SessionToken — токен оренди (host-start). Обов'язковий у спільній кімнаті; кожен
-	// host-update із ним продовжує оренду (heartbeat, ≤15 с при TTL 45 с).
-	SessionToken string `json:"sessionToken,omitempty"`
-	// Access — новий режим доступу (лише власник). nil = не змінювати.
-	Access *string `json:"access,omitempty"`
+	Subdomain    string  `json:"subdomain"`
+	OwnerSecret  string  `json:"ownerSecret"`
+	HostIP       string  `json:"ip"`
+	HostPort     string  `json:"port"`
+	OwnerName    string  `json:"ownerName,omitempty"`
+	UDPPort      string  `json:"udpPort,omitempty"`
+	RoomCode     string  `json:"roomCode,omitempty"`
+	SessionToken string  `json:"sessionToken,omitempty"`
+	Access       *string `json:"access,omitempty"`
 }
 
 // HostUpdateResponse — відповідь /p2p/host-update.
 type HostUpdateResponse struct {
-	Address string `json:"address"` // "<subdomain>.play.shaurma-launcher.org"
-	// Disabled — тунель вимкнено адміном із Pack Manager. Хостинг ми не
-	// валимо (гравець не має бачити помилку за чужі дії), але власнику
-	// показуємо, що кімнату вимкнено.
-	Disabled bool `json:"disabled,omitempty"`
-	// Access — чинний режим доступу кімнати (all/accounts/friends/list).
-	Access string `json:"access,omitempty"`
-	// LeaseExpiresAt — коли спливе оренда (unix мс; 0 = кімната без оренди).
-	LeaseExpiresAt int64 `json:"leaseExpiresAt,omitempty"`
+	Address        string `json:"address"`
+	Disabled       bool   `json:"disabled,omitempty"`
+	Access         string `json:"access,omitempty"`
+	LeaseExpiresAt int64  `json:"leaseExpiresAt,omitempty"`
 }
 
-// HostUpdate оновлює поточні IP/port під уже застовбленою адресою —
-// викликається при КОЖНОМУ StartHost() (нова ephemeral tsnet-нода, нова
-// IP), сама адреса при цьому не змінюється.
+// HostUpdate оновлює поточні IP/port під уже застовбленою адресою.
 func (c *LobbyClient) HostUpdate(ctx context.Context, req HostUpdateRequest) (HostUpdateResponse, error) {
 	var out HostUpdateResponse
 	err := c.doJSON(ctx, http.MethodPost, "/p2p/host-update", req, &out)
 	return out, err
 }
 
-// HostOffline повідомляє лобі, що хостинг зупинено: IP/порт під адресою
-// стираються, і гість отримує чесне «Хост зараз не в мережі» замість
-// підключення до IP ноди, якої вже не існує (noda ефемерна і зникає разом
-// із сесією). Best-effort: якщо мережа недоступна, сесію все одно закриваємо.
+// HostOffline повідомляє лобі, що хостинг зупинено.
 func (c *LobbyClient) HostOffline(ctx context.Context, subdomain, ownerSecret string) error {
 	return c.HostOfflineLease(ctx, subdomain, ownerSecret, "")
 }
 
-// HostOfflineLease — offline зі sessionToken оренди: у спільній кімнаті лише так офлайн
-// не зітре IP співхоста, який хостить зараз.
+// HostOfflineLease — offline зі sessionToken оренди.
 func (c *LobbyClient) HostOfflineLease(ctx context.Context, subdomain, ownerSecret, sessionToken string) error {
 	req := map[string]any{"subdomain": subdomain, "ownerSecret": ownerSecret, "offline": true}
 	if sessionToken != "" {
@@ -165,8 +124,7 @@ func (c *LobbyClient) HostOfflineLease(ctx context.Context, subdomain, ownerSecr
 	return c.doJSON(ctx, http.MethodPost, "/p2p/host-update", req, nil)
 }
 
-// Release явно звільняє адресу (власник сам вирішив видалити свій
-// сервер) — потребує того самого ownerSecret, яким її застовбили.
+// Release явно звільняє адресу (власник сам вирішив видалити свій сервер).
 func (c *LobbyClient) Release(ctx context.Context, subdomain, ownerSecret string) error {
 	req := map[string]string{"subdomain": subdomain, "ownerSecret": ownerSecret}
 	return c.doJSON(ctx, http.MethodPost, "/p2p/release", req, nil)
@@ -176,26 +134,14 @@ func (c *LobbyClient) Release(ctx context.Context, subdomain, ownerSecret string
 type RoomInfo struct {
 	HostTailscaleIP string `json:"ip"`
 	HostPort        string `json:"port"`
-	// UDPPort — порт UDP-тунелю голосового чату, який опублікував хост
-	// ('' = хост не вмикав UDP-галочку / база без міграції). Порожній порт
-	// означає, що гість не піднімає UDP-слухач: голос не тунелюється.
-	UDPPort string `json:"udpPort,omitempty"`
-	// Ticket/TicketExpiresAt/Access — для режимів friends/accounts/list вузол видає квиток допуску
-	// (діє поки живий хост, unix мс). Гість шле його хосту в преамбулі SHP2P1 (p2p_gate.go).
+	UDPPort         string `json:"udpPort,omitempty"`
 	Ticket          string `json:"ticket,omitempty"`
 	TicketExpiresAt int64  `json:"ticketExpiresAt,omitempty"`
 	Access          string `json:"access,omitempty"`
-	// Subdomain — ПОВНА адреса кімнати, якою гість скористався при
-	// JoinAddress. Сервер цього поля НЕ повертає (json:"-") — його
-	// проставляє сам клієнт одразу після успішного JoinAddress, щоб
-	// GuestService міг згодом знайти потрібну кімнату (і її tsnet-ноду)
-	// в мапі rooms за цим самим ключем, коли прийде голосовий UDP-пакет.
-	Subdomain string `json:"-"`
+	Subdomain       string `json:"-"`
 }
 
-// JoinAddress резолвить ПОВНУ адресу друга (разом із 6-значним суфіксом
-// — саме тому, що гравець ввів її повністю в Minecraft Direct Connect,
-// вона й слугує одночасно кодом і захистом) у поточні IP+порт його хоста.
+// JoinAddress резолвить повну адресу друга.
 func (c *LobbyClient) JoinAddress(ctx context.Context, subdomain string) (RoomInfo, error) {
 	var out RoomInfo
 	path := "/p2p/join/" + strings.ToLower(strings.TrimSpace(subdomain))
@@ -206,15 +152,12 @@ func (c *LobbyClient) JoinAddress(ctx context.Context, subdomain string) (RoomIn
 // authKeyResponse — відповідь POST /p2p/auth-key.
 type authKeyResponse struct {
 	AuthKey string `json:"authKey"`
+	// ControlURL — адреса Headscale, яку називає сам сервер (напр. з нестандартним портом).
+	// Старі сервери її не шлють — тоді лишається вбудована ControlURL.
+	ControlURL string `json:"controlUrl"`
 }
 
-// RequestAuthKey запитує одноразовий ephemeral Headscale auth key. Worker
-// сам звертається до Headscale Admin API своїм секретом
-// (env.HEADSCALE_API_KEY, ніколи не потрапляє в клієнт) — лаунчер
-// отримує лише готовий, вже короткоживучий ключ.
-//
-// role — "host" (потрібен акаунт Шаурми) або "guest": вузол отримує відповідний тег, а ACL мережі
-// пускає лише гість → хост.
+// RequestAuthKey запитує одноразовий ephemeral Headscale auth key.
 func (c *LobbyClient) RequestAuthKey(ctx context.Context, role string) (string, error) {
 	var out authKeyResponse
 	if err := c.doJSON(ctx, http.MethodPost, "/p2p/auth-key", map[string]string{"role": role}, &out); err != nil {
@@ -223,6 +166,7 @@ func (c *LobbyClient) RequestAuthKey(ctx context.Context, role string) (string, 
 	if out.AuthKey == "" {
 		return "", fmt.Errorf("p2p: lobby повернув порожній auth key")
 	}
+	rememberServerControlURL(out.ControlURL)
 	return out.AuthKey, nil
 }
 
@@ -230,7 +174,7 @@ func (c *LobbyClient) doJSON(ctx context.Context, method, path string, body, out
 	return c.doJSONH(ctx, method, path, nil, body, out)
 }
 
-// doJSONH — doJSON з додатковими заголовками (напр. X-P2P-Owner-Secret для GET: секрет не кладемо в URL).
+// doJSONH — doJSON з додатковими заголовками.
 func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[string]string, body, out any) error {
 	rid := newTraceID("L")
 	sw := startWatch()
@@ -244,7 +188,7 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 			return err
 		}
 		rd = bytes.NewReader(data)
-		bodyLog = snippet(data, 300) // секрети редагуються
+		bodyLog = snippet(data, 300)
 	}
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, tm.clientTrace()), method, c.baseURL+path, rd)
 	if err != nil {
@@ -281,8 +225,6 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 	checkClockSkew(resp.Header, rid)
 
 	if resp.StatusCode >= 300 {
-		// Worker віддає ДВА поля: error — машинний код (напр.
-		// p2p_not_configured), errorMessage — людське пояснення.
 		var apiErr struct {
 			Error        string `json:"error"`
 			ErrorMessage string `json:"errorMessage"`
@@ -302,8 +244,6 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 		case resp.StatusCode == http.StatusNotFound:
 			text = fmt.Sprintf("%s: %s", msg, ErrAddressNotFound.Error())
 		case resp.StatusCode == http.StatusTooManyRequests:
-			// 429 — це НЕ лише per-IP rate-limit на /p2p/join. Той самий код віддають /p2p/claim і
-			// host-start (p2p_limit_reached) — пріоритет повідомлення сервера.
 			if msg != "" {
 				text = "p2p: " + msg
 			} else {
@@ -316,12 +256,10 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 		default:
 			text = fmt.Sprintf("p2p: lobby HTTP %d", resp.StatusCode)
 		}
-		// Відомі коди (p2p_room_busy, p2p_lease_lost, …) мають людське повідомлення без «(HTTP n)».
 		if isTypedCode(apiErr.Error) && apiErr.ErrorMessage != "" && resp.StatusCode != http.StatusTooManyRequests {
 			text = "p2p: " + apiErr.ErrorMessage
 		}
 		if apiErr.Error == CodeLimitReached {
-			// Машинна мітка для UI (скоуп і ліміт): фронтенд прибирає її з тексту й показує свій переклад.
 			text += fmt.Sprintf(" [[limit:%s:%d]]", apiErr.Scope, apiErr.Limit)
 		}
 		rerr := &LobbyError{
@@ -330,8 +268,6 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 			Access: apiErr.Access,
 			Source: classifyFailureSource(resp.StatusCode, resp.Header, apiErr.Error, msg),
 		}
-		// 404 на join/host-update — очікувана ситуація (адреса протухла), але
-		// у лозі це все одно має бути видно з кодом помилки сервера.
 		launchlog.Warn(compLobby, "[%s] ✗ %s %s → HTTP %d (%s) код=%q повідомлення=%q тіло=%s джерело=%q %s авторизація=[%s] | %s ⇒ %s",
 			rid, method, path, resp.StatusCode, sw, apiErr.Error, msg, snippet(data, 400), rerr.Source, edgeInfo(resp.Header), describeAuth(req.Header), tm, explainLobbyErr(rerr))
 		return rerr
@@ -339,7 +275,7 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 
 	lvl := launchlog.Info
 	if path == "/p2p/status" {
-		lvl = launchlog.Debug // UI опитує його постійно
+		lvl = launchlog.Debug
 	}
 	lvl(compLobby, "[%s] ✓ %s %s → HTTP %d (%s, %s) тіло=%s | %s",
 		rid, method, path, resp.StatusCode, sw, fmtBytes(int64(len(data))), snippet(data, 400), tm)

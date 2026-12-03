@@ -1,23 +1,4 @@
-// p2p_api.go — методи App для P2P-модуля ("LAN через інтернет"),
-// викликаються з фронтенду. Уся логіка живе в internal/p2p; тут лише тонке
-// прокидання + дві перевірки, які належать App-шару: вимикач у налаштуваннях
-// (DisableP2P) і ВХІД В АКАУНТ.
-//
-// ── ЧОМУ P2P ВИМАГАЄ АКАУНТ ─────────────────────────────────────────────
-// Потрібен підтверджений акаунт (Google), щоб:
-//  1. було кого підписати як власника кімнати в адмінці (ownerName);
-//  2. анонімний офлайн-акаунт не міг засмічувати lobby без жодного сліду.
-//
-// Сама книга застовблених адрес і ліміт claims — це властивість ЛАУНЧЕРА
-// (owner-secret, internal/p2p/owner.go), а не окремого акаунта: усі
-// акаунти, під якими будь-коли заходили в цьому лаунчері, бачать один і
-// той самий спільний список адрес і ділять один і той самий ліміт на
-// Worker'і (MAX_ACTIVE_CLAIMS). accountID тут лишається лише як мітка
-// "хто саме застовбив/запустив" для адмінки — він більше НЕ звужує, які
-// адреси показуються в списку (internal/p2p/store.go).
-//
-// Тому без входу в Google-акаунт Shaurma P2P-дії відхиляються зі зрозумілим
-// поясненням, а не падають у голий 403.
+// p2p_api.go — методи App для P2P-модуля ("LAN через інтернет"), викликаються з фронтенду.
 package main
 
 import (
@@ -38,16 +19,11 @@ func errP2PDisabled() error {
 	return fmt.Errorf("P2P вимкнено в налаштуваннях лаунчера (Налаштування → Основне)")
 }
 
-// p2pAccountCheck повертає (accountID, ownerName, помилка). У Shaurma-
-// редакції P2P доступний лише з Google-акаунтом Shaurma (див. p2pIdentity):
-// Microsoft/Minecraft-акаунт сам по собі доступу не дає, а його токени на
-// сервер не передаються.
+// p2pAccountCheck повертає (accountID, ownerName, помилка).
 func (a *App) p2pAccountCheck() (string, string, error) {
 	return a.p2pIdentity()
 }
 
-// p2pAccountReason — людяна причина, чому P2P недоступний без акаунта (для
-// статусу в UI, щоб блок P2P показував пояснення, а не мертві кнопки).
 func (a *App) p2pAccountReason() (bool, string) {
 	_, _, err := a.p2pAccountCheck()
 	if err == nil {
@@ -56,18 +32,13 @@ func (a *App) p2pAccountReason() (bool, string) {
 	return false, err.Error()
 }
 
-// GetP2PStatus повертає стан P2P для UI: чи фіча увімкнена в лаунчері, чи
-// готовий сервер (Headscale) і чи є підхожий акаунт.
+// GetP2PStatus повертає стан P2P для UI.
 func (a *App) GetP2PStatus() p2p.P2PStatus {
 	accountOK, reason := a.p2pAccountReason()
 	return a.p2pAPI.GetStatus(a.p2pDisabled(), accountOK, reason)
 }
 
-// ── Host (застовбити адресу, почати/зупинити хостинг) ───────────────────
-
-// ClaimP2PAddress застовблює P2P-адресу на основі базової назви. Якщо цей
-// акаунт уже має адресу з такою базою — повертається ВОНА (без нового
-// claim'у): саме це прибирає потребу займати нову адресу щораза.
+// ClaimP2PAddress застовблює P2P-адресу на основі базової назви.
 func (a *App) ClaimP2PAddress(baseName string, label string) (p2p.ClaimResult, error) {
 	if a.p2pDisabled() {
 		return p2p.ClaimResult{}, errP2PDisabled()
@@ -76,15 +47,13 @@ func (a *App) ClaimP2PAddress(baseName string, label string) (p2p.ClaimResult, e
 	if err != nil {
 		return p2p.ClaimResult{}, err
 	}
-	// tmp1..tmp3 зарезервовані під тимчасові запрошення (вони не зберігаються).
 	if label != p2p.TempLabel && p2p.IsTempBase(baseName) {
 		return p2p.ClaimResult{}, fmt.Errorf("назва «%s» зарезервована для тимчасових запрошень — вибери іншу", baseName)
 	}
 	return a.p2pAPI.ClaimP2PAddress(baseName, accountID, label)
 }
 
-// ListP2PAddresses повертає всі адреси, зайняті цим акаунтом (щоб UI показав
-// їх списком, а гравець просто вибрав потрібну).
+// ListP2PAddresses повертає всі адреси.
 func (a *App) ListP2PAddresses() []p2p.ClaimedAddress {
 	accountID, _, err := a.p2pAccountCheck()
 	if err != nil {
@@ -93,8 +62,6 @@ func (a *App) ListP2PAddresses() []p2p.ClaimedAddress {
 	return a.p2pAPI.ListClaimedAddresses(accountID)
 }
 
-// purgeTempP2PAddresses — прибирає тимчасові адреси запрошень, що лишились у книзі (аварійний вихід,
-// стара версія лаунчера). Викликається на старті й при виході; живих запрошень у цей момент немає.
 func (a *App) purgeTempP2PAddresses(budget time.Duration) {
 	if a.p2pAPI == nil {
 		return
@@ -104,9 +71,7 @@ func (a *App) purgeTempP2PAddresses(budget time.Duration) {
 	}
 }
 
-// AssignP2PAddress закріплює одну зі збережених адрес за конкретним сервером
-// (label = id сервера). Викликається, коли гравець у списку своїх адрес
-// вибрав, яку саме використовувати для ЦЬОГО сервера.
+// AssignP2PAddress закріплює одну зі збережених адрес за конкретним сервером (label = id сервера).
 func (a *App) AssignP2PAddress(subdomain string, serverID string) error {
 	if a.p2pDisabled() {
 		return errP2PDisabled()
@@ -118,11 +83,7 @@ func (a *App) AssignP2PAddress(subdomain string, serverID string) error {
 	return a.p2pAPI.AssignClaimedAddress(subdomain, serverID, accountID)
 }
 
-// StartP2PHost піднімає хостинг LAN-світу на вказаному порту під уже
-// застовбленою адресою.
-//
-// TCP-порт = minecraftPort (порт сервера). udpPort — порт UDP-тунелю
-// (0 = вимкнено), дефолт у UI = порт сервера, можна змінити на будь-який.
+// StartP2PHost піднімає хостинг LAN-світу на вказаному порту під уже застовбленою адресою.
 func (a *App) StartP2PHost(minecraftPort string, subdomain string, udpPort int) (p2p.HostStatus, error) {
 	if a.p2pDisabled() {
 		return p2p.HostStatus{Error: errP2PDisabled().Error()}, errP2PDisabled()
@@ -132,14 +93,12 @@ func (a *App) StartP2PHost(minecraftPort string, subdomain string, udpPort int) 
 		return p2p.HostStatus{Error: err.Error()}, err
 	}
 	st, err := a.p2pAPI.StartP2PHost(minecraftPort, subdomain, udpPort, accountID, ownerName)
-	a.remoteOnP2PChanged() // друзі з доступом бачать нову адресу
+	a.remoteOnP2PChanged()
 	return st, err
 }
 
-// StopP2PHost зупиняє конкретну хост-сесію за її subdomain (адреса
-// лишається застовбленою, і в lobby, і в локальній книзі).
+// StopP2PHost зупиняє конкретну хост-сесію за її subdomain.
 func (a *App) StopP2PHost(subdomain string) error {
-	// Зупинка НЕ заблокована ні вимикачем, ні акаунтом.
 	err := a.p2pAPI.StopP2PHost(subdomain)
 	a.remoteOnP2PChanged()
 	return err
@@ -153,8 +112,7 @@ func (a *App) GetP2PHostStatus(subdomain string) p2p.HostStatus {
 	return a.p2pAPI.GetP2PHostStatus(subdomain)
 }
 
-// ListP2PHosts повертає стан УСІХ активних хостингових сесій (мультихостинг:
-// кілька збірок одночасно).
+// ListP2PHosts повертає стан усіх активних хостингових сесій (мультихостинг: кілька збірок одночасно).
 func (a *App) ListP2PHosts() []p2p.HostStatus {
 	if a.p2pAPI == nil {
 		return nil
@@ -162,8 +120,7 @@ func (a *App) ListP2PHosts() []p2p.HostStatus {
 	return a.p2pAPI.ListP2PHosts()
 }
 
-// HostP2PConnections повертає, ХТО зараз під'єднаний до конкретного хоста і
-// з яким пінгом.
+// HostP2PConnections повертає, хто зараз під'єднаний до конкретного хоста і з яким пінгом.
 func (a *App) HostP2PConnections(subdomain string) []p2p.HostConnection {
 	if a.p2pAPI == nil {
 		return nil
@@ -171,10 +128,7 @@ func (a *App) HostP2PConnections(subdomain string) []p2p.HostConnection {
 	return a.p2pAPI.HostConnections(subdomain)
 }
 
-// ── UDP-тунель голосового чату (галочка в UI) ───────────────────────────
-
-// SetP2PUDP вмикає/вимикає UDP-тунель голосового чату для ПРИЄДНАННЯ
-// (гість). Хостингова сторона передає свій порт аргументом StartP2PHost.
+// SetP2PUDP вмикає/вимикає UDP-тунель голосового чату для приєднання (гість).
 func (a *App) SetP2PUDP(enabled bool, voicePort int) error {
 	if a.p2pAPI == nil {
 		return nil
@@ -182,12 +136,10 @@ func (a *App) SetP2PUDP(enabled bool, voicePort int) error {
 	if a.p2pDisabled() && enabled {
 		return errP2PDisabled()
 	}
-	// Гість (приєднання) не залежить від акаунта Шаурми.
 	return a.p2pAPI.SetP2PUDP(enabled, voicePort)
 }
 
 // GetP2PUDPPref — збережені UDP-налаштування сервера (serverID або "port-N").
-// found=false — ще не зберігались (UI може мігрувати старе значення з localStorage).
 func (a *App) GetP2PUDPPref(serverID string) map[string]any {
 	if a.p2pDisabled() || a.p2pAPI == nil {
 		return map[string]any{"found": false, "enabled": false, "port": 0}
@@ -196,7 +148,7 @@ func (a *App) GetP2PUDPPref(serverID string) map[string]any {
 	return map[string]any{"found": ok, "enabled": p.Enabled, "port": p.Port}
 }
 
-// SetP2PUDPPref — ПОСТІЙНО зберігає UDP-налаштування сервера (port=0 → «як порт сервера»).
+// SetP2PUDPPref — постійно зберігає UDP-налаштування сервера (port=0 → «як порт сервера»).
 func (a *App) SetP2PUDPPref(serverID string, enabled bool, port int) error {
 	if a.p2pDisabled() {
 		return errP2PDisabled()
@@ -212,8 +164,7 @@ func (a *App) GetP2PUDPStatus() p2p.P2PUDPStatus {
 	return a.p2pAPI.GetP2PUDPStatus()
 }
 
-// ReleaseP2PAddress явно звільняє адресу (видаляє її з lobby і з локальної
-// книги адрес).
+// ReleaseP2PAddress явно звільняє адресу (видаляє її з lobby і з локальної книги адрес).
 func (a *App) ReleaseP2PAddress(subdomain string) error {
 	if a.p2pDisabled() {
 		return errP2PDisabled()
@@ -221,29 +172,19 @@ func (a *App) ReleaseP2PAddress(subdomain string) error {
 	return a.p2pAPI.ReleaseP2PAddress(subdomain)
 }
 
-// ── Guest (фоновий слухач для приєднання до чужих LAN-світів) ───────────
-
-// EnsureP2PGuestService піднімає фоновий гостьовий слухач (127.0.0.2:25565),
-// якщо він ще не запущений. Викликається один раз при старті лаунчера.
-// Не піднімаємо НІЧОГО, якщо P2P вимкнено в налаштуваннях.
+// EnsureP2PGuestService піднімає фоновий гостьовий слухач (127.0.0.2:25565), якщо він ще не запущений.
 func (a *App) EnsureP2PGuestService() error {
 	if a.p2pAPI == nil {
 		return nil
 	}
 	if a.p2pDisabled() {
-		// P2P вимкнено: на вході працює лише автовідповідач, який пояснює
-		// гравцеві в грі, що P2P вимкнено, і просить лаунчер показати вікно.
 		return a.p2pAPI.SetGuestEnabled(false)
 	}
-	// Приєднання до чужих світів працює БЕЗ акаунта Шаурми (join потребує лише токена лаунчера).
 	return a.p2pAPI.EnsureP2PGuestService()
 }
 
-// ApplyP2PToggle застосовує вимикач P2P ОДРАЗУ після збереження
-// налаштувань — без перезапуску лаунчера.
-//
-// Гість не залежить від акаунта Шаурми: слухач вмикається/гаситься лише за вимикачем.
-func (a *App) ApplyP2PToggle() {
+// applyP2PToggle застосовує вимикач P2P одразу після збереження налаштувань — без перезапуску лаунчера.
+func (a *App) applyP2PToggle() {
 	if a.p2pAPI == nil {
 		return
 	}
@@ -253,10 +194,7 @@ func (a *App) ApplyP2PToggle() {
 	}
 }
 
-// ── Оренда хоста, співхости, спільні кімнати, списки доступу ────────────
-
-// wireP2PEvents підключає події вузла до UI: тунель зупинено не користувачем (оренду забрано /
-// співхоста відкликано) → "p2p:host_stopped" {subdomain, reason}. Викликається один раз після NewAPI.
+// wireP2PEvents підключає події вузла до UI.
 func (a *App) wireP2PEvents() {
 	if a.p2pAPI == nil {
 		return
@@ -282,7 +220,7 @@ func (a *App) P2PHostStartCohost(minecraftPort, address string, udpPort int) (p2
 	return a.p2pAPI.StartCohostSession(minecraftPort, address, udpPort, ownerName)
 }
 
-// P2PHostStop — зупинка хостингу (віддає оренду). Те саме, що StopP2PHost.
+// P2PHostStop — зупинка хостингу (віддає оренду).
 func (a *App) P2PHostStop(address string) error { return a.p2pAPI.StopP2PHost(address) }
 
 // P2PSetAccess міняє режим доступу кімнати.
@@ -293,9 +231,7 @@ func (a *App) P2PSetAccess(subdomain, access string) error {
 	return a.p2pAPI.SetAccessMode(subdomain, access)
 }
 
-// P2PRoomAccess — поточний режим доступу кімнати (для перемикача в UI, який
-// має бути коректним і при зупиненому сервері). Помилку ковтаємо: невідомий
-// режим краще показати як порожній, ніж валити вкладку «Мережа».
+// P2PRoomAccess — поточний режим доступу кімнати.
 func (a *App) P2PRoomAccess(subdomain string) string {
 	if a.p2pAPI == nil {
 		return ""
@@ -319,15 +255,12 @@ func (a *App) P2PACLApply(address string, add, remove []p2p.ACLEntry) (p2p.ACLAp
 	return a.p2pAPI.ACLApply(address, add, remove)
 }
 
-// SetP2PRejectTexts приймає від фронтенду переклади повідомлень, які лаунчер показує гравцеві в
-// самій грі, коли його не пустили на P2P-сервер (хост офлайн, «лише друзі», немає доступу…).
-// Ключі — p2p.RejectKeys(), значення — текст мовою лаунчера (разом з імпортованими мовами).
-// Порожній набір повертає вбудовані uk/en. Нічого не пише на диск і не ходить у мережу.
+// SetP2PRejectTexts приймає від фронтенду переклади повідомлень.
 func (a *App) SetP2PRejectTexts(texts map[string]string) {
 	p2p.SetRejectTexts(texts)
 }
 
-// GetP2PRejectKeys — ключі повідомлень про відмову (для фронтенду й перевірки перекладів).
-func (a *App) GetP2PRejectKeys() []string {
+// getP2PRejectKeys — ключі повідомлень про відмову (для фронтенду й перевірки перекладів).
+func (a *App) getP2PRejectKeys() []string {
 	return p2p.RejectKeys()
 }

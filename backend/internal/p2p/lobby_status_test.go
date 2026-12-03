@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// Ці тести фіксують поведінку, через яку користувач бачив голе
-// «Error: p2p: lobby HTTP 500» замість причини: worker віддає 503 з кодом
-// p2p_not_configured (немає Headscale), і лаунчер МУСИТЬ показати зрозуміле
-// пояснення, а не HTTP-код.
-
 func lobbyServer(t *testing.T, status int, body string) *LobbyClient {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +53,6 @@ func TestClaimUpstreamErrorIncludesCause(t *testing.T) {
 }
 
 func TestClaimRateLimitedMessage(t *testing.T) {
-	// 429 з поясненням сервера: показуємо саме його.
 	c := lobbyServer(t, http.StatusTooManyRequests, `{"error":"Забагато активних адрес на цей лаунчер (максимум 5)."}`)
 	_, err := c.ClaimAddress(context.Background(), "prlool", strings.Repeat("a", 32))
 	if err == nil {
@@ -68,7 +62,6 @@ func TestClaimRateLimitedMessage(t *testing.T) {
 		t.Errorf("429 має нести повідомлення сервера: %q", err.Error())
 	}
 
-	// 429 без тіла (rate-limit на join) — загальна порада зачекати.
 	c = lobbyServer(t, http.StatusTooManyRequests, ``)
 	_, err = c.ClaimAddress(context.Background(), "prlool", strings.Repeat("a", 32))
 	if err == nil || !strings.Contains(err.Error(), "зачекайте") {
@@ -76,8 +69,7 @@ func TestClaimRateLimitedMessage(t *testing.T) {
 	}
 }
 
-// TestHostUpdateForbiddenKeepsServerMessage — чужий ownerSecret: worker
-// віддає 403 з поясненням. Клієнт має донести його, а не замінити на код.
+// TestHostUpdateForbiddenKeepsServerMessage — чужий ownerSecret: worker віддає 403 з поясненням.
 func TestHostUpdateForbiddenKeepsServerMessage(t *testing.T) {
 	c := lobbyServer(t, http.StatusForbidden, `{"error":"Невірний ownerSecret — це не ваша адреса"}`)
 
@@ -112,12 +104,11 @@ func TestFetchStatusParsesNotConfigured(t *testing.T) {
 	}
 }
 
-// TestGetStatusNetworkErrorNotDisabled — мережева помилка НЕ має виглядати
-// як «фічу вимкнено»: інакше тимчасовий збій мережі ховав би робочий P2P.
+// TestGetStatusNetworkErrorNotDisabled — мережева помилка НЕ має виглядати як «фічу вимкнено».
 func TestGetStatusNetworkErrorNotDisabled(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	baseURL := srv.URL
-	srv.Close() // сервер «упав» — запит гарантовано не дійде
+	srv.Close()
 
 	api := NewAPI(t.TempDir(), func() string { return "token-1234567890abcdef" }, func() string { return baseURL })
 	st := api.GetStatus(false, true, "")
@@ -132,8 +123,7 @@ func TestGetStatusNetworkErrorNotDisabled(t *testing.T) {
 	}
 }
 
-// TestGetStatusDisabledByUser — вимикач у налаштуваннях: без жодного
-// мережевого запиту повертаємо «вимкнено» і причину.
+// TestGetStatusDisabledByUser — вимикач у налаштуваннях.
 func TestGetStatusDisabledByUser(t *testing.T) {
 	called := false
 	api := NewAPI(t.TempDir(), func() string { return "t" }, func() string { called = true; return "https://example.invalid" })

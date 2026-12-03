@@ -36,14 +36,13 @@ func TestNormalize(t *testing.T) {
 	got := Normalize(Settings{StartupMode: "bogus", CloseAction: "x", MinimizeAction: "y",
 		GameLaunchAction: "z", GameExitAction: "q", GameLaunchDelaySec: -5})
 	want := Defaults()
-	want.RestoreOnCrash = false // Normalize не чіпає bool
+	want.RestoreOnCrash = false
 	if got != want {
 		t.Errorf("Normalize(garbage) = %+v, want %+v", got, want)
 	}
 	if n := Normalize(Settings{GameLaunchDelaySec: 9999}); n.GameLaunchDelaySec != MaxLaunchDelaySec {
 		t.Errorf("затримку не стиснуто: %d", n.GameLaunchDelaySec)
 	}
-	// Коректні значення не змінюються.
 	ok := Settings{StartupMode: StartupWindow, CloseAction: CloseTray, MinimizeAction: MinimizeTray,
 		GameLaunchAction: LaunchMinimize, GameLaunchDelaySec: 15, GameExitAction: ExitQuit}
 	if Normalize(ok) != ok {

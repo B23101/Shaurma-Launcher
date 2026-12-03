@@ -70,7 +70,6 @@ func ApplyPreset(dir, preset string) error {
 			opts[key] = value
 		}
 	}
-	// Publish a complete options file; a failed write leaves the original intact.
 	tmp := path + ".performance-tmp"
 	if err = mcoptions.WriteFile(tmp, opts); err != nil {
 		return err
@@ -85,8 +84,7 @@ func ApplyPreset(dir, preset string) error {
 	return nil
 }
 
-// copyTree refuses symlinks and special files; Root confines file access even
-// if a path is replaced while the copy is in progress.
+// copyTree refuses symlinks and special files.
 func copyTree(src, dst string) error {
 	info, err := os.Lstat(src)
 	if err != nil {

@@ -1,28 +1,7 @@
-// trace.go — інструменти МАКСИМАЛЬНОГО логування P2P (без tsnet-залежностей;
-// tsnet-частина — у trace_ts.go).
-//
-// Принцип той самий, що й у diag.go: у launcher.log має бути видно ЩО,
-// НА ЯКОМУ кроці, СКІЛЬКИ це зайняло і ЧИМ закінчилось. Для цього:
-//
-//   - кожна сесія/з'єднання/запит має короткий ID (h1, g7, L42 …) — за ним
-//     у логу склеюється весь життєвий цикл одного підключення;
-//   - кожен крок міряється (stopwatch) — одразу видно, ДЕ саме «зависло»;
-//   - HTTP-запити до lobby трасуються по фазах (DNS / connect / TLS / TTFB);
-//   - у кінці кожного проксі-з'єднання — байти в обидва боки, час першого
-//     байта і причина завершення (pipeStats);
-//   - секрети (auth key, ownerSecret, токен) НІКОЛИ не потрапляють у лог —
-//     лише маска (maskSecret / redactSecrets).
-//
-// Компоненти логу (колонка у дужках): p2p-api, p2p-host, p2p-guest, p2p-udp,
-// p2p-lobby, p2p-node, p2p-net, p2p-tsnet.
-//
-// Змінні середовища:
-//
-//	SHAURMA_P2P_TSNET_LOG=0  — вимкнути прокидання «сирих» логів tsnet/magicsock
+// trace.go — інструменти максимального логування P2P (без tsnet-залежностей; tsnet-частина — у trace_ts.go).
 package p2p
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -36,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"shaurma-launcher-backend/internal/crashguard"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,8 +36,6 @@ const (
 	compTsnet = "p2p-tsnet"
 )
 
-// ── ID ────────────────────────────────────────────────────────────────────
-
 var traceSeq atomic.Uint64
 
 // newTraceID повертає короткий наскрізний ID: "g17", "h3", "L204".
@@ -65,10 +43,7 @@ func newTraceID(prefix string) string {
 	return fmt.Sprintf("%s%d", prefix, traceSeq.Add(1))
 }
 
-// ── Секрети ───────────────────────────────────────────────────────────────
-
-// maskSecret показує лише префікс і довжину: достатньо, щоб побачити «ключ
-// порожній / не того формату», але не достатньо, щоб ним скористатись.
+// maskSecret показує лише префікс і довжину.
 func maskSecret(s string) string {
 	if s == "" {
 		return "<ПОРОЖНІЙ>"
@@ -103,8 +78,6 @@ func snippet(b []byte, max int) string {
 	return s
 }
 
-// ── Час ───────────────────────────────────────────────────────────────────
-
 type stopwatch time.Time
 
 func startWatch() stopwatch { return stopwatch(time.Now()) }
@@ -131,9 +104,7 @@ func fmtBytes(n int64) string {
 	}
 }
 
-// logGate — ліміт частоти для логів, які можуть сипатись на кожен пакет
-// (UDP-голос). Пропускає не частіше, ніж раз на every, і каже, скільки
-// повідомлень було проковтнуто між спрацюваннями.
+// logGate — ліміт частоти для логів, які можуть сипатись на кожен пакет (UDP-голос).
 type logGate struct {
 	every   time.Duration
 	mu      sync.Mutex
@@ -157,20 +128,18 @@ func (g *logGate) allow() (ok bool, skipped uint64) {
 	return false, 0
 }
 
-// ── Проксі-з'єднання зі статистикою ───────────────────────────────────────
-
-// pipeStats — підсумок одного проксі-з'єднання. A і B — два кінці pipeBothStats.
+// pipeStats — підсумок одного проксі-з'єднання.
 type pipeStats struct {
 	AtoB, BtoA           int64
 	AtoBErr, BtoAErr     error
-	FirstAtoB, FirstBtoA time.Duration // -1 = жодного байта
+	FirstAtoB, FirstBtoA time.Duration
 	Dur                  time.Duration
 }
 
 type tapWriter struct {
 	w     io.Writer
 	n     atomic.Int64
-	first atomic.Int64 // UnixNano першого запису; 0 = ще не було
+	first atomic.Int64
 }
 
 func (t *tapWriter) Write(p []byte) (int, error) {
@@ -196,13 +165,11 @@ func closeWrite(c net.Conn) {
 	}
 }
 
-// pipeBothStats копіює трафік в обидва боки (так само, як і раніше pipeBoth),
-// але повертає статистику: скільки байт пішло в кожен бік, коли з'явився
-// перший байт і чим завершився кожен напрямок.
+// pipeBothStats копіює трафік в обидва боки (так само, як і раніше pipeBoth), але повертає статистику.
 func pipeBothStats(a, b net.Conn) pipeStats {
 	start := time.Now()
-	ta := &tapWriter{w: b} // A → B
-	tb := &tapWriter{w: a} // B → A
+	ta := &tapWriter{w: b}
+	tb := &tapWriter{w: a}
 	var s pipeStats
 	tuneConn(a)
 	tuneConn(b)
@@ -210,14 +177,14 @@ func pipeBothStats(a, b net.Conn) pipeStats {
 	wg.Add(2)
 	first := make(chan struct{}, 2)
 	go func() {
-		defer crashguard.Recover("trace.go:208")
+		defer crashguard.Recover("pipeBothStats")
 		defer wg.Done()
 		_, s.AtoBErr = copyPooled(ta, a)
 		closeWrite(b)
 		first <- struct{}{}
 	}()
 	go func() {
-		defer crashguard.Recover("trace.go:213")
+		defer crashguard.Recover("pipeBothStats")
 		defer wg.Done()
 		_, s.BtoAErr = copyPooled(tb, b)
 		closeWrite(a)
@@ -225,9 +192,6 @@ func pipeBothStats(a, b net.Conn) pipeStats {
 	}()
 	all := make(chan struct{})
 	go func() { wg.Wait(); close(all) }()
-	// Коли один бік закінчив, а другий мовчить довше за pipeHalfCloseGrace — це «зомбі»
-	// (клієнт пішов, а FIN не дійшов): примусово закриваємо обидва кінці, інакше
-	// з'єднання, слот кімнати й гравець на сервері висять, і зайти знову не виходить.
 	<-first
 	select {
 	case <-all:
@@ -269,10 +233,7 @@ func describeCopyErr(err error) string {
 	return "ПОМИЛКА: " + err.Error()
 }
 
-// ── HTTP-трасування запитів до lobby ─────────────────────────────────────
-
-// httpTimings збирає фази одного HTTP-запиту (DNS/connect/TLS/TTFB). Колбеки
-// httptrace можуть приходити з різних горутин (Happy Eyeballs) — звідси mutex.
+// httpTimings збирає фази одного HTTP-запиту (DNS/connect/TLS/TTFB).
 type httpTimings struct {
 	mu                                     sync.Mutex
 	start                                  time.Time
@@ -360,10 +321,7 @@ func (t *httpTimings) String() string {
 	return sb.String()
 }
 
-// ── Годинник ПК ───────────────────────────────────────────────────────────
-
-// maxClockSkew — більший розсинхрон годинника ламає TLS і WireGuard-хендшейк
-// (нода «не піднімається», хоч усе інше в порядку).
+// maxClockSkew — більший розсинхрон годинника ламає TLS і WireGuard-хендшейк.
 const maxClockSkew = 90 * time.Second
 
 // checkClockSkew порівнює заголовок Date відповіді сервера з годинником ПК.
@@ -386,14 +344,9 @@ func checkClockSkew(h http.Header, rid string) {
 	}
 }
 
-// ── Середовище ────────────────────────────────────────────────────────────
-
 var envLogOnce sync.Once
 
-// logP2PEnvironment один раз за запуск пише «паспорт» середовища: ОС, версії,
-// проксі, мережеві інтерфейси (VPN/Hyper-V/WSL часто ламають P2P), чи можна
-// зайняти 127.0.0.2. Це перше, що треба дивитись у логу гравця, у якого P2P
-// «не працює».
+// logP2PEnvironment один раз за запуск пише «паспорт» середовища.
 func logP2PEnvironment(controlURL, lobbyURL, playSuffix string) {
 	envLogOnce.Do(func() {
 		launchlog.Info(compNet, "═══ P2P середовище ═══")
@@ -431,7 +384,6 @@ func logP2PEnvironment(controlURL, lobbyURL, playSuffix string) {
 			}
 		}
 
-		// Чи можна взагалі зайняти 127.0.0.2 (macOS: потрібен alias).
 		if ln, err := net.Listen("tcp", "127.0.0.2:0"); err != nil {
 			launchlog.Error(compNet, "127.0.0.2 НЕДОСТУПНА для bind: %v  ⇒ %s", err, explainListenErr("127.0.0.2", err))
 		} else {
@@ -465,12 +417,7 @@ func tailscaleModuleVersion() string {
 	return "?"
 }
 
-// ── Передпольотна перевірка Headscale ─────────────────────────────────────
-
-// preflightControl викликається, коли tsnet-нода НЕ піднялась: окремо
-// перевіряє DNS → TCP:443 → HTTPS /health контрол-сервера і пише результат
-// кожного кроку. Так одразу видно, ЧИ це блокування DNS/порту/TLS, чи
-// проблема глибше (auth key, ACL, node expired).
+// preflightControl викликається, коли tsnet-нода НЕ піднялась.
 func preflightControl(parent context.Context, controlURL, tag string) {
 	u, err := url.Parse(controlURL)
 	if err != nil || u.Host == "" {
@@ -525,10 +472,7 @@ func preflightControl(parent context.Context, controlURL, tag string) {
 	checkClockSkew(resp.Header, tag)
 }
 
-// ── Діагностика відповідей lobby ──────────────────────────────────────────
-
-// describeAuth — які облікові дані реально пішли в запиті (значення НЕ логуються, лише факт і довжина):
-// саме це відрізняє «клієнт не надіслав» від «сервер відхилив».
+// describeAuth — які облікові дані реально пішли в запиті (значення НЕ логуються, лише факт і довжина).
 func describeAuth(h http.Header) string {
 	has := func(name string) string {
 		if v := h.Get(name); v != "" {

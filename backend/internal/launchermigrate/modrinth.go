@@ -10,38 +10,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// ── Modrinth App (theseus) ───────────────────────────────────────────────
-// Дані Modrinth App лежать у теці даних %APPDATA%/<назва-теки> (settings
-// dir, де живе SQLite app.db) і у config dir (теки інстансів — за
-// замовчуванням та сама тека, можна перенести через налаштування
-// custom_dir, збережене в app.db).
-//
-// НАЗВА ТЕКИ ДАНИХ ЗМІНЮВАЛАСЬ МІЖ ВЕРСІЯМИ Modrinth App:
-//   - стара: %APPDATA%/com.modrinth.theseus (theseus — колишня назва);
-//   - нова:  %APPDATA%/ModrinthApp.
-// Перевіряємо ОБИДВА варіанти (+ env THESEUS_CONFIG_DIR, офіційний спосіб
-// перенести теку даних) — інакше сканер не знайде лаунчер у користувачів
-// з новішою версією (реальний випадок: у користувача стояв ModrinthApp,
-// а сканер шукав лише com.modrinth.theseus).
-//
-//   - <settingsDir>/app.db — SQLite: таблиці instances (id, path, name,
-//     icon_path, last_played...) та instance_content_sets (instance_id,
-//     game_version, loader, loader_version). Також settings (custom_dir).
-//   - <configDir>/profiles/<path>/ — інстанс; ТЕКА ІНСТАНСУ і є текою гри
-//     (mods/, resourcepacks/, saves/, config/ лежать прямо в ній — див.
-//     state/instances/adapters/filesystem.rs: instance_dir.join("mods")).
-//   - Іконка: icon_path з app.db (абсолютний шлях до закешованого PNG у
-//     <configDir>/caches/icons/<hash>.png або <configDir>/icons/).
-//
-// Джерело: modrith app/packages/app-lib/src/state (dirs.rs, db.rs,
-// instances/adapters/filesystem.rs, migrations/*.sql).
-//
-// БАЗА ЧИТАЄТЬСЯ ЛИШЕ ДЛЯ ЧИТАННЯ (mode=ro): лаунчер НІКОЛИ не пише в дані
-// Modrinth App. Якщо база зайнята іншим процесом — обробляємо як «не
-// знайдено» (м'який фолбек без помилок у UI).
-
-// theseusDBFileName — ім'я файлу бази (поточне; запасний варіант для
-// старих версій, де файл називався theseus_profiles.db).
+// theseusDBFileName — ім'я файлу бази.
 const (
 	theseusDBFileName       = "app.db"
 	theseusLegacyDBFileName = "theseus_profiles.db"
@@ -57,8 +26,7 @@ type modrinthInstance struct {
 	LoaderVersion string
 }
 
-// scanModrinth сканує Modrinth App. Повертає Launcher з Found=false, якщо
-// теки даних немає (або базу не вдалось відкрити).
+// scanModrinth сканує Modrinth App.
 func scanModrinth() Launcher {
 	l := Launcher{Kind: LauncherModrinth, Name: "Modrinth App", Packs: []Pack{}}
 	settingsDir := modrinthSettingsDir()
@@ -68,7 +36,6 @@ func scanModrinth() Launcher {
 	}
 	l.DataDir = settingsDir
 
-	// Config dir: за замовчуванням = settings dir; кастомний — з app.db.
 	configDir := settingsDir
 	dbPath := filepath.Join(settingsDir, theseusDBFileName)
 	if !fileExists(dbPath) {
@@ -76,18 +43,16 @@ func scanModrinth() Launcher {
 	}
 	rows, ok := readTheseusInstances(dbPath)
 	if !ok {
-		// База недоступна (зайнята/пошкоджена) — не знайшли. М'яко.
 		return l
 	}
 
-	// custom_dir (якщо користувач переніс теку інстансів).
 	if cd := readTheseusCustomDir(dbPath); cd != "" {
 		configDir = cd
 	}
 
 	instancesDir := filepath.Join(configDir, "profiles")
 	if !dirExists(instancesDir) {
-		l.Found = true // лаунчер є, але інстансів немає
+		l.Found = true
 		return l
 	}
 	l.Found = true
@@ -97,7 +62,6 @@ func scanModrinth() Launcher {
 		if !dirExists(instDir) {
 			continue
 		}
-		// Тека інстансу Modrinth App = тека гри (mods/ прямо в ній).
 		p := Pack{
 			Kind:          LauncherModrinth,
 			ID:            inst.Path,
@@ -109,8 +73,6 @@ func scanModrinth() Launcher {
 			IconPath:      "",
 			SizeBytes:     dirSize(instDir),
 		}
-		// Іконка: icon_path з бази (абсолютний) або <instance>/icon.png
-		// (Modrinth App кладе icon.png в теки імпортованих модпаків).
 		if inst.IconPath != "" && fileExists(inst.IconPath) {
 			p.IconPath = inst.IconPath
 		} else {
@@ -124,9 +86,6 @@ func scanModrinth() Launcher {
 }
 
 // modrinthSettingsDir повертає теку даних Modrinth App (або "").
-// Перевіряємо env THESEUS_CONFIG_DIR, потім обидва відомі імені теки в
-// %APPDATA%: com.modrinth.theseus (стара версія) і ModrinthApp (нова).
-// Повертається ПЕРШИЙ наявний варіант.
 func modrinthSettingsDir() string {
 	if env := os.Getenv("THESEUS_CONFIG_DIR"); env != "" && dirExists(env) {
 		return env
@@ -142,8 +101,7 @@ func modrinthSettingsDir() string {
 	return ""
 }
 
-// readTheseusInstances читає інстанси з app.db (лише читання). Повертає
-// ok=false при будь-якій помилці (база зайнята/пошкоджена/стара схема).
+// readTheseusInstances читає інстанси з app.db (лише читання).
 func readTheseusInstances(dbPath string) ([]modrinthInstance, bool) {
 	if dbPath == "" || !fileExists(dbPath) {
 		return nil, false
@@ -155,10 +113,6 @@ func readTheseusInstances(dbPath string) ([]modrinthInstance, bool) {
 	}
 	defer db.Close()
 
-	// Схема могла еволюціонувати (модульні міграції Modrinth App). Спершу
-	// пробуємо поточну (instances + instance_content_sets), потім стару
-	// (profiles з плоскими колонками) — той самий фолбек, що в
-	// legacy_converter.rs.
 	if rows, ok := queryTheseusCurrent(db); ok {
 		return rows, true
 	}
@@ -191,9 +145,7 @@ func queryTheseusCurrent(db *sql.DB) ([]modrinthInstance, bool) {
 	return out, true
 }
 
-// queryTheseusLegacy читає стару схему (профілі до переходу на модульну
-// схему: таблиця profiles з колонками path/name/icon_path/game_version/
-// mod_loader/mod_loader_version).
+// queryTheseusLegacy читає стару схему.
 func queryTheseusLegacy(db *sql.DB) ([]modrinthInstance, bool) {
 	q := `SELECT path, name, COALESCE(icon_path, ''), COALESCE(game_version, ''),
 		COALESCE(mod_loader, ''), COALESCE(mod_loader_version, '')
@@ -218,8 +170,7 @@ func queryTheseusLegacy(db *sql.DB) ([]modrinthInstance, bool) {
 	return out, true
 }
 
-// readTheseusCustomDir читає custom_dir з таблиці settings (перенесена
-// тека інстансів Modrinth App).
+// readTheseusCustomDir читає custom_dir з таблиці settings (перенесена тека інстансів Modrinth App).
 func readTheseusCustomDir(dbPath string) string {
 	if dbPath == "" || !fileExists(dbPath) {
 		return ""
@@ -245,9 +196,7 @@ func readTheseusCustomDir(dbPath string) string {
 	return dir
 }
 
-// normalizeModrinthLoader приводить loader з app.db до канонічного вигляду
-// (Modrinth App зберігає "forge"/"fabric"/"quilt"/"neoforge"/"vanilla";
-// на випадок варіантів на кшталт "Forge" — нормалізуємо).
+// normalizeModrinthLoader приводить loader з app.db до канонічного вигляду.
 func normalizeModrinthLoader(loader string) string {
 	switch strings.ToLower(strings.TrimSpace(loader)) {
 	case "forge", "fabric", "quilt", "neoforge", "vanilla":
@@ -257,4 +206,4 @@ func normalizeModrinthLoader(loader string) string {
 	}
 }
 
-var _ = fmt.Sprintf // (зарезервовано для подальших діагностичних повідомлень)
+var _ = fmt.Sprintf

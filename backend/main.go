@@ -1,19 +1,4 @@
 // backend.dll — весь бекенд лаунчера як C ABI-модуль.
-//
-// Контракт: bridge.h (v2). Експортує рівно 4 символи, які shell.exe
-// шукає через GetProcAddress після LoadLibrary:
-//
-//	backend_init(config_json, callbacks) -> 0 при успіху
-//	backend_invoke(method, args_json)     -> {"ok":true,"result":...}|{"ok":false,"error":...}
-//	backend_shutdown()                     — graceful shutdown перед FreeLibrary
-//	backend_free(s)                        — звільнити рядок, виділений DLL
-//
-// Диспетчер працює через reflect: App-структура реєструється один раз у
-// backend_init, backend_invoke шукає метод по імені рядком і викликає його
-// через reflect.Value.Call, розпаковуючи argsJson в аргументи методу і
-// пакуючи результат назад у JSON. Той самий принцип, що Wails Binding —
-// тільки диспетчеризація тут, всередині dll, а shell.exe ніколи не знає
-// сигнатур методів (і не потребує перекомпіляції при появі нових).
 package main
 
 /*
@@ -38,33 +23,21 @@ import (
 )
 
 var (
-	// appInstance — єдиний екземпляр App (аналог NewApp() у launcher/main.go).
 	appInstance *App
-	// appValue — reflect.Value для диспетчера.
-	appValue reflect.Value
-	// initMu захищає backend_init від повторних викликів (shell може
-	// перезавантажити dll після оновлення — тоді створюється НОВИЙ
-	// екземпляр App, старий відкидається).
-	initMu sync.Mutex
+	appValue    reflect.Value
+	initMu      sync.Mutex
 )
 
-// initConfig — config_json, який shell передає в backend_init
-// ({"installDir":..,"lang":"uk","channel":"shaurma",...}).
+// initConfig — config_json.
 type initConfig struct {
 	InstallDir string `json:"installDir"`
 	Lang       string `json:"lang"`
 	Channel    string `json:"channel"`
-	// Background — shell запущено з --background (автозапуск «у фоні»):
-	// головне вікно не показується, див. ui_ready.go.
-	Background bool `json:"background"`
-	// Shortcut — лаунчер стартує заради запуску збірки з ярлика (--launch):
-	// головне вікно не показується, замість нього — вікно запуску ярлика
-	// (shortcut_window.go).
-	Shortcut bool `json:"shortcut"`
+	Background bool   `json:"background"`
+	Shortcut   bool   `json:"shortcut"`
 }
 
-// backendInitConfig — збережений конфіг старту (потрібен пізніше,
-// напр. GetInstallDir для запуску апдейтера).
+// backendInitConfig — збережений конфіг старту (потрібен пізніше, напр. GetInstallDir для запуску апдейтера).
 var backendInitConfig initConfig
 
 //export backend_init
@@ -72,24 +45,12 @@ func backend_init(configJSON *C.char, callbacks unsafe.Pointer) (result C.int) {
 	initMu.Lock()
 	defer initMu.Unlock()
 
-	// ДІАГНОСТИЧНИЙ ЗАХИСТ: без цього recover() будь-яка паніка всередині
-	// ServiceStartup() (чи в будь-якому виклику, що він робить — cfg.Load(),
-	// SQLite-міграції, buildsReg.Load(), autostart.Set(), Discord RPC,
-	// restoreRunningGame(), syncFolderSettings() тощо) пробиває межу cgo/C
-	// ABI і миттєво вбиває ВЕСЬ процес shell.exe — без вікна, без Event Viewer
-	// запису, без жодного сліду. Симптом саме такий: "лаунчер зникає одразу
-	// після запуску, тиша". Тепер паніка ловиться тут, пишеться в лог і
-	// повертається як звичайна помилка init (код 1) — shell.exe вже вміє
-	// показати showFatalError з цим текстом (код повернення тепер
-	// перевіряється на боці shell — див. shell/updater_phase.go).
 	defer func() {
 		if r := recover(); r != nil {
 			stack := string(debug.Stack())
 			msg := fmt.Sprintf("паніка в ServiceStartup: %v\n%s", r, stack)
 			log.Print(msg)
 			crashguard.Report("backend_init", r, []byte(stack))
-			// НЕ emit "backend:ready" тут: emit → cbEmit → InvokeAsync → падає якщо app.Run() ще не працює.
-			// Shell перевіряє code і показує showFatalError самостійно.
 			result = 1
 		}
 	}()
@@ -101,13 +62,11 @@ func backend_init(configJSON *C.char, callbacks unsafe.Pointer) (result C.int) {
 		markBackgroundStart()
 	}
 
-	// Зберігаємо вказівник на структуру колбеків — shell передає адресу
-	// BridgeCallbacks, що живе в його пам'яті на весь час роботи процесу.
 	setBridgeCallbacks(callbacks)
 
 	appInstance = NewApp()
 	appValue = reflect.ValueOf(appInstance)
-	if err := appInstance.ServiceStartup(); err != nil {
+	if err := appInstance.serviceStartup(); err != nil {
 		appInstance.emit("backend:ready", map[string]any{"ok": false, "error": err.Error()})
 		return 1
 	}
@@ -138,16 +97,6 @@ func backend_free(s *C.char) {
 }
 
 // invokeResult — формат відповіді backend_invoke (дзеркало bridge.h).
-//
-// ВАЖЛИВО: поле Result БЕЗ omitempty. Інакше порожнє значення ("", [], false,
-// nil) зникало б з JSON — фронт отримував би {ok:true} БЕЗ result, тобто
-// undefined замість ""/[]/null. Це ламало б:
-//   - StartMSLogin → фронт бачив undefined → OpenExternal(null) → Провідник C:;
-//   - методи, що повертають порожні списки → undefined.map(...) падав;
-//   - GetPackAsset при порожньому результаті → undefined замість "".
-//
-// Result присутній завжди (nil → null) — фронт сам вирішує, як
-// трактувати null/undefined (всюди є ?? [] / ?? null).
 type invokeResult struct {
 	OK     bool   `json:"ok"`
 	Result any    `json:"result"`
@@ -160,27 +109,8 @@ func quoteJSON(s string) string {
 	return string(b)
 }
 
-// Діагностика «метод не знайдено» (запис кожного виклику у
-// %TEMP%\shaurm-invoke.log) видалена: причина була на межі C ABI —
-// shell передавав не-NUL-завершені рядки, а DLL читала їх через
-// C.GoString зі сміттям з купи (див. shell/bridge_host.go: cstrPtr).
-
-// dispatch виконує реальний виклик методу через reflect: розпаковує
-// JSON-масив аргументів у типи параметрів методу, кличе метод, пакує
-// результат(и) назад у JSON.
-//
-// РЕЗЕРВОВАНІ методи (тільки для shell, див. bridge.h):
-//   - "__dispatch" — внутрішній канал подій shell->backend (закриття
-//     вікон, стан вікна, кліки трею). Обробляється окремо, бо не є
-//     експортованим методом App.
+// dispatch виконує реальний виклик методу через reflect.
 func dispatch(method string, argsJSON string) (res invokeResult) {
-	// Паніка всередині БУДЬ-ЯКОГО методу App не повинна валити лаунчер.
-	// dispatch викликається з C (backend_invoke), тож паніка на межі cgo
-	// або вбиває весь процес, або (залежно від збірки) лишає виклик
-	// фронтенду БЕЗ ВІДПОВІДІ — а це і є «сторінка вічно завантажується»
-	// замість повідомлення про помилку. Ловимо її, пишемо в журнал
-	// лаунчера зі стеком і віддаємо звичайну помилку фронту — так само,
-	// як це робить Wails для паніки в прив'язаному методі.
 	defer func() {
 		if r := recover(); r != nil {
 			stack := string(debug.Stack())
@@ -197,7 +127,6 @@ func dispatch(method string, argsJSON string) (res invokeResult) {
 		return invokeResult{OK: false, Error: "backend не ініціалізований (backend_init не викликано)"}
 	}
 
-	// Внутрішній канал подій shell->backend.
 	if method == "__dispatch" {
 		var args []string
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
@@ -228,7 +157,9 @@ func dispatch(method string, argsJSON string) (res invokeResult) {
 			"%s: очікує %d аргумент(ів), отримано %d", method, mt.NumIn(), len(rawArgs))}
 	}
 
-	// Збірку, яку зараз редагує ШІ-агент, гравець змінювати/запускати не може.
+	if err := bridgePathGuard(method, rawArgs); err != nil {
+		return invokeResult{OK: false, Error: err.Error()}
+	}
 	if err := appInstance.aiEditGuard(method, rawArgs); err != nil {
 		return invokeResult{OK: false, Error: err.Error()}
 	}
@@ -245,34 +176,21 @@ func dispatch(method string, argsJSON string) (res invokeResult) {
 
 	out := m.Call(callArgs)
 
-	// Конвенція повернених значень: (T) | (T, error) | (error) | ().
-	// Розпакування винесено в internal/bridgeinvoke.ExtractResults (чистий
-	// пакет без cgo, покритий регресійним тестом): error-значення
-	// розпізнаються за reflect-типом, а не через type assertion
-	// v.Interface().(error) — для nil-error assertion провалюється, і
-	// старий код затирав справжній результат значенням nil (StartMSLogin
-	// → null, GetPackAsset → null, GetCustomPackMCVersions → null, ...).
 	result, errVal := bridgeinvoke.ExtractResults(out)
 
 	if errVal != nil {
 		return invokeResult{OK: false, Error: errVal.Error()}
 	}
-	// Список модів для UI худне на межі (mods_slim.go): без DependsOn/
-	// Provides/Sha1/повного опису, яких рядок списку не показує.
 	result = slimBridgeResult(method, result)
 	return invokeResult{OK: true, Result: result}
 }
 
-// handleShellEvent — внутрішній канал подій shell->backend (метод
-// "__dispatch" у bridge.h). Повертає action JSON для подій, що вимагають
-// відповіді від backend (закриття вікна), інакше "".
+// handleShellEvent — внутрішній канал подій shell->backend (метод "__dispatch" у bridge.h).
 func (a *App) handleShellEvent(event, dataJSON string) string {
 	switch {
 	case strings.HasPrefix(event, "window:closing:"):
 		id := strings.TrimPrefix(event, "window:closing:")
 		if id == "main" {
-			// Головне вікно: рішення «сховати у трей / дозволити закриття»
-			// з повною логікою (гра запущена, активні качки, підтвердження).
 			return a.onMainWindowClosing()
 		}
 		return a.onShellWindowClosing(id)
@@ -280,13 +198,9 @@ func (a *App) handleShellEvent(event, dataJSON string) string {
 		a.onShellWindowState(dataJSON)
 		return ""
 	case event == "window:reveal":
-		// Повторний запуск лаунчера (shell: revealFromSecondInstance):
-		// скидаємо фоновий старт, щоб UIReady не лишив вікно схованим.
 		startBackground.Store(false)
 		return ""
 	case event == "window:active":
-		// Активність головного вікна (WM_ACTIVATE від shell) — нативне
-		// джерело правила «вікно неактивне → анімації на паузу».
 		a.onWindowActive(dataJSON)
 		return ""
 	case strings.HasPrefix(event, "window:ready:"):
@@ -295,17 +209,6 @@ func (a *App) handleShellEvent(event, dataJSON string) string {
 		a.onTrayClick(strings.TrimPrefix(event, "tray:click:"))
 		return ""
 	case event == "shortcut:launch":
-		// Лаунчер запущено з ярлика на робочому столі (shell передав
-		// "--launch <packID> [--account <id>] [--server <host>]", див.
-		// shell/main.go). Зберігаємо дані як pending (фронтенд підхопить
-		// на маунті через TakePendingShortcutLaunch) І одразу емітимо
-		// подію — на випадок, коли лаунчер уже запущений (другий клік по
-		// ярлику), фронтенд підписаний на "shortcut:launch" і запустить
-		// збірку негайно (з персональними опціями ярлика).
-		//
-		// Payload від shell: JSON {packId, accountId?, autoJoinServer?}.
-		// Старі shell (без опцій) слали голий рядок packID — приймаємо
-		// обидва формати.
 		p := PendingShortcutLaunch{}
 		if err := json.Unmarshal([]byte(dataJSON), &p); err != nil || p.PackID == "" {
 			var pid string
@@ -314,9 +217,6 @@ func (a *App) handleShellEvent(event, dataJSON string) string {
 			}
 		}
 		if p.PackID != "" {
-			// Яким буде запуск: окреме вікно запуску ярлика (лаунчер не був
-			// відкритий) чи звичайний «як кнопка Грати» (головний екран уже
-			// відкритий). Рішення приймає backend, фронтенд лише виконує.
 			p.Mode = a.decideShortcutMode()
 			if p.Mode == shortcutModeWindow {
 				a.openShortcutWindow(p.PackID)
@@ -326,17 +226,6 @@ func (a *App) handleShellEvent(event, dataJSON string) string {
 		}
 		return ""
 	case event == "packfile:open":
-		// Лаунчер запущено з файлу збірки — .shaurmpack/.shaurmbundle через
-		// Windows-асоціацію («Open with», двічі клік у Провіднику). Shell
-		// передав шлях як аргумент (див. shell/main.go: parsePackFilePathArg /
-		// dispatchPackFileOpenToBackend). Як і для shortcut:launch: зберігаємо
-		// pending (фронтенд підхопить на маунті через
-		// TakePendingPackImportFile) І одразу емітимо — на випадок, коли
-		// лаунчер уже запущений (другий клік по файлу), фронтенд підписаний
-		// на "packfile:open" і відкриє імпорт негайно.
-		//
-		// Payload від shell: JSON {path}. Приймаємо також голий рядок шляху
-		// (сумісність).
 		path := ""
 		var pfo struct {
 			Path string `json:"path"`
@@ -355,10 +244,6 @@ func (a *App) handleShellEvent(event, dataJSON string) string {
 		}
 		return ""
 	case event == "friend:open":
-		// Лаунчер відкрито з браузера через shaurma://friend/@handle?n=Nick
-		// (сторінка-посередник сайту /friend/…). Shell нормалізував його до
-		// https-посилання лаунчера. Як і packfile:open: pending (фронтенд
-		// забирає на маунті через TakePendingFriendLink) + одразу емітимо.
 		var fo struct {
 			URL string `json:"url"`
 		}

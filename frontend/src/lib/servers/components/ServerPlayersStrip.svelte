@@ -2,22 +2,12 @@
   import { t } from '../../i18n.svelte'
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── «Гравці» — жива смуга над консоллю сервера ─────────────────────────
-  // Реєстр веде бекенд (internal/servers/players.go): читає рядки логу java
-  // («Steve joined the game» / «left the game» / «lost connection») і тримає
-  // список з ніками. Сюди приходить і початковий знімок (GetServerPlayers),
-  // і кожна подія входу/виходу (server:player).
-  //
-  // Тости з ніком показує App.svelte (глобально, з будь-якої сторінки) —
-  // тут лише список, щоб не було подвійних повідомлень.
   import { flip } from 'svelte/animate'
   import { scale, fade, fly } from 'svelte/transition'
   import { App, on } from '../../wails'
   import FriendAvatar from '../../friends/FriendAvatar.svelte'
   import type { ServerPlayer, ServerPlayerPlaytime } from '../../types'
 
-  // page — режим окремої вкладки «Гравці»: «Час гри» завжди розгорнуто на сторінці,
-  // без випадаючої панелі поверх консолі.
   let { serverId = '', running = false, page = false }: { serverId?: string; running?: boolean; page?: boolean } = $props()
 
   const RESYNC_MS = 15000
@@ -26,10 +16,6 @@
   let players = $state<ServerPlayer[]>([])
   let loaded = $state(false)
   let now = $state(Date.now())
-  // ── «Час гри» — накопичений час кожного гравця (stats світу) ───────────
-  // Окрема панель під смугою: показує й тих, хто зараз офлайн. Сервер
-  // скидає stats на диск при виході гравця та автозбереженні, тому після
-  // події leave перечитуємо з невеликою затримкою.
   const PLAYTIME_MS = 30000
   let showTime = $state(false)
   $effect(() => { if (page) showTime = true })
@@ -43,11 +29,10 @@
     try {
       const list = (await App.GetServerPlayerPlaytimes(serverId)) ?? []
       if (seq === timeSeq) playtimes = list
-    } catch { /* лишаємо попередній список */ }
+    } catch { }
     finally { timeLoaded = true }
   }
 
-  // Лічильник подій: відповідь знімка, що вилетіла ДО останньої події, застаріла.
   let evSeq = 0
 
   async function refresh() {
@@ -56,7 +41,7 @@
     try {
       const list = (await App.GetServerPlayers(serverId)) ?? []
       if (seq === evSeq) players = list
-    } catch { /* тиха синхронізація: лишаємо те, що є */ }
+    } catch { }
     finally { loaded = true }
   }
 
@@ -70,8 +55,6 @@
       evSeq++
       if (ev.action === 'reset') { players = []; if (showTime) void refreshTimes(); return }
       if (showTime) setTimeout(() => { void refreshTimes() }, ev.action === 'leave' ? 2500 : 300)
-      // Повний список приходить у САМІЙ події — не збираємо стан локально
-      // інкрементами, інакше одна пропущена подія = розбіжність із реальністю.
       const prev = new Map(players.map((p) => [p.name, p]))
       players = ((ev.list ?? []) as string[]).map((n) => {
         const old = prev.get(n)
@@ -82,7 +65,6 @@
     return off
   })
 
-  // Тиха синхронізація, поки сервер працює, і при кожному його запуску.
   $effect(() => {
     if (!serverId || !running) return
     void refresh()
@@ -90,7 +72,6 @@
     return () => clearInterval(h)
   })
 
-  // Панель «Час гри»: читаємо при відкритті й оновлюємо, поки вона відкрита.
   $effect(() => {
     if (!serverId || !showTime) return
     timeLoaded = false
@@ -99,7 +80,6 @@
     return () => clearInterval(h)
   })
 
-  // Годинник для «N хв на сервері».
   $effect(() => {
     const h = setInterval(() => { now = Date.now() }, TICK_MS)
     return () => clearInterval(h)
@@ -136,7 +116,6 @@
 
   const maxSeconds = $derived(Math.max(1, ...playtimes.map((p) => p.seconds)))
 
-  // Панель «Час гри» — випадаюча: закривається кліком поза смугою та Esc.
   let root = $state<HTMLElement | null>(null)
   function onWindowPointer(e: PointerEvent) {
     if (!page && showTime && root && !root.contains(e.target as Node)) showTime = false
@@ -265,7 +244,6 @@
     background: var(--bg-panel); border: 1px solid var(--border-hi); border-radius: 14px;
     box-shadow: 0 18px 48px rgba(0, 0, 0, .55);
   }
-  /* Вкладка «Гравці»: панель — звичайний блок сторінки, а не випадайка. */
   .sps.page { flex: 1; min-height: 0; overflow-y: auto; align-content: flex-start; border-bottom: none; padding: 14px 18px; }
   .sps-pop.inline { position: static; flex: 1 1 100%; max-height: none; box-shadow: none; border-color: var(--border); }
   .sps-pop-head {

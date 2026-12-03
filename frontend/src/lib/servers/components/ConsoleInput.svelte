@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Поле вводу команд з історією (↑ / ↓) ─────────────────────────────
   import { t } from '../../i18n.svelte'
 
   let {
@@ -43,9 +42,6 @@
   }
 </script>
 
-<!-- Сучасний рядок команди: інпут займає всю ширину, prompt і кнопка
-     відправки (стрілка) сидять ВСЕРЕДИНІ поля — той самий патерн, що в
-     чатах/пошуку лаунчера, а не окрема кнопка збоку "як у формі". -->
 <div class="console-input">
   <span class="ci-prompt">&gt;</span>
   <input
@@ -68,9 +64,6 @@
 </div>
 
 <style>
-  /* .console-input, не .ci — щоб не плутати з глобальним .card-head .ci
-     (квадратна іконка картки), навіть попри те, що Svelte-скоуп сам би
-     не дав їм зіткнутися. */
   .console-input {
     display: flex; align-items: center; gap: 8px;
     margin: 10px 12px 12px; padding: 5px 5px 5px 14px;

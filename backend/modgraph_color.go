@@ -1,12 +1,5 @@
 package main
 
-// Колір іконки мода для дерева залежностей.
-//
-// Дерево показує лише іконки; щоб підсвітити ребра й смужки в підказці
-// кольором мода, бекенд один раз рахує «домінантний» колір іконки.
-// Рахуємо тут, а не в JS: loopback-сервер іконок не віддає CORS-заголовків,
-// тож canvas у WebView «забруднюється» й getImageData кидає SecurityError.
-
 import (
 	"bytes"
 	"fmt"
@@ -15,10 +8,11 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"math"
+	"shaurma-launcher-backend/internal/imagemime"
 	"sync"
 )
 
-var _ = png.Decode // реєструє декодер PNG
+var _ = png.Decode
 
 // iconColorCache — jar-ключ (шлях|розмір|mtime вже враховано в IconDataOf) → колір.
 var (
@@ -26,9 +20,7 @@ var (
 	iconColorCache = map[string]string{}
 )
 
-// dominantColor повертає #RRGGBB найвиразнішого кольору зображення:
-// піксельні вибірки зважуються насиченістю, майже прозорі, майже білі
-// та майже чорні пікселі ігноруються. "" — якщо виразного кольору нема.
+// dominantColor повертає #RRGGBB найвиразнішого кольору зображення.
 func dominantColor(body []byte) string {
 	img, _, err := image.Decode(bytes.NewReader(body))
 	if err != nil {
@@ -46,7 +38,6 @@ func dominantColor(body []byte) string {
 	if step < 1 {
 		step = 1
 	}
-	// 12 відер за відтінком; в кожному — зважена сума RGB.
 	var wsum [12]float64
 	var rs, gs, bs [12]float64
 	for y := b.Min.Y; y < b.Max.Y; y += step {
@@ -55,7 +46,6 @@ func dominantColor(body []byte) string {
 			if a16 < 0x8000 {
 				continue
 			}
-			// RGBA() повертає premultiplied — знімаємо множення.
 			r := float64(r16) / float64(a16)
 			g := float64(g16) / float64(a16)
 			bl := float64(b16) / float64(a16)
@@ -114,7 +104,7 @@ func (a *App) colorOfJar(jar string, key string) string {
 	}
 	iconColorMu.Unlock()
 	col := ""
-	if _, body, ok := decodeImageDataURL(a.modMgr.IconDataOf(jar)); ok {
+	if _, body, ok := imagemime.ParseDataURL(a.modMgr.IconDataOf(jar)); ok {
 		col = dominantColor(body)
 	}
 	iconColorMu.Lock()

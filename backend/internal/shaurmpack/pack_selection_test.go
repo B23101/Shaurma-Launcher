@@ -8,8 +8,7 @@ import (
 	"time"
 )
 
-// Фікстура: збірка з модами (jar), конфігами (txt) і папкою, якої немає
-// у виборі (saves). Використовується тестами вибору та швидкості експорту.
+// Фікстура: збірка з модами (jar), конфігами (txt) і папкою, якої немає у виборі (saves).
 func packFixture(t *testing.T) string {
 	t.Helper()
 	gameDir := t.TempDir()
@@ -49,15 +48,12 @@ func exportOptions(gameDir, outPath string) ExportOptions {
 	}
 }
 
-// Вибір користувача з модалки має ДІЯТИ: «вибрав лише mods» = у паку лише
-// mods, а не вся тека збірки (це й був баг «він пакує всю папку»).
+// Вибір користувача з модалки має діяти.
 func TestExportHonoursSelection(t *testing.T) {
 	gameDir := packFixture(t)
 	outPath := filepath.Join(t.TempDir(), "sel.shaurmpack")
 
 	opts := exportOptions(gameDir, outPath)
-	// Модалка надсилає і папку, і файли всередині (як ExportCandidate) —
-	// правило найглибшого шляху має покрити обидва випадки.
 	opts.IncludePaths = []string{"mods", "mods/alpha.jar", "mods/beta.jar"}
 	opts.ExcludePaths = nil
 
@@ -85,8 +81,7 @@ func TestExportHonoursSelection(t *testing.T) {
 	}
 }
 
-// Виключення окремої папки має перемагати включений батько (те саме дерево
-// правил, що й у mrpack-експорті).
+// Виключення окремої папки має перемагати включений батько (те саме дерево правил, що й у mrpack-експорті).
 func TestExportExcludedWinsOverIncluded(t *testing.T) {
 	gameDir := packFixture(t)
 	outPath := filepath.Join(t.TempDir(), "excl.shaurmpack")
@@ -104,8 +99,7 @@ func TestExportExcludedWinsOverIncluded(t *testing.T) {
 	}
 }
 
-// Без вибору (порожні IncludePaths) пакується вся збірка — стара поведінка
-// для викликів, які не мають дерева вибору (напр. експорт теки у бандл).
+// Без вибору (порожні IncludePaths) пакується вся збірка.
 func TestExportWithoutSelectionPacksEverything(t *testing.T) {
 	gameDir := packFixture(t)
 	outPath := filepath.Join(t.TempDir(), "all.shaurmpack")
@@ -119,12 +113,9 @@ func TestExportWithoutSelectionPacksEverything(t *testing.T) {
 	}
 }
 
-// ШВИДКІСТЬ: онлайн-резолв не питає Modrinth/CurseForge про конфіги й інші
-// дрібні файли. Плюс мемо по хешу: дві однакові копії мода резолвляться
-// один раз.
+// швидкість: онлайн-резолв не питає Modrinth/CurseForge про конфіги й інші дрібні файли.
 func TestExportSkipsOnlineResolveForNonContent(t *testing.T) {
 	gameDir := packFixture(t)
-	// Друга копія того самого мода (той самий вміст → той самий SHA-1).
 	if err := os.WriteFile(filepath.Join(gameDir, "mods", "alpha-copy.jar"), []byte("alpha-jar-bytes"), 0644); err != nil {
 		t.Fatalf("write copy: %v", err)
 	}
@@ -148,8 +139,6 @@ func TestExportSkipsOnlineResolveForNonContent(t *testing.T) {
 	elapsed := time.Since(start)
 	t.Logf("експорт фікстури: %v (Modrinth-запитів %d, CurseForge %d)", elapsed, modrinthCalls.Load(), cfCalls.Load())
 
-	// mods: alpha.jar, beta.jar, alpha-copy.jar (останні — один хеш).
-	// Резолв потрібен лише для jar-ів: 2 унікальні хеші.
 	if got := modrinthCalls.Load(); got != 2 {
 		t.Errorf("Modrinth має спитати лише про 2 унікальні jar-и, а спитав %d разів", got)
 	}

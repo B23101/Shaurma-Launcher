@@ -8,35 +8,14 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// ── Тимчасові моди («становлення на строк») ─────────────────────────────
-// Гравець ставить дату на встановлений мод — коли вона настає, лаунчер
-// автоматично видаляє файл або вимикає його (залежно від вибору при
-// встановленні дати чи Settings.TempModsDeleteByDefault). Разом з модом
-// можна позначити тимчасовими і його залежності, підтягнуті лише заради
-// нього — щоб видалення тимчасового мода не лишало сирітські залежності,
-// не потрібні жодному іншому увімкненому моду.
-//
-// Дані живуть у Pack.TempMods (custompack.Store.SetTempMod/GetTempMods),
-// спрацювання перевіряється у фоні раз на годину (maintenance.go →
-// cleanupExpiredTempMods), не при кожному відкритті сторінки модів —
-// видалення файлу не повинно залежати від того, чи дивиться зараз
-// користувач на список модів.
-
-// TempModInfo — тимчасова мітка одного мода для фронтенду: те саме, що
-// зберігається в Pack.TempMods, плюс обчислене "скільки лишилось" —
-// менеджер модів показує "видалиться через 3 дні", а не саму лише дату,
-// без потреби рахувати різницю на фронтенді (часові пояси/UTC — зручніше
-// один раз порахувати на бекенді).
+// TempModInfo — тимчасова мітка одного мода для фронтенду.
 type TempModInfo struct {
 	FileName          string `json:"fileName"`
-	ExpiresAt         string `json:"expiresAt"` // RFC3339
-	Action            string `json:"action"`    // delete | disable
+	ExpiresAt         string `json:"expiresAt"`
+	Action            string `json:"action"`
 	AddedByDependency bool   `json:"addedByDependency,omitempty"`
 	RequiredBy        string `json:"requiredBy,omitempty"`
-	// SecondsRemaining — може бути ВІД'ЄМНИМ, якщо строк уже настав, але
-	// прибиральник (раз/годину) ще не встиг обробити запис — фронтенд
-	// показує це як "видаляється незабаром" замість негативного часу.
-	SecondsRemaining int64 `json:"secondsRemaining"`
+	SecondsRemaining  int64  `json:"secondsRemaining"`
 }
 
 func toTempModInfo(fileName string, e custompack.TempModEntry) TempModInfo {
@@ -50,8 +29,7 @@ func toTempModInfo(fileName string, e custompack.TempModEntry) TempModInfo {
 	}
 }
 
-// GetTempMods повертає всі тимчасові мітки збірки — менеджер модів
-// показує індикатор "час до видалення" на рядку кожного позначеного мода.
+// GetTempMods повертає всі тимчасові мітки збірки.
 func (a *App) GetTempMods(packID string) []TempModInfo {
 	st := a.customPacks
 	if st == nil {
@@ -65,10 +43,7 @@ func (a *App) GetTempMods(packID string) []TempModInfo {
 	return out
 }
 
-// resolveTempModAction визначає дію за замовчуванням, якщо гравець явно
-// не вибрав — Settings.TempModsDeleteByDefault на МОМЕНТ встановлення
-// мітки (записується явно в TempModEntry.Action, а не читається заново
-// при спрацюванні — див. коментар на TempModEntry.Action).
+// resolveTempModAction визначає дію за замовчуванням, якщо гравець явно не вибрав.
 func (a *App) resolveTempModAction(action string) string {
 	if action == "delete" || action == "disable" {
 		return action
@@ -79,10 +54,7 @@ func (a *App) resolveTempModAction(action string) string {
 	return "disable"
 }
 
-// findModByProvidedID шукає серед просканованих модів той, чий ID або
-// Provides містить шуканий modId — той самий резолв, що потрібен для
-// "required" залежностей версій браузера контенту (ModEntry.DependsOn
-// містить modId з метаданих jar, а не FileName).
+// findModByProvidedID шукає серед просканованих модів той, чий ID або Provides містить шуканий modId.
 func findModByProvidedID(all []model.ModEntry, modID string) *model.ModEntry {
 	for i := range all {
 		if all[i].ID == modID {
@@ -97,13 +69,7 @@ func findModByProvidedID(all []model.ModEntry, modID string) *model.ModEntry {
 	return nil
 }
 
-// SetModExpiry ставить дату автоматичного видалення/вимкнення на мод
-// (fileName — ModEntry.FileName, той самий ідентифікатор, що в списку
-// модів менеджера). action: "delete" | "disable" | "" (порожньо — бере
-// дефолт з Settings.TempModsDeleteByDefault). includeDependencies=true —
-// залежності цього мода (ModEntry.DependsOn), яких потребує ЛИШЕ він,
-// позначаються тим самим строком (AddedByDependency=true), щоб видалення
-// мода пізніше не лишало сирітські залежності.
+// SetModExpiry ставить дату автоматичного видалення/вимкнення на мод.
 func (a *App) SetModExpiry(packID, fileName, expiresAtRFC3339, action string, includeDependencies bool) error {
 	if a.customPacks == nil {
 		return fmt.Errorf("сховище збірок не ініціалізовано")
@@ -127,11 +93,7 @@ func (a *App) SetModExpiry(packID, fileName, expiresAtRFC3339, action string, in
 	return nil
 }
 
-// propagateTempModToDeps позначає тимчасовими залежності мода fileName —
-// РЕКУРСИВНО (залежність може мати власні залежності), але лише ті, що
-// ще не мають ІНШОЇ тимчасової мітки — ручний вибір гравця для
-// конкретної залежності ніколи не перезаписується автоматичним
-// поширенням від іншого мода.
+// propagateTempModToDeps позначає тимчасовими залежності мода fileName.
 func (a *App) propagateTempModToDeps(packID, fileName string, expiresAt time.Time, action string) {
 	all, err := a.modMgr.ScanModsFull(a.instanceModsDir(packID))
 	if err != nil {
@@ -159,8 +121,6 @@ func (a *App) propagateTempModToDeps(packID, fileName string, expiresAt time.Tim
 			}
 			visited[dep.FileName] = true
 			if e, has := existing[dep.FileName]; has && !e.AddedByDependency {
-				// Залежність уже має СВОЮ ручну мітку (гравець сам
-				// поставив дату саме на неї) — не чіпаємо.
 				continue
 			}
 			_ = a.customPacks.SetTempMod(packID, dep.FileName, custompack.TempModEntry{
@@ -176,12 +136,6 @@ func (a *App) propagateTempModToDeps(packID, fileName string, expiresAt time.Tim
 }
 
 // RemoveModExpiry знімає тимчасову мітку з мода — «зробити постійним».
-// Не чіпає мітки на ІНШИХ модах (навіть якщо вони були підтягнуті як
-// залежність саме цього мода) — прибирання «осиротілих» залежностей
-// відбувається лише при РЕАЛЬНОМУ видаленні/вимкненні (cleanupExpiredTempMods),
-// а не при простому знятті мітки: гравець міг просто передумати щодо
-// строку головного мода, а не захотіти лишити залежність назавжди
-// тимчасовою чи назавжди постійною — це окреме рішення.
 func (a *App) RemoveModExpiry(packID, fileName string) error {
 	if a.customPacks == nil {
 		return fmt.Errorf("сховище збірок не ініціалізовано")

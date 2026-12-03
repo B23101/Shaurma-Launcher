@@ -1,26 +1,5 @@
 package main
 
-// authlib_injector.go — optional shared skin service for both launcher editions.
-//
-// Механізм (єдиний, який реально працює у ванільному клієнті):
-// лаунчер запускає JVM з java-агентом authlib-injector, який підміняє в
-// клієнті URL сесійного сервісу на локальний проксі (skin_proxy.go).
-// Авторизація йде напряму до Mojang. Клієнт питає профіль у проксі й
-// отримує ПІДПИСАНУ властивість textures з URL нашого PNG → показує скін.
-//
-// Скіни ванільний клієнт бере лише з профілю сесійного сервера, тому підкладання
-// PNG у теку гри не працює і не використовується.
-//
-// Що передаємо JVM (специфікація authlib-injector, «Adding Launch Arguments»):
-//   -javaagent:<jar>=<API root>            — підміна сесійного сервісу
-//   -Dauthlibinjector.yggdrasil.prefetched=<base64 metadata>
-//                                          — metadata заздалегідь, щоб гра
-//                                            не ходила в мережу на старті
-//
-// Jar НЕ вбудовуємо в бінарник (authlib-injector під AGPL-3.0): качаємо з
-// нашого CDN, якщо Pack Manager його туди поклав, інакше — з офіційного
-// релізу на GitHub. Файл кешується у <dataDir>/java/ і переюзується.
-
 import (
 	"bytes"
 	"crypto/sha256"
@@ -33,7 +12,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/atomicfile"
 	"shaurma-launcher-backend/internal/creds"
+	"shaurma-launcher-backend/internal/skinproxy"
 	"strings"
 	"time"
 
@@ -43,32 +24,18 @@ import (
 )
 
 const (
-	// Версія офіційного релізу — фолбек, коли jar'а немає на нашому CDN.
-	// Оновлювати разом із перевіркою сумісності з поточними MC-версіями.
 	authlibInjectorVersion = "1.2.8"
 	authlibInjectorJarName = "authlib-injector.jar"
 
-	// Префікс нашого Yggdrasil-API (VPS-шлюз проксіює його у worker/yggdrasil.js).
-	// У JVM аргумент іде З КІНЦЕВИМ СЛЕШЕМ (див. authlibJVMArgs).
-	yggdrasilAPIPath = "/api/yggdrasil"
+	yggdrasilAPIPath = skinproxy.YggdrasilPath
 
-	// Мінімальний правдоподібний розмір jar (~600 КБ у релізі). Захист від
-	// того, щоб HTML-сторінку помилки зберегли як «jar» і передали в JVM.
 	minAuthlibJarSize = 50 * 1024
-	// Стеля, щоб підмінений CDN не залив у теку лаунчера гігабайти.
 	maxAuthlibJarSize = 8 * 1024 * 1024
 )
 
 // javaToolsDir — тека допоміжних java-інструментів лаунчера.
 func (a *App) javaToolsDir() string { return filepath.Join(a.cfg.Dir(), "java") }
 
-// authlibInjectorJar повертає шлях до authlib-injector.jar, завантажуючи
-// його за потреби. Викликається при КОЖНОМУ запуску гри (для будь-якого
-// типу акаунта — офлайн, Microsoft, Шаурма), поки скіни не вимкнено в
-// налаштуваннях (DisableSkins).
-// authlibFetchFn — точка підміни мережевих завантажень у тестах (у продакшн-збірці
-// завжди ходить у мережу через fetchWithToken/fetchPublic). Дозволяє перевірити, що
-// збій підготовки інжектора — лише попередження, без опори на реальну мережу.
 var authlibFetchFn = func(a *App, url string, withToken bool) ([]byte, error) {
 	if withToken {
 		return a.fetchWithToken(url)
@@ -77,7 +44,6 @@ var authlibFetchFn = func(a *App, url string, withToken bool) ([]byte, error) {
 }
 
 // SHA-256 published for the official v1.2.8 GitHub release asset.
-// Tests substitute a synthetic fixture digest; production has no setter.
 var authlibInjectorSHA256 = "9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10"
 
 func trustedAuthlibJar(body []byte) bool {
@@ -88,6 +54,7 @@ func trustedAuthlibJar(body []byte) bool {
 	return hex.EncodeToString(sum[:]) == authlibInjectorSHA256
 }
 
+// authlibInjectorJar повертає шлях до authlib-injector.jar, завантажуючи його за потреби.
 func (a *App) authlibInjectorJar() (string, error) {
 	dst := filepath.Join(a.javaToolsDir(), authlibInjectorJarName)
 	if st, err := os.Stat(dst); err == nil && st.Size() >= minAuthlibJarSize && st.Size() <= maxAuthlibJarSize {
@@ -99,11 +66,8 @@ func (a *App) authlibInjectorJar() (string, error) {
 		return "", fmt.Errorf("не вдалося створити %s: %w", a.javaToolsDir(), err)
 	}
 
-	// 1) Наш CDN — якщо Pack Manager задеплоїв компонент
-	//    launcher/authlib-injector.jar (тоді версію контролюємо ми).
 	body, err := authlibFetchFn(a, update.CDNBaseURL()+"/launcher/"+authlibInjectorJarName, true)
 	if err != nil || !trustedAuthlibJar(body) {
-		// 2) Офіційний реліз — без редистрибуції jar'а з нашого боку.
 		ver := strings.TrimPrefix(authlibInjectorVersion, "v")
 		url := fmt.Sprintf(
 			"https://github.com/yushijinhun/authlib-injector/releases/download/v%s/authlib-injector-%s.jar",
@@ -117,33 +81,21 @@ func (a *App) authlibInjectorJar() (string, error) {
 		return "", fmt.Errorf("authlib-injector: SHA-256 або формат офіційного v%s не збігається", authlibInjectorVersion)
 	}
 
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o644); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
+	if err := atomicfile.WriteFile(dst, body, 0o644); err != nil {
 		return "", err
 	}
 	return dst, nil
 }
 
-// looksLikeJar checks format and size only; trustedAuthlibJar additionally
-// requires the pinned official-release SHA-256 before any cached/downloaded use.
+// looksLikeJar checks format and size only.
 func looksLikeJar(body []byte) bool {
 	if len(body) < minAuthlibJarSize || len(body) > maxAuthlibJarSize {
 		return false
 	}
-	return bytes.HasPrefix(body, []byte{0x50, 0x4b, 0x03, 0x04}) // PK\x03\x04
+	return bytes.HasPrefix(body, []byte{0x50, 0x4b, 0x03, 0x04})
 }
 
 // yggdrasilPrefetched повертає base64 від metadata нашого Yggdrasil-API.
-// Мережа — ПЕРЕД кешем: ключ підпису на worker'і може змінитися, а зі старим
-// public key клієнт відкидає підпис textures і в грі лишається Steve без
-// жодного рядка в лозі. Кеш — лише фолбек, коли мережі немає на старті гри:
-// тоді гра запускається з останньої відомої metadata. На некоректну/безключову
-// відповідь кеш НЕ застосовуємо: він міг би «сховати», що ключ на сервері
-// змінився чи зник.
 func (a *App) yggdrasilPrefetched(base string, allowCache bool) (string, error) {
 	cache := filepath.Join(a.javaToolsDir(), "yggdrasil-metadata.b64")
 	cached := func() string {
@@ -157,8 +109,6 @@ func (a *App) yggdrasilPrefetched(base string, allowCache bool) (string, error) 
 
 	body, err := authlibFetchFn(a, strings.TrimRight(base, "/")+yggdrasilAPIPath, false)
 	if err != nil {
-		// Кеш — лише для ОСТАННЬОГО вузла: інакше впалий вузол «вдавав би» успіх
-		// і наступний не спробували б.
 		if allowCache {
 			if s := cached(); s != "" {
 				return s, nil
@@ -174,33 +124,34 @@ func (a *App) yggdrasilPrefetched(base string, allowCache bool) (string, error) 
 		return "", fmt.Errorf("Yggdrasil-API: некоректна metadata: %w", err)
 	}
 	if strings.TrimSpace(meta.SignaturePublickey) == "" {
-		// Ключ підпису не заданий у секретах worker'а — інжектор не має
-		// сенсу: підписані textures клієнт однаково відкине.
 		return "", fmt.Errorf("Yggdrasil-API без ключа підпису (YGGDRASIL_KEY_JWK не задано у worker'і)")
 	}
 
 	b64 := base64.StdEncoding.EncodeToString(body)
 	_ = os.MkdirAll(a.javaToolsDir(), 0o755)
-	_ = os.WriteFile(cache, []byte(b64), 0o644) // кеш необов'язковий — помилку ігноруємо
+	_ = os.WriteFile(cache, []byte(b64), 0o644)
 	return b64, nil
 }
 
-// authlibJVMArgs — аргументи JVM скін-системи. ТІЛЬКИ для offline-акаунтів.
-//
-// Ця обгортка пропускає Microsoft. Спільний launch hook викликає
-// authlibJVMArgsOpt з allowLicensed=true, але авторизація все одно йде
-// з локального проксі напряму до Mojang. Помилка інжектора не блокує гру.
+// authlibJVMArgs — аргументи JVM скін-системи.
 func (a *App) authlibJVMArgs(account model.Account) ([]string, error) {
 	return a.authlibJVMArgsOpt(account, false)
 }
 
 // Test seam for startup failures; production always starts the loopback proxy.
 var authlibLocalProxyFn = func(a *App, base, meta string, nicks []string) (string, string, error) {
-	return a.ensureSkinProxy(base, meta, nicks)
+	return skinproxy.Ensure(skinproxy.Config{
+		KeyDir:                a.javaToolsDir(),
+		UpstreamBase:          base,
+		UpstreamMetaB64:       meta,
+		Nicks:                 nicks,
+		DisableMojangFallback: a.cfg.GetSettings().DisableMojangSkinFallback,
+		AISkin:                aiAgentSkinPNG,
+		IsAINick:              aiIsKnownAINick,
+	})
 }
 
 // Direct skin-service fallback is restricted to accounts without credentials.
-// "0" is the Minecraft offline placeholder, not an issued session credential.
 func tokenlessOfflineSkinAccount(account model.Account) bool {
 	return !account.IsLicensed && account.Type != "microsoft" &&
 		(account.AccessToken == "" || account.AccessToken == "0") &&
@@ -208,11 +159,8 @@ func tokenlessOfflineSkinAccount(account model.Account) bool {
 }
 
 // authlibJVMArgsOpt supports the shared skin-service setting for all account types.
-// With allowLicensed=false, Microsoft accounts retain the direct Mojang path.
 func (a *App) authlibJVMArgsOpt(account model.Account, allowLicensed bool) ([]string, error) {
 	if !allowLicensed && (account.IsLicensed || account.Type == "microsoft") {
-		// Ліцензійний акаунт: жодного втручання в auth. JVM запускається
-		// без -javaagent і йде напряму на справжній Mojang/Microsoft API.
 		return nil, nil
 	}
 	jar, err := a.authlibInjectorJar()
@@ -223,13 +171,8 @@ func (a *App) authlibJVMArgsOpt(account model.Account, allowLicensed bool) ([]st
 	if err != nil {
 		return nil, err
 	}
-	// Кінцевий слеш ОБОВ'ЯЗКОВИЙ: authlib-injector дописує до API root
-	// відносні шляхи ("sessionserver/session/minecraft/profile/…") — без
-	// слеша останній сегмент з'ївся б як ім'я файлу, і запити пішли б на
-	// /api/sessionserver/… (404).
 	apiRoot := strings.TrimRight(base, "/") + yggdrasilAPIPath + "/"
 
-	// The skin fallback setting never disables the local authentication boundary.
 	nicks := []string{account.Username}
 	for _, acc := range a.cfg.GetAccounts() {
 		nicks = append(nicks, acc.Username)
@@ -251,12 +194,7 @@ func (a *App) authlibJVMArgsOpt(account model.Account, allowLicensed bool) ([]st
 	}, nil
 }
 
-// yggdrasilEndpoint обирає, КУДИ гра ходитиме за скінами, і повертає базу разом
-// із metadata саме з неї (skinDomains у metadata залежить від хоста, з якого її
-// взято, тому база й metadata мусять збігатися).
-//
-// Використовуються лише VPS-вузли кластера. Якщо недоступні всі, для останнього
-// з них береться кеш metadata на диску.
+// yggdrasilEndpoint обирає.
 func (a *App) yggdrasilEndpoint() (base, prefetched string, err error) {
 	vpsPool().Prime()
 	bases := vpsPool().GatewayBases("ygg")
@@ -274,9 +212,7 @@ func (a *App) yggdrasilEndpoint() (base, prefetched string, err error) {
 	return "", "", firstErr
 }
 
-// ── HTTP-хелпери ──────────────────────────────────────────────────────
-// Заголовки ті самі, що в решті запитів лаунчера: worker віддає файли
-// лише за User-Agent «ShaurmaLauncher/…» + X-Shaurma-Token.
+// Заголовки ті самі, що в решті запитів лаунчера.
 func (a *App) fetchWithToken(url string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -287,8 +223,7 @@ func (a *App) fetchWithToken(url string) ([]byte, error) {
 	return doFetch(req)
 }
 
-// fetchPublic — для публічних ендпоінтів (/api/yggdrasil, GitHub-реліз):
-// токен не потрібен, а GitHub на чужий токен відповів би 404.
+// fetchPublic — для публічних ендпоінтів (/api/yggdrasil, GitHub-реліз).
 func (a *App) fetchPublic(url string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {

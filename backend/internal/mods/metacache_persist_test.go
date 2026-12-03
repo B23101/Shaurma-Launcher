@@ -21,8 +21,7 @@ func writeFabricJar(t *testing.T, path, id, name string) {
 	f.Close()
 }
 
-// Після перезапуску (кеш у пам'яті порожній) метадані незміненого jar
-// мають братися з файлу кешу на диску, а не з повторного розбору jar.
+// Після перезапуску (кеш у пам'яті порожній) метадані незміненого jar мають братися з файлу кешу на диску.
 func TestMetaCacheSurvivesRestart(t *testing.T) {
 	modsDir := t.TempDir()
 	cacheDir := t.TempDir()
@@ -39,9 +38,6 @@ func TestMetaCacheSurvivesRestart(t *testing.T) {
 		t.Fatalf("meta cache file not written: %v", err)
 	}
 
-	// «Перезапуск»: чистимо пам'ять, а jar підміняємо іншим вмістом із тим
-	// самим розміром і mtime — якщо скан візьме дані з диска, назва лишиться
-	// старою (тобто jar не відкривався).
 	info, _ := os.Stat(jar)
 	jarMetaCacheMu.Lock()
 	jarMetaCache = map[jarCacheKey]*jarMeta{}

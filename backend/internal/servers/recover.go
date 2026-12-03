@@ -1,25 +1,4 @@
 // recover.go — відновлення керування сервером після краша лаунчера.
-//
-// ПРОБЛЕМА. Сервер запускається як окремий java-процес (cmd.Start), і
-// краш/примусове закриття лаунчера його НЕ вбиває: гра й далі працює, порт
-// лишається зайнятим. Лаунчер же весь свій стан тримає в пам'яті
-// (Manager.running), тож після перезапуску він «не знає» про живий процес:
-// кнопка «Запустити» вела в перевірку порту й падала з «порт 25565
-// зайнятий: невідомий процес», а власний сервер ставав для лаунчера чужим.
-//
-// РІШЕННЯ. Під час старту сервера поруч із його текою пишемо маленький
-// runtime-запис (PID + час створення процесу + порт + ядро) і ПРИБИРАЄМО
-// його, коли процес завершується. На старті лаунчера кожен такий запис
-// перевіряється: якщо PID живий, час створення ЗБІГАЄТЬСЯ (захист від
-// перевикористання PID) і це справді java — процес «усиновлюється»:
-// Manager знову вважає сервер запущеним, а збір статистики (GC-лог і
-// status-ping порту) продовжується, бо обидва джерела не залежать від
-// втраченого pipe.
-//
-// ЧОГО НЕ МОЖНА ВІДНОВИТИ: stdin java (канал помер разом із лаунчером) —
-// команди консолі повертають чесну помилку замість тихого «нічого не
-// сталося». Вивід консолі відновлюється з logs/latest.log
-// (recover_console.go): історія + живе «хвостіння».
 package servers
 
 import (
@@ -36,16 +15,14 @@ import (
 // runtimeRecord — те, що лаунчер лишає на диску про живий сервер.
 type runtimeRecord struct {
 	PID       int    `json:"pid"`
-	CreatedNs int64  `json:"createdNs"` // час створення процесу (unix ns) — захист від перевикористання PID
-	StartedAt int64  `json:"startedAt"` // unix ms, коли сервер стартував (для uptime)
+	CreatedNs int64  `json:"createdNs"`
+	StartedAt int64  `json:"startedAt"`
 	Core      string `json:"core"`
 	Port      int    `json:"port"`
 	Java      string `json:"java,omitempty"`
 }
 
-// runtimeRecordPath — <тека сервера>/.shaurma/server_runtime.json. Тека
-// .shaurma вже використовується під GC-лог, launch_config.json і
-// network.json, тож нічого нового на диску не з'являється.
+// runtimeRecordPath — <тека сервера>/.shaurma/server_runtime.json.
 func runtimeRecordPath(dir string) string {
 	return filepath.Join(dir, ".shaurma", "server_runtime.json")
 }
@@ -78,10 +55,7 @@ func removeRuntimeRecord(dir string) {
 	_ = os.Remove(runtimeRecordPath(dir))
 }
 
-// recoveredStdin — заглушка stdin для «усиновленого» процесу: канал помер
-// разом із лаунчером, писати команди нікуди. Write завжди повертає
-// помилку, щоб виклики (SendCommand, graceful Stop) дали користувачу
-// зрозумілу відповідь, а не паніку на nil-інтерфейсі.
+// recoveredStdin — заглушка stdin для «усиновленого» процесу.
 type recoveredStdin struct{}
 
 var errConsoleLost = errRecoveredConsole{}
@@ -95,20 +69,14 @@ func (errRecoveredConsole) Error() string {
 func (recoveredStdin) Write([]byte) (int, error) { return 0, errConsoleLost }
 func (recoveredStdin) Close() error              { return nil }
 
-// RecoverOrphanedServers — «усиновлення» живих java-процесів після
-// перезапуску лаунчера. Повертає ID серверів, керування якими відновлено.
-//
-// portOf — порт сервера «як є зараз» (server.properties має пріоритет над
-// записом у runtime.json, бо гравець міг змінити його вручну).
+// RecoverOrphanedServers — «усиновлення» живих java-процесів після перезапуску лаунчера.
 func (a *API) RecoverOrphanedServers() []string {
 	return a.manager.AdoptOrphanedServers(a.store.LoadAll(), func(s *Server) int {
 		return a.effectiveServerPort(s)
 	})
 }
 
-// AdoptOrphanedServers перевіряє runtime-записи всіх серверів і бере під
-// контроль ті java-процеси, що справді лишились живими. Застарілі записи
-// (процес завершився, PID перевикористано іншим процесом) прибираються.
+// AdoptOrphanedServers перевіряє runtime-записи всіх серверів і бере під контроль ті java-процеси.
 func (m *Manager) AdoptOrphanedServers(servers map[string]*Server, portOf func(*Server) int) []string {
 	var adopted []string
 	for id, srv := range servers {
@@ -123,16 +91,10 @@ func (m *Manager) AdoptOrphanedServers(servers map[string]*Server, portOf func(*
 	return adopted
 }
 
-// adoptRecord усиновлює ОДИН сервер: перевіряє ідентичність процесу,
-// реєструє його в Manager, вмикає статистику й спостереження за виходом.
-// imageOK — перевірка образу процесу (в історії тесту інжектиться
-// заглушка, бо в тесті не запускається справжня java).
-// Повертає true, якщо керування відновлено.
+// adoptRecord усиновлює один сервер.
 func (m *Manager) adoptRecord(id string, srv *Server, rec runtimeRecord, portOf func(*Server) int, imageOK func(string) bool) bool {
 	snap := snapshotProcess(rec.PID)
 	if !snap.Alive || !snap.matches(rec) || !imageOK(snap.Image) {
-		// Процес завершився (штатно чи ні), або PID устиг перейти до
-		// іншого процесу — запис більше не описує живий сервер.
 		removeRuntimeRecord(srv.Dir)
 		return false
 	}
@@ -168,15 +130,8 @@ func (m *Manager) adoptRecord(id string, srv *Server, rec runtimeRecord, portOf 
 	m.running[id] = pi
 	m.mu.Unlock()
 
-	// Статистика продовжується з тих самих джерел, що не залежать від
-	// pipe: GC-лог (java дописує його сама) і status-ping порту.
 	StartStatsCollection(id, pi, port, srv.Dir, srv.RAMMB)
 
-	// Консоль: вивід сервера пише сам сервер у logs/shaurma-console.log
-	// через успадкований дескриптор (console_file.go), тож після перезапуску
-	// показуємо ЙОГО хвіст (уся історія, включно з тим, що було написано,
-	// поки лаунчера не існувало) і далі стежимо за файлом. Ввід команд
-	// недоступний — stdin помер разом із лаунчером.
 	buf := m.EnsureBuffer(id)
 	logOffset := m.loadRecoveredHistory(id, srv.Dir, buf)
 	m.NotifyInstallLine(id, "[SYSTEM] Керування відновлено після перезапуску лаунчера (PID "+strconv.Itoa(rec.PID)+"). Сервер працює далі; вивід консолі повністю відновлено з logs/"+ServerConsoleLogName+", а команди недоступні — зупиніть сервер кнопкою «Стоп».")
@@ -197,8 +152,7 @@ func (m *Manager) adoptRecord(id string, srv *Server, rec runtimeRecord, portOf 
 	return true
 }
 
-// matches — чи знімок процесу відповідає запису. Час створення порівнюємо
-// ЛИШЕ коли він є в обох (на macOS /proc немає — там довіряємо PID+java).
+// matches — чи знімок процесу відповідає запису.
 func (s processSnapshot) matches(rec runtimeRecord) bool {
 	if rec.CreatedNs == 0 || s.CreateNs == 0 {
 		return true
@@ -206,10 +160,7 @@ func (s processSnapshot) matches(rec runtimeRecord) bool {
 	return s.CreateNs == rec.CreatedNs
 }
 
-// watchAdopted стежить за «усиновленим» процесом опитуванням (pipe, з якого
-// читав watchProcess, для нього не існує). Коли процес зникає — робимо ту
-// саму фіналізацію, що й watchProcess: знімаємо з running, зупиняємо
-// статистику, повідомляємо статус і прибираємо runtime-запис.
+// watchAdopted стежить за «усиновленим» процесом опитуванням.
 func (m *Manager) watchAdopted(serverID string, pid int, createdNs int64) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -229,8 +180,7 @@ func (m *Manager) watchAdopted(serverID string, pid int, createdNs int64) {
 	}
 }
 
-// finalizeAdopted — завершення відновленого сервера (аналог хвоста
-// watchProcess, але без Wait(): процес нам не належить).
+// finalizeAdopted — завершення відновленого сервера (аналог хвоста watchProcess, але без Wait.
 func (m *Manager) finalizeAdopted(serverID string, pi *processInfo) {
 	m.mu.Lock()
 	cur, ok := m.running[serverID]
@@ -239,8 +189,6 @@ func (m *Manager) finalizeAdopted(serverID string, pi *processInfo) {
 		return
 	}
 	pi.mu.Lock()
-	// Фінальний статус — завжди «stopped» (штатно чи ні, код виходу чужого
-	// процесу ми не бачимо).
 	pi.status.Status = "stopped"
 	pi.status.Recovered = false
 	s := pi.status
@@ -259,4 +207,3 @@ func (m *Manager) finalizeAdopted(serverID string, pi *processInfo) {
 		close(pi.exited)
 	}
 }
-

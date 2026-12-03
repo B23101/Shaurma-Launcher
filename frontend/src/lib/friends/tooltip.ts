@@ -1,10 +1,4 @@
-// ── Підказки (tooltips) для кнопок соціальних екранів ─────────────────────
-// Нативний title з'являється із затримкою ~1 с і не стилізується. Тут —
-// власна підказка: рендериться у <body> (не обрізається overflow батьків),
-// з'являється за ~120 мс з м'якою анімацією, сама перевертається вниз, якщо
-// зверху немає місця, і зникає при втраті фокусу/скролі.
-//
-// Використання: <button use:tip={'Копіювати'}> або use:tip={{ text, side }}.
+// Нативний title з'являється із затримкою ~1 с і не стилізується.
 
 type TipArg = string | { text: string; side?: 'top' | 'bottom' } | null | undefined
 
@@ -45,7 +39,6 @@ export function tip(node: HTMLElement | SVGElement, arg: TipArg) {
   let showTimer: ReturnType<typeof setTimeout> | undefined
 
   const text = () => (typeof cur === 'string' ? cur : cur?.text ?? '')
-  // A title that only repeats readable text adds no information.
   const useful = () => {
     const visible = (node.textContent ?? '').replace(/\s+/g, ' ').trim()
     return text().trim() !== visible || node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight

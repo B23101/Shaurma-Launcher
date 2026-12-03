@@ -10,8 +10,6 @@ import (
 )
 
 // cfBatchChunk — скільки fileIds шлемо в одному POST /v1/mods/files.
-// CurseForge приймає великі списки, але менші пачки швидше відповідають
-// і не ризикують упертися в ліміт розміру запиту.
 const cfBatchChunk = 200
 
 type cfBatchFilesResponse struct {
@@ -29,12 +27,7 @@ type cfBatchFilesResponse struct {
 	} `json:"data"`
 }
 
-// GetModFilesBatchCtx отримує метадані багатьох файлів ОДНИМ запитом на
-// пачку (POST /v1/mods/files) замість окремого GET на кожен мод. На
-// модпаку з 300 модами при ліміті cfRatePerSec це 2 запити замість 300
-// (~75 с очікування лише на резолв). Файли без downloadUrl повертаються
-// з порожнім DownloadURL — викликач сам добирає посилання або позначає
-// їх заблокованими. Файлів, яких немає у відповіді, у мапі немає.
+// GetModFilesBatchCtx отримує метадані багатьох файлів одним запитом на пачку.
 func (c *CurseForgeClient) GetModFilesBatchCtx(ctx context.Context, fileIDs []int, onChunk func(done int)) (map[int]*CFFileInfo, error) {
 	out := make(map[int]*CFFileInfo, len(fileIDs))
 	for start := 0; start < len(fileIDs); start += cfBatchChunk {

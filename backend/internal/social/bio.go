@@ -1,13 +1,5 @@
 package social
 
-// Біо — короткий опис у профілі (до MaxBioRunes символів, один рядок). Дзеркало VPS
-// accounts.NormalizeBio і frontend normalizeBio: ті самі тестові вектори (bio_test.go ↔
-// vps/internal/accounts/profile_test.go ↔ frontend/scripts/check-profile.mjs).
-//
-// Лаунчер чистить біо ПОВТОРНО, хоч сервер уже це зробив: дані друзів — чужі, а текст потрапляє
-// в інтерфейс. Біо завжди виводиться як ТЕКСТ (ніколи як HTML); bidi-override, нульова ширина
-// й керуючі символи вирізаються, стопка діакритики обмежена.
-
 import (
 	"strings"
 	"unicode"
@@ -18,7 +10,7 @@ const maxCombiningRun = 2
 
 func isBioHidden(r rune) bool {
 	switch {
-	case r == 0x200d: // ZWJ — частина складених емодзі
+	case r == 0x200d:
 		return false
 	case r <= 0x1f, r >= 0x7f && r <= 0x9f:
 		return true
@@ -32,8 +24,7 @@ func isBioHidden(r rune) bool {
 	return false
 }
 
-// NormalizeBio повертає очищене біо. ok=false — недійсний UTF-8 або > MaxBioRunes символів після
-// очищення (мовчки не обрізаємо). Порожній результат дозволений.
+// NormalizeBio повертає очищене біо.
 func NormalizeBio(raw string) (string, bool) {
 	if !utf8.ValidString(raw) {
 		return "", false

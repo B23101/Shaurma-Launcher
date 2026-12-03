@@ -1,16 +1,5 @@
 package social
 
-// keyring.go — локальний кеш УСІХ версій ключа чату (зв'язка ключів).
-//
-// Джерело правди — сервер («Простий» режим: конверт зберігає VPS). Локальний файл — кеш, щоб чат
-// працював без мережі, і місце, де лежить «спадковий» ключ пристрою (identity.json до оновлення):
-// ним ще можна розшифрувати старі повідомлення, навіть якщо сервер видає вже інший ключ.
-//
-// Правила безпеки такі ж, як у keystore.go:
-//   - файл 0600, тека 0700, запис атомарний;
-//   - пошкоджений файл → помилка, а НЕ новий порожній (інакше втратили б ключі);
-//   - перед КОЖНОЮ заміною попередня версія файлу архівується (keyring.json.bak-<мс>), лишаємо 5.
-
 import (
 	"encoding/json"
 	"errors"
@@ -19,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -28,12 +16,12 @@ const (
 	keyringVersion  = 1
 	keepBackups     = 5
 
-	kindServer = "server" // версія, що лежить на сервері (джерело правди)
-	kindLegacy = "legacy" // ключ, що був лише на цьому пристрої: лише для розшифрування старого
+	kindServer = "server"
+	kindLegacy = "legacy"
 )
 
 type keyringEntry struct {
-	Version   int    `json:"version"` // 0 для legacy
+	Version   int    `json:"version"`
 	Kind      string `json:"kind"`
 	PublicKey string `json:"publicKey"`
 	SecretKey string `json:"secretKey"`
@@ -53,7 +41,7 @@ func NewKeyring(dir string) *Keyring { return &Keyring{dir: dir} }
 
 func (k *Keyring) path() string { return filepath.Join(k.dir, keyringFileName) }
 
-// Load читає зв'язку. os.ErrNotExist — файлу немає; інша помилка — файл пошкоджений (НЕ перезаписувати).
+// Load читає зв'язку.
 func (k *Keyring) Load() (*keyringFile, error) {
 	if k == nil || k.dir == "" {
 		return nil, ErrBadInput
@@ -95,7 +83,7 @@ func (k *Keyring) Save(f *keyringFile) error {
 		return fmt.Errorf("social:keyring_encode")
 	}
 	if err := archiveFile(k.path()); err != nil {
-		return err // не вдалось заархівувати — не перезаписуємо
+		return err
 	}
 	return writeFileAtomic(k.dir, keyringFileName, data)
 }
@@ -115,7 +103,7 @@ func archiveFile(path string) error {
 		return fmt.Errorf("social:archive_write")
 	}
 	ents, _ := filepath.Glob(path + ".bak-*")
-	sort.Strings(ents) // мс однакової довжини → лексикографічно = за часом
+	sort.Strings(ents)
 	for len(ents) > keepBackups {
 		_ = os.Remove(ents[0])
 		ents = ents[1:]
@@ -161,8 +149,6 @@ func writeFileAtomic(dir, name string, data []byte) error {
 	return nil
 }
 
-// ── in-memory представлення ───────────────────────────────────────────────
-
 type ringKey struct {
 	version int
 	kind    string
@@ -204,12 +190,4 @@ func orderKeys(keys []ringKey, current int) []ringKey {
 		return a.version > b.version
 	})
 	return out
-}
-
-func keyIDs(keys []ringKey) string {
-	var p []string
-	for _, k := range keys {
-		p = append(p, k.kind+":"+strconv.Itoa(k.version))
-	}
-	return strings.Join(p, ",")
 }

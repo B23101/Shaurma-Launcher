@@ -5,38 +5,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"shaurma-launcher-backend/internal/modmatch"
 	"strings"
 
 	"shaurma-launcher-backend/internal/model"
 )
 
-// ── Експорт списку модів у різних форматах ─────────────────────────────
-// Порт Prism ExportToModList (modplatform/helpers/ExportToModList.cpp):
-// список модів збірки у форматі html / markdown / plain / json / csv, з
-// опційними полями (автор, URL, версія, ім'я файлу). Чисто зручність
-// користувача: скопіювати список модів для форуму/README/спільноти.
-
 // ModListExportOptions — налаштування експорту списку модів.
 type ModListExportOptions struct {
-	// Format: "html" | "markdown" | "plain" | "json" | "csv".
-	Format string `json:"format"`
-	// Додаткові поля у кожному рядку (як OptionalData у Prism).
-	Authors  bool `json:"authors"`
-	Url      bool `json:"url"`
-	Version  bool `json:"version"`
-	FileName bool `json:"fileName"`
-	// OnlyEnabled — експортувати лише УВІМКНЕНІ моди (вимкнені (.disabled)
-	// не потрапляють у список — як і в Prism, де список модів показує
-	// активні).
-	OnlyEnabled bool `json:"onlyEnabled"`
-	// FileNames — обмеження експорту лише цими файлами модів (порожній =
-	// всі). Використовується кнопкою «Експортувати вибране» у панелі
-	// масових дій менеджера модів: список будується з обраних чекбоксами.
-	FileNames []string `json:"fileNames,omitempty"`
+	Format      string   `json:"format"`
+	Authors     bool     `json:"authors"`
+	Url         bool     `json:"url"`
+	Version     bool     `json:"version"`
+	FileName    bool     `json:"fileName"`
+	OnlyEnabled bool     `json:"onlyEnabled"`
+	FileNames   []string `json:"fileNames,omitempty"`
 }
 
-// modRow — один мод, підготовлений до експорту (спільна форма для всіх
-// форматів).
+// modRow — один мод, підготовлений до експорту (спільна форма для всіх форматів).
 type modRow struct {
 	name     string
 	version  string
@@ -46,21 +32,11 @@ type modRow struct {
 }
 
 // ExportModList повертає список модів збірки у вказаному форматі.
-// Моди беруться тим самим сканером, що й вкладка «Моди» (ScanModsFull) —
-// без мережевих запитів (версії/автори читаються з jar-метаданих і
-// локального кешу).
-//
-// Для посилань на моди (як у Prism ExportToModList) додатково зливається
-// закешований статус оновлень: Source/ProjectID/ProjectSlug живуть саме в
-// ньому (сканер з диска їх не знає). Якщо перевірка оновлень ще не
-// виконувалась — посилань немає, але це чесно відображає відоме лаунчеру.
 func (a *App) ExportModList(packID string, opts ModListExportOptions) (string, error) {
 	mods := a.ScanModsFull(packID)
 	if mods == nil {
 		mods = []model.ModEntry{}
 	}
-	// mcVersion/loader збірки — для злиття закешованої інфи про джерело
-	// мода (Modrinth/CurseForge), щоб у списку були реальні посилання.
 	mcVersion, loader := a.modTargetEnv(packID)
 	if mcVersion != "" && loader != "" {
 		mods = a.mergeCachedUpdateInfo(packID, mcVersion, loader, mods)
@@ -69,13 +45,9 @@ func (a *App) ExportModList(packID string, opts ModListExportOptions) (string, e
 	return exportModListFromMods(mods, opts)
 }
 
-// exportModListFromMods перетворює проскановані моди у рядки й рендерить
-// обраний формат (html/markdown/plain/json/csv).
+// exportModListFromMods перетворює проскановані моди у рядки й рендерить обраний формат.
 func exportModListFromMods(mods []model.ModEntry, opts ModListExportOptions) (string, error) {
 	rows := make([]modRow, 0, len(mods))
-	// Фільтр «тільки вибрані»: якщо передано fileNames — експортуємо ЛИШЕ
-	// ці файли. Порядок рядків — як у переданому списку (тобто порядок
-	// вибору юзера), а не алфавітний порядок сканера.
 	selected := make(map[string]bool, len(opts.FileNames))
 	for _, f := range opts.FileNames {
 		if f != "" {
@@ -93,7 +65,7 @@ func exportModListFromMods(mods []model.ModEntry, opts ModListExportOptions) (st
 		}
 		r := modRow{name: name, version: m.Version, fileName: m.FileName, authors: m.Author}
 		if opts.Url {
-			r.url = modPageURL(m.Source, m.ProjectSlug, m.ProjectID)
+			r.url = modmatch.PageURL(m.Source, m.ProjectSlug, m.ProjectID)
 		}
 		rows = append(rows, r)
 	}
@@ -127,9 +99,6 @@ func exportModListFromMods(mods []model.ModEntry, opts ModListExportOptions) (st
 }
 
 // formatModRow збирає рядок "Name [Version] by Author (file)" з опціями.
-// htmlEscaped=true — для HTML (у Prism — toHtmlEscaped); для markdown —
-// URL стає лінком [Name](url), для plain — "(url)"; обробляється в
-// кожному форматі окремо, тут лише спільна збірка частин.
 func formatModRow(r modRow, opts ModListExportOptions, htmlEscaped bool) string {
 	name := r.name
 	if htmlEscaped {
@@ -166,8 +135,6 @@ func formatModRow(r modRow, opts ModListExportOptions, htmlEscaped bool) string 
 	}
 	return line
 }
-
-// ── Формати ────────────────────────────────────────────────────────────
 
 func exportModsHTML(rows []modRow, opts ModListExportOptions) string {
 	var b strings.Builder

@@ -1,12 +1,4 @@
 // mods.go — менеджер модів Minecraft-сервера (mods/ папка).
-//
-// ПОВНЕ сканування через internal/mods.Manager.ScanModsFull — той самий
-// парсер jar-метаданих (fabric.mod.json/quilt.mod.json/mods.toml/
-// neoforge.mods.toml/mcmod.info), що й менеджер модів збірки: реальна
-// назва/версія/автор/іконка з самого jar (а не лише ім'я файлу), SHA1
-// для точного матчингу на Modrinth, і Environment ("client"/"server"/
-// "*") для позначення клієнтських модів, які на сервері не мають жодного
-// ефекту.
 package servers
 
 import (
@@ -18,36 +10,23 @@ import (
 	"shaurma-launcher-backend/internal/mods"
 )
 
-// modsManager — один спільний екземпляр на весь процес: readJarCached
-// усередині нього кешує метадані jar за (шлях, розмір, mtime), тож
-// повторні сканування (перемикання вкладок, оновлення списку) не
-// перечитують ZIP для файлів, що не змінювались.
+// modsManager — один спільний екземпляр на весь процес.
 var modsManager = mods.NewManager()
 
-// ServerModInfo лишається для сумісності зі старим форматом плагінів
-// (plugins.go) — bukkit-плагіни не мають структурованих метаданих типу
-// fabric.mod.json, тож для них повний jar-сканер не застосовний.
+// ServerModInfo лишається для сумісності зі старим форматом плагінів (plugins.go).
 type ServerModInfo struct {
-	Name     string  `json:"name"`
-	Version  string  `json:"version"`
-	FileName string  `json:"fileName"`
-	Enabled  bool    `json:"enabled"` // .disabled → false
-	SizeMB   float64 `json:"sizeMB"`
-	Source   string  `json:"source"` // "modrinth", "curseforge", "local"
-	// SourceKind/SourcePath — файл походить з «єдиного джерела»
-	// (modsource): "file" | "folder" і шлях. Такий файл не можна
-	// вимкнути/видалити вручну.
-	SourceKind    string `json:"sourceKind,omitempty"`
-	SourcePath    string `json:"sourcePath,omitempty"`
-	SourceMissing bool   `json:"sourceMissing,omitempty"`
+	Name          string  `json:"name"`
+	Version       string  `json:"version"`
+	FileName      string  `json:"fileName"`
+	Enabled       bool    `json:"enabled"`
+	SizeMB        float64 `json:"sizeMB"`
+	Source        string  `json:"source"`
+	SourceKind    string  `json:"sourceKind,omitempty"`
+	SourcePath    string  `json:"sourcePath,omitempty"`
+	SourceMissing bool    `json:"sourceMissing,omitempty"`
 }
 
-// ListServerMods повертає ПОВНИЙ список модів з папки mods/ сервера:
-// реальні метадані з jar (назва/версія/автор/іконка/SHA1/Environment),
-// той самий формат model.ModEntry, що використовує менеджер модів
-// збірки. HasUpdate/LatestVersion тут ЗАВЖДИ порожні — перевірка
-// оновлень мережева і робиться окремим викликом (CheckServerModUpdates),
-// щоб відкриття вкладки не блокувалось на мережі.
+// ListServerMods повертає повний список модів з папки mods/ сервера.
 func ListServerMods(serverDir string) []model.ModEntry {
 	modsDir := filepath.Join(serverDir, "mods")
 	entries, err := modsManager.ScanModsFull(modsDir)
@@ -67,25 +46,7 @@ func DeleteServerMod(serverDir, fileName string) error {
 	return deleteServerFile(filepath.Join(serverDir, "mods"), fileName)
 }
 
-// ── Спільна робота з файлами content-тек (моди й плагіни) ─────────────
-//
-// БАГ, який тут виправлено (скарга «у вимкненого мода не перевіряється
-// версія/іконка, а toggle додає ще один .disable»):
-// ToggleServerMod/ToggleServerPlugin статили шлях `fileName` як є. Для
-// ВИМКНЕНОГО файлу бекенд віддає FileName = "X.jar.disabled" (це реальне
-// ім'я на диску), а фронтенд передає його ж назад. `os.Stat("X.jar.disabled")`
-// успішний → код вважав файл УВІМКНЕНИМ і перейменовував його в
-// "X.jar.disabled.disabled". Далі сканер бачив лише один хвостовий суфікс
-// (ім'я ставало "X.jar.disabled"), і мод лишався вимкненим назавжди —
-// ні увімкнути, ні вимкнути його було неможливо.
-//
-// Стан визначається за РЕАЛЬНИМ станом на диску (яке з двох імен
-// існує), а всі хвостові ".disabled" складаються до одного — тому toggle
-// коректний для будь-якого варіанту імені й ДОДАТКОВО лікує вже зіпсовані
-// файли "X.jar.disabled.disabled" при першому ж перемиканні.
-
-// splitServerFileName розбирає ім'я на канонічну базу ("X.jar") і ознаку
-// вимкненості, знімаючи ВСІ хвостові ".disabled".
+// splitServerFileName розбирає ім'я на канонічну базу ("X.jar") і ознаку вимкненості.
 func splitServerFileName(fileName string) (base string, disabled bool) {
 	base = fileName
 	for strings.HasSuffix(base, ".disabled") {
@@ -95,8 +56,7 @@ func splitServerFileName(fileName string) (base string, disabled bool) {
 	return base, disabled
 }
 
-// canonicalServerFile повертає ім'я, яке реально лежить у теці для цієї
-// бази: "X.jar", "X.jar.disabled" або (пошкоджене) "X.jar.disabled.disabled".
+// canonicalServerFile повертає ім'я, яке реально лежить у теці для цієї бази.
 func canonicalServerFile(dir, base string) (name string, enabled bool, ok bool) {
 	candidates := []struct {
 		name    string
@@ -110,7 +70,6 @@ func canonicalServerFile(dir, base string) (name string, enabled bool, ok bool) 
 			return c.name, c.enabled, true
 		}
 	}
-	// Пошкоджене ім'я з дубльованим суфіксом.
 	for _, tail := range []string{".disabled.disabled", ".disabled.disabled.disabled"} {
 		if _, err := os.Stat(filepath.Join(dir, base+tail)); err == nil {
 			return base + tail, false, true
@@ -119,8 +78,7 @@ func canonicalServerFile(dir, base string) (name string, enabled bool, ok bool) 
 	return "", false, false
 }
 
-// toggleServerFile перемикає стан файла в теці (увімкнено ↔ вимкнено),
-// керуючись реальним станом на диску, а не тим, яке ім'я передав виклик.
+// toggleServerFile перемикає стан файла в теці (увімкнено ↔ вимкнено).
 func toggleServerFile(dir, fileName string) error {
 	base, _ := splitServerFileName(fileName)
 	cur, enabled, ok := canonicalServerFile(dir, base)
@@ -135,15 +93,12 @@ func toggleServerFile(dir, fileName string) error {
 		return nil
 	}
 	if _, err := os.Stat(filepath.Join(dir, target)); err == nil {
-		// Обидва імені існують (напр. після ручних експериментів):
-		// прибираємо поточне, лишаємо канонічне цільове.
 		return os.Remove(filepath.Join(dir, cur))
 	}
 	return os.Rename(filepath.Join(dir, cur), filepath.Join(dir, target))
 }
 
-// deleteServerFile видаляє файл і всі його варіанти іменування
-// ("X.jar", "X.jar.disabled", "X.jar.disabled.disabled").
+// deleteServerFile видаляє файл і всі його варіанти іменування.
 func deleteServerFile(dir, fileName string) error {
 	base, _ := splitServerFileName(fileName)
 	candidates := []string{
@@ -160,7 +115,6 @@ func deleteServerFile(dir, fileName string) error {
 		case err == nil:
 			removed = true
 		case os.IsNotExist(err):
-			// нема такого імені — нормально
 		default:
 			if firstErr == nil {
 				firstErr = err
@@ -195,7 +149,6 @@ func MigrateModsFromPack(packModsDir, serverModsDir string, clientOnlyFilter boo
 		src := filepath.Join(packModsDir, e.Name())
 		dst := filepath.Join(serverModsDir, e.Name())
 
-		// Якщо файл вже є — пропускаємо.
 		if _, err := os.Stat(dst); err == nil {
 			skipped = append(skipped, e.Name())
 			continue
@@ -211,11 +164,7 @@ func MigrateModsFromPack(packModsDir, serverModsDir string, clientOnlyFilter boo
 	return migrated, skipped, nil
 }
 
-// normalizeDisabledNames згортає дубльовані хвостові ".disabled" у канонічне
-// ОДНЕ ("X.jar.disabled.disabled" → "X.jar.disabled"). Для модів це вже
-// робить mods.migrateLegacyDisabled, але плагіни (plugins/) не проходять
-// через internal/mods.Manager. Ідемпотентно і безпечно: якщо канонічне ім'я
-// вже зайняте — не чіпаємо.
+// normalizeDisabledNames згортає дубльовані хвостові ".disabled" у канонічне одне.
 func normalizeDisabledNames(dir string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -241,13 +190,10 @@ func normalizeDisabledNames(dir string) {
 	}
 }
 
-// listJarFiles — легкий сканер без метаданих jar, для plugins/ (bukkit
-// plugin.yml — інший формат, не читається internal/mods.Manager).
+// listJarFiles — легкий сканер без метаданих jar.
 func listJarFiles(dir string) []ServerModInfo {
 	var out []ServerModInfo
 
-	// Спершу лікуємо вже зіпсовані подвійні суфікси — щоб у списку не
-	// було видно «X.jar.disabled.disabled».
 	normalizeDisabledNames(dir)
 
 	entries, err := os.ReadDir(dir)
@@ -265,8 +211,6 @@ func listJarFiles(dir string) []ServerModInfo {
 			continue
 		}
 
-		// splitServerFileName знімає ВСІ хвостові ".disabled", а не один: так
-		// Name ніколи не містить залишкового суфікса.
 		base, disabled := splitServerFileName(name)
 
 		info, _ := e.Info()

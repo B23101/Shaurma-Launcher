@@ -1,10 +1,4 @@
 // network.go — модель мережі Velocity і генерація velocity.toml.
-//
-// Мережа — це система серверів, а не «сервер з налаштуваннями»: проксі
-// (Velocity) + backend-сервери (Paper/Purpur, Fabric/Forge з проксі-модом)
-// зі своїми іменами в мережі, порядком входу, ланцюгами запуску й
-// налаштуваннями самого проксі. Зберігається у <тека проксі>/.shaurma/
-// network.json; velocity.toml лаунчер генерує з неї (network_api.go).
 package servers
 
 import (
@@ -17,37 +11,23 @@ import (
 	"strings"
 )
 
-// networkVersion — версія формату network.json. 0 — старий формат без
-// автозапуску й налаштувань проксі (мігрується в LoadNetwork).
+// networkVersion — версія формату network.json.
 const networkVersion = 2
 
 // velocityConfigVersion — версія формату velocity.toml, який ми пишемо.
-// Без неї Velocity вважає файл старим (1.0) і запускає міграції, одна з
-// яких ПЕРЕЗАПИСУЄ forwarding.secret випадковим значенням — після цього
-// секрет на backend-ах не збігався, і гравців не пускало.
 const velocityConfigVersion = "2.7"
 
 // NetworkServer — сервер у мережі Velocity.
 type NetworkServer struct {
-	ServerID string `json:"serverId"`
-	Order    int    `json:"order"`    // порядок запуску й входу (менше — раніше)
-	DelaySec int    `json:"delaySec"` // пауза перед стартом (секунди)
-	IsProxy  bool   `json:"isProxy"`
-	// Alias — ім'я сервера в мережі: ключ у [servers] velocity.toml і
-	// аргумент /server <alias>. Порожнє — генерується з назви.
-	Alias string `json:"alias,omitempty"`
-	// AutoStart — стартує разом із проксі (кнопка «Запустити мережу» і
-	// звичайний старт проксі).
-	AutoStart bool `json:"autoStart"`
-	// StartsNetwork — запуск ЦЬОГО сервера піднімає проксі, а з ним і
-	// решту серверів з AutoStart.
-	StartsNetwork bool `json:"startsNetwork"`
-	// InTry — сервер у списку try: туди проксі пускає гравця при вході
-	// (у порядку Order) і куди переносить, якщо сервер упав.
-	InTry bool `json:"inTry"`
-	// ForcedHost — домен, з яким гравець одразу потрапляє на цей сервер
-	// ([forced-hosts]), напр. survival.example.com.
-	ForcedHost string `json:"forcedHost,omitempty"`
+	ServerID      string `json:"serverId"`
+	Order         int    `json:"order"`
+	DelaySec      int    `json:"delaySec"`
+	IsProxy       bool   `json:"isProxy"`
+	Alias         string `json:"alias,omitempty"`
+	AutoStart     bool   `json:"autoStart"`
+	StartsNetwork bool   `json:"startsNetwork"`
+	InTry         bool   `json:"inTry"`
+	ForcedHost    string `json:"forcedHost,omitempty"`
 }
 
 // ProxySettings — налаштування самого проксі (velocity.toml).
@@ -57,10 +37,10 @@ type ProxySettings struct {
 	OnlineMode                     bool   `json:"onlineMode"`
 	ForceKeyAuthentication         bool   `json:"forceKeyAuthentication"`
 	PreventClientProxyConnections  bool   `json:"preventClientProxyConnections"`
-	ForwardingMode                 string `json:"forwardingMode"` // modern | legacy | bungeeguard | none
+	ForwardingMode                 string `json:"forwardingMode"`
 	AnnounceForge                  bool   `json:"announceForge"`
 	KickExistingPlayers            bool   `json:"kickExistingPlayers"`
-	PingPassthrough                string `json:"pingPassthrough"` // disabled | mods | description | all
+	PingPassthrough                string `json:"pingPassthrough"`
 	FailoverOnUnexpectedDisconnect bool   `json:"failoverOnUnexpectedDisconnect"`
 	CompressionThreshold           int    `json:"compressionThreshold"`
 	CompressionLevel               int    `json:"compressionLevel"`
@@ -97,25 +77,20 @@ func DefaultProxySettings() ProxySettings {
 
 // Network — проксі та його backend-сервери.
 type Network struct {
-	ID      string          `json:"id"`
-	Name    string          `json:"name"`
-	Servers []NetworkServer `json:"servers"`
-	Version int             `json:"version"`
-	Proxy   ProxySettings   `json:"proxy"`
-	// StopMembersWithProxy — зупинка проксі спершу зупиняє сервери мережі.
-	StopMembersWithProxy bool `json:"stopMembersWithProxy"`
-	// LockBackends — backend-и слухають лише 127.0.0.1: з online-mode=false
-	// напряму в обхід проксі на них міг би зайти будь-хто з будь-яким ніком.
-	LockBackends bool `json:"lockBackends"`
-	// External — сервери мережі, яких немає в лаунчері (інша машина,
-	// сервер, запущений окремо): лаунчер лише тримає їх у [servers].
-	External []ExternalServer `json:"external,omitempty"`
+	ID                   string           `json:"id"`
+	Name                 string           `json:"name"`
+	Servers              []NetworkServer  `json:"servers"`
+	Version              int              `json:"version"`
+	Proxy                ProxySettings    `json:"proxy"`
+	StopMembersWithProxy bool             `json:"stopMembersWithProxy"`
+	LockBackends         bool             `json:"lockBackends"`
+	External             []ExternalServer `json:"external,omitempty"`
 }
 
 // ExternalServer — запис [servers] поза лаунчером.
 type ExternalServer struct {
 	Alias      string `json:"alias"`
-	Address    string `json:"address"` // host:port
+	Address    string `json:"address"`
 	InTry      bool   `json:"inTry"`
 	ForcedHost string `json:"forcedHost,omitempty"`
 }
@@ -159,7 +134,7 @@ func SaveNetwork(dir string, net *Network) error {
 	return saveJSON(filepath.Join(dir, ".shaurma", "network.json"), net)
 }
 
-// LoadNetwork завантажує конфіг мережі (зі старого формату — з міграцією.
+// LoadNetwork завантажує конфіг мережі.
 func LoadNetwork(dir string) (*Network, error) {
 	var net Network
 	if err := loadJSON(filepath.Join(dir, ".shaurma", "network.json"), &net); err != nil {
@@ -177,8 +152,6 @@ func LoadNetwork(dir string) (*Network, error) {
 	return &net, nil
 }
 
-// ── Імена серверів у мережі ─────────────────────────────────────────────
-
 var aliasTranslit = map[rune]string{
 	'а': "a", 'б': "b", 'в': "v", 'г': "h", 'ґ': "g", 'д': "d", 'е': "e", 'є': "ie", 'ж': "zh",
 	'з': "z", 'и': "y", 'і': "i", 'ї': "i", 'й': "i", 'к': "k", 'л': "l", 'м': "m", 'н': "n",
@@ -186,12 +159,10 @@ var aliasTranslit = map[rune]string{
 	'ч': "ch", 'ш': "sh", 'щ': "shch", 'ь': "", 'ю': "iu", 'я': "ia", 'ы': "y", 'э': "e", 'ё': "e", 'ъ': "",
 }
 
-// AliasFromName — ім'я сервера в мережі з його назви: латиниця, цифри,
-// «-» і «_» (так його зручно набирати в /server). «Виживання 2» → vyzhyvannia-2.
 var trailingMCVersion = regexp.MustCompile(`[\s_-]+v?\d+\.\d+(\.\d+)?$`)
 
+// AliasFromName — ім'я сервера в мережі з його назви.
 func AliasFromName(name string) string {
-	// «hub 1.21.4» → hub: версія гри в назві теки імені в мережі не потрібна.
 	if short := trailingMCVersion.ReplaceAllString(strings.TrimSpace(name), ""); short != "" {
 		name = short
 	}
@@ -216,8 +187,7 @@ func AliasFromName(name string) string {
 	return out
 }
 
-// ValidAlias — чи ім'я придатне для мережі: 1–32 символи [A-Za-z0-9_-]
-// (Velocity шукає сервери без урахування регістру; лаунчер пропонує малі).
+// ValidAlias — чи ім'я придатне для мережі.
 func ValidAlias(a string) bool {
 	if a == "" || len(a) > 32 {
 		return false
@@ -243,12 +213,10 @@ func uniqueAlias(base string, taken map[string]bool) string {
 	return a
 }
 
-// ── velocity.toml ───────────────────────────────────────────────────────
-
 // VelocityBackend — сервер у [servers] velocity.toml.
 type VelocityBackend struct {
 	Alias      string
-	Address    string // host:port
+	Address    string
 	InTry      bool
 	ForcedHost string
 }
@@ -260,10 +228,7 @@ var velocityDefaultExamples = map[string]string{
 	"lobby": "127.0.0.1:30066", "factions": "127.0.0.1:30067", "minigames": "127.0.0.1:30068",
 }
 
-// ApplyVelocityConfig переносить мережу в velocity.toml (формат Velocity 3,
-// config-version 2.7), змінюючи лише ключі, якими керує лаунчер. Імена
-// серверів — у лапках: TOML не дозволяє кирилицю й пробіли в «голих»
-// ключах. existing — поточний вміст файлу ("" — файлу ще нема).
+// ApplyVelocityConfig переносить мережу в velocity.toml.
 func ApplyVelocityConfig(existing string, port int, p ProxySettings, backends []VelocityBackend) string {
 	if port <= 0 {
 		port = 25577
@@ -274,11 +239,8 @@ func ApplyVelocityConfig(existing string, port int, p ProxySettings, backends []
 	d := parseTOMLDoc(existing)
 	q, b, n := tomlString, strconv.FormatBool, strconv.Itoa
 
-	// Старий генератор лаунчера писав неіснуючу секцію — прибираємо.
 	d.RemoveSection("player-info-forwarding")
 
-	// Без config-version Velocity вважає файл версії 1.0 і при старті
-	// перезаписує forwarding.secret випадковим значенням.
 	d.SetIfMissing("", "config-version", q(velocityConfigVersion))
 	host := "0.0.0.0"
 	if cur, ok := d.GetString("", "bind"); ok {
@@ -308,14 +270,11 @@ func ApplyVelocityConfig(existing string, port int, p ProxySettings, backends []
 			hosts = append(hosts, q(h)+" = ["+q(be.Alias)+"]")
 		}
 	}
-	// Без try проксі не знає, куди пустити гравця; перший сервер — лобі.
 	if len(try) == 0 && len(backends) > 0 {
 		try = append(try, q(backends[0].Alias))
 	}
 	body = append(body, "try = ["+strings.Join(try, ", ")+"]")
 	d.ReplaceSectionBody("servers", body)
-	// forced-hosts — інлайн-таблицею на верхньому рівні (як у Velocity);
-	// секція [forced-hosts] поруч з нею дала б дубль ключа.
 	d.RemoveSection("forced-hosts")
 	d.Set("", "forced-hosts", "{"+strings.Join(hosts, ", ")+"}")
 
@@ -334,8 +293,6 @@ func ApplyVelocityConfig(existing string, port int, p ProxySettings, backends []
 	return d.String()
 }
 
-// readProxySettings — налаштування проксі з наявного velocity.toml
-// (поверх значень за замовчуванням) — для імпорту готової мережі.
 func readProxySettings(d *tomlDoc) ProxySettings {
 	p := DefaultProxySettings()
 	str := func(sec, key string, dst *string) {
@@ -376,7 +333,6 @@ func readProxySettings(d *tomlDoc) ProxySettings {
 	boolean("advanced", "log-player-connections", &p.LogPlayerConnections)
 	boolean("query", "enabled", &p.QueryEnabled)
 	num("query", "port", &p.QueryPort)
-	// Velocity пише режими великими літерами (MODERN, DISABLED).
 	p.ForwardingMode = strings.ToLower(p.ForwardingMode)
 	p.PingPassthrough = strings.ToLower(p.PingPassthrough)
 	return p

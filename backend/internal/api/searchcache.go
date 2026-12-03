@@ -6,16 +6,10 @@ import (
 )
 
 // Кеш відповідей пошуку Modrinth з дедуплікацією одночасних запитів.
-// TTL короткий (5 хв): достатньо, щоб повернення на вкладку / повторний
-// пошук були миттєвими, і досить мало, щоб не показувати застарілі дані.
 const searchCacheTTL = 5 * time.Minute
 const searchCacheMax = 200
 
-// searchCacheMaxBytes — бюджет пам'яті кешу за ВАГОЮ відповідей. Ліміт у 200
-// записів сам нічого не гарантує: одна сторінка видачі — це сотні КБ JSON,
-// і 200 таких лежали в Go-купі до 5 хв кожна (а прострочені — ще довше, бо
-// вилучались лише при переповненні). Тепер і прострочені, і найстаріші
-// записи викидаються, щоб сумарна вага не перевищувала бюджет.
+// searchCacheMaxBytes — бюджет пам'яті кешу за вагою відповідей.
 const searchCacheMaxBytes = 6 << 20
 
 type searchCacheItem struct {
@@ -35,9 +29,7 @@ var (
 	searchFlight  = map[string]*searchInflight{}
 )
 
-// searchCacheGet повертає кешовану відповідь або викликає fetch. Якщо
-// такий самий запит уже летить — чекає на нього, а не шле дублікат
-// (наприклад, prefetch і реальний пошук одночасно).
+// searchCacheGet повертає кешовану відповідь або викликає fetch.
 func searchCacheGet(key string, fetch func() ([]byte, error)) ([]byte, error) {
 	searchCacheMu.Lock()
 	if it, ok := searchCache[key]; ok && time.Since(it.at) < searchCacheTTL {
@@ -61,7 +53,6 @@ func searchCacheGet(key string, fetch func() ([]byte, error)) ([]byte, error) {
 	if fl.err == nil {
 		pruneSearchCacheLocked(len(fl.data))
 		if len(searchCache) >= searchCacheMax {
-			// Простий евікшн: викидаємо прострочені, а якщо все свіже — найстаріший.
 			var oldestKey string
 			var oldest time.Time
 			for k, v := range searchCache {
@@ -84,9 +75,7 @@ func searchCacheGet(key string, fetch func() ([]byte, error)) ([]byte, error) {
 	return fl.data, fl.err
 }
 
-// pruneSearchCacheLocked прибирає прострочені записи і, якщо разом із новим
-// записом (incoming байт) кеш перевищує searchCacheMaxBytes, — найстаріші.
-// Викликається під searchCacheMu.
+// pruneSearchCacheLocked прибирає прострочені записи і.
 func pruneSearchCacheLocked(incoming int) {
 	total := incoming
 	for k, v := range searchCache {

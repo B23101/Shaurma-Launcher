@@ -9,8 +9,7 @@ import (
 	"testing"
 )
 
-// testPNG будує крихітний PNG (ширина×висота, суцільний колір) — неважливо
-// який, важливо що це валідний PNG, який Windows зможе вставити в .lnk.
+// testPNG будує крихітний PNG (ширина×висота, суцільний колір).
 func testPNG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -33,7 +32,6 @@ func TestPNGToICO_Header(t *testing.T) {
 		t.Fatalf("PNGToICO: %v", err)
 	}
 
-	// ICONDIR: reserved(2)=0, type(2)=1, count(2)=1
 	if len(ico) < 22 {
 		t.Fatalf("замало байт: %d", len(ico))
 	}
@@ -47,7 +45,6 @@ func TestPNGToICO_Header(t *testing.T) {
 		t.Errorf("count = %d, хочемо 1", got)
 	}
 
-	// ICONDIRENTRY: bytesInRes == len(png), imageOffset == 22
 	entry := ico[6:22]
 	if got := binary.LittleEndian.Uint32(entry[8:]); int(got) != len(pngData) {
 		t.Errorf("bytesInRes = %d, хочемо %d", got, len(pngData))
@@ -56,7 +53,6 @@ func TestPNGToICO_Header(t *testing.T) {
 		t.Errorf("imageOffset = %d, хочемо 22", got)
 	}
 
-	// Дані PNG лежать з offset 22 до кінця — один-в-один.
 	if !bytes.Equal(ico[22:], pngData) {
 		t.Error("PNG-дані в ICO не збігаються з вхідними")
 	}
@@ -71,9 +67,7 @@ func TestPNGToICO_Errors(t *testing.T) {
 	}
 }
 
-// TestPNGToICO_RoundTrip переконується, що ICO, згенерований з іконки 256×256
-// (типовий розмір іконок збірок), коректно оголошує розмір 256 через
-// width/height = 0.
+// TestPNGToICO_RoundTrip переконується.
 func TestPNGToICO_RoundTrip(t *testing.T) {
 	pngData := testPNG(t, 256, 256)
 	ico, err := PNGToICO(pngData)

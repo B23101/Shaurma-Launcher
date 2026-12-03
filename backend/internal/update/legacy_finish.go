@@ -20,24 +20,7 @@ import (
 	"shaurma-launcher-backend/internal/creds"
 )
 
-// Доведення заміни заблокованих компонентів (updater.dll/.so і exe лаунчера)
-// для лаунчерів, чий shell не може цього зробити сам.
-//
-// Shell до 2.7.28 вшитий з публічним ключем, який НЕ відповідає ключу, яким
-// Pack Manager підписує launcher-version.json. Такий shell відкидає кожен
-// updater.dll.new і <exe>.new («підпис маніфесту недійсний»), тож користувач
-// назавжди лишається зі старими updater і shell, хоча backend уже новий (його
-// оновлювач ставить напряму). Отже, нова система оновлень і сертифікат повної
-// збірки до нього не доходять.
-//
-// Backend перевіряє .new ТИМ САМИМ способом, що й shell (підписаний маніфест
-// із CDN, той самий контекст підпису, SHA-256 і розмір), але правильним
-// ключем, і ставить файли на місце. Windows дозволяє перейменувати і
-// завантажену DLL, і запущений exe; нові файли підхопляться з наступного
-// запуску. Без .new або без валідного підпису нічого не змінюється.
-
-// legacyManifestKeys — публічні ключі підпису launcher-version.json (base64,
-// через кому). Можна перевизначити через -ldflags.
+// legacyManifestKeys — публічні ключі підпису launcher-version.json (base64, через кому).
 var legacyManifestKeys = "+G1ryfnOFIzk5EHTytppqR2jFPGiFi1KIjTeuIZrv9k="
 
 const legacyManifestContext = "shaurma-launcher-manifest-v1\n"
@@ -61,11 +44,10 @@ type legacyComponent struct {
 }
 
 // FinishLegacyPending довстановлює <installDir>/updater.*.new і <exe>.new.
-// exePath — шлях до exe лаунчера (os.Executable процесу shell).
 func FinishLegacyPending(installDir, exePath string) (*FinishResult, error) {
 	res := &FinishResult{Rejected: map[string]string{}}
 	if token == "" {
-		return res, nil // єдиний лаунчер: оновлює нова система, не цей шлях
+		return res, nil
 	}
 	names := []string{updaterLibName()}
 	if exePath != "" && sameDir(filepath.Dir(exePath), installDir) {
@@ -119,8 +101,7 @@ func sameDir(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(ca), filepath.Clean(cb))
 }
 
-// fetchVerifiedLegacyComponents — компоненти з УСІХ підписаних маніфестів
-// (stable і beta): .new міг прийти з будь-якого каналу.
+// fetchVerifiedLegacyComponents — компоненти з усіх підписаних маніфестів (stable і beta).
 func fetchVerifiedLegacyComponents() ([]legacyComponent, error) {
 	client := &http.Client{Timeout: 30 * time.Second}
 	var all []legacyComponent
@@ -227,8 +208,6 @@ func verifyPendingAgainst(dir, name string, comps []legacyComponent) error {
 }
 
 // swapPending: старий файл убік, новий на місце; при збої — відкат.
-// exe відкладається як "<exe>~" (новий shell сам прибирає його при старті),
-// бібліотека — як ".previous" (як і в shell/install).
 func swapPending(dir, name string, isExe bool) error {
 	dest := filepath.Join(dir, name)
 	newPath := dest + ".new"

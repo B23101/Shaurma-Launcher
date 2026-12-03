@@ -1,10 +1,5 @@
 package main
 
-// pending_verify_v2.go — перевірка відкладених (.new) файлів, які поставила
-// нова система оновлень (маніфест v2 з GitHub). Доказ містить keyset,
-// підписаний root, і маніфест, підписаний release-ключем із цього keyset —
-// тож перевірка працює офлайн і не залежить від старого CDN.
-
 import (
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,8 +14,7 @@ import (
 	"shaurma-trust"
 )
 
-// rootKeys — публічні root-ключі (base64 через кому), вшиваються при
-// збірці: -X main.rootKeys=... Порожньо — докази v2 не приймаються.
+// rootKeys — публічні root-ключі (base64 через кому), вшиваються при збірці: -X main.rootKeys=...
 var rootKeys = ""
 
 type pendingProofV2 struct {

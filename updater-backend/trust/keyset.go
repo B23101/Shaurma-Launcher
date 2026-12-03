@@ -13,24 +13,19 @@ import (
 // KeysetFormat — версія формату keyset.json, яку розуміє цей клієнт.
 const KeysetFormat = 1
 
-// MaxDocSize — межа розміру будь-якого підписаного документа (keyset,
-// маніфест, cert): захист від «нескінченної» відповіді сервера.
+// MaxDocSize — межа розміру будь-якого підписаного документа (keyset, маніфест, cert).
 const MaxDocSize = 1 << 20
 
 // Keyset — набір ключів, підписаний root (keyset.json + keyset.json.sig).
-// Клієнт приймає лише набір із версією, не меншою за найвищу бачену.
 type Keyset struct {
-	V        int        `json:"v"`
-	Version  int64      `json:"version"`
-	IssuedAt time.Time  `json:"issued_at"`
-	Keys     []KeyEntry `json:"keys"`
-	Revoked  []string   `json:"revoked,omitempty"`
-	Sources  Sources    `json:"sources"`
-	// AuthenticodeSigners — прийнятні видавці Authenticode (§5.6): новий
-	// сертифікат додається сюди заздалегідь, із перекриттям.
+	V                   int                  `json:"v"`
+	Version             int64                `json:"version"`
+	IssuedAt            time.Time            `json:"issued_at"`
+	Keys                []KeyEntry           `json:"keys"`
+	Revoked             []string             `json:"revoked,omitempty"`
+	Sources             Sources              `json:"sources"`
 	AuthenticodeSigners []AuthenticodeSigner `json:"authenticode_signers,omitempty"`
-	// RevokedVersions — версії лаунчера, на які оновлюватись не можна.
-	RevokedVersions []string `json:"revoked_versions,omitempty"`
+	RevokedVersions     []string             `json:"revoked_versions,omitempty"`
 }
 
 type KeyEntry struct {
@@ -41,17 +36,16 @@ type KeyEntry struct {
 	ValidUntil *time.Time `json:"valid_until,omitempty"`
 }
 
-// Sources — звідки клієнт бере оновлення. Змінюється лише новим набором
-// ключів, підписаним root (переїзд репозиторію чи домену без перевипуску).
+// Sources — звідки клієнт бере оновлення.
 type Sources struct {
-	Repo       string   `json:"repo"`        // OWNER/REPO на GitHub
-	SignalURL  string   `json:"signal_url"`  // https://api.shaurma-launcher.org
-	AssetHosts []string `json:"asset_hosts"` // дозволені хости редиректів ассетів GitHub
+	Repo       string   `json:"repo"`
+	SignalURL  string   `json:"signal_url"`
+	AssetHosts []string `json:"asset_hosts"`
 }
 
 type AuthenticodeSigner struct {
-	Subject     string   `json:"subject"`               // CN видавця, напр. "SignPath Foundation"
-	Thumbprints []string `json:"thumbprints,omitempty"` // SHA-1 hex листового сертифіката
+	Subject     string   `json:"subject"`
+	Thumbprints []string `json:"thumbprints,omitempty"`
 }
 
 var (
@@ -59,7 +53,7 @@ var (
 	hostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
 )
 
-// ParseKeyset перевіряє підпис root над ТОЧНИМИ байтами і розбирає набір.
+// ParseKeyset перевіряє підпис root над точними байтами і розбирає набір.
 func ParseKeyset(rootKeys []ed25519.PublicKey, payload []byte, sigB64 string) (*Keyset, error) {
 	if len(payload) > MaxDocSize {
 		return nil, errors.New("keyset завеликий")

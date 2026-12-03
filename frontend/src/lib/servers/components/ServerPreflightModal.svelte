@@ -1,22 +1,11 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Розумний аналізатор запуску сервера ───────────────────────────────
-  // Модалка, яка зʼявляється ПЕРЕД стартом, якщо бекенд знайшов проблеми
-  // (порт/RAM/Java/EULA/диск/ядро/минулий краш). Той самий патерн, що й
-  // попередження перед запуском збірки (RamWarningModal/PreLaunchModsWarning).
-  //
-  // Правила з налаштувань лаунчера:
-  //   • показується ЛИШЕ те, що людина не вимкнула (бекенд фільтрує);
-  //   • порт показується ЗАВЖДИ — його неможливо ігнорувати;
-  //   • біля ігнорованих пунктів (RAM/Java/диск/краш) є галочка
-  //     «більше не показувати» — вона пише окремий перемикач у
-  //     Налаштування → Попередження.
   import { App } from '../../wails'
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { t } from '../../i18n.svelte'
   import { tp } from '../../settings/nav'
-  import UiModal from '../../UiModal.svelte'
+  import UiModal from '../../ui/UiModal.svelte'
   import type { ServerPreflight } from '../../types'
 
   let {
@@ -31,8 +20,6 @@
     onclose?: () => void
   } = $props()
 
-  // Локально сховані «більше не показувати» (після кліку зникають зі
-  // списку одразу, без повторного запиту до бекенду).
   let hidden = $state<Set<string>>(new Set())
   const visible = $derived((result.warnings ?? []).filter(w => !hidden.has(w.kind)))
   const canStart = $derived(result.canStart !== false)

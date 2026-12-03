@@ -14,7 +14,7 @@ func TestParseRemoteEnvelope(t *testing.T) {
 	}
 	bad := []string{
 		``, `{`, `{"v":2,"k":"cmd","id":"req_12345678","op":"start","srv":"a"}`,
-		`{"v":1,"k":"res","id":"req_12345678","op":"start","srv":"a"}`, // не той вид
+		`{"v":1,"k":"res","id":"req_12345678","op":"start","srv":"a"}`,
 		`{"v":1,"k":"cmd","id":"short","op":"start","srv":"a"}`,
 		`{"v":1,"k":"cmd","id":"req_12345678","op":"rm","srv":"a"}`,
 		`{"v":1,"k":"cmd","id":"req_12345678","op":"start","srv":"../x"}`,
@@ -47,7 +47,6 @@ func TestSharesQueueAndResync(t *testing.T) {
 	if !ValidAccountID(a) {
 		t.Skip("формат id інший")
 	}
-	// Порожньо й нічого не публікували — rs_keep не потрібен (економимо ліміт кадрів).
 	p.resyncShares()
 	if m := p.takeShare(); m != nil {
 		t.Fatalf("порожній перелік не має слати кадрів: %s", m)
@@ -63,13 +62,11 @@ func TestSharesQueueAndResync(t *testing.T) {
 	if p.takeShare() != nil {
 		t.Fatal("більше кадрів немає")
 	}
-	// Зміна лише стану → дешевий rs_state.
 	p.SetShareState("s1", "running")
 	json.Unmarshal(p.takeShare(), &f)
 	if f["type"] != "rs_state" || f["state"] != "running" {
 		t.Fatalf("очікував rs_state: %v", f)
 	}
-	// Реконект: повний rs_set і rs_keep із переліком.
 	p.resyncShares()
 	json.Unmarshal(p.takeShare(), &f)
 	if f["type"] != "rs_set" || f["state"] != "running" {
@@ -79,13 +76,11 @@ func TestSharesQueueAndResync(t *testing.T) {
 	if f["type"] != "rs_keep" {
 		t.Fatalf("очікував rs_keep: %v", f)
 	}
-	// Зняття доступу → rs_clear.
 	p.SetShares(nil)
 	json.Unmarshal(p.takeShare(), &f)
 	if f["type"] != "rs_clear" || f["serverId"] != "s1" {
 		t.Fatalf("очікував rs_clear: %v", f)
 	}
-	// Після публікації порожній keep уже потрібен (VPS міг щось пам'ятати).
 	p.resyncShares()
 	json.Unmarshal(p.takeShare(), &f)
 	if f["type"] != "rs_keep" {
@@ -112,7 +107,6 @@ func TestRemoteFramesRequireFriend(t *testing.T) {
 	if len(gotList) != 1 || len(gotList[0].Servers) != 1 || gotList[0].Servers[0].ID != "s1" {
 		t.Fatalf("список: %+v", gotList)
 	}
-	// Некоректний reqId / порожній шифротекст.
 	p.handleRemoteIncoming(inEvent{From: friend, ReqID: "x", Ciphertext: "abc", Nonce: "n"})
 	p.handleRemoteIncoming(inEvent{From: friend, ReqID: "req_12345678", Nonce: "n"})
 	if len(gotCmd) != 1 {

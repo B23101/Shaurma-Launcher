@@ -1,16 +1,4 @@
-// Package access — активація приватного доступу єдиного лаунчера (план
-// «Єдиний лаунчер», §3).
-//
-//  1. master.cert шукається біля лаунчера ЗА ВМІСТОМ (не за ім'ям) і
-//     перевіряється root-ключем. Чужий/битий файл на сервер не йде.
-//  2. Лаунчер генерує ключ пристрою Ed25519 (приватна частина — DPAPI).
-//  3. Активація: nonce від сервера → підпис nonce ключем пристрою (доказ
-//     володіння) → POST /v1/activate → відповідь, ПІДПИСАНА server-ключем із
-//     keyset (підроблене «200 OK» не пройде).
-//  4. Лише після збереженого й перечитаного access-device.json сертифікат
-//     видаляється з теки лаунчера. Мережа/5xx — cert лишається, повтор пізніше.
-//  5. Далі кожен запит до сервера підписується ключем пристрою; сервер видає
-//     короткоживучий токен доступу (X-Shaurma-Entitlement) для старого worker.
+// Package access — активація приватного доступу єдиного лаунчера (план «Єдиний лаунчер», §3).
 package access
 
 import (
@@ -29,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"shaurma-launcher-backend/internal/atomicfile"
 	"strings"
 	"sync"
 	"time"
@@ -46,8 +35,7 @@ var (
 // DefaultServer — новий worker; keyset.Sources.SignalURL має пріоритет.
 const DefaultServer = "https://api.shaurma-launcher.org"
 
-// Файли в теці лаунчера. access-device.json — контракт з оновлювачем
-// (newupdate.AccessFileName): його наявність = активацію завершено.
+// Файли в теці лаунчера.
 const (
 	DeviceFile = "access-device.json"
 	KeyFile    = "access-key.bin"
@@ -68,13 +56,13 @@ const (
 // Status — те, що бачить користувач у Налаштуваннях → Доступ.
 type Status struct {
 	State       string `json:"state"`
-	DeviceID    string `json:"deviceId,omitempty"` // короткий, щоб людина могла назвати його розробнику
+	DeviceID    string `json:"deviceId,omitempty"`
 	ActivatedAt string `json:"activatedAt,omitempty"`
 	Epoch       int    `json:"epoch,omitempty"`
 	CertFound   bool   `json:"certFound"`
 	WeakStorage bool   `json:"weakStorage,omitempty"`
 	Message     string `json:"message,omitempty"`
-	Enabled     bool   `json:"enabled"` // збірка має root-ключ (нова система)
+	Enabled     bool   `json:"enabled"`
 }
 
 type deviceRecord struct {
@@ -91,7 +79,7 @@ type deviceRecord struct {
 // Manager — один на процес backend.
 type Manager struct {
 	dir     string
-	extra   []string // інші теки пошуку cert (біля exe)
+	extra   []string
 	client  *http.Client
 	version string
 
@@ -130,10 +118,7 @@ func (m *Manager) notify() {
 	}
 }
 
-// ---- keyset і сервер ---------------------------------------------------------
-
-// keyset — найновіший чинний: вшитий або той, що прийняв оновлювач
-// (update-state.json; файлу не довіряємо — перевіряємо root).
+// keyset — найновіший чинний.
 func (m *Manager) keyset() (*trust.Keyset, error) {
 	roots := trust.ParsePublicKeys(RootKeys)
 	var best *trust.Keyset
@@ -179,10 +164,7 @@ func (m *Manager) server(ks *trust.Keyset) string {
 	return DefaultServer
 }
 
-// ---- сертифікат ---------------------------------------------------------------
-
-// FindCert шукає сертифікат ЗА ВМІСТОМ: будь-який *.cert біля лаунчера, що
-// має маркер і підпис root («master (1).cert» теж знайдеться).
+// FindCert шукає сертифікат ЗА вмістом.
 func (m *Manager) FindCert() ([]byte, []string) {
 	roots := trust.ParsePublicKeys(RootKeys)
 	var found []byte
@@ -215,8 +197,6 @@ func (m *Manager) FindCert() ([]byte, []string) {
 	}
 	return found, paths
 }
-
-// ---- ключ пристрою -------------------------------------------------------------
 
 func (m *Manager) loadDevice() *deviceRecord {
 	data, err := os.ReadFile(filepath.Join(m.dir, DeviceFile))
@@ -256,7 +236,7 @@ func (m *Manager) keyForActivation() (ed25519.PrivateKey, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if err := writeAtomic(filepath.Join(m.dir, KeyFile), sealed, 0o600); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(m.dir, KeyFile), sealed, 0o600); err != nil {
 		return nil, false, err
 	}
 	back, _, err := m.loadKey()
@@ -270,8 +250,6 @@ func deviceID(pub ed25519.PublicKey) string {
 	s := sha256.Sum256(pub)
 	return hex.EncodeToString(s[:])[:32]
 }
-
-// ---- статус ---------------------------------------------------------------------
 
 // Status — поточний стан для UI.
 func (m *Manager) Status() Status {
@@ -291,9 +269,7 @@ func (m *Manager) Status() Status {
 	return s
 }
 
-// HasAccess — чи показувати розділ приватних збірок: пристрій активний і або
-// є чинний токен, або сервер підтверджував доступ не давніше OfflineTTL
-// (немає мережі ≠ немає доступу).
+// HasAccess — чи показувати розділ приватних збірок.
 func (m *Manager) HasAccess() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -306,8 +282,6 @@ func (m *Manager) HasAccess() bool {
 	return time.Since(m.dev.LastOK) < OfflineTTL
 }
 
-// ---- активація (§3.4) -------------------------------------------------------------
-
 // Результати, на які UI показує різні повідомлення.
 var (
 	ErrNotEnabled  = errors.New("ця збірка лаунчера не підтримує активацію")
@@ -318,8 +292,7 @@ var (
 	ErrBadResponse = errors.New("відповідь сервера не пройшла перевірку підпису — сертифікат НЕ видалено")
 )
 
-// Activate — активація цим сертифікатом. certPaths — файли, які можна
-// видалити після успіху (копії біля лаунчера).
+// Activate — активація цим сертифікатом.
 func (m *Manager) Activate(ctx context.Context, cert []byte, certPaths []string) (Status, error) {
 	if !Enabled() {
 		return m.Status(), ErrNotEnabled
@@ -373,7 +346,6 @@ func (m *Manager) Activate(ctx context.Context, cert []byte, certPaths []string)
 	now := time.Now().UTC()
 	rec := &deviceRecord{V: 1, DeviceID: res.DeviceID, DevicePub: pubB64, Status: res.Status, Epoch: res.Epoch, ActivatedAt: now, LastOK: now, Weak: weak}
 	if res.Status != StateActive {
-		// Очікує схвалення: cert лишається, запис не створює «активований» стан.
 		m.mu.Lock()
 		m.message = "Запит на доступ очікує схвалення"
 		m.priv = priv
@@ -384,11 +356,9 @@ func (m *Manager) Activate(ctx context.Context, cert []byte, certPaths []string)
 		return st, nil
 	}
 	data, _ := json.MarshalIndent(rec, "", "  ")
-	if err := writeAtomic(filepath.Join(m.dir, DeviceFile), data, 0o644); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(m.dir, DeviceFile), data, 0o644); err != nil {
 		return m.setMessage(err)
 	}
-	// Критичне правило §3.4: cert видаляється ЛИШЕ після збереженого й
-	// перечитаного запису та читабельного ключа.
 	if back := m.loadDevice(); back == nil || back.DeviceID != rec.DeviceID {
 		return m.setMessage(errors.New("не вдалося зберегти дані активації"))
 	}
@@ -419,8 +389,7 @@ func (m *Manager) ActivateFromText(ctx context.Context, text string) (Status, er
 	return m.Activate(ctx, []byte(strings.TrimSpace(text)), nil)
 }
 
-// ActivateFromFile — вибраний у діалозі файл. Вихідний файл користувача не
-// чіпаємо (його можуть пересилати далі); видаляються лише копії біля лаунчера.
+// ActivateFromFile — вибраний у діалозі файл.
 func (m *Manager) ActivateFromFile(ctx context.Context, path string) (Status, error) {
 	fi, err := os.Stat(path)
 	if err != nil || fi.Size() > trust.MaxCertSize {
@@ -434,8 +403,7 @@ func (m *Manager) ActivateFromFile(ctx context.Context, path string) (Status, er
 	return m.Activate(ctx, data, local)
 }
 
-// AutoActivate — старт лаунчера: cert біля exe / у теці (його поклав setup
-// чи розпакував міст R1) → активація з наростаючою паузою між спробами.
+// AutoActivate — старт лаунчера.
 func (m *Manager) AutoActivate(ctx context.Context) {
 	if !Enabled() {
 		return
@@ -465,10 +433,7 @@ func (m *Manager) AutoActivate(ctx context.Context) {
 	}
 }
 
-// ---- токен доступу (§4) ----------------------------------------------------------------
-
-// Entitlement — чинний токен для X-Shaurma-Entitlement або "". Якщо до кінця
-// терміну менше 5 хвилин — оновлюється у фоні.
+// Entitlement — чинний токен для X-Shaurma-Entitlement або "".
 func (m *Manager) Entitlement() string {
 	m.mu.Lock()
 	tok, exp, active := m.ent, m.entExp, m.dev != nil && m.dev.Status == StateActive
@@ -511,7 +476,7 @@ func (m *Manager) refreshEntitlement(ctx context.Context) {
 	}
 	code, err := m.signedPost(ctx, m.server(ks), "/v1/entitlement", nil, &out)
 	if err != nil || code >= 500 || code == 429 {
-		return // мережа: лишаємо кешований стан (OfflineTTL)
+		return
 	}
 	if code == 401 || code == 403 {
 		if strings.HasPrefix(out.Error, "device_") || out.Error == "unknown_device" || out.Error == "epoch_closed" {
@@ -526,13 +491,13 @@ func (m *Manager) refreshEntitlement(ctx context.Context) {
 	m.mu.Lock()
 	if m.dev == nil || m.dev.Status != StateActive {
 		m.mu.Unlock()
-		return // за час запиту пристрій відв'язали чи відкликали
+		return
 	}
 	m.ent, m.entExp = out.Entitlement, time.Unix(e.EXP, 0)
 	{
 		m.dev.LastOK = time.Now().UTC()
 		if data, err := json.MarshalIndent(m.dev, "", "  "); err == nil {
-			_ = writeAtomic(filepath.Join(m.dir, DeviceFile), data, 0o644)
+			_ = atomicfile.WriteFile(filepath.Join(m.dir, DeviceFile), data, 0o644)
 		}
 	}
 	m.mu.Unlock()
@@ -558,8 +523,6 @@ func (m *Manager) Unlink(ctx context.Context) (Status, error) {
 			return m.setMessage(errors.New("не вдалося зв'язатися з сервером — спробуйте пізніше"))
 		}
 	}
-	// Спершу стан у пам'яті (паралельне оновлення токена вже не перепише файл),
-	// потім файли.
 	m.mu.Lock()
 	m.dev, m.priv, m.ent, m.message = nil, nil, "", ""
 	_ = os.Remove(filepath.Join(m.dir, DeviceFile))
@@ -568,8 +531,6 @@ func (m *Manager) Unlink(ctx context.Context) (Status, error) {
 	m.notify()
 	return m.Status(), nil
 }
-
-// ---- HTTP ------------------------------------------------------------------------------
 
 func (m *Manager) signedPost(ctx context.Context, base, path string, body []byte, out any) (int, error) {
 	m.mu.Lock()
@@ -623,24 +584,4 @@ func (m *Manager) do(ctx context.Context, method, url string, body []byte, hdr m
 		_ = json.Unmarshal(data, out)
 	}
 	return resp.StatusCode, nil
-}
-
-func writeAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }

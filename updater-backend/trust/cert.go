@@ -12,18 +12,13 @@ import (
 // CertFormat — версія формату master.cert (§3.1).
 const CertFormat = 1
 
-// CertMagic — поле-маркер файлу сертифіката: за ним (а не за ім'ям файлу)
-// setup і лаунчер впізнають сертифікат («master (1).cert» теж підійде).
+// CertMagic — поле-маркер файлу сертифіката.
 const CertMagic = "shaurma_cert"
 
 // MaxCertSize — сертифікат крихітний; усе більше відкидається без розбору.
 const MaxCertSize = 16 << 10
 
-// CertEnvelope — вміст файлу master.cert:
-//
-//	{"shaurma_cert":1,"payload":"<base64 JSON>","sig":"<base64>"}
-//
-// Підпис root над ТОЧНИМИ байтами payload — однаково перевіряється в Go і JS.
+// CertEnvelope — вміст файлу master.cert:.
 type CertEnvelope struct {
 	Magic   int    `json:"shaurma_cert"`
 	Payload string `json:"payload"`
@@ -40,11 +35,10 @@ type Cert struct {
 	KID      string    `json:"kid"`
 }
 
-// ErrNotCert — файл не є сертифікатом ШАУРМА (чужий .cert, сміття).
+// ErrNotCert — файл не є сертифікатом шаурма (чужий .cert, сміття).
 var ErrNotCert = errors.New("це не сертифікат ШАУРМА")
 
-// ParseCert перевіряє маркер, підпис root і формат. Файл, що не пройшов,
-// ніколи не відправляється на сервер (§3.2).
+// ParseCert перевіряє маркер, підпис root і формат.
 func ParseCert(rootKeys []ed25519.PublicKey, data []byte) (*Cert, error) {
 	if len(data) == 0 || len(data) > MaxCertSize {
 		return nil, ErrNotCert

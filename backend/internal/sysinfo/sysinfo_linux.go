@@ -13,8 +13,7 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// archName перетворює runtime.GOARCH у зрозумілу архітектуру UI
-// (той самий формат, що й у Windows-версії — "x64" / "x86" / "arm64").
+// archName перетворює runtime.GOARCH у зрозумілу архітектуру UI.
 func archName(goarch string) string {
 	switch goarch {
 	case "amd64":
@@ -28,12 +27,7 @@ func archName(goarch string) string {
 	}
 }
 
-// osName читає /etc/os-release (PRETTY_NAME) для «людської» назви
-// дистрибутива (напр. "Ubuntu 24.04.1 LTS", "SteamOS 3.6"). Це той самий
-// файл, за яким Частина 5 плану пропонує детектити Steam Deck
-// (product_name містить "Jupiter"), але тут беремо лише вивід для UI —
-// на відміну від Windows тут не треба збирати major/minor/build вручну,
-// дистрибутиви самі публікують готовий рядок.
+// osName читає /etc/os-release (PRETTY_NAME) для «людської» назви дистрибутива.
 func osName() string {
 	f, err := os.Open("/etc/os-release")
 	if err != nil {
@@ -56,19 +50,7 @@ func osName() string {
 	return "Linux"
 }
 
-// memInfoMB читає /proc/meminfo і повертає (total, available) у МБ —
-// стандартний спосіб дізнатись обсяг RAM на Linux без cgo/syscall
-// сторонніх бібліотек. Аналог GlobalMemoryStatusEx на Windows.
-//
-// available — MemAvailable (кБ), а НЕ MemFree: MemFree показує лише
-// цілком порожню пам'ять і на практиці майже завжди мале число, бо ядро
-// охоче віддає вільну RAM під page cache/buffers — за MemFree довелось би
-// вважати систему "критично забитою" навіть з купою кешу, який ядро
-// миттю звільнить під потреби програми. MemAvailable (з ядра 3.14+) уже
-// враховує це і оцінює, скільки пам'яті реально можна виділити новому
-// процесу без свопу — саме те, що потрібно для перевірки "чи вистачить
-// вільної RAM під гру". MemFree лишається фолбеком для дуже старих ядер,
-// де MemAvailable відсутній.
+// memInfoMB читає /proc/meminfo і повертає (total, available) у МБ.
 func memInfoMB() (total, available int64) {
 	f, err := os.Open("/proc/meminfo")
 	if err != nil {
@@ -104,7 +86,7 @@ func memInfoMB() (total, available int64) {
 	return total, available
 }
 
-// parseMeminfoKB витягує число кБ з рядка формату "Label:   12345 kB".
+// parseMeminfoKB витягує число кБ з рядка формату "Label: 12345 kB".
 func parseMeminfoKB(line string) (int64, bool) {
 	fields := strings.Fields(line)
 	if len(fields) < 2 {
@@ -117,11 +99,7 @@ func parseMeminfoKB(line string) (int64, bool) {
 	return kb, true
 }
 
-// freeDiskMB рахує вільне місце для dir через syscall.Statfs — POSIX-
-// еквівалент GetDiskFreeSpaceExW. Bavail (доступно НЕ-root процесу)
-// навмисно, а не Bfree (доступно взагалі), щоб не показати місце, яке
-// лаунчер від імені звичайного користувача однаково не зможе записати
-// (резерв для root на деяких файлових системах, напр. ext4).
+// freeDiskMB рахує вільне місце для dir через syscall.Statfs — POSIX- еквівалент GetDiskFreeSpaceExW.
 func freeDiskMB(dir string) int64 {
 	if dir == "" {
 		return 0
@@ -130,8 +108,6 @@ func freeDiskMB(dir string) int64 {
 	if err := syscall.Statfs(dir, &st); err != nil {
 		return 0
 	}
-	// #nosec G115 — Bavail/Bsize на linux/amd64 вже uint64/int64 залежно
-	// від архітектури; явне приведення тримає код портабельним між ними.
 	return int64(uint64(st.Bavail) * uint64(st.Bsize) / 1024 / 1024)
 }
 

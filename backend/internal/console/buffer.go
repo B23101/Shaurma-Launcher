@@ -1,18 +1,4 @@
 // Package console — кільцевий буфер виводу гри.
-//
-// Головна вимога розумної консолі: гра пише логи НЕЗАЛЕЖНО від того,
-// відкрите вікно консолі чи ні. Тому буфер живе на бекенді (Go), а не у
-// фронтенді: SetOutputHandler пише рядок у буфер завжди, а фронтенд лише
-// підписується на подію console:line (живий потік) і при відкритті вікна
-// отримує знімок буфера (GetConsoleSnapshot) — все, що записалось, поки
-// консоль була закрита, не губиться.
-//
-// Буфер обмежений РЯДКАМИ (налаштування consoleMaxLines, як у Prism):
-// старі рядки відкидаються з голови, коли їх кількість перевищує ліміт.
-// Так консоль витримує величезні сплески логів (наприклад 10 000 рядків
-// за раз при краші) без заморожування — на противагу старому лаунчеру,
-// де великий вивід "загальмовував" процес і доводилось його зупиняти й
-// перезапускати.
 package console
 
 import (
@@ -31,9 +17,6 @@ const (
 	LevelWarn   = "warn"
 	LevelError  = "error"
 	LevelSystem = "system"
-	// LevelBanner — ASCII-арт банер запуску: у UI малюється БЕЗ часу й бейджа
-	// рівня, суворо моноширинним шрифтом і щільними рядками, інакше блоки
-	// «█» розсипаються.
 	LevelBanner = "banner"
 )
 
@@ -42,8 +25,7 @@ var (
 	reWarn  = regexp.MustCompile(`(?i)(warn|warning|can't keep up|\bcareful\b)`)
 )
 
-// DetectLevel визначає рівень рядка за текстом. Порядок важливий: спершу
-// помилка, потім warning, інакше info.
+// DetectLevel визначає рівень рядка за текстом.
 func DetectLevel(text string) string {
 	if reError.MatchString(text) {
 		return LevelError
@@ -54,13 +36,11 @@ func DetectLevel(text string) string {
 	return LevelInfo
 }
 
-// Buffer — потоко-безпечний кільцевий буфер рядків логу з лімітом по
-// кількості рядків. Append — O(1) у середньому (amortized), без жодного
-// блокування поза м'ютексом.
+// Buffer — потоко-безпечний кільцевий буфер рядків логу з лімітом по кількості рядків.
 type Buffer struct {
 	mu        sync.Mutex
 	lines     []model.ConsoleLine
-	maxLines  int // consoleMaxLines з налаштувань
+	maxLines  int
 	nextID    uint64
 	textPool  map[string]string
 	textOrder []string
@@ -79,18 +59,14 @@ func (b *Buffer) SetMaxLines(n int) {
 	b.trimLocked()
 }
 
-// Append додає рядок із автоматичним визначенням рівня. Повертає збережений
-// рядок (з ID і часом), щоб бекенд міг розіслати його як подію.
+// Append додає рядок із автоматичним визначенням рівня.
 func (b *Buffer) Append(text string) model.ConsoleLine {
 	return b.AppendLevel(DetectLevel(text), text)
 }
 
-// AppendLevel додає рядок з явним рівнем (наприклад "system" для службових
-// повідомлень лаунчера: запуск/зупинка/код виходу).
+// AppendLevel додає рядок з явним рівнем.
 func (b *Buffer) AppendLevel(level, text string) model.ConsoleLine {
 	line := b.appendLocked(level, text)
-	// Спостерігач — ПОЗА мьютексом буфера і лише для рядків гри (не службових
-	// повідомлень лаунчера). Помилка в ньому не має ламати консоль.
 	if level != LevelSystem && level != LevelBanner {
 		if fn := lineObserver.Load(); fn != nil {
 			func() {
@@ -117,8 +93,7 @@ func (b *Buffer) appendLocked(level, text string) model.ConsoleLine {
 	return line
 }
 
-// lineObserver — необов'язковий глобальний спостерігач рядків гри (скін-проксі
-// вчить за ним ніки гравців). Має бути ДЕШЕВИМ: викликається на кожен рядок.
+// lineObserver — необов'язковий глобальний спостерігач рядків гри (скін-проксі вчить за ним ніки гравців).
 var lineObserver atomic.Pointer[func(string)]
 
 // SetLineObserver встановлює спостерігача рядків (nil — прибрати).
@@ -137,14 +112,12 @@ func (b *Buffer) trimLocked() {
 	}
 	if len(b.lines) > b.maxLines {
 		drop := len(b.lines) - b.maxLines
-		clear(b.lines[:drop]) // release strings held by the discarded backing-array prefix
+		clear(b.lines[:drop])
 		b.lines = b.lines[drop:]
 	}
 }
 
-// AppendRaw додає вже готовий ConsoleLine у буфер (зі збереженням його ID
-// і часу). Використовується для буферизації серверних логів, де рядок
-// вже має правильні ID/Time і не потребує перестворення.
+// AppendRaw додає вже готовий ConsoleLine у буфер (зі збереженням його ID і часу).
 func (b *Buffer) AppendRaw(line model.ConsoleLine) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -153,8 +126,7 @@ func (b *Buffer) AppendRaw(line model.ConsoleLine) {
 	b.trimLocked()
 }
 
-// Snapshot повертає копію всіх рядків буфера (для відкриття/повторного
-// відкриття вікна консолі).
+// Snapshot повертає копію всіх рядків буфера (для відкриття/повторного відкриття вікна консолі).
 func (b *Buffer) Snapshot() []model.ConsoleLine {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -202,7 +174,6 @@ type Page struct {
 }
 
 // Page filters on the backend without copying the full log into the WebView.
-// A negative offset requests the tail. after hides rows cleared in a view.
 func (b *Buffer) Page(offset, limit int, level, query string, after uint64) Page {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -262,7 +233,6 @@ func (b *Buffer) Page(offset, limit int, level, query string, after uint64) Page
 }
 
 // Share repeated recent messages by reference, with a small bounded dictionary.
-// Arbitrarily long or unique logs cannot grow this cache without limit.
 func (b *Buffer) shareTextLocked(text string) string {
 	if len(text) > 4096 {
 		return text

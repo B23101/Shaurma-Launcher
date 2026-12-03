@@ -1,10 +1,5 @@
 package java
 
-// Inspect — перевірка Java, яку користувач обрав сам (свій java/javaw.exe):
-// чи це справді Java (файл названий java/javaw і JVM відповідає на
-// -XshowSettings:properties), яка в неї версія, вендор і розрядність, і чи
-// підходить вона для версії Minecraft збірки.
-
 import (
 	"bufio"
 	"context"
@@ -29,12 +24,12 @@ type Info struct {
 	Bits    int    `json:"bits"`
 }
 
-// Сумісність Java з версією гри (див. Compat).
+// Сумісність Java з версією гри.
 const (
-	CompatOK     = "ok"      // рекомендована версія
-	CompatNewer  = "newer"   // новіша за потрібну — зазвичай працює, Forge може впасти
-	CompatOld    = "too_old" // старіша — гра не запуститься
-	CompatLegacy = "legacy"  // гра на Java 8, а обрана новіша — старі версії й Forge ламаються
+	CompatOK     = "ok"
+	CompatNewer  = "newer"
+	CompatOld    = "too_old"
+	CompatLegacy = "legacy"
 )
 
 // ErrNotJava — файл не є Java.
@@ -64,7 +59,6 @@ func Inspect(exe string) (Info, error) {
 	if err != nil || st.IsDir() {
 		return Info{}, fmt.Errorf("файл не знайдено: %s", exe)
 	}
-	// На Windows опитуємо javaw.exe (без консольного вікна), якщо він поруч.
 	probe := exe
 	if runtime.GOOS == "windows" && base == "java.exe" {
 		if w := filepath.Join(filepath.Dir(exe), "javaw.exe"); fileExists(w) {
@@ -89,7 +83,6 @@ func Inspect(exe string) (Info, error) {
 	info.Bits, _ = strconv.Atoi(props["sun.arch.data.model"])
 	info.Major = majorFromVersion(info.Version)
 	if info.Major == 0 {
-		// Стара JVM без -XshowSettings: беремо рядок `version "…"`.
 		if m := versionRe.FindStringSubmatch(string(out)); m != nil {
 			info.Version = strings.TrimPrefix(m[0], `version "`)
 			info.Major = majorFromVersion(info.Version)

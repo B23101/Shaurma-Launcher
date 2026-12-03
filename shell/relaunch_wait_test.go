@@ -39,9 +39,7 @@ func TestStripWaitPIDArg(t *testing.T) {
 	}
 }
 
-// TestRelaunchArgs — головний контракт фіксу «після оновлення відкриває
-// у фон, а не вікно»: --background для нового процесу визначає СТАН ВІКНА,
-// а не те, з якими аргументами колись запустили поточний (автозапуск ОС).
+// TestRelaunchArgs — головний контракт фіксу «після оновлення відкриває у фон, а не вікно».
 func TestRelaunchArgs(t *testing.T) {
 	const pid = 4242
 	tail := []string{"--wait-pid", "4242"}
@@ -99,15 +97,12 @@ func TestProcessAliveSelfAndBogus(t *testing.T) {
 	if processAlive(0) {
 		t.Errorf("processAlive(0) = true, want false")
 	}
-	// PID заведомо вне диапазона — процесса точно нет.
 	if processAlive(1 << 30) {
 		t.Errorf("processAlive(1<<30) = true, want false")
 	}
 }
 
-// TestProcessAliveAfterExit — ключова властивість, на якій тримається фікс:
-// поки дочірній процес живий, processAlive == true; після завершення —
-// false. Саме цього чекає новий процес перед створенням Wails-застосунку.
+// TestProcessAliveAfterExit — ключова властивість, на якій тримається фікс.
 func TestProcessAliveAfterExit(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=TestProcessAliveHelperProcess")
 	cmd.Env = append(os.Environ(), "RELAUNCH_WAIT_HELPER=1")
@@ -115,7 +110,6 @@ func TestProcessAliveAfterExit(t *testing.T) {
 		t.Fatalf("start helper: %v", err)
 	}
 	pid := cmd.Process.Pid
-	// Даємо процесу час реально створитися.
 	time.Sleep(100 * time.Millisecond)
 	if !processAlive(pid) {
 		t.Logf("helper (pid %d) вже завершився до перевірки — тест усе одно валідний", pid)

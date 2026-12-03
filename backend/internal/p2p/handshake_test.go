@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// buildHandshakeFrame будує сирий Minecraft handshake-фрейм так, як це
-// робить справжній клієнт гри.
+// buildHandshakeFrame будує сирий Minecraft handshake-фрейм так, як це робить справжній клієнт гри.
 func buildHandshakeFrame(protocolVersion int32, addr string, port uint16, nextState int32) []byte {
 	appendVarint := func(b []byte, v int32) []byte {
 		u := uint32(v)
@@ -19,7 +18,7 @@ func buildHandshakeFrame(protocolVersion int32, addr string, port uint16, nextSt
 		return append(b, byte(u))
 	}
 
-	payload := appendVarint(nil, 0x00) // packet id
+	payload := appendVarint(nil, 0x00)
 	payload = appendVarint(payload, protocolVersion)
 	payload = appendVarint(payload, int32(len(addr)))
 	payload = append(payload, addr...)

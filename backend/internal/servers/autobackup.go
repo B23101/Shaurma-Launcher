@@ -2,26 +2,22 @@
 package servers
 
 import (
-	"shaurma-launcher-backend/internal/crashguard"
 	"log"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
 	"sync"
 	"time"
 )
 
-// autoBackupState — маленький реєстр фонових циклів (щоб не запустити два
-// однакові цикли для одного сервера при повторному старті).
+// autoBackupState — маленький реєстр фонових циклів.
 var autoBackupState = struct {
-	mu sync.Mutex
-	// last — коли цикл востаннє створив бекап (для інтервалу).
-	last map[string]time.Time
-	// active — чи цикл зараз крутиться.
+	mu     sync.Mutex
+	last   map[string]time.Time
 	active map[string]bool
 }{last: map[string]time.Time{}, active: map[string]bool{}}
 
 // scheduleAutoBackup запускає фоновий цикл авто-бекапів для сервера.
-// Викликається з prepareAndStart після успішного старту процесу.
 func (a *API) scheduleAutoBackup(serverID string) {
 	autoBackupState.mu.Lock()
 	if autoBackupState.active[serverID] {
@@ -29,9 +25,6 @@ func (a *API) scheduleAutoBackup(serverID string) {
 		return
 	}
 	autoBackupState.active[serverID] = true
-	// Перший бекап — через ПОВНИЙ інтервал після старту, а не одразу:
-	// старт сервера і так вантажить диск, а щойно створений світ копіювати
-	// нічого (гравці ще не встигли змінити нічого).
 	autoBackupState.last[serverID] = time.Now()
 	autoBackupState.mu.Unlock()
 
@@ -44,8 +37,7 @@ func (a *API) scheduleAutoBackup(serverID string) {
 	}
 }
 
-// autoBackupLoop — фоновий цикл одного сервера. Завершується сам, щойно
-// сервер припиняє працювати (або видалено зі стора).
+// autoBackupLoop — фоновий цикл одного сервера.
 func (a *API) autoBackupLoop(serverID string) {
 	defer func() {
 		autoBackupState.mu.Lock()
@@ -66,7 +58,7 @@ func (a *API) autoBackupLoop(serverID string) {
 		}
 		cfg := srv.AutoBackup
 		if !cfg.Enabled || cfg.IntervalMin <= 0 {
-			continue // вимкнено/ручний режим — просто чекаємо
+			continue
 		}
 		interval := time.Duration(cfg.IntervalMin) * time.Minute
 
@@ -86,29 +78,21 @@ func (a *API) autoBackupLoop(serverID string) {
 }
 
 // runAutoBackups — власне «зробити бекапи + прибрати зайве».
-// Позначка auto=true: копія створена не кнопкою, а таймером/зупинкою —
-// UI позначає її значком «авто».
 func (a *API) runAutoBackups(srv *Server, cfg BackupConfig) {
 	worlds := autoBackupWorlds(srv, cfg)
 	if len(worlds) == 0 {
 		return
 	}
-	// Той самий м'ютекс, що й для ручного бекапу: таймер, «бекап при
-	// зупинці» і «бекап при старті» не мають писати zip одночасно.
 	mu := a.backupLock(srv.ID)
 	mu.Lock()
 	defer mu.Unlock()
 	backupsDir := filepath.Join(srv.Dir, ".shaurma", "backups")
 
 	for _, world := range worlds {
-		// Ліміт на добу: рахуємо вже створені сьогодні копії САМОГО світу.
 		if cfg.MaxPerDay > 0 && backupsCreatedToday(backupsDir, world) >= cfg.MaxPerDay {
 			log.Printf("[servers] авто-бекап «%s» пропущено: ліміт %d на добу вичерпано", world, cfg.MaxPerDay)
 			continue
 		}
-		// Прогрес летить у тe самий канал, що й для ручного бекапу: гравець
-		// бачить у вкладці «Світи», що авто-копія зараз пишеться (а не
-		// дивується раптовому zip у теці).
 		path, err := CreateBackupWithProgress(srv.Dir, world, backupsDir, true, func(p BackupProgress) {
 			a.notifyBackupProgress(srv.ID, p)
 		})
@@ -121,12 +105,9 @@ func (a *API) runAutoBackups(srv *Server, cfg BackupConfig) {
 	}
 }
 
-// autoBackupWorlds — які світи копіювати: явний WorldDir з конфігу, якщо
-// задано, інакше всі виявлені світи сервера (зазвичай це один «world» —
-// Незер/Енд лежать усередині нього).
+// autoBackupWorlds — які світи копіювати.
 func autoBackupWorlds(srv *Server, cfg BackupConfig) []string {
 	if w := filepath.Clean(cfg.WorldDir); w != "" && w != "." {
-		// Шляхи всередині конфігу зберігаються як відносні до теки сервера.
 		if _, err := os.Stat(filepath.Join(srv.Dir, w)); err == nil {
 			return []string{filepath.Base(w)}
 		}
@@ -138,8 +119,7 @@ func autoBackupWorlds(srv *Server, cfg BackupConfig) []string {
 	return out
 }
 
-// backupsCreatedToday — скільки бекапів світу вже створено СЬОГОДНІ
-// (за локальною датою файлу). Використовується для ліміту MaxPerDay.
+// backupsCreatedToday — скільки бекапів світу вже створено сьогодні (за локальною датою файлу).
 func backupsCreatedToday(backupsDir, world string) int {
 	dayStart := startOfToday()
 	n := 0
@@ -156,18 +136,12 @@ func startOfToday() time.Time {
 	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 }
 
-// pruneBackups — автоочищення після створення копії:
-//   - KeepCount: лишити N найновіших бекапів цього світу;
-//   - KeepDays:  видалити все старіше за N днів.
-//
-// Обидва значення 0 = безліміт (нічого не видаляємо). pre-restore копії
-// (сufікс «-pre-restore-») теж підпадають під ті самі правила — це звичайні
-// бекапи, окремих винятків для них немає.
+// pruneBackups — автоочищення після створення копії.
 func pruneBackups(backupsDir, world string, cfg BackupConfig) {
 	if cfg.KeepCount <= 0 && cfg.KeepDays <= 0 {
 		return
 	}
-	all := ListBackups(backupsDir, world, backupsDir) // вже відсортовано: нові першими
+	all := ListBackups(backupsDir, world, backupsDir)
 	if len(all) == 0 {
 		return
 	}

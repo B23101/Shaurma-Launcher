@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Вихідний запит у друзі: аватар, нік, «очікує відповіді» і кнопка «скасувати».
   import { useFriendsStore, clean, initialOf } from './FriendsStore.svelte'
   import { t } from '../i18n.svelte'
   import { tip } from './tooltip'
@@ -9,7 +8,7 @@
   let { inv, compact = false }: { inv: SocialInvite; compact?: boolean } = $props()
   const s = useFriendsStore()
   const name = $derived(clean(inv.fromNickname))
-  // У вихідному запиті fromAccountId/fromNickname — це АДРЕСАТ.
+  // У вихідному запиті fromAccountId/fromNickname — це адресат.
   const openProfile = () => s.openProfileById(inv.fromAccountId, inv.fromNickname, inv.fromHandle)
 </script>
 

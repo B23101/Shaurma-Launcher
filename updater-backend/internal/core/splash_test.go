@@ -5,9 +5,6 @@ import (
 	"time"
 )
 
-// TestHoldSplash_AlreadyElapsed — якщо з моменту старту вже минуло більше
-// за мінімум, holdSplash НЕ додає зайвої затримки (сплеш і так висів
-// достатньо — напр. довгий запит до CDN).
 func TestHoldSplash_AlreadyElapsed(t *testing.T) {
 	start := time.Now().Add(-2 * minSplashShow)
 	began := time.Now()
@@ -17,8 +14,6 @@ func TestHoldSplash_AlreadyElapsed(t *testing.T) {
 	}
 }
 
-// TestHoldSplash_HoldsMinimum — якщо старт був щойно, сплеш тримається
-// ~minSplashShow (не менше мінімуму мінус невеликий допуск на таймер).
 func TestHoldSplash_HoldsMinimum(t *testing.T) {
 	start := time.Now()
 	began := time.Now()
@@ -32,8 +27,7 @@ func TestHoldSplash_HoldsMinimum(t *testing.T) {
 	}
 }
 
-// TestHold_QuickSkipsPause — запуск з ярлика (Quick): «порожні» сценарії не
-// тримають splash мінімальний час, гра стартує одразу.
+// TestHold_QuickSkipsPause — запуск з ярлика (Quick).
 func TestHold_QuickSkipsPause(t *testing.T) {
 	cb := Callbacks{Quick: true}
 	began := time.Now()

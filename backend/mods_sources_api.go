@@ -2,25 +2,14 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/modsource"
 )
 
-// ── «Єдине джерело» модів для збірок ───────────────────────────────────
-// Розробник прикріплює до збірки окремий jar (або цілу теку модів іншої
-// збірки), а лаунчер ПЕРЕД запуском гри та ПЕРЕД пакуванням у модпак
-// звіряє хеші й копіює змінене у mods/. Логіка — у internal/modsource;
-// тут лише прив'язка до збірок, прогрес для UI та захист від ручних змін.
-// Конфіг лежить у <тека збірки>/.shaurma/mods-sources.json.
-//
-// Офіційні Shaurma-збірки керуються маніфестом worker'а (він сам
-// синхронізує й видаляє моди), тому джерела для них не підтримуються.
-
 func (a *App) packSourceStore(packID string) modsource.Store {
 	if t, ok := a.serverForModTarget(packID); ok {
-		// Те саме сховище, що й у servers.sourceStoreFor — джерела сервера
-		// спільні для старого і нового UI.
 		return modsource.Store{Root: t.srv.Dir, Name: t.contentDir}
 	}
 	return modsource.Store{Root: a.packDir(packID, ""), Name: modsource.NameMods}
@@ -48,8 +37,7 @@ func (a *App) PickModSourceFolder() (string, error) {
 	return p, nil
 }
 
-// AddModSource прикріплює джерело (kind: "file" | "folder") і одразу
-// синхронізує mods/. Прогрес іде подією "mods:sources:progress".
+// AddModSource прикріплює джерело (kind: "file" | "folder") і одразу синхронізує mods/.
 func (a *App) AddModSource(packID, kind, path string) (modsource.View, error) {
 	empty := modsource.View{Sources: []modsource.SourceView{}}
 	if err := a.modSourcesAllowedErr(packID); err != nil {
@@ -80,8 +68,7 @@ func (a *App) AddModSource(packID, kind, path string) (modsource.View, error) {
 	return st.View()
 }
 
-// modSourcesAllowedErr — чи може таргет мати «єдині джерела»: сервер і
-// кастомна збірка — так, офіційна Shaurma-збірка — ні.
+// modSourcesAllowedErr — чи може таргет мати «єдині джерела».
 func (a *App) modSourcesAllowedErr(packID string) error {
 	if isServerModTarget(packID) {
 		return nil
@@ -96,11 +83,19 @@ func (a *App) modSourcesAllowedErr(packID string) error {
 	return nil
 }
 
-// RemoveModSource відкріплює джерело. Уже скопійовані моди ЛИШАЮТЬСЯ у
-// mods/ як звичайні (їх знову можна вимикати й видаляти).
+// RemoveModSource відкріплює джерело.
 func (a *App) RemoveModSource(packID, sourceID string) (modsource.View, error) {
 	st := a.packSourceStore(packID)
-	if err := st.Remove(sourceID); err != nil {
+	if cfg, err := st.Load(); err == nil {
+		for _, x := range cfg.Sources {
+			if x.ID == sourceID && x.Kind == modsource.KindFile {
+				if err := a.modsBusyErr(packID); err != nil {
+					return modsource.View{Sources: []modsource.SourceView{}}, err
+				}
+			}
+		}
+	}
+	if err := st.Remove(sourceID, a.instanceModsDir(packID)); err != nil {
 		return modsource.View{Sources: []modsource.SourceView{}}, err
 	}
 	a.invalidateModUpdateCache(packID)
@@ -124,8 +119,7 @@ func (a *App) SyncModSources(packID string) (modsource.Result, error) {
 	return res, nil
 }
 
-// syncPackSources — спільне ядро для запуску, експорту та ручної
-// синхронізації. Для збірок без джерел (і для Shaurma-збірок) — no-op.
+// syncPackSources — спільне ядро для запуску, експорту та ручної синхронізації.
 func (a *App) syncPackSources(packID string, progress func(modsource.Progress)) modsource.Result {
 	res := modsource.Result{Missing: []modsource.Missing{}, Errors: []string{}}
 	if a.modSourcesAllowedErr(packID) != nil {
@@ -138,8 +132,7 @@ func (a *App) syncPackSources(packID string, progress func(modsource.Progress)) 
 	return r
 }
 
-// describeSourceIssues перетворює підсумок синхронізації на текст
-// попередження для гравця (порожній рядок — усе гаразд).
+// describeSourceIssues перетворює підсумок синхронізації на текст попередження для гравця.
 func describeSourceIssues(res modsource.Result) string {
 	msg := ""
 	for _, m := range res.Missing {
@@ -155,8 +148,7 @@ func describeSourceIssues(res modsource.Result) string {
 	return msg
 }
 
-// syncSourcesForLaunch — крок запуску гри: візуальний прогрес (стадія
-// mod_sources) + попередження, якщо джерело зникло. Не блокує запуск.
+// syncSourcesForLaunch — крок запуску гри.
 func (a *App) syncSourcesForLaunch(instanceID string) {
 	st := a.packSourceStore(instanceID)
 	if cfg, err := st.Load(); err != nil || len(cfg.Sources) == 0 {
@@ -183,37 +175,103 @@ func (a *App) syncSourcesForLaunch(instanceID string) {
 	}
 }
 
-// syncSourcesForExport — крок пакування у модпак (будь-який формат):
-// ПЕРЕД хешуванням/пакуванням оновлюємо mods/ із джерел, щоб у модпак
-// потрапила актуальна версія. Прогрес — export:progress зі stage mod_sources.
+// syncSourcesForExport — крок пакування у модпак (будь-який формат).
 func (a *App) syncSourcesForExport(packID string) error {
-	st := a.packSourceStore(packID)
-	if cfg, err := st.Load(); err != nil || len(cfg.Sources) == 0 {
+	return a.syncSourceChain(packID, map[string]bool{}, func(id string) func(modsource.Progress) {
+		return func(p modsource.Progress) {
+			a.emit("export:progress", map[string]any{
+				"packId":   id,
+				"stage":    "mod_sources",
+				"current":  p.Done,
+				"total":    p.Total,
+				"fileName": p.File,
+				"percent":  p.Percent,
+			})
+		}
+	}(packID))
+}
+
+// syncSourceChain оновлює mods/ збірки packID із її джерел.
+func (a *App) syncSourceChain(packID string, visited map[string]bool, progress func(modsource.Progress)) error {
+	if visited[packID] {
 		return nil
 	}
-	res := a.syncPackSources(packID, func(p modsource.Progress) {
-		a.emit("export:progress", map[string]any{
-			"packId":   packID,
-			"stage":    "mod_sources",
-			"current":  p.Done,
-			"total":    p.Total,
-			"fileName": p.File,
-			"percent":  p.Percent,
-		})
-	})
+	visited[packID] = true
+	st := a.packSourceStore(packID)
+	cfg, err := st.Load()
+	if err != nil || len(cfg.Sources) == 0 {
+		return nil
+	}
+	for _, src := range cfg.Sources {
+		dir := src.Path
+		if src.Kind == modsource.KindFile {
+			dir = filepath.Dir(src.Path)
+		}
+		for _, owner := range a.modTargetsWithDir(dir, packID) {
+			if visited[owner] {
+				continue
+			}
+			if err := a.syncSourceChain(owner, visited, progress); err != nil {
+				return fmt.Errorf("джерело «%s»: %w", a.modTargetTitle(owner), err)
+			}
+		}
+	}
+	res := a.syncPackSources(packID, progress)
 	if res.Changed() {
 		a.invalidateModUpdateCache(packID)
 	}
 	if len(res.Errors) > 0 {
 		return fmt.Errorf("не вдалося оновити моди з джерел перед пакуванням: %s", res.Errors[0])
 	}
-	// Зниклі джерела не зупиняють пакування — у модпак іде наявна копія.
 	return nil
 }
 
-// checkFolderSourceNotMirror — тека-джерело не повинна сама бути
-// дзеркалом іншого джерела (ланцюжки A→B→C дають застарілі моди, а цикли
-// A→B→A — нескінченне перезаписування).
+// modTargetsWithDir — таргети (збірки та сервери), чия тека модів/плагінів збігається з dir.
+func (a *App) modTargetsWithDir(dir, exceptID string) []string {
+	if dir == "" {
+		return nil
+	}
+	seen := map[string]bool{exceptID: true}
+	var out []string
+	check := func(id string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		if modsource.SamePath(a.instanceModsDir(id), dir) {
+			out = append(out, id)
+		}
+	}
+	for id := range a.cfg.AllInstanceConfigs() {
+		check(id)
+	}
+	if a.customPacks != nil {
+		for _, p := range a.customPacks.List() {
+			check(p.ID)
+		}
+	}
+	if a.srvAPI != nil {
+		for id := range a.srvAPI.Store().LoadAll() {
+			check(modTargetServerMods + id)
+			check(modTargetServerPlugins + id)
+		}
+	}
+	return out
+}
+
+// modTargetTitle — людська назва цілі для повідомлень про помилки.
+func (a *App) modTargetTitle(id string) string {
+	if t, ok := a.serverForModTarget(id); ok {
+		return t.srv.Name
+	}
+	if a.customPacks != nil {
+		if p, ok := a.customPacks.Get(id); ok && p.Name != "" {
+			return p.Name
+		}
+	}
+	return id
+}
+
 func (a *App) checkFolderSourceNotMirror(packID, path string) error {
 	for id := range a.cfg.AllInstanceConfigs() {
 		if id == packID {
@@ -231,8 +289,7 @@ func (a *App) checkFolderSourceNotMirror(packID, path string) error {
 	return nil
 }
 
-// modsLockedErr — чи заборонена ручна зміна fileName у mods/ збірки
-// джерелом ("" — дії без конкретного файлу: імпорт, встановлення нового).
+// modsLockedErr — чи заборонена ручна зміна fileName у mods/ збірки джерелом.
 func (a *App) modsLockedErr(packID, fileName string) error {
 	return a.packSourceStore(packID).LockedErr(fileName)
 }

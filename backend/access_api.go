@@ -12,11 +12,6 @@ import (
 	"shaurma-launcher-backend/internal/creds"
 )
 
-// Доступ до приватних збірок (план «Єдиний лаунчер», §3.7): Налаштування →
-// «Доступ». Активація файлом, перетягуванням або вставленим текстом,
-// відв'язування пристрою. Подія access:changed — розділ збірок з'являється
-// чи зникає без перезапуску.
-
 var (
 	accessOnce sync.Once
 	accessMgr  *access.Manager
@@ -45,7 +40,7 @@ func (a *App) accessManager() *access.Manager {
 func (a *App) startAccess() {
 	m := a.accessManager()
 	go func() {
-		defer crashguard.Recover("access_api.go:startAccess")
+		defer crashguard.Recover("startAccess")
 		m.AutoActivate(context.Background())
 	}()
 }

@@ -1,5 +1,3 @@
-// ── Спільні хелпери для серверних компонентів ─────────────────────────
-// Статус → колір/підпис/іконка.
 import type { ServerView } from '../types'
 import { CORE_META } from './constants'
 import { serverVisual } from './serverTargets'
@@ -43,9 +41,7 @@ export function formatUptimeShort(sec: number): string {
   return h > 0 ? t('servers.common.uptimeHM', { h, m }) : t('servers.common.uptimeM', { m })
 }
 
-// serverIcon — тонка обгортка над ЄДИНИМ serverVisual() (serverTargets.ts),
-// щоб бібліотека/картки/консоль і список цілей встановлення не могли
-// розійтись у пріоритеті PNG/пресет/протокольна іконка/іконка ядра.
+// serverIcon — тонка обгортка над єдиним serverVisual() (serverTargets.ts), щоб бібліотека/картки/консоль і список цілей.
 export function serverIcon(srv: ServerView): { src?: string; ti: string; color: string } {
   return serverVisual({
     core: srv.core,
@@ -60,7 +56,7 @@ export function coreLabel(srv: ServerView): string {
   return srv.coreLabel || CORE_META[srv.core]?.label || srv.core
 }
 
-// Текст під назвою в картці: ядро · версія · порт (+ loaderVer)
+// Текст під назвою в картці: ядро · версія · порт (+ loaderVer).
 export function metaLine(srv: ServerView): string {
   const parts: string[] = []
   if (srv.core === 'velocity') {

@@ -1,12 +1,4 @@
-// worlds_backup_api_test.go — регресійні тести бекапів світів ЧЕРЕЗ API-шар
-// (не через низькорівневі функції).
-//
-// Навіщо саме через API: обидва баги, які тут закрито, жили саме в
-// api.go — RestoreWorldBackup і DeleteWorldBackup отримували порожню
-// backupsDir, і шлях склеювався ВІДНОСНО робочої теки лаунчера
-// (DeleteWorldBackup ще й дивився в глобальну теку даних). Виклик
-// RestoreBackup/DeleteBackup напряму з теки сервера ці баги не ловить —
-// саме тому попередні тести їх і не зловили.
+// worlds_backup_api_test.go — регресійні тести бекапів світів через API-шар (не через низькорівневі функції).
 package servers
 
 import (
@@ -57,7 +49,6 @@ func newTestWorldEnv(t *testing.T) (*API, *Server) {
 func TestWorldBackupRoundTripViaAPI(t *testing.T) {
 	api, srv := newTestWorldEnv(t)
 
-	// 1. Створення бекапу + події прогресу.
 	var events []BackupProgress
 	api.SetBackupProgressCallback(func(_ string, p BackupProgress) { events = append(events, p) })
 
@@ -86,7 +77,6 @@ func TestWorldBackupRoundTripViaAPI(t *testing.T) {
 		t.Errorf("остання подія вказує на %q, а бекап лежить у %q", last.Path, path)
 	}
 
-	// 2. Список: світ визначається правильно, метафайл читається.
 	backups, err := api.ListWorldBackups(srv.ID, "world")
 	if err != nil {
 		t.Fatalf("ListWorldBackups: %v", err)
@@ -105,8 +95,6 @@ func TestWorldBackupRoundTripViaAPI(t *testing.T) {
 		t.Error("ручний бекап позначено як auto")
 	}
 
-	// 3. Псуємо світ і відновлюємо — саме цей шлях раніше завжди падав
-	//    («бекап не знайдено»), бо шукав zip у робочій теці лаунчера.
 	if err := os.WriteFile(filepath.Join(srv.Dir, "world", "level.dat"), []byte("CORRUPT"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -124,8 +112,6 @@ func TestWorldBackupRoundTripViaAPI(t *testing.T) {
 		t.Errorf("region/ не відновлено: %v", err)
 	}
 
-	// 4. Видалення має реально прибирати файл з диска (регресія: раніше
-	//    дивилось у глобальну теку даних лаунчера і «успішно» нічого не робило).
 	zipPath := filepath.Join(wantDir, b.ID+".zip")
 	if err := api.DeleteWorldBackup(srv.ID, "world", b.ID); err != nil {
 		t.Fatalf("DeleteWorldBackup: %v", err)
@@ -138,9 +124,6 @@ func TestWorldBackupRoundTripViaAPI(t *testing.T) {
 	}
 }
 
-// TestDeleteWorldBackupMissingDoesNotFailSilently — видалення неіснуючого
-// бекапу має бути помилкою, а не тихим «успіхом» (інакше UI показує
-// «видалено», а файл лишається).
 func TestDeleteWorldBackupMissing(t *testing.T) {
 	api, srv := newTestWorldEnv(t)
 	if err := api.DeleteWorldBackup(srv.ID, "world", "world-20260101-000000"); err == nil {
@@ -148,9 +131,6 @@ func TestDeleteWorldBackupMissing(t *testing.T) {
 	}
 }
 
-// TestWorldBackupSameSecondNoOverwrite — два бекапи одного світу в одну
-// секунду не мають перезаписувати один одного (ім'я zip має секундну
-// точність, тож без суфікса другий архів знищив би перший).
 func TestWorldBackupSameSecondNoOverwrite(t *testing.T) {
 	api, srv := newTestWorldEnv(t)
 
@@ -191,8 +171,6 @@ func TestRestoreWorldBackupUnknownID(t *testing.T) {
 	}
 }
 
-// TestWorldFromBackupID — ім'я світу з ідентифікатора бекапу (у назві світу
-// може бути дефіс, а pre-restore/imported — це суфікси, а не частина назви).
 func TestWorldFromBackupID(t *testing.T) {
 	cases := map[string]string{
 		"world-20260823-181035":                "world",
@@ -200,10 +178,9 @@ func TestWorldFromBackupID(t *testing.T) {
 		"world-pre-restore-20260823-181035":    "world",
 		"my-world-pre-restore-20260823-181035": "my-world",
 		"world-imported-20260823-181035":       "world",
-		// Числовий суфікс — колізія імен в одну секунду (див. CreateBackupWithProgress).
-		"world-20260823-181035-1":     "world",
-		"my-world-20260823-181035-12": "my-world",
-		"без-дати":                    "fallback",
+		"world-20260823-181035-1":              "world",
+		"my-world-20260823-181035-12":          "my-world",
+		"без-дати":                             "fallback",
 	}
 	for id, want := range cases {
 		if got := worldFromBackupID(id, "fallback"); got != want {
@@ -218,7 +195,6 @@ func TestPlayerJoinLeaveFromLog(t *testing.T) {
 	ClearOnlinePlayers(srv)
 	defer ClearOnlinePlayers(srv)
 
-	// Вхід (ванільний формат з префіксом часу).
 	ev, ok := UpdatePlayersFromLog(srv, "[12:00:00] [Server thread/INFO]: Steve joined the game")
 	if !ok || ev.Action != "join" || ev.Name != "Steve" || ev.Count != 1 {
 		t.Fatalf("join: ok=%v ev=%+v", ok, ev)
@@ -227,7 +203,6 @@ func TestPlayerJoinLeaveFromLog(t *testing.T) {
 		t.Errorf("список після входу: %v", ev.List)
 	}
 
-	// Другий гравець.
 	if _, ok := UpdatePlayersFromLog(srv, "[12:00:05] [Server thread/INFO]: Alex_99 joined the game"); !ok {
 		t.Fatal("другий join не розпізнано")
 	}
@@ -235,13 +210,11 @@ func TestPlayerJoinLeaveFromLog(t *testing.T) {
 		t.Fatalf("онлайн: %v, очікували 2", names)
 	}
 
-	// Вихід.
 	ev, ok = UpdatePlayersFromLog(srv, "[12:01:00] [Server thread/INFO]: Steve left the game")
 	if !ok || ev.Action != "leave" || ev.Name != "Steve" || ev.Count != 1 {
 		t.Fatalf("leave: ok=%v ev=%+v", ok, ev)
 	}
 
-	// Обрив зв'язку — теж вихід, з причиною.
 	if _, ok := UpdatePlayersFromLog(srv, "[12:02:00] [Server thread/INFO]: Alex_99 lost connection: Timed out"); !ok {
 		t.Fatal("lost connection не розпізнано як вихід")
 	}
@@ -249,12 +222,10 @@ func TestPlayerJoinLeaveFromLog(t *testing.T) {
 		t.Errorf("після виходів онлайн: %v, очікували порожньо", names)
 	}
 
-	// Повторний вихід того, кого немає, не має плодити подію.
 	if _, ok := UpdatePlayersFromLog(srv, "[12:03:00] Steve left the game"); ok {
 		t.Error("подія «вийшов» для гравця, якого немає в реєстрі")
 	}
 
-	// Velocity-формат.
 	if ev, ok := UpdatePlayersFromLog(srv, "[12:04:00] [connected player] Steve (/127.0.0.1:5000) has connected"); !ok || ev.Action != "join" {
 		t.Errorf("velocity join: ok=%v ev=%+v", ok, ev)
 	}
@@ -262,14 +233,11 @@ func TestPlayerJoinLeaveFromLog(t *testing.T) {
 		t.Errorf("velocity leave: ok=%v ev=%+v", ok, ev)
 	}
 
-	// Рядок без подій не має нічого повертати.
 	if _, ok := UpdatePlayersFromLog(srv, "[12:06:00] [Server thread/INFO]: Preparing spawn area: 42%"); ok {
 		t.Error("звичайний рядок логу розпізнано як подію гравця")
 	}
 }
 
-// TestPlayerListResync — /list відновлює список після перезапуску лаунчера,
-// не породжуючи при цьому сповіщень про вхід.
 func TestPlayerListResync(t *testing.T) {
 	const srv = "players-resync"
 	ClearOnlinePlayers(srv)
@@ -283,13 +251,11 @@ func TestPlayerListResync(t *testing.T) {
 		t.Fatalf("після ресинку: %v, очікували 2", names)
 	}
 
-	// Нове /list, де одного вже немає — список має звузитись.
 	UpdatePlayersFromLog(srv, "[12:01:00] [Server thread/INFO]: There are 1 of a max of 20 players online: Steve")
 	if names := OnlinePlayerNames(srv); len(names) != 1 || names[0] != "Steve" {
 		t.Errorf("після ресинку: %v, очікували [Steve]", names)
 	}
 
-	// Порожній список.
 	UpdatePlayersFromLog(srv, "[12:02:00] [Server thread/INFO]: There are 0 of a max of 20 players online:")
 	if names := OnlinePlayerNames(srv); len(names) != 0 {
 		t.Errorf("після спорожнення: %v", names)

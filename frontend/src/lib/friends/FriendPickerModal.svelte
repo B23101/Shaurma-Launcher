@@ -1,13 +1,6 @@
 <script lang="ts">
-  // FriendPickerModal — спільне вікно вибору друзів. Те саме, що PackPicker для збірок і
-  // ServerTargetList для серверів, але для людей: голова, колір профілю, нік, @handle і статус
-  // «в мережі / у грі / відійшов / не в мережі». Використовується скрізь, де треба вибрати друзів
-  // (списки доступу P2P, співхости), без власних копій списку в кожному екрані.
-  //
-  // Контракт: onconfirm(friends) — вибрані друзі (в одиночному режимі — один). Друзі, чиї accountId
-  // є в `exclude`, показуються приглушеними з позначкою `excludedLabel` і не вибираються.
   import { onMount } from 'svelte'
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import '../settings/settings.css'
   import FriendAvatar from './FriendAvatar.svelte'
   import { App, on } from '../wails'
@@ -28,8 +21,6 @@
     excludedLabel = '',
     confirmLabel = '',
     friends: given = null as SocialFriend[] | null,
-    // Додатково: z-index (щоб вікно було над модалкою-власником), ліміт вибору (0 = без ліміту),
-    // busy (триває дія — блокує повторне підтвердження й закриття), onback — кнопка «Назад».
     zIndex = 1000000,
     max = 0,
     busy = false,

@@ -1,10 +1,6 @@
 <script lang="ts">
-  // SettingPath.svelte — клікабельний шлях до налаштування:
-  // «Налаштування → Java та запуск → Пам’ять ↗». Клік відкриває потрібний
-  // розділ і підсвічує рядок. Текст збирається з реєстру (див. nav.ts), тож
-  // завжди збігається з тим, що реально є в лаунчері.
   import { t } from '../i18n.svelte'
-  import { resolveSettingRef, goToSetting, canNavigateToSettings } from './nav'
+  import { resolveSettingRef, openSetting, canNavigateToSettings } from './nav'
 
   let { ref }: { ref: string } = $props()
   const r = $derived(resolveSettingRef(ref))
@@ -14,7 +10,7 @@
 
 {#if r && linkable}
   <button type="button" class="sp-link" title={t('settings.path.open')}
-          onclick={(e) => { e.stopPropagation(); goToSetting(ref) }}>
+          onclick={(e) => { e.stopPropagation(); openSetting(ref) }}>
     <span class="sp-txt">{full}</span><i class="ti ti-arrow-up-right"></i>
   </button>
 {:else if r}

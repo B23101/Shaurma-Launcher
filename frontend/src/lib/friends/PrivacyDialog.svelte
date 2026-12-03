@@ -1,10 +1,8 @@
 <script lang="ts">
-  // «Приватність» у розділі «Друзі». Вміст — той самий єдиний компонент, що й у «Мій профіль»
-  // та в Налаштуваннях, тому тут нічого не дублюється.
   import { useFriendsStore } from './FriendsStore.svelte'
   import { t } from '../i18n.svelte'
-  import UiModal from '../UiModal.svelte'
-  import AccountPrivacy from '../AccountPrivacy.svelte'
+  import UiModal from '../ui/UiModal.svelte'
+  import AccountPrivacy from '../account/AccountPrivacy.svelte'
 
   let { open = false, onclose }: { open?: boolean; onclose: () => void } = $props()
   const s = useFriendsStore()

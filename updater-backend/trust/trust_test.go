@@ -123,12 +123,10 @@ func TestManifestRejectsForgeryAndWrongRole(t *testing.T) {
 	if _, err := ParseManifest(f.ks, b, Sign(evil, ContextManifest, b), f.now); err == nil {
 		t.Fatal("foreign signature accepted")
 	}
-	// Server-ключ не вміє підписувати оновлення.
 	b2, _ := f.manifest(func(m *Manifest) { m.KeyID = "server-1" })
 	if _, err := ParseManifest(f.ks, b2, Sign(f.srvPriv, ContextManifest, b2), f.now); err == nil {
 		t.Fatal("server key accepted for manifest")
 	}
-	// Підпис іншого контексту (напр. keyset) не годиться для маніфесту.
 	if _, err := ParseManifest(f.ks, b, Sign(f.relPriv, ContextKeyset, b), f.now); err == nil {
 		t.Fatal("cross-context signature accepted")
 	}
@@ -221,7 +219,6 @@ func TestEntitlementAndActivation(t *testing.T) {
 	if _, err := ParseEntitlement(srv, tok, f.now.Add(2*time.Hour)); err == nil {
 		t.Fatal("expired entitlement accepted")
 	}
-	// Release-ключ не видає токенів доступу.
 	if _, err := ParseEntitlement(srv, SignCompact(f.relPriv, ContextEntitlement, ent), f.now); err == nil {
 		t.Fatal("release key accepted for entitlement")
 	}

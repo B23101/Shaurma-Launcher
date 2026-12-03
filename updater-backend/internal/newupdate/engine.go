@@ -20,17 +20,17 @@ import (
 // Options — що оновлювач знає про себе.
 type Options struct {
 	InstallDir     string
-	Channel        string // stable | beta
-	Edition        string // shaurma | base (міст R1); у єдиному лаунчері — shaurma
-	ShellName      string // ім'я виконуваного файлу shell у теці (роль shell ставиться під ним)
+	Channel        string
+	Edition        string
+	ShellName      string
 	CurrentVersion string
 }
 
 // Plan — перевірене оновлення, готове до завантаження.
 type Plan struct {
 	Manifest      *trust.Manifest
-	Remote        *manifest.Manifest // у форматі, який розуміють Diff/install.Apply
-	BaseURL       string             // https://github.com/<repo>/releases/download/<tag>
+	Remote        *manifest.Manifest
+	BaseURL       string
 	AllowRedirect func(string) bool
 	Required      bool
 	Authenticode  bool
@@ -52,14 +52,13 @@ type Engine struct {
 	ks     *trust.Keyset
 	src    *source
 	lock   *os.File
-	Notice string // повідомлення для splash (відкат, проблеми з сертифікатом)
+	Notice string
 }
 
 // Platform — платформа клієнта у форматі маніфесту.
 func Platform() string { return runtime.GOOS + "-" + runtime.GOARCH }
 
-// Open готує двигун: завершує/відкочує попереднє оновлення, відкриває ворота
-// сертифіката, обирає чинний набір ключів. Нічого не качає.
+// Open готує двигун.
 func Open(opt Options) (*Engine, error) {
 	if !Enabled() {
 		return nil, errors.New("нова система оновлень не вшита в цю збірку")
@@ -69,7 +68,6 @@ func Open(opt Options) (*Engine, error) {
 	e.secureCert()
 	ks, err := e.loadKeyset()
 	if err != nil {
-		// Без чинного keyset довіряти нічому не можна. Лаунчер працює далі.
 		return nil, err
 	}
 	e.ks = ks
@@ -78,10 +76,7 @@ func Open(opt Options) (*Engine, error) {
 	return e, nil
 }
 
-// ---- двофазне оновлення: commit або відкат (§8.3) --------------------------
-
-// maxHealthAttempts — скільки стартів поспіль нова версія може не дійти до
-// «живий», перш ніж відкотимося.
+// maxHealthAttempts — скільки стартів поспіль нова версія може не дійти до «живий», перш ніж відкотимося.
 const maxHealthAttempts = 3
 
 func (e *Engine) finishPreviousUpdate() {
@@ -103,7 +98,6 @@ func (e *Engine) finishPreviousUpdate() {
 	if s.Attempts < maxHealthAttempts {
 		return
 	}
-	// Нова версія тричі не стартувала: повертаємо попередні файли.
 	for _, p := range s.PendingPaths {
 		_ = install.Rollback(dir, p)
 	}
@@ -117,11 +111,7 @@ func (e *Engine) finishPreviousUpdate() {
 	s.Attempts = 0
 }
 
-// ---- ворота сертифіката (§14 етап B) ----------------------------------------
-
-// secureCert розпаковує вшитий сертифікат (повна збірка мосту) у теку
-// лаунчера і перевіряє, що на диску лежить чинний файл. Лише після цього
-// дозволено качати наступну версію: вона вже не міститиме вшитого cert.
+// secureCert розпаковує вшитий сертифікат (повна збірка мосту) у теку лаунчера і перевіряє.
 func (e *Engine) secureCert() {
 	embedded := embeddedCert()
 	if len(embedded) == 0 || e.opt.Edition != "shaurma" {
@@ -140,8 +130,6 @@ func (e *Engine) secureCert() {
 			return
 		}
 	}
-	// Сертифіката немає або він битий. Якщо пристрій уже активовано (backend
-	// видалив cert після збереженого ключа), повторно не розпаковуємо.
 	if _, err := os.Stat(filepath.Join(e.opt.InstallDir, AccessFileName)); err == nil {
 		e.state.MigrationState = "activated"
 		e.state.CertSecured = true
@@ -175,8 +163,6 @@ func (e *Engine) certGateOpen() bool {
 	return e.state.CertSecured
 }
 
-// ---- набір ключів -------------------------------------------------------------
-
 func (e *Engine) loadKeyset() (*trust.Keyset, error) {
 	roots := rootKeys()
 	var best *trust.Keyset
@@ -202,15 +188,13 @@ func (e *Engine) loadKeyset() (*trust.Keyset, error) {
 		return nil, errors.New("немає чинного набору ключів (keyset)")
 	}
 	if best.Version < e.state.KeysetVersion {
-		// Кеш стерли, а вшитий старіший за бачений: не відкочуємо довіру.
 		return nil, errors.New("набір ключів старіший за вже прийнятий — оновлення зупинено")
 	}
 	e.state.Keyset, e.state.KeysetSig, e.state.KeysetVersion = bestRaw, bestSig, best.Version
 	return best, nil
 }
 
-// adoptKeyset приймає новіший keyset з релізу (ротація ключів без дій
-// користувача, §7).
+// adoptKeyset приймає новіший keyset з релізу (ротація ключів без дій користувача, §7).
 func (e *Engine) adoptKeyset(raw []byte, sig string) {
 	ks, err := trust.ParseKeyset(rootKeys(), raw, sig)
 	if err != nil || ks.Version <= e.ks.Version {
@@ -222,10 +206,7 @@ func (e *Engine) adoptKeyset(raw []byte, sig string) {
 	_ = saveState(e.opt.InstallDir, e.state)
 }
 
-// ---- перевірка оновлення ------------------------------------------------------
-
-// Check шукає оновлення. (nil, nil) — оновлення немає. Помилки ErrCertGate,
-// ErrClock, ErrDeferred — штатні причини не оновлюватись зараз.
+// Check шукає оновлення.
 func (e *Engine) Check(ctx context.Context) (*Plan, error) {
 	if !e.certGateOpen() {
 		return nil, ErrCertGate
@@ -238,12 +219,9 @@ func (e *Engine) Check(ctx context.Context) (*Plan, error) {
 		}
 		tag = signal.Tag
 	} else {
-		// Worker мовчить: беремо останній стабільний реліз GitHub напряму
-		// (бета без сигналу теж отримує стабільний).
 		signal = nil
 	}
 
-	// keyset з того самого релізу (може не бути — це нормально).
 	if raw, sig, err := e.src.Asset(ctx, tag, trust.KeysetAsset); err == nil {
 		e.adoptKeyset(raw, sig)
 	}
@@ -283,13 +261,11 @@ func (e *Engine) Check(ctx context.Context) (*Plan, error) {
 		return nil, err
 	}
 	if tag == "" {
-		tag = m.Tag // файли беремо з релізу, названого підписаним маніфестом
+		tag = m.Tag
 	}
 	if trust.CompareVersions(m.Version, e.state.FailedVersion) == 0 && !m.Required(e.opt.CurrentVersion) {
 		return nil, nil
 	}
-	// Реліз без файлів для цієї платформи (напр. Linux ще на старому шляху) —
-	// для цього клієнта оновлення немає, без помилки.
 	if len(m.FilesFor(Platform())) == 0 {
 		return nil, nil
 	}
@@ -312,8 +288,7 @@ func (e *Engine) Check(ctx context.Context) (*Plan, error) {
 	}, nil
 }
 
-// toLegacy перекладає файли платформи у компоненти, які розуміють наявні
-// Diff і install.Apply. URL — лише ім'я ассета відносно релізу.
+// toLegacy перекладає файли платформи у компоненти, які розуміють наявні Diff і install.Apply.
 func (e *Engine) toLegacy(m *trust.Manifest) (*manifest.Manifest, error) {
 	files := m.FilesFor(Platform())
 	if len(files) == 0 {
@@ -326,7 +301,7 @@ func (e *Engine) toLegacy(m *trust.Manifest) (*manifest.Manifest, error) {
 			path = e.opt.ShellName
 		}
 		if f.Role == trust.FileBootstrap {
-			continue // bootstrap ставить лише інсталятор
+			continue
 		}
 		out.Components = append(out.Components, manifest.Component{
 			Path: path, SHA256: strings.ToLower(f.SHA256), Size: f.Size,
@@ -339,10 +314,7 @@ func (e *Engine) toLegacy(m *trust.Manifest) (*manifest.Manifest, error) {
 	return out, nil
 }
 
-// ---- блокування і запис стану навколо встановлення -----------------------------
-
-// Lock — lock-файл проти двох одночасних оновлень (§5.4). Застарілий (понад
-// 30 хв, процес упав) прибирається.
+// Lock — lock-файл проти двох одночасних оновлень (§5.4).
 func (e *Engine) Lock() error {
 	path := filepath.Join(e.opt.InstallDir, ".update.lock")
 	for i := 0; i < 2; i++ {
@@ -372,8 +344,7 @@ func (e *Engine) Close() {
 	_ = saveState(e.opt.InstallDir, e.state)
 }
 
-// CheckDiskSpace — вільне місце до завантаження: двічі розмір оновлення
-// (тимчасові файли + .previous) і запас.
+// CheckDiskSpace — вільне місце до завантаження: двічі розмір оновлення (тимчасові файли + .previous) і запас.
 func (e *Engine) CheckDiskSpace(toDownload []manifest.Component) error {
 	var need int64 = 64 << 20
 	for _, c := range toDownload {
@@ -381,7 +352,7 @@ func (e *Engine) CheckDiskSpace(toDownload []manifest.Component) error {
 	}
 	free, err := freeBytes(e.opt.InstallDir)
 	if err != nil {
-		return nil // не вміємо порахувати — не блокуємо
+		return nil
 	}
 	if free < need {
 		return fmt.Errorf("замало місця на диску: потрібно %d МБ, вільно %d МБ", need>>20, free>>20)
@@ -400,8 +371,7 @@ func (e *Engine) BeforeApply(p *Plan) error {
 	return nil
 }
 
-// AfterApply — фаза swapped: наступний старт або підтвердить версію (backend
-// написав update-health.json), або відкотить її.
+// AfterApply — фаза swapped.
 func (e *Engine) AfterApply(p *Plan, applied []manifest.Component) error {
 	s := e.state
 	s.PreviousVersion = e.opt.CurrentVersion
@@ -409,7 +379,7 @@ func (e *Engine) AfterApply(p *Plan, applied []manifest.Component) error {
 	s.PendingPaths = s.PendingPaths[:0]
 	for _, c := range applied {
 		if c.Kind == "archive" || manifest.IsLockedComponent(c.Path) {
-			continue // архів розпаковано в теку, locked ставить shell — .previous немає
+			continue
 		}
 		s.PendingPaths = append(s.PendingPaths, filepath.ToSlash(c.Path))
 	}
@@ -422,8 +392,7 @@ func (e *Engine) AfterApply(p *Plan, applied []manifest.Component) error {
 	return saveState(e.opt.InstallDir, s)
 }
 
-// RecordInstalled — після оновлення старим шляхом (міст R1.x зі старого CDN)
-// теж піднімаємо highest_seen, щоб захист від відкату діяв і там.
+// RecordInstalled — після оновлення старим шляхом (міст R1.x зі старого CDN) теж піднімаємо highest_seen.
 func (e *Engine) RecordInstalled(version string) {
 	if trust.CompareVersions(version, e.state.HighestSeen) > 0 {
 		e.state.HighestSeen = version

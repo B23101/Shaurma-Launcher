@@ -1,10 +1,4 @@
-// mcstatus.go — реальний Minecraft status-ping (той самий запит, що робить
-// клієнт у списку серверів): handshake (state=status) → status request →
-// JSON з players.online / players.max.
-//
-// Навіщо. Пінг — надійний спосіб: сервер відповідає кожні кілька секунд
-// точною кількістю. Працює і для звичайних серверів, і для проксі Velocity
-// (які також відповідають на status-ping).
+// mcstatus.go — реальний Minecraft status-ping (той самий запит, що робить клієнт у списку серверів).
 package servers
 
 import (
@@ -18,14 +12,12 @@ import (
 
 // MCStatus — результат статус-пінгу.
 type MCStatus struct {
-	Online        bool // сервер відповів на запит
-	PlayersOnline int  // players.online
-	MaxPlayers    int  // players.max (якщо є в JSON)
+	Online        bool
+	PlayersOnline int
+	MaxPlayers    int
 }
 
-// PingMCStatus підключається до 127.0.0.1:port і виконує мінімальний
-// status-ping. Помилка означає, що сервер ще не слухає порт (стартує) або
-// вже не слухає — у цьому разі стан Online=false.
+// PingMCStatus підключається до 127.0.0.1:port і виконує мінімальний status-ping.
 func PingMCStatus(port int, timeout time.Duration) (MCStatus, error) {
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), timeout)
 	if err != nil {
@@ -34,27 +26,25 @@ func PingMCStatus(port int, timeout time.Duration) (MCStatus, error) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
-	// handshake → state=status. Версію протоколу сервери ігнорують для
-	// status-запиту (та сама схема, що в будь-якому мінімальному пінгері).
 	var body bytes.Buffer
-	body.WriteByte(0x00) // packet id: handshake
+	body.WriteByte(0x00)
 	statusWriteVarInt(&body, 733)
 	statusWriteVarInt(&body, len("127.0.0.1"))
 	body.WriteString("127.0.0.1")
 	body.WriteByte(byte(port >> 8))
 	body.WriteByte(byte(port & 0xFF))
-	body.WriteByte(0x01) // next state: status
+	body.WriteByte(0x01)
 
 	var frame bytes.Buffer
 	statusWriteVarInt(&frame, body.Len())
 	frame.Write(body.Bytes())
-	statusWriteVarInt(&frame, 1) // status request: довжина 1
+	statusWriteVarInt(&frame, 1)
 	frame.WriteByte(0x00)
 
 	if _, err := conn.Write(frame.Bytes()); err != nil {
 		return MCStatus{}, err
 	}
-	if _, err := statusReadVarInt(conn); err != nil { // довжина пакета
+	if _, err := statusReadVarInt(conn); err != nil {
 		return MCStatus{}, err
 	}
 	pid, err := statusReadVarInt(conn)
@@ -83,8 +73,6 @@ func PingMCStatus(port int, timeout time.Duration) (MCStatus, error) {
 		} `json:"players"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
-		// Сервер відповів, але тіло не JSON (екзотичні проксі) — вважаємо,
-		// що він онлайн, але кількість гравців невідома.
 		return MCStatus{Online: true}, nil
 	}
 	st := MCStatus{Online: true}

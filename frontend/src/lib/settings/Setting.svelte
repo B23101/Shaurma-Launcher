@@ -1,18 +1,11 @@
 <script lang="ts">
-  import NumberInput from '../NumberInput.svelte'
+  import NumberInput from '../ui/NumberInput.svelte'
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // Setting.svelte — один рядок налаштування. Тип контрола береться зі схеми
-  // бекенду (def.type), тексти — з i18n `st.k.<ключ>` (назва) і `st.k.<ключ>.d`
-  // (коротка підказка). Корінь рядка — РЕАЛЬНИЙ блок з data-setting-key:
-  // саме на нього скролить і підсвічує пошук.
-  //
-  // invert — для параметрів, що у схемі названі «навпаки» (disableSkins,
-  // serverWarnIgnoreRam…): людині показуємо позитивне формулювання
-  // («Скіни увімкнено»), а в налаштування пишемо протилежне значення.
   import { t, getCustomLanguages } from '../i18n.svelte'
   import { App } from '../wails'
-  import JvmArgsEditor from '../JvmArgsEditor.svelte'
+  import JvmArgsEditor from '../packs/JvmArgsEditor.svelte'
+  import LangFlag from './LangFlag.svelte'
   import type { SettingDef, SettingOption } from '../types'
 
   let {
@@ -41,15 +34,12 @@
   const optLabel = (o: SettingOption) => tx(`st.o.${def.key}.${o.value}`, t(o.label))
   const optDesc = (o: SettingOption) => tx(`st.o.${def.key}.${o.value}.d`, o.desc ? t(o.desc) : '')
 
-  // Довгі поля (команди, шляхи, ключі) і складні контроли — під назвою на всю ширину.
   const STACK_TYPES = ['choice', 'ram', 'jvmargs', 'language']
   const stack = $derived(STACK_TYPES.includes(def.type) || def.multiline === true || def.type === 'string')
 
-  // ── bool ──
   const on = $derived(invert ? !value : !!value)
   const toggle = () => { if (!disabled) onchange(invert ? on : !on) }
 
-  // ── int ──
   const iMin = $derived(def.min ?? 0)
   const iMax = $derived(def.max ?? 1_000_000)
   const iStep = $derived(def.step ?? 1)
@@ -58,7 +48,6 @@
     onchange(Math.max(iMin, Math.min(iMax, Number.isFinite(n) ? Math.round(n) : iMin)))
   }
 
-  // ── ram ──
   const rMin = $derived(def.min ?? 1024)
   const rMax = $derived(def.max ?? 16384)
   const rStep = $derived(def.step ?? 512)
@@ -69,17 +58,16 @@
   }
   const clampRam = (n: number) => Math.max(rMin, Math.min(rMax, Math.round(n / 64) * 64 || rMin))
 
-  // ── color ──
+  // color.
   const isHex = (s: any) => /^#[0-9a-fA-F]{6}$/.test(String(s ?? ''))
 
-  // ── string-дії ──
+  // string-дії.
   async function runAction() {
     if (def.action === 'browse') { const p = await App.BrowseFolder(); if (p) onchange(p) }
     else if (def.action === 'detectJava') onchange(await App.DetectJava())
     else if (def.action === 'fontFile') { const p = await App.BrowseFontFile(); if (p) onchange(p) }
   }
 
-  // ── select: меню виноситься в <body>, щоб не обрізалось картками ──
   let open = $state(false)
   let rootEl = $state<HTMLDivElement | undefined>()
   let menuEl = $state<HTMLDivElement | undefined>()
@@ -104,7 +92,6 @@
       el.style.position = 'fixed'
       el.style.minWidth = `${w}px`
       el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`
-      // якщо внизу мало місця — відкриваємо вгору
       if (below < 220 && r.top > below) { el.style.top = 'auto'; el.style.bottom = `${window.innerHeight - r.top + 4}px` }
       else { el.style.bottom = 'auto'; el.style.top = `${r.bottom + 4}px` }
     }
@@ -195,10 +182,10 @@
     {:else if def.type === 'language'}
       <div class="st-pills">
         {#each def.options ?? [] as o (o.value)}
-          <button type="button" class="st-pill" class:sel={value === o.value} onclick={() => onchange(o.value)}>{optLabel(o)}</button>
+          <button type="button" class="st-pill" class:sel={value === o.value} onclick={() => onchange(o.value)}><LangFlag code={o.value} />{optLabel(o)}</button>
         {/each}
         {#each Object.values(getCustomLanguages()) as cl (cl.code)}
-          <button type="button" class="st-pill" class:sel={value === cl.code} onclick={() => onchange(cl.code)}>{cl.name}</button>
+          <button type="button" class="st-pill" class:sel={value === cl.code} onclick={() => onchange(cl.code)}><LangFlag code={cl.code} />{cl.name}</button>
         {/each}
       </div>
 

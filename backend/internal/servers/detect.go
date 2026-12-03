@@ -1,9 +1,4 @@
 // detect.go — детекція ядра Minecraft-сервера за файловими маркерами.
-//
-// Алгоритм перевіряє наявність характерних файлів/архітектур і повертає
-// ядро, MC-версію, версію лоадера та впевненість (high/medium/low).
-// Порядок перевірок відповідає пріоритету: Velocity → Purpur → Paper →
-// Fabric → Quilt → NeoForge → Forge → Vanilla.
 package servers
 
 import (
@@ -20,7 +15,7 @@ import (
 	"strings"
 )
 
-// reServerVersionLog — перший рядок логу: "Starting minecraft server version X.Y.Z"
+// reServerVersionLog — перший рядок логу: "Starting minecraft server version X.Y.Z".
 var reServerVersionLog = regexp.MustCompile(`(?i)Starting minecraft server version\s+(\S+)`)
 
 // DetectCore аналізує папку сервера за маркерами файлів і повертає результат.
@@ -30,24 +25,17 @@ func DetectCore(dir string) (CoreDetectResult, error) {
 		Port:     25565,
 	}
 
-	// Швидкі перевірки по порядку пріоритету.
-
-	// 1. Velocity: velocity.toml + velocity.jar
 	if fileExists(filepath.Join(dir, "velocity.toml")) && fileExists(filepath.Join(dir, "velocity.jar")) {
 		result.Core = CoreVelocity
-		// Java 25 безпечна для всіх гілок Velocity: 3.5.x (мін. 21) і
-		// 4.x (мін. 25) — старіший 21 не запустить 4.x.
 		result.JavaMajor = 25
 		result.Confidence = "high"
 		result.Messages = append(result.Messages, "знайдено velocity.toml + velocity.jar")
 		result.ServerJar = "velocity.jar"
 		result.Port = detectVelocityPort(dir)
-		// MCVersion навмисно ПОРОЖНІЙ:
 		result.MCVersion = ""
 		return result, nil
 	}
 
-	// 2. Purpur: purpur.yml
 	if fileExists(filepath.Join(dir, "purpur.yml")) {
 		result.Core = CorePurpur
 		result.Confidence = "high"
@@ -55,9 +43,6 @@ func DetectCore(dir string) (CoreDetectResult, error) {
 		result.ServerJar = "server.jar"
 	}
 
-	// 3. Paper: paper.yml (≤1.18) або config/paper-global.yml (1.19+ — у
-	// корені теки paper.yml там уже немає; раніше такий сервер
-	// визначався як Vanilla і не міг бути в мережі Velocity).
 	if result.Core == "" && (fileExists(filepath.Join(dir, "paper.yml")) ||
 		fileExists(filepath.Join(dir, "config", "paper-global.yml"))) {
 		result.Core = CorePaper
@@ -66,20 +51,18 @@ func DetectCore(dir string) (CoreDetectResult, error) {
 		result.ServerJar = "server.jar"
 	}
 
-	// 4. Fabric: fabric-server-launch.jar
 	if result.Core == "" {
 		for _, name := range []string{"fabric-server-launch.jar", "fabric-server-launcher.jar"} {
 			if fileExists(filepath.Join(dir, name)) {
 				result.Core = CoreFabric
 				result.Confidence = "high"
-				result.Messages = append(result.Messages, "знайдено " + name)
+				result.Messages = append(result.Messages, "знайдено "+name)
 				result.ServerJar = name
 				break
 			}
 		}
 	}
 
-	// 5. Quilt: quilt-server-launch.jar
 	if result.Core == "" && fileExists(filepath.Join(dir, "quilt-server-launch.jar")) {
 		result.Core = CoreQuilt
 		result.Confidence = "high"
@@ -87,27 +70,24 @@ func DetectCore(dir string) (CoreDetectResult, error) {
 		result.ServerJar = "quilt-server-launch.jar"
 	}
 
-	// 6. NeoForge: libraries/net/neoforged/neoforge/
 	if result.Core == "" && dirExists(filepath.Join(dir, "libraries", "net", "neoforged", "neoforge")) {
 		result.Core = CoreNeoForge
 		result.Confidence = "high"
 		ver := detectForgeVersionFromDir(dir, "neoforged", "neoforge")
 		result.LoaderVer = ver
-		result.Messages = append(result.Messages, "знайдено NeoForge libraries, версія: " + ver)
+		result.Messages = append(result.Messages, "знайдено NeoForge libraries, версія: "+ver)
 		result.ServerJar = "server.jar"
 	}
 
-	// 7. Forge: libraries/net/minecraftforge/forge/
 	if result.Core == "" && dirExists(filepath.Join(dir, "libraries", "net", "minecraftforge", "forge")) {
 		result.Core = CoreForge
 		result.Confidence = "high"
 		ver := detectForgeVersionFromDir(dir, "minecraftforge", "forge")
 		result.LoaderVer = ver
-		result.Messages = append(result.Messages, "знайдено Forge libraries, версія: " + ver)
+		result.Messages = append(result.Messages, "знайдено Forge libraries, версія: "+ver)
 		result.ServerJar = detectForgeServerJar(dir, ver)
 	}
 
-	// 8. Forge installer jar (без встановлення)
 	if result.Core == "" {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
@@ -122,7 +102,6 @@ func DetectCore(dir string) (CoreDetectResult, error) {
 		}
 	}
 
-	// 9. Vanilla: server.jar
 	if result.Core == "" && fileExists(filepath.Join(dir, "server.jar")) {
 		result.Core = CoreVanilla
 		result.Confidence = "medium"
@@ -134,20 +113,16 @@ func DetectCore(dir string) (CoreDetectResult, error) {
 		return result, fmt.Errorf("у папці не знайдено серверне ядро: %s", dir)
 	}
 
-	// Версія MC: пріоритет — server.properties → logs/latest.log → jar version.json
 	result.MCVersion = detectMCVersion(dir, result.Core)
 	result.JavaMajor = JavaMajorForVersion(result.MCVersion)
 	result.Port = detectPort(dir)
 
-	// Для Paper/Purpur лоадер-версія = build number з jar (опційно)
 	if result.Core == CorePaper || result.Core == CorePurpur {
 		result.LoaderVer = detectPaperBuildFromJar(filepath.Join(dir, result.ServerJar))
 	}
 
 	return result, nil
 }
-
-// ── Допоміжні функції детекції ──────────────────────────────────────────
 
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
@@ -159,13 +134,10 @@ func dirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// detectMCVersion визначає MC-версію за пріоритетом:
-// 1) logs/latest.log (перший рядок "Starting minecraft server version X")
-// 2) server.properties (немає версії — використовуємо дефолт)
 var reVersionHistoryMC = regexp.MustCompile(`\(MC: ([0-9][^)]*)\)`)
 
+// detectMCVersion визначає MC-версію за пріоритетом.
 func detectMCVersion(dir, core string) string {
-	// Спроба 0: version_history.json Paper/Purpur — "… (MC: 1.21.4)".
 	if data, err := os.ReadFile(filepath.Join(dir, "version_history.json")); err == nil {
 		var vh struct {
 			CurrentVersion string `json:"currentVersion"`
@@ -177,7 +149,6 @@ func detectMCVersion(dir, core string) string {
 		}
 	}
 
-	// Спроба 1: logs/latest.log
 	logPath := filepath.Join(dir, "logs", "latest.log")
 	if data, err := os.ReadFile(logPath); err == nil {
 		scanner := bufio.NewScanner(bytes.NewReader(data))
@@ -189,7 +160,6 @@ func detectMCVersion(dir, core string) string {
 		}
 	}
 
-	// Спроба 2: version.json з jar (vanilla/paper/purpur)
 	jar := "server.jar"
 	if core == CoreVelocity {
 		jar = "velocity.jar"
@@ -198,7 +168,6 @@ func detectMCVersion(dir, core string) string {
 		return ver
 	}
 
-	// Fallback: невідомо
 	return ""
 }
 
@@ -263,7 +232,6 @@ func detectForgeVersionFromDir(dir, org, project string) string {
 	}
 	for _, e := range entries {
 		if e.IsDir() {
-			// Формат: "1.20.1-47.4.10" або "21.1.95"
 			return e.Name()
 		}
 	}
@@ -272,16 +240,14 @@ func detectForgeVersionFromDir(dir, org, project string) string {
 
 // detectForgeServerJar визначає головний jar для Forge.
 func detectForgeServerJar(dir, forgeVer string) string {
-	// Для MC ≥ 1.17: використовуємо @libraries/.../win_args.txt або unix_args.txt
 	argsName := "win_args.txt"
 	if runtime.GOOS != "windows" {
 		argsName = "unix_args.txt"
 	}
 	argsPath := filepath.Join(dir, "libraries", "net", "minecraftforge", "forge", forgeVer, argsName)
 	if fileExists(argsPath) {
-		return "" // не використовуємо -jar, а @file
+		return ""
 	}
-	// Для MC < 1.17: forge-<ver>-universal.jar
 	universal := filepath.Join(dir, fmt.Sprintf("forge-%s-universal.jar", forgeVer))
 	if fileExists(universal) {
 		return filepath.Base(universal)
@@ -292,20 +258,16 @@ func detectForgeServerJar(dir, forgeVer string) string {
 // detectPaperBuildFromJar намагається витягти build number з jar-імені.
 func detectPaperBuildFromJar(jarPath string) string {
 	base := filepath.Base(jarPath)
-	// paper-1.21.4-123.jar → "123"
 	re := regexp.MustCompile(`paper-\d+\.\d+(?:\.\d+)?-(\d+)\.jar`)
 	if m := re.FindStringSubmatch(base); m != nil {
 		return m[1]
 	}
-	// purpur-1.21.4-123.jar
 	re2 := regexp.MustCompile(`purpur-\d+\.\d+(?:\.\d+)?-(\d+)\.jar`)
 	if m := re2.FindStringSubmatch(base); m != nil {
 		return m[1]
 	}
 	return ""
 }
-
-// ── server.properties parser (спільний з properties.go) ─────────────────
 
 // parsePropertiesFile читає Java properties файл (ключ=значення).
 func parsePropertiesFile(path string) map[string]string {

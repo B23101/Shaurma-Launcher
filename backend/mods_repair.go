@@ -8,11 +8,7 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// pickRepairModVersion обирає версію мода для автоматичного оновлення
-// доктором крашів. Правила обережні: лише список, відфільтрований під
-// Minecraft і лоадер збірки (strict); не поточна версія й не старіша за неї;
-// стабільні релізи мають пріоритет над beta/alpha (їх беремо, лише якщо
-// релізів немає). Другий результат — причина відмови (порожньо при успіху).
+// pickRepairModVersion обирає версію мода для автоматичного оновлення доктором крашів.
 func pickRepairModVersion(opts []model.ModVersionOption, strict bool) (model.ModVersionOption, string) {
 	if len(opts) == 0 {
 		return model.ModVersionOption{}, "версій не знайдено в каталозі"
@@ -56,16 +52,14 @@ func pickRepairModVersion(opts []model.ModVersionOption, strict bool) (model.Mod
 	return model.ModVersionOption{}, "вже встановлено найновішу сумісну версію"
 }
 
-// updateModForRepair оновлює один мод до новішої сумісної версії: спершу
-// резервна копія (відкат — вкладка «Моди»), потім заміна файлу.
-// Повертає номер встановленої версії.
+// updateModForRepair оновлює один мод до новішої сумісної версії.
 func (a *App) updateModForRepair(packID string, mod model.ModEntry, mcVersion, loader string) (string, error) {
 	opts, strict := a.getModVersionsEx(packID, mod.FileName, mcVersion, loader)
 	opt, reason := pickRepairModVersion(opts, strict)
 	if reason != "" {
 		return "", fmt.Errorf("%s", reason)
 	}
-	if err := a.UpdateOneModBackup(packID, mod); err != nil {
+	if err := a.updateOneModBackup(packID, mod); err != nil {
 		return "", err
 	}
 	if err := a.InstallModVersion(packID, mod.FileName, opt); err != nil {

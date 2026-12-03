@@ -1,24 +1,15 @@
 <script lang="ts">
-  import NumberInput from '../../NumberInput.svelte'
+  import NumberInput from '../../ui/NumberInput.svelte'
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── Вкладка «Мережа серверів» проксі Velocity ──────────────────────────
-  // Проксі — не «ще один сервер», а система серверів: учасники з іменами в
-  // мережі, вхід гравців, ланцюги запуску (проксі ↔ сервери), налаштування
-  // самого Velocity і діагностика всієї мережі. Конфіги (velocity.toml,
-  // forwarding.secret, paper-global.yml / FabricProxy-Lite / PCF,
-  // server.properties) лаунчер пише сам (backend/internal/servers/network*.go).
-  //
-  // remoteServer — проксі друга: та сама вкладка, але лише сервери його мережі,
-  // до яких власник дав доступ (статус, запуск і зупинка за правами).
   import { onMount } from 'svelte'
   import SCard from '../../settings/SCard.svelte'
   import '../../settings/settings.css'
-  import StSelect, { type StOption } from '../../StSelect.svelte'
-  import UiModal from '../../UiModal.svelte'
+  import StSelect, { type StOption } from '../../ui/StSelect.svelte'
+  import UiModal from '../../ui/UiModal.svelte'
   import { App, on } from '../../wails'
   import { t } from '../../i18n.svelte'
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { serverVisual, toBrowserServer } from '../serverTargets'
   import type { NetworkView, NetworkMemberView, NetworkSettings, NetworkIssue, ServerView, ExternalServer, RemoteServer } from '../../types'
   import { remote, remoteKey, remoteAct } from '../remoteServers.svelte'
@@ -33,7 +24,6 @@
     remoteServer?: RemoteServer | null
   } = $props()
 
-  // Сервери мережі проксі друга (з його списку доступних серверів).
   const remoteMembers = $derived(remoteServer
     ? remote.servers.filter(r => r.ownerId === remoteServer.ownerId && r.network === remoteServer.id)
     : [])
@@ -41,8 +31,8 @@
   const proxyId = $derived(srv.id)
 
   let view = $state<NetworkView | null>(null)
-  let busy = $state(false)        // збереження складу
-  let netBusy = $state(false)     // старт/зупинка мережі
+  let busy = $state(false)
+  let netBusy = $state(false)
   let settings = $state<NetworkSettings | null>(null)
   let settingsDirty = $state(false)
   let settingsSaving = $state(false)
@@ -53,14 +43,12 @@
   let configText = $state<string | null>(null)
   let pickerOpen = $state(false)
 
-  // Справжні іконки/кольори серверів (а не загальна іконка ядра): NetworkMemberView
-  // їх не несе, тож беремо зі списку серверів — так само, як у бібліотеці й вибірі цілей.
   let srvById = $state<Record<string, any>>({})
   async function loadVisuals() {
     try {
       const list = ((await App.ListServers()) ?? []) as ServerView[]
       srvById = Object.fromEntries(list.map(x => [x.id, toBrowserServer(x)]))
-    } catch { /* лишаємо іконки ядер */ }
+    } catch { }
   }
   function visualOf(m: { serverId: string; core: string }) {
     return serverVisual(srvById[m.serverId] ?? { core: m.core })
@@ -84,7 +72,6 @@
 
   onMount(() => { void loadVisuals() })
 
-  // Живі статуси серверів без повного перечитання.
   onMount(() => on('server:status', (d: any) => {
     if (!view) return
     const running = d?.status === 'running'
@@ -97,7 +84,7 @@
   const candidates = $derived((view?.members ?? []).filter(m => !m.inNetwork))
   const runningCount = $derived(members.filter(m => m.running).length)
 
-  // ── Склад мережі: кожна зміна одразу зберігається ──
+  // Склад мережі: кожна зміна одразу зберігається.
   async function saveMembers() {
     if (!view) return
     busy = true
@@ -147,7 +134,6 @@
     saveMembers()
   }
 
-  // ── Сервери поза лаунчером (інша машина, запущений окремо) ──
   let extAlias = $state('')
   let extAddr = $state('')
   async function saveExternal(list: ExternalServer[]) {
@@ -176,10 +162,9 @@
     saveMembers()
   }
 
-  // Сервер може бути лише в одній мережі (у кожного проксі свій секрет).
   const addCandidates = $derived(candidates.filter(m => !m.otherNetwork))
 
-  // ── Запуск/зупинка всієї мережі ──
+  // Запуск/зупинка всієї мережі.
   async function startNetwork() {
     netBusy = true
     try { await App.NetworkStart(proxyId); toast(t('proxy.started'), 'success') }
@@ -193,7 +178,7 @@
     finally { netBusy = false; load() }
   }
 
-  // ── Налаштування проксі ──
+  // Налаштування проксі.
   function touch() { settingsDirty = true }
   async function saveSettings() {
     if (!settings) return
@@ -211,7 +196,7 @@
     settingsDirty = false
   }
 
-  // ── Діагностика ──
+  // Діагностика.
   async function diagnose() {
     diagnosing = true
     try { issues = (await App.NetworkDiagnose(proxyId)) ?? [] }
@@ -290,7 +275,6 @@
 </div>
 {:else}
 <div class="px">
-  <!-- ═══ Стан мережі ═══ -->
   <SCard icon="ti-topology-star-3" tone="blue" title={t('proxy.title')} desc={t('proxy.desc')}>
     {#snippet actions()}
       {#if view?.proxyRunning || runningCount > 0}
@@ -319,7 +303,6 @@
     {/if}
   </SCard>
 
-  <!-- ═══ Сервери мережі ═══ -->
   <SCard icon="ti-server-2" title={t('proxy.members')} desc={t('proxy.membersDesc')}>
     {#each members as m, i (m.serverId)}
       {@const v = visualOf(m)}
@@ -414,7 +397,6 @@
     </div>
   </SCard>
 
-  <!-- ═══ Діагностика ═══ -->
   <SCard icon="ti-stethoscope" tone="green" title={t('proxy.diag')} desc={t('proxy.diagDesc')}>
     {#snippet actions()}
       <button class="btn btn-ghost btn-sm" onclick={showConfig}><i class="ti ti-file-code"></i> velocity.toml</button>
@@ -443,7 +425,6 @@
     {/if}
   </SCard>
 
-  <!-- ═══ Налаштування проксі ═══ -->
   {#if settings}
     <SCard icon="ti-adjustments-horizontal" title={t('proxy.settings')} desc={t('proxy.settingsDesc')}>
       {#snippet actions()}

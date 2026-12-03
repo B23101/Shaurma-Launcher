@@ -7,13 +7,10 @@ import (
 	"strings"
 )
 
-// sealedPrefix відрізняє зашифрований рядок від відкритого тексту, щоб старі
-// (незашифровані) значення читались як є й мігрували при першому збереженні.
+// sealedPrefix відрізняє зашифрований рядок від відкритого тексту.
 const sealedPrefix = "enc1:"
 
-// Sealer шифрує окремі рядкові секрети (токени) засобами ОС: Windows — DPAPI
-// (прив'язка до користувача Windows), інші ОС — AES-GCM з ключем із HWID та солі
-// (див. protector). Результат — рядок "enc1:<base64>", придатний для JSON.
+// Sealer шифрує окремі рядкові секрети (токени) засобами ОС.
 type Sealer struct{ p protector }
 
 // NewSealer створює Sealer; dir — тека для службових файлів протектора (сіль).
@@ -34,7 +31,7 @@ func NewSealer(dir string, hw HWIDGenerator) (*Sealer, error) {
 // IsSealed — чи значення вже зашифроване Sealer'ом.
 func IsSealed(v string) bool { return strings.HasPrefix(v, sealedPrefix) }
 
-// Seal шифрує plain. Порожній рядок лишається порожнім.
+// Seal шифрує plain.
 func (s *Sealer) Seal(plain string) (string, error) {
 	if plain == "" {
 		return "", nil

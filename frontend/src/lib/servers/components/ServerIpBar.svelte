@@ -1,11 +1,7 @@
 <script lang="ts">
   import { tip as launcherTip } from '../../friends/tooltip'
 
-  // ── IP-рядок під банером ──────────────────────────────────────────────
-  // ЛИШЕ локальна адреса сервера (або адреса проксі, коли є Velocity).
-  // Публічний доступ до сервера з інтернету — це власна P2P-система
-  // (ServerP2PWidget, Headscale/tsnet), окремо від цього рядка.
-  import { toast } from '../../toast.svelte'
+  import { toast } from '../../ui/toast.svelte'
   import { t } from '../../i18n.svelte'
 
   let {
@@ -26,11 +22,6 @@
   }
 </script>
 
-<!-- Адреса показується ЗАВЖДИ, а не лише коли сервер запущено: локальний
-     IP (localhost:порт) — це те, що гравець вставляє в гру, і копіювати
-     його має бути можна до старту (скарга «локальний ip можна лише
-     копіювати коли запущений p2p»). Запущений сервер лише додає позначку
-     «через проксі» для backend-серверів Velocity. -->
 <div class="sip">
   {#if isVelocity}
     <div class="sip-chip">

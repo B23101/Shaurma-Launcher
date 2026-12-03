@@ -1,14 +1,10 @@
 package main
 
-// ── Файловий провідник: спільна логіка ─────────────────────────────────────
-// Узагальнені функції та типи для файлового провідника, що НЕ залежать
-// від конкретного типу об'єкта (збірка чи сервер). Використовуються
-// пакфайлами (packfiles.go) та серверними файлами (serverfiles.go).
-
 import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/fsutil"
 	"sort"
 	"strings"
 	"time"
@@ -19,16 +15,16 @@ import (
 // FileEntry — один елемент списку теки.
 type FileEntry struct {
 	Name     string `json:"name"`
-	Path     string `json:"path"` // відносно кореня ("mods/foo.jar"), зі слешами
+	Path     string `json:"path"`
 	IsDir    bool   `json:"isDir"`
 	Size     int64  `json:"size"`
-	Modified string `json:"modified"` // RFC3339
+	Modified string `json:"modified"`
 }
 
 // DirListing — вміст однієї теки.
 type DirListing struct {
-	RootId  string      `json:"rootId"` // packId або serverId
-	Path    string      `json:"path"`   // поточний відносний шлях
+	RootId  string      `json:"rootId"`
+	Path    string      `json:"path"`
 	Entries []FileEntry `json:"entries"`
 }
 
@@ -36,12 +32,12 @@ type DirListing struct {
 type FileContent struct {
 	Content string `json:"content"`
 	Size    int64  `json:"size"`
-	Binary  bool   `json:"binary"` // не текст — редагувати не можна
+	Binary  bool   `json:"binary"`
 	Mime    string `json:"mime,omitempty"`
 }
 
 // maxTextEditBytes — верхня межа розміру текстового файлу для редагування.
-const maxTextEditBytes = 1 << 20 // 1 МБ
+const maxTextEditBytes = 1 << 20
 
 // binaryExts — розширення, що свідомо не відкриваються як текст.
 var binaryExts = map[string]bool{
@@ -52,8 +48,7 @@ var binaryExts = map[string]bool{
 	".woff2": true, ".ico": true, ".icns": true, ".json.gz": true, ".nbt.gz": true,
 }
 
-// resolveRelPath безпечно резолвить відносний шлях у абсолютний
-// строго всередині rootDir. Порожній рядок/".?" = корінь теки.
+// resolveRelPath безпечно резолвить відносний шлях у абсолютний строго всередині rootDir.
 func resolveRelPath(rootDir, relPath string) (string, error) {
 	if relPath == "" || relPath == "." {
 		return rootDir, nil
@@ -68,51 +63,6 @@ func resolveRelPath(rootDir, relPath string) (string, error) {
 		return "", fmt.Errorf("шлях виходить за межі теки")
 	}
 	return abs, nil
-}
-
-// validateFileName перевіряє ім'я файлу/теки за стандартами Windows і
-// прибирає очевидний сміття. Окремо перевіряється дублікат (анти-дублікати).
-func validateFileName(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "", fmt.Errorf("порожня назва")
-	}
-	if name == "." || name == ".." {
-		return "", fmt.Errorf("неприпустима назва")
-	}
-	if strings.ContainsAny(name, `<>:\"/\\|?*`) || strings.IndexByte(name, 0) >= 0 {
-		return "", fmt.Errorf("назва містить неприпустимі символи: < > : \" / \\ | ? *")
-	}
-	if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
-		return "", fmt.Errorf("назва не може закінчуватись крапкою або пробілом")
-	}
-	// Резервовані імена Windows (CON, PRN, AUX, NUL, COM1..9, LPT1..9).
-	base := strings.ToUpper(strings.TrimSuffix(name, filepath.Ext(name)))
-	for _, r := range []string{"CON", "PRN", "AUX", "NUL"} {
-		if base == r {
-			return "", fmt.Errorf("назва зарезервована системою Windows")
-		}
-	}
-	for i := 1; i <= 9; i++ {
-		if base == fmt.Sprintf("COM%d", i) || base == fmt.Sprintf("LPT%d", i) {
-			return "", fmt.Errorf("назва зарезервована системою Windows")
-		}
-	}
-	return name, nil
-}
-
-// nameExistsIn перевіряє дублікат імені в теці регістро-незалежно (Windows).
-func nameExistsIn(dir, name string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	for _, e := range entries {
-		if strings.EqualFold(e.Name(), name) {
-			return true
-		}
-	}
-	return false
 }
 
 // mimeForText повертає MIME-підказку для текстового редактора (підсвітка).
@@ -189,9 +139,7 @@ func listDir(rootDir, relPath, rootId string) (DirListing, error) {
 	return DirListing{RootId: rootId, Path: relPath, Entries: entries}, nil
 }
 
-// readTextFile читає файл. Для нетекстових/завеликих файлів
-// повертає Binary=true (фронтенд запропонує перегляд/інші дії, а не
-// редагування).
+// readTextFile читає файл.
 func readTextFile(rootDir, relPath string) (FileContent, error) {
 	abs, err := resolveRelPath(rootDir, relPath)
 	if err != nil {
@@ -214,7 +162,6 @@ func readTextFile(rootDir, relPath string) (FileContent, error) {
 	if err != nil {
 		return FileContent{}, err
 	}
-	// Контроль двійкового вмісту: якщо в перших байтах є NUL — не текст.
 	if len(data) > 0 && data[0] == 0 {
 		res.Binary = true
 		return res, nil
@@ -223,9 +170,7 @@ func readTextFile(rootDir, relPath string) (FileContent, error) {
 	return res, nil
 }
 
-// writeTextFile зберігає відредагований текстовий файл
-// (атомарно: тимчасовий файл + перейменування). Не дає перезаписати
-// бінарний файл.
+// writeTextFile зберігає відредагований текстовий файл (атомарно: тимчасовий файл + перейменування).
 func writeTextFile(rootDir, relPath, content string) error {
 	abs, err := resolveRelPath(rootDir, relPath)
 	if err != nil {
@@ -251,8 +196,7 @@ func writeTextFile(rootDir, relPath, content string) error {
 	return os.Rename(tmp, abs)
 }
 
-// renameEntry перейменовує файл/теку: перевірка імені за стандартами,
-// анти-дублікат (регістро-незалежно), заборона виходу за межі теки.
+// renameEntry перейменовує файл/теку.
 func renameEntry(rootDir, relPath, newName string) error {
 	abs, err := resolveRelPath(rootDir, relPath)
 	if err != nil {
@@ -261,17 +205,17 @@ func renameEntry(rootDir, relPath, newName string) error {
 	if _, err := os.Stat(abs); err != nil {
 		return fmt.Errorf("елемент не знайдено: %s", relPath)
 	}
-	name, err := validateFileName(newName)
+	name, err := fsutil.ValidateFileName(newName)
 	if err != nil {
 		return err
 	}
 	parent := filepath.Dir(abs)
-	if nameExistsIn(parent, name) {
+	if fsutil.NameExistsIn(parent, name) {
 		return fmt.Errorf("файл або тека «%s» вже існують", name)
 	}
 	newAbs := filepath.Join(parent, name)
 	if newAbs == abs {
-		return nil // назва не змінилась
+		return nil
 	}
 	return os.Rename(abs, newAbs)
 }
@@ -285,17 +229,17 @@ func createFolder(rootDir, relPath, name string) error {
 	if st, err := os.Stat(parent); err != nil || !st.IsDir() {
 		return fmt.Errorf("теку не знайдено: %s", relPath)
 	}
-	name, err = validateFileName(name)
+	name, err = fsutil.ValidateFileName(name)
 	if err != nil {
 		return err
 	}
-	if nameExistsIn(parent, name) {
+	if fsutil.NameExistsIn(parent, name) {
 		return fmt.Errorf("тека «%s» вже існує", name)
 	}
 	return os.MkdirAll(filepath.Join(parent, name), 0755)
 }
 
-// createFile створює ПОРОЖНІЙ файл у вказаній теці.
+// createFile створює порожній файл у вказаній теці.
 func createFile(rootDir, relPath, name string) error {
 	parent, err := resolveRelPath(rootDir, relPath)
 	if err != nil {
@@ -304,11 +248,11 @@ func createFile(rootDir, relPath, name string) error {
 	if st, err := os.Stat(parent); err != nil || !st.IsDir() {
 		return fmt.Errorf("теку не знайдено: %s", relPath)
 	}
-	name, err = validateFileName(name)
+	name, err = fsutil.ValidateFileName(name)
 	if err != nil {
 		return err
 	}
-	if nameExistsIn(parent, name) {
+	if fsutil.NameExistsIn(parent, name) {
 		return fmt.Errorf("файл «%s» вже існує", name)
 	}
 	return os.WriteFile(filepath.Join(parent, name), []byte{}, 0644)

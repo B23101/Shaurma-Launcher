@@ -1,9 +1,7 @@
 <script lang="ts">
+  import { formatBytesOrEmpty } from '../ui/format'
   import { tip as launcherTip } from '../friends/tooltip'
 
-  // Крок «Файли»: де лежать збірки (папка даних) і перенесення збірок з
-  // інших лаунчерів (Prism, Modrinth App). Сканування — лише стандартні теки
-  // тих лаунчерів (бекенд MigrateScan), без обходу дисків.
   import { onDestroy, onMount } from 'svelte'
   import { slide } from 'svelte/transition'
   import { t } from '../i18n.svelte'
@@ -25,7 +23,7 @@
 
   let scanning = $state(true)
   let launchers = $state<MigrationLauncher[]>([])
-  let selected = $state<Set<string>>(new Set()) // "<kind>|<id>"
+  let selected = $state<Set<string>>(new Set())
   let progress = $state<Record<string, MigrateImportProgress>>({})
   let importing = $state(false)
   let doneIds = $state<Set<string>>(new Set())
@@ -53,17 +51,12 @@
 
   async function loadIcon(p: MigrationPackItem) {
     if (!p.iconPath) return
-    try { const u = await App.MigrateIconDataURL(p.iconPath); if (u) icons = { ...icons, [p.id]: u } } catch { /* без іконки */ }
+    try { const u = await App.MigrateIconDataURL(p.iconPath); if (u) icons = { ...icons, [p.id]: u } } catch { }
   }
   function toggle(key: string) {
     const s = new Set(selected)
     if (s.has(key)) s.delete(key); else s.add(key)
     selected = s
-  }
-  function fmtSize(b: number) {
-    if (!b) return ''
-    const mb = b / 1048576
-    return mb >= 1024 ? (mb / 1024).toFixed(1) + ' ' + t('wz.unit.gb') : Math.round(mb) + ' MB'
   }
   function pct(id: string) {
     const p = progress[id]
@@ -135,7 +128,7 @@
             {@const done = doneIds.has(p.id) || p.alreadyImported}
             <button class="pk" class:sel={selected.has(key)} class:done disabled={importing || done} style="--i:{i}" onclick={() => toggle(key)}>
               <span class="pk-ico">{#if icons[p.id]}<img src={icons[p.id]} alt="" />{:else}<i class="ti ti-box"></i>{/if}</span>
-              <span class="pk-t"><b>{p.name}</b><small>{p.mcVersion}{p.loader && p.loader !== 'vanilla' ? ' · ' + p.loader : ''}{p.sizeBytes ? ' · ' + fmtSize(p.sizeBytes) : ''}</small></span>
+              <span class="pk-t"><b>{p.name}</b><small>{p.mcVersion}{p.loader && p.loader !== 'vanilla' ? ' · ' + p.loader : ''}{p.sizeBytes ? ' · ' + formatBytesOrEmpty(p.sizeBytes) : ''}</small></span>
               {#if done}<i class="ti ti-circle-check-filled pk-ok"></i>
               {:else if importing && progress[p.id]}<span class="pk-bar"><span style="width:{pct(p.id)}%"></span></span>
               {:else}<span class="pk-chk"><i class="ti ti-check"></i></span>{/if}

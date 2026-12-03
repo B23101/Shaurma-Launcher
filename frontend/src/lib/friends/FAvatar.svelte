@@ -1,10 +1,6 @@
 <script lang="ts">
-  // Аватар: сквіркл із головою (або літерою), кільце кольору статусу та
-  // «значок» статусу в куті. У грі — кільце кольору збірки з м'яким світінням.
-  // Усе статичне (box-shadow без анімації): сотня аватарів не навантажує GPU.
   let { head = '', initial = '?', size = 38, status = '' as '' | 'online' | 'in_game' | 'away' | 'offline', ring = '' }: {
     head?: string; initial?: string; size?: number; status?: '' | 'online' | 'in_game' | 'away' | 'offline'
-    /** Колір кільця (збірка гравця) — діє лише для in_game. */
     ring?: string
   } = $props()
 </script>

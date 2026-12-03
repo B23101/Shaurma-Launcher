@@ -2,13 +2,7 @@ package servers
 
 import "testing"
 
-// Регресія: notifyLine додавав рядок у буфер ПОВТОРНО — readOutput/
-// NotifyInstallLine уже робили buf.AppendLevel(line), а notifyLine ще раз
-// викликав AppendRaw(line). Через це знімок консолі показував КОЖЕН рядок
-// двічі (саме звідси скарга «подвійне [SYSTEM] Сервер: stopped (PID: ...)»).
-//
-// Тест фіксує, що один виклик NotifyInstallLine кладе у буфер рівно один
-// рядок.
+// Регресія.
 func TestNotifyInstallLineStoredOnce(t *testing.T) {
 	m := NewManager()
 	m.NotifyInstallLine("srv-1", "[SYSTEM] Сервер: stopped (PID: 38020)")

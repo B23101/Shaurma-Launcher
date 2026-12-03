@@ -1,12 +1,5 @@
 package main
 
-// ai_agent_tools_server.go — плагіни/моди серверів і зв'язка «збірка + сервер».
-//
-//  • Мод-менеджер лаунчера обслуговує і сервери: ID таргету "srv:<id>" — mods/ сервера,
-//    "srvp:<id>" — plugins/. Тут — зручні обгортки, щоб агенту не треба було знати префікси.
-//  • create_server_for_build створює сервер під збірку (ядро за лоадером, та сама версія гри),
-//    переносить моди, відсікаючи клієнтські (environment=client у метаданих jar), і зв'язує їх.
-
 import (
 	"errors"
 	"fmt"
@@ -199,7 +192,6 @@ func init() {
 			res := map[string]any{"server_id": view.ID, "name": view.Name, "core": view.Core, "mc_version": view.MCVersion, "port": view.Port,
 				"address": fmt.Sprintf("127.0.0.1:%d", view.Port)}
 
-			// Моди: копіюємо файли збірки, крім клієнтських.
 			modsCore := strings.EqualFold(core, "fabric") || strings.EqualFold(core, "forge") || strings.EqualFold(core, "neoforge") || strings.EqualFold(core, "quilt")
 			if g.boolean("copy_mods", true) && modsCore {
 				copied, skipped := 0, []map[string]string{}
@@ -225,7 +217,6 @@ func init() {
 				res["note"] = "ядро без модів (плагіни): моди збірки не переносились; плагіни — install_server_content kind=plugins"
 			}
 
-			// Зв'язок збірка ↔ сервер (як у «Сервер збірки» в інтерфейсі).
 			link := servers.PackServerLink{PackID: id, PackName: cfg.Name, ServerID: view.ID, ServerName: view.Name,
 				ServerAddr: fmt.Sprintf("127.0.0.1:%d", view.Port)}
 			if err := a.SavePackServerLink(link); err != nil {

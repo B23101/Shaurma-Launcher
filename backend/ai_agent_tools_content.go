@@ -1,10 +1,5 @@
 package main
 
-// ai_agent_tools_content.go — шейдери, ресурспаки та датапаки для ШІ-агента:
-// перегляд, увімкнення/вимкнення, оновлення, версії, перенесення між збірками,
-// встановлення датапаків у світи й вибір активних ресурспаків/шейдера.
-// Видалення контенту використовує той самий менеджер, що й інтерфейс лаунчера.
-
 import (
 	"errors"
 	"fmt"
@@ -82,7 +77,6 @@ func (a *App) aiDeleteContent(g argMap) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Перевіряємо обидва варіанти до видалення: менеджер прибирає також .disabled.
 	found := false
 	for _, n := range []string{base, base + contentDisabledSuffix} {
 		p := filepath.Join(a.instanceContentDir(id, dir), n)
@@ -299,7 +293,6 @@ func init() {
 				enable = "true"
 			}
 			cfg := filepath.Join(a.gameDir(id), "config", "iris.properties")
-			// Oculus (Forge) тримає ті самі ключі в config/oculus.properties.
 			if _, err := os.Stat(filepath.Join(a.gameDir(id), "config", "oculus.properties")); err == nil {
 				cfg = filepath.Join(a.gameDir(id), "config", "oculus.properties")
 			}

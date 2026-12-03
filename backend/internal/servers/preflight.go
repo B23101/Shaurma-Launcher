@@ -1,14 +1,4 @@
 // preflight.go — «розумний аналізатор» перед запуском сервера.
-//
-// Той самий принцип, що й перевірки збірки перед «Грати» (GetLaunchWarnings
-// + модалка на фронтенді), тільки для серверів: перелік того, що ЗАВАЖАЄ
-// або ЗНЕЙМОВНО зламає старт — порт, RAM, Java, EULA, диск, минулий краш.
-//
-// ВАЖЛИВО про «ігнорувати надалі»: саме рішення, що показувати, а що —
-// ні, приймає ШАР З НАЛАШТУВАННЯМИ (backend/servers_api.go), не цей пакет:
-// тут лише чесний перелік фактів із прапорцями Ignorable/Fatal. Порт завжди
-// показується — його неможливо «вимкнути», бо на зайнятому порту сервер
-// фізично не стартує.
 package servers
 
 import (
@@ -22,46 +12,33 @@ import (
 
 // Типи попереджень (kind) — за ними живуть перемикачі в налаштуваннях.
 const (
-	WarnKindPort  = "port"  // порт зайнятий (завжди показується)
-	WarnKindRAM   = "ram"   // мало вільної оперативки
-	WarnKindJava  = "java"  // Java не та / не встановлена
-	WarnKindEULA  = "eula"  // EULA не прийнято (блокує старт)
-	WarnKindDisk  = "disk"  // мало місця на диску
-	WarnKindCore  = "core"  // ядра ще немає (довантажиться при старті)
-	WarnKindCrash = "crash" // попередній запуск завершився аварійно
+	WarnKindPort  = "port"
+	WarnKindRAM   = "ram"
+	WarnKindJava  = "java"
+	WarnKindEULA  = "eula"
+	WarnKindDisk  = "disk"
+	WarnKindCore  = "core"
+	WarnKindCrash = "crash"
 )
 
 // ServerWarning — одне попередження аналізатора.
 type ServerWarning struct {
-	// Kind — машинний тип (порт/рам/java/eula/disk/core/crash), за нього
-	// ж «не показувати знову» у налаштуваннях лаунчера.
-	Kind string `json:"kind"`
-	// Level: "error" (старту не буде) | "warn" (запуститься, але ризик) |
-	// "info" (просто до відома).
-	Level string `json:"level"`
-	// Message — готове людське повідомлення українською.
-	Message string `json:"message"`
-	// Hint — що з цим робити (опційно).
-	Hint string `json:"hint,omitempty"`
-	// Fatal — без цього старту не буде (порту/файлам не «повіримо на слово»).
-	Fatal bool `json:"fatal"`
-	// Ignorable — чи можна вимкнути ЦЕЙ тип у налаштуваннях лаунчера.
-	// Порт і EULA — ні: це фізичні блокери.
-	Ignorable bool `json:"ignorable"`
+	Kind      string `json:"kind"`
+	Level     string `json:"level"`
+	Message   string `json:"message"`
+	Hint      string `json:"hint,omitempty"`
+	Fatal     bool   `json:"fatal"`
+	Ignorable bool   `json:"ignorable"`
 }
 
 // PreflightResult — результат аналізатора.
 type PreflightResult struct {
-	Warnings []ServerWarning `json:"warnings"`
-	// CanStart — чи ВЗАГАЛІ є сенс тиснути «Старт» (немає fatal-блокерів).
-	CanStart bool `json:"canStart"`
-	// CheckedAt — коли виконувалась перевірка (для діагностики в UI).
-	CheckedAt int64 `json:"checkedAt"`
+	Warnings  []ServerWarning `json:"warnings"`
+	CanStart  bool            `json:"canStart"`
+	CheckedAt int64           `json:"checkedAt"`
 }
 
-// Preflight аналізує сервер ПЕРЕД запуском і повертає перелік проблем.
-// Викликається з UI одразу перед StartServer; нічого не змінює і не блокує
-// сам старт (рішення — за людиною, яка бачить модалку).
+// Preflight аналізує сервер перед запуском і повертає перелік проблем.
 func (a *API) Preflight(id string) (PreflightResult, error) {
 	srv, err := a.store.Get(id)
 	if err != nil {
@@ -77,10 +54,6 @@ func (a *API) Preflight(id string) (PreflightResult, error) {
 
 	running := a.manager.IsRunning(id)
 
-	// ── 1. ПОРТ ────────────────────────────────────────────────────────
-	// Найдорожча й найчастіша помилка: «порт зайнятий» (чи навпаки —
-	// хибне «вільно»). Запущений сервер уже тримає свій порт — тоді
-	// перевірку не робимо (він і так працює).
 	if !running {
 		port := a.effectiveServerPort(srv)
 		if check := CheckPortFree(port, a.store.LoadAll(), id, a.manager.IsRunning); !check.Free {
@@ -94,12 +67,11 @@ func (a *API) Preflight(id string) (PreflightResult, error) {
 				Message:   fmt.Sprintf("Порт %d зайнятий: %s", port, holder),
 				Hint:      "Зупиніть процес, що тримає порт, або змініть server-port у вкладці «Властивості».",
 				Fatal:     true,
-				Ignorable: false, // порт НІКОЛИ не ігнорується
+				Ignorable: false,
 			})
 		}
 	}
 
-	// ── 2. RAM ─────────────────────────────────────────────────────────
 	if !running {
 		ramCheck := CheckRAM(srv.RAMMB, a.getUsedRAM())
 		if !ramCheck.Ok {
@@ -114,13 +86,8 @@ func (a *API) Preflight(id string) (PreflightResult, error) {
 		}
 	}
 
-	// ── 3. JAVA ────────────────────────────────────────────────────────
-	// Рекомендована версія за MC-версією: розбіжність — типова причина
-	// «UnsupportedClassVersion» / «class file version does not match».
 	if srv.MCVersion != "" {
 		if rec := JavaMajorForVersion(srv.MCVersion); rec > 0 && srv.JavaMajor > 0 && rec != srv.JavaMajor {
-			// Старша Java зазвичай сумісна (Java 21 запускає те, що й 17),
-			// небезпечною є ЛИШЕ старша за рекомендовану.
 			if srv.JavaMajor < rec {
 				add(ServerWarning{
 					Kind:      WarnKindJava,
@@ -143,7 +110,6 @@ func (a *API) Preflight(id string) (PreflightResult, error) {
 		})
 	}
 
-	// ── 4. EULA ────────────────────────────────────────────────────────
 	if srv.Core != CoreVelocity {
 		eulaPath := filepath.Join(srv.Dir, "eula.txt")
 		ok := false
@@ -162,8 +128,6 @@ func (a *API) Preflight(id string) (PreflightResult, error) {
 		}
 	}
 
-	// ── 5. ДИСК ────────────────────────────────────────────────────────
-	// Світ + логи + бекапи можуть з'їсти гігабайти: попереджуємо ЗАЗДАЛЕГІДЬ.
 	if !running {
 		if free := sysinfo.Collect(srv.Dir).FreeDiskMB; free > 0 && free < 2048 {
 			add(ServerWarning{
@@ -177,7 +141,6 @@ func (a *API) Preflight(id string) (PreflightResult, error) {
 		}
 	}
 
-	// ── 6. ЯДРО ────────────────────────────────────────────────────────
 	if !CoreInstalled(srv) {
 		add(ServerWarning{
 			Kind:      WarnKindCore,
@@ -188,7 +151,6 @@ func (a *API) Preflight(id string) (PreflightResult, error) {
 		})
 	}
 
-	// ── 7. МИНУЛИЙ КРАШ ────────────────────────────────────────────────
 	if st := a.manager.GetStatus(id); st.Status == "crashed" || st.Status == "error" {
 		msg := "Попередній запуск цього сервера завершився аварійно"
 		if st.LastError != "" {

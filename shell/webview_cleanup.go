@@ -6,10 +6,7 @@ import (
 	"os"
 )
 
-// cleanupWebViewCaches runs before WebView2 opens the profile. Only disposable
-// caches are removed; cookies, local storage and installed browser components
-// must survive. OpenRoot confines traversal even if a directory is a junction.
-// Locked files are reported and retried on the next launch.
+// cleanupWebViewCaches runs before WebView2 opens the profile.
 func cleanupWebViewCaches(profile string) error {
 	root, err := os.OpenRoot(profile)
 	if os.IsNotExist(err) {

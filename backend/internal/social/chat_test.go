@@ -62,7 +62,6 @@ func TestChatHistoryParsing(t *testing.T) {
 	if !page.HasMore {
 		t.Fatal("hasMore не розібрано")
 	}
-	// Сміттєвий fromAccountId ("bad") відкинуто.
 	if len(page.Messages) != 2 {
 		t.Fatalf("повідомлень %d, очікували 2", len(page.Messages))
 	}
@@ -91,7 +90,6 @@ func fakeKeyServer(self string, ownPub string, peers map[string]string, counter 
 }
 
 func TestChatCryptoEndToEnd(t *testing.T) {
-	// Дві незалежні пари ключів (два гравці).
 	ksA := NewKeyStore(filepath.Join(t.TempDir(), "a"))
 	ksB := NewKeyStore(filepath.Join(t.TempDir(), "b"))
 	cryptA := NewChatCrypto(ksA, NewClient(nil))
@@ -109,7 +107,6 @@ func TestChatCryptoEndToEnd(t *testing.T) {
 	cryptA.client = NewClient(fakeKeyServer(aID, keys[aID], keys, &calls))
 	cryptB.client = NewClient(fakeKeyServer(bID, keys[bID], keys, &calls))
 
-	// A → B.
 	text := "привіт з E2E 🔐"
 	ct, nonce, err := cryptA.encryptE2E(bID, text)
 	if err != nil {
@@ -123,7 +120,6 @@ func TestChatCryptoEndToEnd(t *testing.T) {
 		t.Fatalf("отримано %q", got)
 	}
 
-	// Ключ друга кешується: повторне шифрування не робить нових запитів.
 	before := atomic.LoadInt32(&calls)
 	if _, _, err := cryptA.encryptE2E(bID, "ще одне"); err != nil {
 		t.Fatal(err)

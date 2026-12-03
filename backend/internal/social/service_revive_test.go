@@ -9,9 +9,7 @@ import (
 	"time"
 )
 
-// Регрес: presence-WS зупиняється назавжди на першому not_logged_in (напр. VPS відповів 401 через
-// збій БД). HTTP-опитування друзів потім відновлюється, тож «друзі видно, а чат/групи — без входу»,
-// доки не створять новий Service. Опитування має само піднімати WS, коли сесія знову жива.
+// Регрес: presence-WS зупиняється назавжди на першому not_logged_in.
 func TestServiceRevivesStoppedWebSocket(t *testing.T) {
 	w := &fakeWorker{
 		friends: []string{fr(idFriend, "bob")},
@@ -45,13 +43,34 @@ func TestServiceRevivesStoppedWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// WS-цикл вийшов на not_logged_in і лишається вимкненим, поки сесії немає.
 	time.Sleep(200 * time.Millisecond)
 	if c := svc.Snapshot().Conn; c == ConnOnline {
 		t.Fatalf("без сесії WS не має бути онлайн: %v", c)
 	}
 
-	// Сесія відновилась (сервер ожив) — без нового Service WS має піднятись сам.
 	broken.Store(false)
 	waitFor(t, "WS піднявся сам", func() bool { return svc.Snapshot().Conn == ConnOnline })
+}
+
+// Регрес: токена при Start не було → Me порожній назавжди, і чати писали «Потрібен вхід».
+func TestServiceMeFallsBackToLocalAccount(t *testing.T) {
+	ws := newWSHarness(t)
+	svc := NewService(Deps{
+		Request:         func(string, string, []byte) (*http.Response, error) { return nil, ErrNotConnected },
+		Token:           func() (string, error) { return "", ErrNotLoggedIn },
+		Me:              func() string { return idMe },
+		WSURL:           ws.url(),
+		Emit:            func(string, any) {},
+		allowInsecureWS: true,
+	})
+	t.Cleanup(svc.Stop)
+	if err := svc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.RemoteSelf(); got != idMe {
+		t.Fatalf("Me має братися з локального акаунта, а є %q", got)
+	}
+	if _, err := svc.ChatHistory(idFriend, 0, 10); err == ErrNotLoggedIn {
+		t.Fatal("чат не повинен казати not_logged_in, коли акаунт є локально")
+	}
 }

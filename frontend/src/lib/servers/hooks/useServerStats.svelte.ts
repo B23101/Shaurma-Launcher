@@ -1,6 +1,3 @@
-// ── useServerStats — жива статистика CPU/RAM/гравці (runes-хук) ─────────
-// Поки сервер запущено — раз/секунду тягне GetServerStats(); зупиняється й
-// скидає значення, щойно сервер не running.
 import { App } from '../../wails'
 import type { ServerLiveStats } from '../../types'
 
@@ -8,10 +5,7 @@ export interface LiveServerStats {
   readonly stats: ServerLiveStats | null
 }
 
-/**
- * getId — поточний serverId, isRunning — чи варто зараз опитувати
- * бекенд (обидва як функції, щоб хук реагував на їхню зміну реактивно).
- */
+// getId — поточний serverId, isRunning — чи варто зараз опитувати бекенд (обидва як функції, щоб хук реагував на їхню зміну реактивно).
 export function useServerStats(getId: () => string, isRunning: () => boolean): LiveServerStats {
   const state = $state<{ stats: ServerLiveStats | null }>({ stats: null })
 

@@ -1,9 +1,4 @@
-// api.go — Wails API-методи P2P-модуля. Реєструються в App (backend/app.go)
-// і викликаються з фронтенду через Bridge.Invoke (backend/wails.ts).
-//
-// Тут зібрано ВСЮ державну логіку модуля: активні хости, гостьовий слухач,
-// локальна книга зайнятих адрес (store.go) і UDP-тунель голосу. App-шар
-// лише прокидає виклики й додає перевірку налаштувань/акаунта.
+// api.go — Wails API-методи P2P-модуля.
 package p2p
 
 import (
@@ -11,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/crashguard"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,76 +15,50 @@ import (
 	"shaurma-launcher-backend/internal/launchlog"
 )
 
-// ControlURL — адреса власного Headscale-сервера. Захардкоджено так само,
-// як cdnBaseURL у internal/update: це публічна адреса контрольного сервера
-// (секретом є лише auth key на кожну сесію).
+// ControlURL — запасна адреса Headscale-сервера. Справжню називає сервер у відповіді /p2p/auth-key
+// (resolveControlURL), щоб її можна було змінити (порт, домен) без нового релізу лаунчера.
 const ControlURL = "https://vpn.shaurma-launcher.org"
 
-// PlaySuffix — суфікс домену, який гравець вводить у Direct Connect:
-// "<адреса>.play.shaurma-launcher.org". DNS-wildcard "*.play" резолвиться в
-// guestExternalAddr (127.0.0.2), а порт — стандартний Minecraft-порт 25565.
+// PlaySuffix — суфікс домену, який гравець вводить у Direct Connect: "<адреса>.play.shaurma-launcher.org".
 const PlaySuffix = "play.shaurma-launcher.org"
 
 // ClaimResult — стан після спроби застовбити адресу.
 type ClaimResult struct {
-	Subdomain string `json:"subdomain"` // "prlool-482917" (без суфікса .play...)
-	Address   string `json:"address"`   // "<subdomain>.play.shaurma-launcher.org"
-	// Reused — адресу взято з локальної книги (вона вже була застовблена),
-	// а не зайнято заново. UI може написати «адреса вже була у вас».
-	Reused bool `json:"reused"`
+	Subdomain string `json:"subdomain"`
+	Address   string `json:"address"`
+	Reused    bool   `json:"reused"`
 }
 
 // HostStatus — стан хостингу для фронтенду (одна картка = одна адреса).
 type HostStatus struct {
-	Active bool `json:"active"`
-	// Subdomain — повна адреса без суфікса ("prlool-482917"). Потрібна, щоб
-	// фронтенд знав, яку саме картку зупиняти (мультихостинг).
-	Subdomain string `json:"subdomain"`
-	Address   string `json:"address"` // "<subdomain>.play.shaurma-launcher.org"
-	// UDPPort — порт, на якому РЕАЛЬНО піднявся UDP-тунель. Порожній =
-	// голос через P2P не тунелюється.
-	UDPPort string `json:"udpPort,omitempty"`
-	// UDPError — чому UDP-тунель НЕ піднявся (порт зайнятий тощо). Порожній
-	// = ок або UDP не вмикали.
-	UDPError string `json:"udpError,omitempty"`
-	// PlayerCount — скільки гостей зараз під'єднано (для бейджа в UI).
+	Active      bool   `json:"active"`
+	Subdomain   string `json:"subdomain"`
+	Address     string `json:"address"`
+	UDPPort     string `json:"udpPort,omitempty"`
+	UDPError    string `json:"udpError,omitempty"`
 	PlayerCount int    `json:"playerCount"`
 	Error       string `json:"error,omitempty"`
-	// Disabled — тунель вимкнено адміном (запит повернув disabled).
-	Disabled bool `json:"disabled,omitempty"`
-	// Access — чинний режим доступу кімнати (all/accounts/friends/list).
-	Access string `json:"access,omitempty"`
-	// ActiveCount/MaxCount — скільки P2P-серверів уже підняті і хард-ліміт,
-	// щоб UI показав "2/3".
-	ActiveCount int `json:"activeCount"`
-	MaxCount    int `json:"maxCount"`
+	Disabled    bool   `json:"disabled,omitempty"`
+	Access      string `json:"access,omitempty"`
+	ActiveCount int    `json:"activeCount"`
+	MaxCount    int    `json:"maxCount"`
 }
 
 // API — контекст P2P-модуля.
 type API struct {
 	dataDir string
-	token   func() string // update.Token
-	baseURL func() string // update.CDNBaseURL
-	// auth — JWT+HWID акаунта для запитів до вузла (SetAuth; nil = анонімно). Ставиться один раз
-	// при старті лаунчера, тож читається без замка.
-	auth AuthFunc
+	token   func() string
+	baseURL func() string
+	auth    AuthFunc
 
-	mu sync.Mutex
-	// hosts — активні хостингові сесії ЦЬОГО лаунчера, ключ — subdomain.
-	// Мультихостинг: кілька збірок одночасно, кожна зі своєю tsnet-нодою.
+	mu          sync.Mutex
 	hosts       map[string]*HostSession
-	ownerSecret string // кешований локальний секрет, читається лінькво
+	ownerSecret string
 
-	// book — локальна книга зайнятих адрес (store.go). Завантажується
-	// лінькво й тримається в пам'яті; кожна зміна одразу пишеться на диск.
 	book       *addressBook
 	bookLoaded bool
 
-	// OnHostStopped — тунель зупинено не користувачем (оренду забрано / співхоста відкликано). App
-	// перетворює це на подію для UI.
-	OnHostStopped func(subdomain, reason string)
-	// OnDisabledJoin — P2P вимкнено, а гравець пробує зайти на P2P-адресу
-	// (disabled_notice.go). App показує вікно з пропозицією увімкнути P2P.
+	OnHostStopped  func(subdomain, reason string)
 	OnDisabledJoin func(address string)
 
 	guest        *GuestService
@@ -116,8 +86,7 @@ func (a *API) lobbyClient() *LobbyClient {
 	return NewLobbyClient(a.baseURL(), a.token()).WithAuth(a.auth)
 }
 
-// ownerSecretValue повертає (і за потреби генерує+зберігає) локальний
-// секрет власника. Кешується в пам'яті після першого читання диску.
+// ownerSecretValue повертає (і за потреби генерує+зберігає) локальний секрет власника.
 func (a *API) ownerSecretValue() (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -133,7 +102,6 @@ func (a *API) ownerSecretValue() (string, error) {
 }
 
 // bookLocked повертає книгу адрес, читаючи її з диска при першому зверненні.
-// ЛИШЕ з-під a.mu.
 func (a *API) bookLocked() (*addressBook, error) {
 	if a.bookLoaded {
 		return a.book, nil
@@ -147,7 +115,7 @@ func (a *API) bookLocked() (*addressBook, error) {
 	return book, nil
 }
 
-// saveBookLocked пише книгу на диск. ЛИШЕ з-під a.mu.
+// saveBookLocked пише книгу на диск.
 func (a *API) saveBookLocked() error {
 	if a.book == nil {
 		return nil
@@ -157,19 +125,15 @@ func (a *API) saveBookLocked() error {
 
 // P2PStatus — стан доступності P2P для UI.
 type P2PStatus struct {
-	Configured bool   `json:"configured"`
-	RoomDomain string `json:"roomDomain,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	// DisabledByUser — вимкнено в налаштуваннях лаунчера.
-	DisabledByUser bool `json:"disabledByUser"`
-	// AccountOK — чи є активний Shaurma/ліцензійний акаунт. Потрібен ЛИШЕ для хостингу
-	// (адреси прив'язуються до акаунта). Приєднання як гість працює і без акаунта.
-	AccountOK     bool   `json:"accountOk"`
-	AccountReason string `json:"accountReason,omitempty"`
+	Configured     bool   `json:"configured"`
+	RoomDomain     string `json:"roomDomain,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	DisabledByUser bool   `json:"disabledByUser"`
+	AccountOK      bool   `json:"accountOk"`
+	AccountReason  string `json:"accountReason,omitempty"`
 }
 
-// GetStatus повертає стан P2P. Мережева помилка НЕ трактується як
-// «вимкнено»: інакше тимчасовий збій мережі виглядав би як відсутність фічі.
+// GetStatus повертає стан P2P.
 func (a *API) GetStatus(disabledByUser bool, accountOK bool, accountReason string) P2PStatus {
 	st := P2PStatus{AccountOK: accountOK, AccountReason: accountReason}
 	if disabledByUser {
@@ -177,9 +141,6 @@ func (a *API) GetStatus(disabledByUser bool, accountOK bool, accountReason strin
 		st.Reason = "P2P вимкнено в налаштуваннях лаунчера (Налаштування → Основне)"
 		return st
 	}
-	// accountOK стосується ЛИШЕ хостингу (адреси прив'язуються до акаунта). Приєднання (гість)
-	// акаунта не потребує, тож стан сервера перевіряємо завжди — інакше гість без акаунта
-	// бачив би «P2P недоступний» і не міг би під'єднатись.
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	remote, err := a.lobbyClient().FetchStatus(ctx)
@@ -195,10 +156,7 @@ func (a *API) GetStatus(disabledByUser bool, accountOK bool, accountReason strin
 	return st
 }
 
-// ── Книга зайнятих адрес ───────────────────────────────────────────────
-
-// ListClaimedAddresses повертає адреси, зайняті під цим акаунтом (для UI:
-// гравець бачить свої адреси й не мусить займати нову щораза).
+// ListClaimedAddresses повертає адреси, зайняті під цим акаунтом.
 func (a *API) ListClaimedAddresses(accountID string) []ClaimedAddress {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -206,27 +164,24 @@ func (a *API) ListClaimedAddresses(accountID string) []ClaimedAddress {
 	if err != nil {
 		return nil
 	}
-	// Адреси — ВЛАСНІСТЬ ЛАУНЧЕРА (секрет власника лежить у ньому), а не акаунта: усі акаунти
-	// бачать той самий список, тож перемикання акаунта не «губить» збережені адреси й не
-	// ламає хостинг. accountID лишається в підписі для сумісності. Тимчасові (tmp0..tmp9) у
-	// збережені не потрапляють — див. tempaddr.go.
 	_ = accountID
 	return book.listAll()
 }
 
-// ClaimP2PAddress застовблює адресу на основі базової назви. ЯКЩО адреса з
-// цією базовою назвою вже зайнята ЦИМ САМИМ акаунтом — повертаємо її без
-// жодного мережевого запиту (саме це виправляє баг «щораза нова адреса»).
+// ClaimP2PAddress застовблює адресу на основі базової назви.
 func (a *API) ClaimP2PAddress(baseName, accountID, label string) (ClaimResult, error) {
 	return a.ClaimP2PAddressAccess(baseName, accountID, label, "")
 }
 
 // ClaimP2PAddressAccess — те саме з початковим режимом доступу нової адреси (порожньо = типовий).
-// Для вже наявної адреси режим не змінюється: його міняє SetAccess.
 func (a *API) ClaimP2PAddressAccess(baseName, accountID, label, access string) (ClaimResult, error) {
 	if existing, ok := a.findClaimed(baseName, accountID); ok {
-		// Адреса вже наша — повертаємо її і ЗАКРІПЛЮЄМО за цим сервером
-		// (label), щоб віджет саме цього сервера її й показував.
+		a.mu.Lock()
+		busy := a.hostedForOtherLocked(existing, label)
+		a.mu.Unlock()
+		if busy {
+			return ClaimResult{}, errAddressHostedForOther(existing.Subdomain)
+		}
 		a.bindClaimed(existing.Subdomain, label)
 		return ClaimResult{Subdomain: existing.Subdomain, Address: existing.Address(), Reused: true}, nil
 	}
@@ -277,8 +232,7 @@ func (a *API) findClaimed(baseName, accountID string) (ClaimedAddress, bool) {
 	return book.find(baseName, accountID)
 }
 
-// touchClaimed оновлює LastUsedAt адреси в книзі (при повторному
-// використанні).
+// touchClaimed оновлює LastUsedAt адреси в книзі (при повторному використанні).
 func (a *API) touchClaimed(subdomain string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -290,10 +244,7 @@ func (a *API) touchClaimed(subdomain string) {
 	_ = a.saveBookLocked()
 }
 
-// bindClaimed закріплює адресу за конкретним сервером (label) і оновлює
-// час використання. Саме мітка пов'язує збережену адресу з сервером, тож
-// після перезапуску лаунчера віджет цього сервера одразу підхопить свою
-// адресу, а не проситиме зайняти нову.
+// bindClaimed закріплює адресу за конкретним сервером (label) і оновлює час використання.
 func (a *API) bindClaimed(subdomain, label string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -306,14 +257,7 @@ func (a *API) bindClaimed(subdomain, label string) {
 	_ = a.saveBookLocked()
 }
 
-// AssignClaimedAddress закріплює вже зайняту адресу за конкретним сервером
-// (label). Використовується, коли гравець у списку збережених адрес обрав
-// AssignClaimedAddress призначає вже застовбену адресу (з книги) конкретному
-// серверу — коли гравець хоче використати для цього сервера не «свою»
-// базову назву, а іншу вже зайняту адресу. Адреса належить ЛАУНЧЕРУ
-// (owner-secret, спільний для всіх акаунтів цієї інсталяції), а не
-// окремому акаунту, тож перевірки власності акаунта тут більше немає —
-// див. коментар над addressBook.find() у store.go.
+// AssignClaimedAddress закріплює вже зайняту адресу за конкретним сервером (label).
 func (a *API) AssignClaimedAddress(subdomain, label, accountID string) error {
 	subdomain = strings.ToLower(strings.TrimSpace(subdomain))
 	if subdomain == "" {
@@ -332,15 +276,15 @@ func (a *API) AssignClaimedAddress(subdomain, label, accountID string) error {
 	if IsTempAddress(addr) {
 		return fmt.Errorf("p2p: %s — тимчасова адреса запрошення, закріпити її за сервером не можна", subdomain)
 	}
-	// Власність підтверджується секретом лаунчера (сервер), а не поточним акаунтом: адреса,
-	// застовбана під іншим акаунтом цього ж лаунчера, призначається без обмежень.
+	if a.hostedForOtherLocked(addr, label) {
+		return errAddressHostedForOther(subdomain)
+	}
 	book.bind(subdomain, label)
 	book.touch(subdomain, time.Now())
 	return a.saveBookLocked()
 }
 
 // forgetClaimedErr — як forgetClaimed, але повертає помилку збереження книги.
-// Порівняння без урахування регістру.
 func (a *API) forgetClaimedErr(subdomain string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -369,19 +313,7 @@ func (a *API) forgetClaimed(subdomain string) {
 	}
 }
 
-// ── Host ────────────────────────────────────────────────────────────────
-
-// StartP2PHost піднімає хостинг LAN-світу на вказаному порту під уже
-// застовбленою адресою.
-//
-// TCP-порт = minecraftPort (порт сервера). udpPort — порт UDP-тунелю
-// (0 = UDP вимкнено); UI ставить порт сервера за замовчуванням, користувач
-// може змінити на будь-який.
-// accountID/ownerName — для прив'язки адреси й показу власника в адмінці.
-//
-// Якщо lobby відповів 404 (адреса протухла) — автоматично займаємо свіжу
-// адресу з тією самою базовою назвою і пробуємо ще раз: гравцю не потрібно
-// вручну перезаймати адресу після 30-денної паузи.
+// StartP2PHost піднімає хостинг LAN-світу на вказаному порту під уже застовбленою адресою.
 func (a *API) StartP2PHost(minecraftPort, subdomain string, udpPort int, accountID, ownerName string) (HostStatus, error) {
 	if err := validateHostPorts(minecraftPort, udpPort); err != nil {
 		return HostStatus{Error: err.Error()}, err
@@ -410,9 +342,6 @@ func (a *API) StartP2PHost(minecraftPort, subdomain string, udpPort int, account
 
 	session, err := a.startLeasedSession(minecraftPort, subdomain, udpPort, secret, ownerName)
 	if err != nil {
-		// Адреса протухла в lobby — займаємо свіжу з тією ж базою і
-		// повторюємо один раз. Секрет і акаунт ті самі, тож для гравця це
-		// виглядає як «просто запрацювало».
 		if errors.Is(err, ErrAddressNotFound) {
 			fresh, ferr := a.reclaimAddress(subdomain, accountID)
 			if ferr != nil {
@@ -429,7 +358,6 @@ func (a *API) StartP2PHost(minecraftPort, subdomain string, udpPort int, account
 	}
 
 	a.mu.Lock()
-	// Друга перевірка ліміту/дублікату під замком — на випадок гонки.
 	if _, already := a.hosts[subdomain]; already || len(a.hosts) >= MaxConcurrentRooms {
 		a.mu.Unlock()
 		session.Close()
@@ -454,9 +382,7 @@ func (a *API) StartP2PHost(minecraftPort, subdomain string, udpPort int, account
 	}, nil
 }
 
-// startLeasedSession бере оренду кімнати (host-start) і піднімає хост-сесію з її токеном. Для кімнати без
-// співхостів оренда не потрібна (shared=false → токен порожній). 409 p2p_room_busy повертається як помилка
-// «хостить <імʼя>». Якщо підйом не вдався — оренду віддаємо назад.
+// startLeasedSession бере оренду кімнати (host-start) і піднімає хост-сесію з її токеном.
 func (a *API) startLeasedSession(minecraftPort, subdomain string, udpPort int, secret, ownerName string) (*HostSession, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	lease, err := a.lobbyClient().HostStart(ctx, subdomain, secret)
@@ -492,8 +418,7 @@ func (a *API) handleHostRevoked(s *HostSession, cause error) {
 	a.dropHost(s, reason)
 }
 
-// RevokeHostByAddress — WS-кадр p2p_host_revoked: негайно зупиняє тунель кімнати (address — з суфіксом
-// або без).
+// RevokeHostByAddress — WS-кадр p2p_host_revoked: негайно зупиняє тунель кімнати (address — з суфіксом або без).
 func (a *API) RevokeHostByAddress(address, reason string) {
 	address = strings.ToLower(strings.TrimSpace(address))
 	if address == "" {
@@ -525,8 +450,8 @@ func (a *API) dropHost(s *HostSession, reason string) {
 	delete(a.hosts, s.Subdomain)
 	cb := a.OnHostStopped
 	a.mu.Unlock()
-	// Роль уже не наша: offline/stop не робимо (стер би IP нового хоста), лише гасимо ноду.
 	go func() {
+		defer crashguard.Recover("dropHost")
 		_ = s.Close()
 		if cb != nil {
 			cb(s.Subdomain, reason)
@@ -564,15 +489,7 @@ func (a *API) startHostSession(minecraftPort, subdomain string, udpPort int, sec
 	})
 }
 
-// reclaimAddress займає свіжу адресу з тією самою базовою назвою (для
-// авто-відновлення після 404) і оновлює локальну книгу.
-//
-// Стару адресу на сервері явно звільняємо (best-effort): інакше вона
-// (хоч і 404-ить на host-update/join) лишається в D1 з давнім
-// last_active_at і ще до 30 днів рахується проти MAX_ACTIVE_CLAIMS цього
-// ownerSecret. Кожне таке "тихе" авто-перезайняття без release назавжди
-// займало один із 5 слотів — саме це й призводило до "p2p: забагато
-// спроб" на цілком новому /p2p/claim, хоч активна була лише одна адреса.
+// reclaimAddress займає свіжу адресу з тією самою базовою назвою.
 func (a *API) reclaimAddress(oldSubdomain, accountID string) (string, error) {
 	baseName := baseNameOf(oldSubdomain)
 	secret, err := a.ownerSecretValue()
@@ -586,11 +503,6 @@ func (a *API) reclaimAddress(oldSubdomain, accountID string) (string, error) {
 		return "", fmt.Errorf("p2p: не вдалося перезайняти адресу: %w", err)
 	}
 
-	// Best-effort: стара адреса вже 404-ила (протухла/видалена), тож
-	// release тут майже завжди no-op на сервері. Якщо він сам впаде
-	// (мережа, чи запис уже зник) — не валимо весь reclaim через це,
-	// інакше гравець втратив би щойно отриману нову адресу через
-	// побічну помилку прибирання старої.
 	releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 8*time.Second)
 	if rerr := a.lobbyClient().Release(releaseCtx, oldSubdomain, secret); rerr != nil {
 		launchlog.Error("p2p-reclaim", "не вдалося звільнити протухлу адресу %s: %v", oldSubdomain, rerr)
@@ -623,9 +535,7 @@ func baseNameOf(subdomain string) string {
 	return subdomain
 }
 
-// udpPortString — 0 = «не задано» (порожній рядок). Значення поза 1..65535
-// сюди не доходять: validateHostPorts відхиляє їх ДО запуску з явною
-// помилкою, а не мовчки вимикає UDP.
+// udpPortString — 0 = «не задано» (порожній рядок).
 func udpPortString(port int) string {
 	if port == 0 {
 		return ""
@@ -633,8 +543,7 @@ func udpPortString(port int) string {
 	return strconv.Itoa(port)
 }
 
-// validateHostPorts — строга перевірка портів з UI. Жодних тихих підмін:
-// некоректний порт = помилка користувачу.
+// validateHostPorts — строга перевірка портів з UI.
 func validateHostPorts(minecraftPort string, udpPort int) error {
 	mp, err := strconv.Atoi(strings.TrimSpace(minecraftPort))
 	if err != nil || mp < 1 || mp > 65535 {
@@ -646,10 +555,7 @@ func validateHostPorts(minecraftPort string, udpPort int) error {
 	return nil
 }
 
-// LocalHostPort повертає локальний TCP-порт гри, якщо цю адресу хостить
-// САМЕ цей лаунчер (той самий ПК). Використовується гостьовим слухачем,
-// щоб піти напряму на 127.0.0.1:<порт>, коли гравець відкриває свою ж
-// P2P-адресу, а не крутити пакети через tsnet «до себе».
+// LocalHostPort повертає локальний TCP-порт гри, якщо цю адресу хостить саме цей лаунчер (той самий ПК).
 func (a *API) LocalHostPort(subdomain string) (string, bool) {
 	subdomain = strings.ToLower(strings.TrimSpace(subdomain))
 	a.mu.Lock()
@@ -661,9 +567,7 @@ func (a *API) LocalHostPort(subdomain string) (string, bool) {
 	return host.LocalPort, true
 }
 
-// LocalHostUDPPort — UDP-порт голосу, який публікує ЛОКАЛЬНА хост-сесія цієї
-// адреси (той самий ПК). Порожньо/false — адреса чужа або голос вимкнено.
-// Гість по ньому спрямовує голос напряму на 127.0.0.1:<порт> (без tsnet).
+// LocalHostUDPPort — UDP-порт голосу, який публікує локальна хост-сесія цієї адреси (той самий ПК).
 func (a *API) LocalHostUDPPort(subdomain string) (string, bool) {
 	subdomain = strings.ToLower(strings.TrimSpace(subdomain))
 	a.mu.Lock()
@@ -678,9 +582,30 @@ func (a *API) LocalHostUDPPort(subdomain string) (string, bool) {
 	return "", false
 }
 
+func (a *API) hostedForOtherLocked(addr ClaimedAddress, label string) bool {
+	if addr.Label == "" || addr.Label == label {
+		return false
+	}
+	_, hosted := a.hosts[strings.ToLower(strings.TrimSpace(addr.Subdomain))]
+	return hosted
+}
+
+func errAddressHostedForOther(subdomain string) error {
+	return fmt.Errorf("p2p: адреса %s зараз працює для іншого сервера — спершу зупини його P2P", subdomain)
+}
+
+// HostLocalPort — локальний порт гри, який обслуговує активна хост-сесія цієї адреси ("" — сесії немає).
+func (a *API) HostLocalPort(subdomain string) string {
+	subdomain = strings.ToLower(strings.TrimSpace(subdomain))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if h, ok := a.hosts[subdomain]; ok {
+		return h.LocalPort
+	}
+	return ""
+}
+
 // StopP2PHost закриває конкретну хост-сесію за її subdomain (якщо є).
-// Адреса лишається застовбленою (і в lobby, і в локальній книзі) — щоб
-// звільнити, використовуйте ReleaseP2PAddress.
 func (a *API) StopP2PHost(subdomain string) error {
 	subdomain = strings.ToLower(strings.TrimSpace(subdomain))
 	a.mu.Lock()
@@ -695,8 +620,7 @@ func (a *API) StopP2PHost(subdomain string) error {
 	return a.stopHostSession(host)
 }
 
-// HasActiveSessions — чи лаунчер зараз обслуговує P2P: хоститься хоч одна кімната або гостьовий
-// слухач тримає живі кімнати. Тоді закриття вікна має ховати лаунчер у трей, а не гасити процес.
+// HasActiveSessions — чи лаунчер зараз обслуговує P2P.
 func (a *API) HasActiveSessions() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -706,7 +630,7 @@ func (a *API) HasActiveSessions() bool {
 	return a.guest != nil && a.guest.ActiveRoomCount() > 0
 }
 
-// StopAllP2PHosts зупиняє УСІ активні хостингові сесії (закриття лаунчера).
+// StopAllP2PHosts зупиняє усі активні хостингові сесії (закриття лаунчера).
 func (a *API) StopAllP2PHosts() error {
 	a.mu.Lock()
 	hosts := a.hosts
@@ -722,13 +646,12 @@ func (a *API) StopAllP2PHosts() error {
 	return firstErr
 }
 
-// stopHostSession — спершу повідомляємо лобі «IP більше не дійсний», і лише
-// потім гасимо tsnet-ноду. Best-effort.
+// stopHostSession — спершу повідомляємо лобі «IP більше не дійсний», і лише потім гасимо tsnet-ноду.
 func (a *API) stopHostSession(host *HostSession) error {
 	if host.Subdomain != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		if tok := host.SessionToken(); tok != "" {
-			_ = a.lobbyClient().HostStop(ctx, host.Subdomain, tok) // віддає оренду і стирає IP
+			_ = a.lobbyClient().HostStop(ctx, host.Subdomain, tok)
 		} else if secret, err := a.ownerSecretValue(); err == nil {
 			_ = a.lobbyClient().HostOffline(ctx, host.Subdomain, secret)
 		}
@@ -745,8 +668,6 @@ func (a *API) GetP2PHostStatus(subdomain string) HostStatus {
 	host, ok := a.hosts[subdomain]
 	count := len(a.hosts)
 	if !ok {
-		// Навіть коли хостинг не запущено, показуємо ПОВНУ адресу: гравець
-		// має бачити, яку саме адресу він роздаватиме, ще до старту.
 		st := HostStatus{Active: false, Subdomain: subdomain, ActiveCount: count, MaxCount: MaxConcurrentRooms}
 		if subdomain != "" {
 			st.Address = subdomain + "." + PlaySuffix
@@ -767,7 +688,7 @@ func (a *API) GetP2PHostStatus(subdomain string) HostStatus {
 	}
 }
 
-// ListP2PHosts повертає стан УСІХ активних хостингових сесій (мультихостинг).
+// ListP2PHosts повертає стан усіх активних хостингових сесій (мультихостинг).
 func (a *API) ListP2PHosts() []HostStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -790,8 +711,7 @@ func (a *API) ListP2PHosts() []HostStatus {
 	return out
 }
 
-// HostConnections повертає, ХТО зараз під'єднаний до конкретного хоста і з
-// яким пінгом (для UI власника: "у мене в мережі: Steve, 42 ms").
+// HostConnections повертає список підключень із пінгом і маршрутом для UI хоста.
 func (a *API) HostConnections(subdomain string) []HostConnection {
 	a.mu.Lock()
 	host := a.hosts[strings.ToLower(strings.TrimSpace(subdomain))]
@@ -799,31 +719,19 @@ func (a *API) HostConnections(subdomain string) []HostConnection {
 	if host == nil {
 		return nil
 	}
-	return host.Connections()
+	return host.connectionsWithRoutes()
 }
-
-// ── UDP-тунель гостя (голосовий чат) ─────────────────────────────────
-// Гість нічого не вмикає і не налаштовує: щойно кімната, до якої він
-// заходить, повідомляє, що хост опублікував UDP (room.UDPPort), гість
-// сам піднімає локальні слухачі (guest.go: setLastRoom → ensureVoiceAuto
-// / ensureTunnelListener). Лишається тільки статус для UI-діагностики.
 
 // P2PUDPStatus — стан UDP-тунелю для UI гостя.
 type P2PUDPStatus struct {
-	Enabled bool `json:"enabled"`
-	// VoicePort — локальний порт голосового моду (куди шле мод).
-	VoicePort int `json:"voicePort"`
-	// TunnelPort — порт тунелю (дорівнює порту сервера хоста).
-	TunnelPort int `json:"tunnelPort,omitempty"`
-	// RoomAddress — "<hostIP>:<tunnelPort>" останньої кімнати.
+	Enabled     bool   `json:"enabled"`
+	VoicePort   int    `json:"voicePort"`
+	TunnelPort  int    `json:"tunnelPort,omitempty"`
 	RoomAddress string `json:"roomAddress,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 }
 
-// SetP2PUDP вмикає/вимикає UDP-тунель голосового чату для гостьової
-// сторони (галочка в UI) на явно вказаному порту. При enabled=true
-// гарантує, що гостьовий сервіс піднятий, і перемикає слухач на
-// voicePort; при enabled=false — просто гасить UDP-слухачі.
+// SetP2PUDP вмикає/вимикає UDP-тунель голосового чату для гостьової сторони.
 func (a *API) SetP2PUDP(enabled bool, voicePort int) error {
 	if enabled {
 		a.mu.Lock()
@@ -868,16 +776,13 @@ func (a *API) GetP2PUDPStatus() P2PUDPStatus {
 	return st
 }
 
-// ReleaseP2PAddress явно звільняє адресу (гравець видаляє свій сервер) — і
-// в lobby, і в локальній книзі, щоб вона не «воскресла» при наступному
-// claim.
+// ReleaseP2PAddress явно звільняє адресу (гравець видаляє свій сервер).
 func (a *API) ReleaseP2PAddress(subdomain string) error {
 	subdomain = strings.ToLower(strings.TrimSpace(subdomain))
 	if subdomain == "" {
 		return fmt.Errorf("p2p: не вказано адресу")
 	}
 
-	// 1) Зупиняємо хост, якщо він працює на цій адресі.
 	a.mu.Lock()
 	host, hosted := a.hosts[subdomain]
 	if hosted {
@@ -888,19 +793,14 @@ func (a *API) ReleaseP2PAddress(subdomain string) error {
 		_ = a.stopHostSession(host)
 	}
 
-	// 2) ЛОКАЛЬНЕ видалення — першим і незалежно від мережі/секрету: раніше будь-яка
-	// помилка lobby (таймаут, 403 після зміни секрету, 404 «вже немає») переривала дію, і
-	// адреса «не видалялась». Тепер вона зникає з книги гарантовано.
 	if err := a.forgetClaimedErr(subdomain); err != nil {
 		return err
 	}
 
-	// 3) Звільнення на lobby — best-effort у фоні (до 15с), щоб UI не чекав. Якщо адреси
-	// там уже немає (404) чи секрет не підходить — це не помилка для користувача:
-	// локальний запис видалено, а протухла адреса на вузлі сама спливе за TTL.
 	secret, serr := a.ownerSecretValue()
 	if serr == nil {
 		go func() {
+			defer crashguard.Recover("ReleaseP2PAddress")
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			_ = a.lobbyClient().Release(ctx, subdomain, secret)
@@ -909,24 +809,17 @@ func (a *API) ReleaseP2PAddress(subdomain string) error {
 	return nil
 }
 
-// ── Guest ───────────────────────────────────────────────────────────────
-
-// EnsureP2PGuestService піднімає фоновий гостьовий слухач, якщо він ще не
-// запущений. Викликається один раз при старті лаунчера.
+// EnsureP2PGuestService піднімає фоновий гостьовий слухач, якщо він ще не запущений.
 func (a *API) EnsureP2PGuestService() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.ensureGuestLocked()
 }
 
-// ensureGuestLocked — власне запуск. Виклик ЛИШЕ з-під a.mu.
+// ensureGuestLocked — власне запуск.
 func (a *API) ensureGuestLocked() error {
-	// Автовідповідач «P2P вимкнено» займає той самий вхід — звільняємо його.
 	a.stopDisabledNoticeLocked()
 	if a.guestStarted {
-		// A failed bind is not a running service. Retry on the next explicit
-		// request after the port/permission issue has been resolved, without
-		// replacing a working listener or interrupting active connections.
 		if a.guestErr != nil && a.guest != nil {
 			a.guestErr = a.guest.Start()
 		}
@@ -946,13 +839,11 @@ func (a *API) ensureGuestLocked() error {
 		LocalHostUDPPort: a.LocalHostUDPPort,
 	})
 	a.guestErr = a.guest.Start()
-	// Прапорець ставимо навіть при помилці (напр. порт зайнятий).
 	a.guestStarted = true
 	return a.guestErr
 }
 
-// StopP2PGuestService зупиняє гостьовий сервіс. Після цього слухач МОЖНА
-// підняти назад — стан повністю скидається.
+// StopP2PGuestService зупиняє гостьовий сервіс.
 func (a *API) StopP2PGuestService() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -970,7 +861,7 @@ func (a *API) stopGuestLocked() error {
 	return guest.Stop()
 }
 
-// SetGuestEnabled застосовує вимикач у налаштуваннях НА ХОДУ.
+// SetGuestEnabled застосовує вимикач у налаштуваннях НА ходу.
 func (a *API) SetGuestEnabled(enabled bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -982,8 +873,7 @@ func (a *API) SetGuestEnabled(enabled bool) error {
 	return a.ensureGuestLocked()
 }
 
-// startDisabledNoticeLocked піднімає автовідповідач на вході P2P (лише коли
-// P2P вимкнено). Зайнятий порт — не помилка для лаунчера: просто без пояснення.
+// startDisabledNoticeLocked піднімає автовідповідач на вході P2P (лише коли P2P вимкнено).
 func (a *API) startDisabledNoticeLocked() {
 	if a.disabledNote != nil {
 		return
@@ -1012,10 +902,7 @@ func errString(err error) string {
 	return err.Error()
 }
 
-// ── Жива діагностика та гаряче перемикання UDP ──────────────────────────
-
-// HostLive — жива картина хоста (див. health.go). withSelfCheck додає запит до lobby
-// («чи резолвиться моя адреса так, як бачить гість»); для частого опитування передавай false.
+// HostLive — жива картина хоста.
 func (a *API) HostLive(subdomain string, withSelfCheck, force bool) HostLive {
 	subdomain = strings.ToLower(strings.TrimSpace(subdomain))
 	a.mu.Lock()
@@ -1027,9 +914,7 @@ func (a *API) HostLive(subdomain string, withSelfCheck, force bool) HostLive {
 	return host.Live(withSelfCheck, force)
 }
 
-// SetHostUDP вмикає/вимикає/перемикає UDP-тунель голосу НА ЗАПУЩЕНОМУ хості — без
-// перезапуску тунелю (udpPort 0 = вимкнути). Якщо хост не запущено — це не помилка: порт
-// просто підхопиться наступним StartP2PHost зі збережених налаштувань.
+// SetHostUDP вмикає/вимикає/перемикає UDP-тунель голосу НА запущеному хості.
 func (a *API) SetHostUDP(subdomain string, udpPort int) (HostStatus, error) {
 	if udpPort < 0 || udpPort > 65535 {
 		return HostStatus{}, fmt.Errorf("p2p: некоректний UDP-порт %d (потрібно 1..65535, 0 = вимкнено)", udpPort)

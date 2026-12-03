@@ -1,10 +1,5 @@
 package social
 
-// blocks.go — блокування акаунтів і профіль співрозмовника-не-друга.
-//
-// Блокування на сервері розриває дружбу й забороняє нові запити та
-// повідомлення в обидва боки; історія чату лишається доступною для читання.
-
 import (
 	"net/http"
 	"net/url"
@@ -128,8 +123,7 @@ type UserHit struct {
 	Handle    string `json:"handle,omitempty"`
 }
 
-// SearchUsers — префіксний пошук за ніком або @handle (від 2 символів). Сервер
-// сам відсіює друзів, заблокованих і тих, хто закрив запити в друзі.
+// SearchUsers — префіксний пошук за ніком або @handle (від 2 символів).
 func (c *Client) SearchUsers(query string) ([]UserHit, error) {
 	q := CleanText(query, 32)
 	if len([]rune(q)) < 2 {

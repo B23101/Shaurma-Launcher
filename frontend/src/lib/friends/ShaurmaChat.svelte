@@ -1,54 +1,24 @@
 <script lang="ts">
+  import { errorText } from '../ui/errors'
   import { tip as launcherTip } from './tooltip'
 
-  // ── Чат з другом (Shaurma) ──────────────────────────────────────────
-  // Один діалог. Текст шифрується/розшифровується ЛИШЕ в backend/internal/social —
-  // сюди plaintext приходить уже готовим, ciphertext/nonce ми не тримаємо.
-  //
-  // СТАНИ СВОГО ПОВІДОМЛЕННЯ (видно і на бульбашці, і підписом під останнім):
-  //   sending  — залишили лаунчер, чекаємо підтвердження сервера (chat:ack)
-  //   sent     — сервер прийняв («Надіслано»)
-  //   read     — друг прочитав («Прочитано», лише якщо в нього увімкнено)
-  //   failed   — не надіслано: ЛИШЕ коли сервер явно відмовив (chat:failed / GetChatSendState) → «Повторити»
-  //
-  // МОДИ. Повідомлення з посиланням на Modrinth малюється карткою мода
-  // (modShare.ts). Поділитися можна кнопкою у полі вводу або зі сторінки мода.
-  //
-  // «ЗМІНИТИ». СВОЄ текстове повідомлення можна відредагувати (меню → «Змінити»): текст
-  // підставляється в поле вводу, Enter зберігає, Esc скасовує. Друг бачить нову версію
-  // одразу (chat:edited) і позначку «змінено» біля часу.
-  //
-  // «ВИДАЛИТИ». СВОЄ повідомлення видаляється для всіх: з серверу й у друга (VPS → Worker).
-  // ЧУЖЕ можна лише сховати в себе (у друга воно лишається) — підказка так і називається.
-  //
-  // ЗАКРІПЛЕНІ. До 5 на діалог, спільні для обох. Панель під шапкою: клік переходить до
-  // повідомлення (завантажуючи його, якщо воно далеко) і перемикає на наступне закріплене.
-  //
-  // СКРОЛ (як у Telegram). Відкриваємо на першому непрочитаному (з роздільником «Нові»), а
-  // якщо все прочитане — внизу. Старіше підвантажується саме при прокрутці вгору, новіше —
-  // вниз після переходу до старого повідомлення. Позиція тримається, коли довантажуються
-  // картки модів чи аватари (ResizeObserver), а не «з'їжджає».
-  //
-  // БЕЗПЕКА ВІДОБРАЖЕННЯ. Нік, назва збірки й адреса сервера санітизовані на
-  // бекенді, але UI не довіряє наосліп: жодного {@html}, адреса показується
-  // текстом, помилки — перекладом за кодом, а не сирим текстом сервера.
   import { onMount, onDestroy, tick, untrack } from 'svelte'
   import { fly, fade, scale, slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import { App, on } from '../wails'
-  import { toast } from '../toast.svelte'
-import { windowActive } from '../windowActive.svelte'
+  import { toast } from '../ui/toast.svelte'
+import { windowActive } from '../ui/windowActive.svelte'
   import { t } from '../i18n.svelte'
   import { lastSeenText } from './lastSeen'
   import { tip } from './tooltip'
   import { parseModMessage, loadHidden, saveHidden, loadClearedUpTo, saveClearedUpTo } from './modShare'
-  import { confirmDialog } from '../toast.svelte'
+  import { confirmDialog } from '../ui/toast.svelte'
   import ModCard from './ModCard.svelte'
   import ShareCard from './ShareCard.svelte'
   import { parseShareMessage, parseShareCtl, ctlText, type ShareCtl } from './shareMsg'
   import { shareIn, shareOut, openTransfer } from './shareStore.svelte'
   import InviteCard from './InviteCard.svelte'
-  import UiModal from '../UiModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
   import TempInviteModal from './TempInviteModal.svelte'
   import P2PJoinModal from '../servers/components/P2PJoinModal.svelte'
   import { privateChatApi, type ChatApi, type GroupChatInfo } from './chatApi'
@@ -80,25 +50,16 @@ import { windowActive } from '../windowActive.svelte'
     me: string
     head?: string
     conn?: SocialConn
-    // Усі друзі — для «Запросити у мій світ» (можна запросити кількох одразу).
     allFriends?: SocialFriend[]
-    // false — співрозмовник не друг (колишній або писав першим): без запрошень у світ.
     isFriend?: boolean
-    // Є лише у вузькому режимі (список і діалог не вміщаються разом).
     onBack?: () => void
-    // «Відкрити в лаунчері» на картці мода → сторінка мода в Браузері.
     onOpenMod?: (source: string, projectId: string) => void
-    // Клік по аватарці/імені в заголовку → профіль друга (модальне вікно).
     onOpenProfile?: () => void
-    // Джерело даних: особистий чат (типово) або груповий (groups/groupChatApi.ts).
     api?: ChatApi
-    // Є лише в груповому чаті: шапка групи, імена відправників, права.
     group?: GroupChatInfo
   } = $props()
-  // Може бути відсутнім, якщо чат відкрито поза сторінкою друзів (тоді порядок списку не потрібен).
   const friendsStore: ReturnType<typeof useFriendsStore> | undefined = useFriendsStore()
 
-  // ── Модель повідомлення в UI ─────────────────────────────────────────────
   type MsgState = 'sending' | 'sent' | 'read' | 'failed'
   interface Invite {
     id: string
@@ -110,37 +71,32 @@ import { windowActive } from '../windowActive.svelte'
   }
   interface Msg {
     key: string
-    id: number            // серверний id; 0 — ще не підтверджено
+    id: number
     from: string
-    ts: number            // мілісекунди (нормалізуємо із секунд)
+    ts: number
     bodyType: 'text' | 'server_invite' | 'system' | 'build_offer'
     text?: string
     decryptFailed?: boolean
-    sending?: boolean     // оптимістична бульбашка, ще без chat:ack
+    sending?: boolean
     failed?: boolean
-    failReason?: string   // код помилки для підпису
+    failReason?: string
     clientMsgId?: string
-    localId?: number      // стабільний id локально створеного (ключ не міняється після ack)
-    fresh?: boolean       // з'явилось у цій сесії → грає анімацію входу
+    localId?: number
+    fresh?: boolean
     invite?: Invite
-    replyToId?: number    // відповідь на повідомлення (0 = ні)
-    editedAt?: number     // коли текст востаннє змінили (мс); 0/немає — оригінал
-    reactions?: SocialReaction[] // реакції учасників (спільні, як закріплення)
+    replyToId?: number
+    editedAt?: number
+    reactions?: SocialReaction[]
   }
   type Row =
     | { kind: 'day'; key: string; ts: number }
     | { kind: 'new'; key: string }
     | { kind: 'msg'; key: string; m: Msg; groupEnd: boolean; groupStart: boolean }
-    // Подія передачі збірки (службове повідомлення) — окремою «пігулкою» по центру, не бульбашкою.
     | { kind: 'share'; key: string; m: Msg; c: ShareCtl }
-    // Системна подія групи (вступ, вихід, нова адмінка) — «пігулкою» по центру.
     | { kind: 'sys'; key: string; m: Msg }
 
   const ACK_POLL_MS = 5000
 
-  // ── Антиспам (дзеркало backend/internal/social/sendlimit.go) ─────────────
-  // Бекенд — остаточний суддя; тут ті самі числа, щоб користувач одразу бачив
-  // «зачекайте N с» і не втрачав набраний текст, а запит навіть не йшов у мережу.
   const SPAM_BURST_MAX = 5, SPAM_BURST_MS = 8000
   const SPAM_DUP_MAX = 3, SPAM_DUP_MS = 30000
   const SPAM_BACKEND_PAUSE_MS = 4000
@@ -155,42 +111,30 @@ import { windowActive } from '../windowActive.svelte'
   let joining = $state(false)
   let peerTyping = $state(false)
   let peerReadUpTo = $state(0)
-  let pinned = $state<Msg[]>([])       // закріплені (сервер віддає за порядком закріплення)
-  // ── Відповідь (як у Telegram) ───────────────────────────────────────────
-  let replyTo = $state<Msg | null>(null)   // повідомлення, на яке відповідаємо
-  let editing = $state<Msg | null>(null)   // своє повідомлення, яке зараз змінюємо
+  let pinned = $state<Msg[]>([])
+  let replyTo = $state<Msg | null>(null)
+  let editing = $state<Msg | null>(null)
   let editBusy = $state(false)
-  // Повний набір реакцій для пікера («+» у панелі при наведенні та пункт «Реакція» в меню).
   const ALL_REACT = [
     '👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '😡',
     '🎉', '👏', '🙏', '🤝', '😍', '🤔', '💀', '👀',
     '💯', '✅', '😎', '🥲', '🤯', '😴', '🍕',
   ]
-  // Швидкі реакції у плаваючій панелі при наведенні на повідомлення (як у Telegram).
   const HOVER_REACT = ['❤️', '👍', '😂', '🔥']
-  let reactFor = $state<string | null>(null) // key повідомлення, для якого відкрито пікер
-  // Яке закріплене «світиться» в панелі: найближче до середини видимої області за розташуванням
-  // у чаті (а не за порядком закріплення). 0 — ще не обчислено. Клік веде саме до нього.
+  let reactFor = $state<string | null>(null)
   let pinNearId = $state(0)
-  let hasNewer = $state(false)         // після переходу до старого: нижче є ще повідомлення
+  let hasNewer = $state(false)
   let loadingNewer = $state(false)
-  let firstUnreadKey = $state('')      // перед ним малюємо роздільник «Нові повідомлення»
+  let firstUnreadKey = $state('')
   let flashKey = $state('')
   let copiedKey = $state('')
   let unseen = $state(0)
   let atBottom = $state(true)
-  // ── Виділення кількох повідомлень (як у Telegram Desktop) ────────────────
   let selecting = $state(false)
   let selected = $state<Set<string>>(new Set())
   let bulkBusy = $state(false)
-  // Контекстне меню (правий клік) і виділення «протягуванням» затиснутою кнопкою миші.
   let menu = $state<{ x: number; y: number; m: Msg } | null>(null)
-  // Останній відкритий стан меню. Під час out-переходу ({#if menu} + transition:scale)
-  // `menu` вже null, але шаблон ще перераховується — читання menu.m/menu.x кидало
-  // «Cannot read properties of null (reading 'm')» (напр. при видаленні повідомлення,
-  // бо act() спершу ставить menu = null). Шаблон тому читає menuView, який не обнуляється.
   let menuView = $state<{ x: number; y: number; m: Msg } | null>(null)
-  // Хто переглянув своє повідомлення (для рядка «N переглядів» у меню, як у Telegram).
   let menuReaders = $state<string[] | null>(null)
   let menuEl: HTMLDivElement | undefined = $state()
   let dragStart = ''
@@ -201,13 +145,11 @@ import { windowActive } from '../windowActive.svelte'
   let dragTimer: ReturnType<typeof setInterval> | undefined
   let justDragged = false
   let lastSelKey = ''
-  let spamLeft = $state(0)             // секунд до наступної можливої відправки (0 — можна)
-  let spamDup = $state(false)          // причина — однакове повідомлення
+  let spamLeft = $state(0)
+  let spamDup = $state(false)
 
   let scroller: HTMLDivElement | undefined = $state()
   let inner: HTMLDivElement | undefined = $state()
-  // settling — перші секунди після відкриття: тримаємо обрану позицію (перший непрочитаний чи
-  // низ), поки довантажуються картки/зображення. Будь-яка дія користувача вимикає.
   let settling = false
   let settleTimer: ReturnType<typeof setTimeout> | undefined
   let flashTimer: ReturnType<typeof setTimeout> | undefined
@@ -223,11 +165,8 @@ import { windowActive } from '../windowActive.svelte'
   let markReadSent = 0
   let tmpSeq = 0
   const ackTimers = new Map<number, ReturnType<typeof setTimeout>>()
-  // Ack-и, що прийшли раніше за clientMessageId (див. dispatch()).
   const orphanAcks = new Map<string, SocialChatAck>()
 
-  // ── Допоміжне ────────────────────────────────────────────────────────────
-  // chatId мусить дорівнювати канонічному на бекенді: менший accountId першим.
   const chatId = $derived(group ? group.id : me && peer?.accountId && me !== peer.accountId
     ? (me < peer.accountId ? `${me}_${peer.accountId}` : `${peer.accountId}_${me}`)
     : '')
@@ -237,7 +176,6 @@ import { windowActive } from '../windowActive.svelte'
   const clean = (s?: string) => (s ?? '').replace(HIDDEN_CH, '').trim()
   const initial = (s?: string) => clean(s).charAt(0).toUpperCase()
   // Хто написав: «Ви», учасник групи або співрозмовник.
-  // Профіль відправника за кліком на аватарку/нік (і в групах, і в особистих чатах; себе пропускаємо).
   const canOpenProfile = (id: string) => !!id && id !== me && !!friendsStore
   function openSenderProfile(id: string) {
     if (!canOpenProfile(id)) return
@@ -246,12 +184,10 @@ import { windowActive } from '../windowActive.svelte'
   const who = (id: string) => (id === me ? t('social.chat.you') : group ? clean(group.nameOf(id)) : clean(peer?.nickname))
   // Курсор історії: час (особисті) або номер повідомлення (групи) — див. ChatApi.cursor.
   const cursorOf = (m?: Msg) => (!m ? 0 : api.cursor === 'id' ? m.id : m.ts)
-  // Кого назвати в підтвердженнях видалення.
   const chatName = $derived(group ? clean(group.title) : clean(peer?.nickname))
   const typingNow = $derived(group ? group.typing.length > 0 : peerTyping)
   const typingText = $derived(group ? t('groups.typing', { names: group.typing.join(', ') }) : t('social.chat.typing', { name: clean(peer?.nickname) }))
 
-  // ── Виділення ────────────────────────────────────────────────────────────
   function startSelect(m: Msg) { selecting = true; selected = new Set([m.key]); lastSelKey = m.key }
   function exitSelect() { selecting = false; selected = new Set(); lastSelKey = '' }
   // Клік — перемкнути; Shift+клік — виділити діапазон від попереднього кліку.
@@ -267,10 +203,9 @@ import { windowActive } from '../windowActive.svelte'
     selected = next
     if (next.size === 0) exitSelect()
   }
-  // ── Анімації ─────────────────────────────────────────────────────────────
   const reduceMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
-  let noOut = false          // масова заміна стрічки (перехід до старого): без анімації зникнення
-  let intro = $state(false)  // кілька сотень мс після відкриття діалогу: стрічка «виїжджає» каскадом
+  let noOut = false
+  let intro = $state(false)
   let introTimer: ReturnType<typeof setTimeout> | undefined
   let sendFly = $state(false)
   let sendFlyTimer: ReturnType<typeof setTimeout> | undefined
@@ -303,7 +238,6 @@ import { windowActive } from '../windowActive.svelte'
     if (introTimer) clearTimeout(introTimer)
     introTimer = setTimeout(() => { intro = false }, 1100)
   }
-  // Перші ~0.5с після відкриття: панель закріплених з'являється без анімації й не штовхає стрічку.
   let settledUi = $state(false)
   let settledTimer: ReturnType<typeof setTimeout> | undefined
   onDestroy(() => { clearTimeout(settledTimer) })
@@ -329,7 +263,6 @@ import { windowActive } from '../windowActive.svelte'
     }
   }
   const act = (fn: () => void) => { menu = null; fn() }
-  // Після відкриття міряємо меню й не даємо йому вилізти за межі вікна.
   $effect(() => {
     if (!menu || !menuEl) return
     const r = menuEl.getBoundingClientRect()
@@ -338,7 +271,6 @@ import { windowActive } from '../windowActive.svelte'
   })
 
   // Виділення протягуванням: затисни ліву кнопку на повідомленні й веди на інші (як у Telegram).
-  // Всередині одного повідомлення працює звичайне виділення тексту.
   function onDragDown(e: MouseEvent, key: string) {
     if (e.button !== 0 || menu) return
     if ((e.target as HTMLElement).closest('button, a, input, textarea')) return
@@ -390,7 +322,6 @@ import { windowActive } from '../windowActive.svelte'
   function onRowClickCapture(e: MouseEvent, key: string) {
     if (!selecting) return
     if (justDragged) { e.preventDefault(); e.stopPropagation(); return }
-    // Перехоплюємо, щоб кнопки/посилання/картки модів усередині не спрацьовували.
     e.preventDefault(); e.stopPropagation()
     toggleSel(key, e.shiftKey)
   }
@@ -410,7 +341,7 @@ import { windowActive } from '../windowActive.svelte'
     exitSelect()
   }
 
-  // Видалення пачки: СВОЇ → для всіх (сервер + друг), ЧУЖІ → лише в себе, невдалі → прибрати.
+  // Видалення пачки: свої → для всіх (сервер + друг), чужі → лише в себе, невдалі → прибрати.
   async function deleteSelected() {
     if (!selectedMsgs.length || bulkBusy || !peer?.accountId) return
     const list = selectedMsgs
@@ -434,7 +365,6 @@ import { windowActive } from '../windowActive.svelte'
         hidden = next
         saveHidden(me, chatId, next)
       }
-      // По одному й послідовно: кожне видалення — запит до сервера, не штурмуємо його паралеллю.
       for (const m of mine) {
         try { await api.remove(peer.accountId, m.id); removeLocal(m.id) }
         catch (e) { toast(errText(e), 'error'); break }
@@ -473,11 +403,11 @@ import { windowActive } from '../windowActive.svelte'
 
   function normalizeTs(ts: number): number {
     if (!ts || ts <= 0) return Date.now()
-    return ts < 1e12 ? ts * 1000 : ts   // секунди → мс
+    return ts < 1e12 ? ts * 1000 : ts
   }
 
   function errCode(e: unknown): string {
-    const msg = String((e as any)?.message ?? e ?? '')
+    const msg = errorText(e)
     const m = /social:([A-Za-z_ ]+)/.exec(msg)
     return m ? m[1].trim().replace(/ /g, '_') : ''
   }
@@ -507,9 +437,7 @@ import { windowActive } from '../windowActive.svelte'
     peerStatus === 'online' ? t('social.status.online') :
     (lastSeenText(peer?.presence?.lastSeenAt) || t('social.status.offline')))
 
-  // ── Рядки стрічки: роздільники днів + групування за відправником ─────────
   const visible = $derived(messages.filter(m => !(m.id > 0 && (hidden.has(m.id) || m.id <= clearedUpTo))))
-  // Старіші повідомлення вже очищені — далі вгору не підвантажуємо.
   const canLoadOlder = $derived(hasMore && !(clearedUpTo > 0 && messages.some(m => m.id > 0 && m.id <= clearedUpTo)))
 
   // «Очистити чат»: ховає в себе все, що є зараз; у співрозмовника лишається.
@@ -528,7 +456,6 @@ import { windowActive } from '../windowActive.svelte'
   const rows = $derived.by<Row[]>(() => {
     const out: Row[] = []
     const v = visible
-    // Однакові події передачі (повтор після перезапуску лаунчера) показуємо один раз.
     const seenCtl = new Set<string>()
     for (let i = 0; i < v.length; i++) {
       const m = v[i], prev = v[i - 1], next = v[i + 1]
@@ -552,26 +479,19 @@ import { windowActive } from '../windowActive.svelte'
     return out
   })
   const pinnedIds = $derived(new Set(pinned.map(p => p.id)))
-  // Закріплені в порядку розташування в чаті: давніше — зверху сегментів, новіше — знизу.
   const pinnedSorted = $derived([...pinned].sort((a, b) => (a.ts - b.ts) || (a.id - b.id)))
-  // Індекс «світного» сегмента. Якщо ще не обчислено (або його відкріпили) — останнє за розташуванням.
   const pinActiveIdx = $derived.by(() => {
     if (pinnedSorted.length === 0) return -1
     const i = pinnedSorted.findIndex(p => p.id === pinNearId)
     return i >= 0 ? i : pinnedSorted.length - 1
   })
-  // Останнє МОЄ повідомлення — під ним підпис стану.
   const lastOwnKey = $derived.by(() => {
     for (let i = visible.length - 1; i >= 0; i--) if (isOwn(visible[i])) return visible[i].key
     return ''
   })
 
-  // ── Скрол ────────────────────────────────────────────────────────────────
   function userTookOver() { settling = false; anchorKey = '' }
 
-  // Найближче до середини видимої області закріплене. Міряємо у пікселях по тих, що вже в DOM;
-  // якщо жодне не завантажене (історія далеко) — вирішує порядок: останнє, що не пізніше за
-  // повідомлення посередині екрана (а якщо всі пізніше — найстаріше).
   let pinRaf = 0
   function schedulePinTrack() {
     if (pinRaf) return
@@ -591,7 +511,6 @@ import { windowActive } from '../windowActive.svelte'
       if (d < bestDist) { bestDist = d; best = p.id }
     }
     if (!best) {
-      // Жодне закріплене не в DOM — порівнюємо за позицією з повідомленням посередині.
       let ref: Msg | undefined
       for (const m of visible) {
         const me2 = m.id > 0 ? elByKey(m.key) : null
@@ -610,7 +529,6 @@ import { windowActive } from '../windowActive.svelte'
     }
     if (best !== pinNearId) pinNearId = best
   }
-  // Закріплені чи повідомлення змінились — перерахувати «світний» сегмент.
   $effect(() => { void pinned; void messages; void loading; if (scroller) tick().then(schedulePinTrack) })
 
   function onScroll() {
@@ -623,13 +541,9 @@ import { windowActive } from '../windowActive.svelte'
     if (near && !hasNewer) unseen = 0
     if (settling || loading) return
     if (group && near && !hasNewer) markReadUpToLatest()
-    // Нескінченна прокрутка: ближче до верху — підвантажуємо старіше, до низу — новіше.
     if (el.scrollTop < 240 && canLoadOlder && !loadingMore) loadHistory(cursorOf(messages[0]), true)
     if (near && hasNewer && !loadingNewer) loadNewer()
   }
-  // Новий рядок «виїжджає» (slide ~280мс), тому scrollHeight росте кілька кадрів. Нативний
-  // smooth-скрол запам'ятовує КІНЦЕВУ позицію на старті → стрічка відстає й смикається.
-  // Тому поки йде анімація, щоразу притискаємо низ до актуальної висоти.
   let followRaf = 0
   function followBottom(ms = 360) {
     if (followRaf) cancelAnimationFrame(followRaf)
@@ -638,7 +552,6 @@ import { windowActive } from '../windowActive.svelte'
     const step = () => {
       const el = scroller
       if (!el) { followRaf = 0; return }
-      // Користувач сам прокрутив вгору — не перехоплюємо скрол.
       if (last >= 0 && el.scrollTop < last - 4) { followRaf = 0; return }
       el.scrollTop = el.scrollHeight
       last = el.scrollTop
@@ -678,9 +591,7 @@ import { windowActive } from '../windowActive.svelte'
     if (settling || stickBottom) scroller.scrollTop = scroller.scrollHeight
   }
 
-  // Живе запрошення приходить без messageId. Дістаємо збережену версію з
-  // останньої сторінки історії та підміняємо нею локальну картку (id=0) —
-  // інакше реакції на P2P-картку недоступні до перезаходу в чат.
+  // Живе запрошення приходить без messageId.
   async function reconcileInvite(inviteId: string, attempt = 0) {
     if (!inviteId || !peer?.accountId) return
     try {
@@ -693,10 +604,9 @@ import { windowActive } from '../windowActive.svelte'
       const fresh = toMsg(stored)
       messages = messages.map(m =>
         m.bodyType === 'server_invite' && m.invite?.id === inviteId && m.id <= 0 ? fresh : m)
-    } catch { /* мережевий збій — картка лишиться локальною до перезаходу */ }
+    } catch { }
   }
 
-  // ── Перетворення історії ─────────────────────────────────────────────────
   function toMsg(m: SocialChatMessage): Msg {
     return {
       key: 's' + m.id,
@@ -742,10 +652,7 @@ import { windowActive } from '../windowActive.svelte'
         try { unread = await api.unread(peer.accountId) } catch {}
       }
       const page = await api.history(peer.accountId, 0, api.pageSize ?? 50)
-      // Курсори «прочитано» з найновішої сторінки: інакше після перезаходу в чат
-      // галочки «переглянуто» не з'являлись би до живої події chat:read від друга.
       for (const r of page?.reads ?? []) {
-        // Особистий чат: курсор співрозмовника. Група (як у Telegram): достатньо, щоб прочитала ХОЧА Б ОДНА інша людина.
         const counts = group ? (r?.by && r.by !== me && group.memberIds.includes(r.by)) : r?.by === peer.accountId
         if (counts && r.upTo > 0) peerReadUpTo = Math.max(peerReadUpTo, r.upTo)
       }
@@ -781,7 +688,6 @@ import { windowActive } from '../windowActive.svelte'
     if (!peer?.accountId || loadingMore || !before) return
     loadingMore = true
     try {
-      // before — ЧАС (мс) найстарішого показаного повідомлення, а не id.
       const page = await api.history(peer.accountId, before, api.pageSize ?? 50)
       const mapped = (page?.messages ?? []).map(toMsg)
       const seen = new Set(messages.map(m => m.key))
@@ -806,7 +712,6 @@ import { windowActive } from '../windowActive.svelte'
     if (!last) { hasNewer = false; return }
     loadingNewer = true
     try {
-      // -1 мс: повідомлення з тією самою мілісекундою не губляться (дублі відсікає ключ).
       const page = await api.historyAfter(peer.accountId, last - 1, 50)
       messages = mergeSorted(messages, (page?.messages ?? []).map(toMsg))
       hasNewer = !!page?.hasMore
@@ -824,8 +729,7 @@ import { windowActive } from '../windowActive.svelte'
     await scrollToBottom(true)
   }
 
-  // Перехід до повідомлення (закріплене тощо). Якщо його ще нема в стрічці — вантажимо
-  // вікно навколо нього, а новіше дотягується при прокрутці вниз.
+  // Перехід до повідомлення (закріплене тощо).
   async function jumpTo(id: number, ts: number) {
     userTookOver()
     const key = 's' + id
@@ -854,16 +758,11 @@ import { windowActive } from '../windowActive.svelte'
   }
 
   function lastServerId(): number {
-    // МАКСИМУМ, а не «останній у списку»: рядок запрошення на сервер має власний
-    // (малий) id і міг би опинитись останнім, тоді непрочитане не скинулось би.
     let max = 0
     for (const m of messages) if (m.id > max) max = m.id
     return max
   }
-  // «Прочитано» лише коли користувач справді може бачити діалог: вікно лаунчера
-  // активне. Неактивне вікно (згорнули, переключились у гру/іншу програму) — це НЕ
-  // «переглянув»: повідомлення лишається непрочитаним, а тост показує бекенд. Коли
-  // вікно знову стає активним, effect нижче дочитує до останнього повідомлення.
+  // «Прочитано» лише коли користувач справді може бачити діалог: вікно лаунчера активне.
   function markReadUpToLatest() {
     if (!windowActive.active || (group && (!stickBottom || hasNewer))) return
     const id = lastServerId()
@@ -873,15 +772,11 @@ import { windowActive } from '../windowActive.svelte'
     }
   }
 
-  // Вікно знову активне — дочитуємо те, що прийшло, поки воно було неактивним.
-  // Залежимо ЛИШЕ від windowActive.active: решта читається в untrack, щоб не
-  // позначати прочитаним при кожній зміні списку повідомлень.
   $effect(() => {
     if (!windowActive.active) return
     untrack(() => { if (!loading && messages.length) markReadUpToLatest() })
   })
 
-  // ── Підписки на події ────────────────────────────────────────────────────
   onMount(() => {
     hidden = loadHidden(me, chatId)
     clearedUpTo = loadClearedUpTo(me, chatId)
@@ -913,8 +808,8 @@ import { windowActive } from '../windowActive.svelte'
     const offs = [
       api.on('chat:message', (e: SocialChatEvent) => {
         if (!e || e.chatId !== chatId || !chatId) return
-        if (e.id && messages.some(m => m.id === e.id)) return  // дедуп з історією
-        if (hasNewer) { if (e.from !== me) unseen++; return }   // між нами й кінцем — прогалина; дотягнеться вниз
+        if (e.id && messages.some(m => m.id === e.id)) return
+        if (hasNewer) { if (e.from !== me) unseen++; return }
         messages = [...messages, {
           key: e.id ? 's' + e.id : 'ev' + (++tmpSeq),
           id: e.id || 0,
@@ -929,7 +824,6 @@ import { windowActive } from '../windowActive.svelte'
         if (e.from !== me) {
           peerTyping = false
           if (!stickBottom) unseen++
-          // Вікно неактивне — не позначаємо прочитаним (див. markReadUpToLatest).
           if (windowActive.active && (!group || stickBottom) && e.id && e.id > markReadSent && peer?.accountId) {
             markReadSent = e.id
             api.markRead(peer.accountId, e.id).catch(() => {})
@@ -944,12 +838,10 @@ import { windowActive } from '../windowActive.svelte'
           if (m.clientMsgId && m.clientMsgId === a.clientMessageId) {
             hit = true
             if (m.localId) clearAckTimer(m.localId)
-            // key НЕ міняємо: інакше Svelte перемонтує бульбашку і вона блимне.
             return { ...m, id: a.id, ts: normalizeTs(a.ts), sending: false, failed: false, failReason: undefined }
           }
           return m
         })
-        // Ack міг прийти раніше за відповідь SendChatMessage — збережемо.
         if (!hit) orphanAcks.set(a.clientMessageId, a)
       }),
       api.on('chat:failed', (f: { clientMessageId: string; code: string }) => {
@@ -974,7 +866,6 @@ import { windowActive } from '../windowActive.svelte'
       }),
       api.on('chat:server_invite', (e: SocialServerInviteEvent) => {
         if (!e || e.chatId !== chatId) return
-        // Те саме запрошення могло вже прийти з історії або ехом — другу картку не додаємо.
         if (e.inviteId && messages.some(m => m.invite?.id === e.inviteId)) return
         messages = [...messages, {
           key: 'inv' + (e.inviteId || (++tmpSeq)),
@@ -990,11 +881,6 @@ import { windowActive } from '../windowActive.svelte'
         }]
         if (!stickBottom) unseen++
         scrollToBottom(false, true)
-        // Жива подія не несе серверного id повідомлення (Worker шле лише
-        // inviteId), тож щойно додана картка має id=0 — на неї не можна
-        // поставити реакцію (ReactChatMessage вимагає messageID > 0).
-        // Підтягуємо збережене повідомлення з історії й замінюємо локальну
-        // картку на «справжню» з id/реакціями.
         if (e.inviteId) void reconcileInvite(e.inviteId)
       }),
       api.on('chat:deleted', (e: SocialDeletedEvent) => {
@@ -1008,7 +894,6 @@ import { windowActive } from '../windowActive.svelte'
           : m)
         messages = messages.map(patch)
         pinned = pinned.map(patch)
-        // Якщо саме це повідомлення зараз редагується, а його змінили деінде — не тримаємо застарілу чернетку.
         if (editing && editing.id === e.messageId && e.by !== me) cancelEdit()
       }),
       api.on('chat:pins', (e: SocialPinsEvent) => {
@@ -1052,7 +937,6 @@ import { windowActive } from '../windowActive.svelte'
     }
   })
 
-  // ── Надсилання ───────────────────────────────────────────────────────────
   function patchLocal(localId: number, patch: Partial<Msg>) {
     messages = messages.map(m => (m.localId === localId ? { ...m, ...patch } : m))
   }
@@ -1067,7 +951,7 @@ import { windowActive } from '../windowActive.svelte'
         } else if (st.status === 'failed') {
           patchLocal(localId, { sending: false, failed: true, failReason: st.code || 'unknown' })
         } else {
-          armAckPoll(localId, cid) // pending/unknown: чекаємо далі, не оголошуємо помилку
+          armAckPoll(localId, cid)
         }
       } catch {
         armAckPoll(localId, cid)
@@ -1087,7 +971,7 @@ import { windowActive } from '../windowActive.svelte'
     patchLocal(localId, { sending: true, failed: false, failReason: undefined })
     try {
       const cid = resendId
-        ? await api.retry(peer.accountId, text, resendId) // той самий ID → без дубля
+        ? await api.retry(peer.accountId, text, resendId)
         : await api.send(peer.accountId, text, replyToID)
       const early = orphanAcks.get(cid)
       if (early) {
@@ -1096,14 +980,10 @@ import { windowActive } from '../windowActive.svelte'
         return
       }
       patchLocal(localId, { clientMsgId: cid })
-      // «Не надіслано» — лише коли бекенд каже failed (сервер явно відмовив). Повільна мережа,
-      // перепідключення чи запізнілий ack — це «надсилається», а не помилка: інакше UI писав
-      // «не надіслано», хоча повідомлення доходило. Питаємо бекенд про справжній стан.
       armAckPoll(localId, cid)
     } catch (e) {
       const code = errCode(e) || 'unknown'
       if (code === 'chat_spam') {
-        // Не помилка доставки: повідомлення не пішло. Прибираємо бульбашку, повертаємо текст у поле.
         discardFailed({ localId } as Msg)
         if (!input.trim()) input = text
         sentLog = sentLog.slice(0, -1)
@@ -1112,7 +992,6 @@ import { windowActive } from '../windowActive.svelte'
         return
       }
       patchLocal(localId, { sending: false, failed: true, failReason: code })
-      // not_connected вже видно на бульбашці й у стрічці стану — тост зайвий.
       if (code !== 'not_connected') toast(errText(e), 'error')
     }
   }
@@ -1126,7 +1005,7 @@ import { windowActive } from '../windowActive.svelte'
       key: 'l' + localId, localId, id: 0, from: me, ts: Date.now(),
       bodyType: 'text', text: body, sending: true, fresh: true, replyToId: rt,
     }]
-    replyTo = null // цитата використана
+    replyTo = null
     scrollToBottom(true, true)
     dispatch(localId, body, '', rt)
   }
@@ -1135,14 +1014,14 @@ import { windowActive } from '../windowActive.svelte'
     if (editing) { await submitEdit(); return }
     const text = input.trim()
     if (!text) return
-    if (spamLeft > 0) return   // триває пауза: текст у полі лишається
+    if (spamLeft > 0) return
     const w = spamWaitMs(text)
     if (w.ms > 0) { startCooldown(w.ms, w.dup); return }
     sentLog.push({ at: Date.now(), text: text.toLowerCase() })
     flySend()
     input = ''
     if (ta) ta.style.height = 'auto'
-    if (hasNewer) await returnToLatest()   // писати можна лише в кінець стрічки
+    if (hasNewer) await returnToLatest()
     sendText(text)
     ta?.focus()
   }
@@ -1182,9 +1061,7 @@ import { windowActive } from '../windowActive.svelte'
     }
   }
 
-  // ── Копіювання / приховування ────────────────────────────────────────────
-  // Що саме копіювати: текст; для мода — посилання без службового фрагмента;
-  // для запрошення — адресу сервера.
+  // Що саме копіювати: текст; для мода — посилання без службового фрагмента; для запрошення — адресу сервера.
   function copyPayload(m: Msg): string {
     if (m.invite) return clean(m.invite.serverAddr)
     if (m.bodyType === 'build_offer') return clean(parseOffer(m.text ?? '')?.n)
@@ -1209,7 +1086,7 @@ import { windowActive } from '../windowActive.svelte'
     pinned = pinned.filter(p => p.id !== id)
   }
 
-  // Своє повідомлення — для всіх (сервер + друг). Підтвердження обов'язкове: це незворотно.
+  // Своє повідомлення — для всіх (сервер + друг).
   async function deleteForAll(m: Msg) {
     if (m.id <= 0 || !peer?.accountId) return
     const ok = await confirmDialog(
@@ -1234,7 +1111,6 @@ import { windowActive } from '../windowActive.svelte'
     }
   }
 
-  // ── Зміна повідомлення ────────────────────────────────────────────────────
   const canEdit = (m: Msg) =>
     isOwn(m) && m.id > 0 && m.bodyType === 'text' && !m.decryptFailed && !m.failed && !m.sending && !parseModMessage(m.text)
 
@@ -1256,11 +1132,10 @@ import { windowActive } from '../windowActive.svelte'
     const m = editing
     const text = input.trim()
     if (!m || !text || !peer?.accountId || editBusy) return
-    if (text === (m.text ?? '').trim()) { cancelEdit(); return } // нічого не змінилось
+    if (text === (m.text ?? '').trim()) { cancelEdit(); return }
     editBusy = true
     try {
       await api.edit(peer.accountId, m.id, text)
-      // Сервер підтвердив; chat:edited теж оновить стрічку, але не чекаємо на нього.
       const at = Date.now()
       const patch = (x: Msg): Msg => (x.id === m.id ? { ...x, text, editedAt: Math.max(at, x.editedAt ?? 0) } : x)
       messages = messages.map(patch)
@@ -1275,7 +1150,6 @@ import { windowActive } from '../windowActive.svelte'
     }
   }
 
-  // ── Відповідь (як у Telegram) ─────────────────────────────────────────────
   function startReply(m: Msg) {
     if (m.id <= 0) return
     replyTo = m
@@ -1301,17 +1175,14 @@ import { windowActive } from '../windowActive.svelte'
     const target = messages.find(x => x.id === m.replyToId)
     if (target) { scrollToKey(target.key, 'center', true); flash(target.key) }
     else {
-      // Цілі немає у вікні — довантажуємо вікно навколо її ймовірного часу (id кодує час).
       const ts = api.cursor === 'id' ? m.replyToId : Math.floor(m.replyToId / 1024)
       if (ts > 0) jumpTo(m.replyToId, ts)
     }
   }
 
-  // ── Реакції (один емодзі на акаунт, як у Telegram) ───────────────────────
   async function react(m: Msg, emoji: string) {
     reactFor = null
     if (m.id <= 0 || !peer?.accountId) return
-    // Оптимістично: своє змінюємо локально, сервер пришле ПОВНИЙ список (chat:reactions).
     try { await api.react(peer.accountId, m.id, emoji) }
     catch (e) { toast(errText(e), 'error') }
   }
@@ -1326,8 +1197,6 @@ import { windowActive } from '../windowActive.svelte'
   }
 
   // Клік по панелі веде до того закріпленого, що «світиться» (найближче за розташуванням).
-  // Якщо ми вже на ньому (воно посередині екрана) — перейти до попереднього за розташуванням,
-  // по колу, щоб клік не був порожнім і до решти закріплених можна було дістатись без прокрутки.
   function openPinned() {
     const n = pinnedSorted.length
     if (n === 0 || pinActiveIdx < 0) return
@@ -1341,7 +1210,7 @@ import { windowActive } from '../windowActive.svelte'
         target = pinnedSorted[(pinActiveIdx - 1 + n) % n]
       }
     }
-    pinNearId = target.id // світиться те, куди їдемо — без «стрибка» підсвітки після кліку
+    pinNearId = target.id
     jumpTo(target.id, cursorOf(target))
   }
   function pinPreview(m: Msg): string {
@@ -1361,15 +1230,12 @@ import { windowActive } from '../windowActive.svelte'
     saveHidden(me, chatId, next)
   }
 
-  // ── Запрошення на сервер ─────────────────────────────────────────────────
   const inviteExpired = (inv: Invite) => !!(inv.expiresAt && inv.expiresAt > 0 && Date.now() > inv.expiresAt)
 
-  // ── Тимчасові запрошення: живий стан карток (опитування видимих P2P-адрес кожні 10 с) ──
   const P2P_SUFFIX = '.play.shaurma-launcher.org'
   let joiningGroup = $state(false)
   const GROUP_LINK_RE = /^https:\/\/shaurma-launcher\.org\/group\/join#([a-f0-9]{64})$/
   const groupLinkToken = (text?: string) => GROUP_LINK_RE.exec((text ?? '').trim())?.[1] ?? ''
-  // Токени посилань, за якими ми щойно вступили: картка одразу показує «Ви вже в групі».
   let joinedLinks = $state<Set<string>>(new Set())
   async function joinGroupLink(text: string) {
     const token = /^https:\/\/shaurma-launcher\.org\/group\/join#([a-f0-9]{64})$/.exec(text.trim())?.[1]
@@ -1403,17 +1269,16 @@ import { windowActive } from '../windowActive.svelte'
   // «1 перегляд / 2 перегляди / 5 переглядів» за правилами множини поточної мови.
   function viewsText(n: number): string {
     let cat = 'many'
-    try { cat = new Intl.PluralRules(document.documentElement.lang || 'uk').select(n) } catch { /* без Intl */ }
+    try { cat = new Intl.PluralRules(document.documentElement.lang || 'uk').select(n) } catch { }
     return t('groups.readers.count.' + (cat === 'one' || cat === 'few' ? cat : 'many'), { n })
   }
-  // Групові галочки: живих подій «прочитано» для груп немає, тож поки є своє непрочитане
-  // повідомлення — раз на 15 с тихо підтягуємо курсори.
+  // Групові галочки: живих подій «прочитано» для груп немає, тож поки є своє непрочитане повідомлення — раз на 15 с тихо підтягуємо курсори.
   async function refreshGroupReads() {
     if (!group) return
     try {
       const cur = await group.readCursors()
       for (const r of cur) if (r.upTo > peerReadUpTo) peerReadUpTo = r.upTo
-    } catch { /* офлайн — спробуємо пізніше */ }
+    } catch { }
   }
   $effect(() => {
     if (!group) return
@@ -1425,11 +1290,6 @@ import { windowActive } from '../windowActive.svelte'
   })
   let showTempInvite = $state(false)
 
-  // ── Мут діалогу ──
-  // Кнопка «Дзвоник» у шапці: мут прибирає тости про повідомлення в ЦЬОМУ
-  // діалозі (самі повідомлення досі приходять і накопичуються — бейдж
-  // непрочитаного в списку лишається). Стан зберігається в settings.json
-  // бекенда і ПЕРЕЖИВАЄ видалення з друзів — чат лишається мутнутим.
   let chatMuted = $state(false)
   let muteBusy = $state(false)
   onMount(() => {
@@ -1463,12 +1323,10 @@ import { windowActive } from '../windowActive.svelte'
       const next: Record<string, TempInviteState> = {}
       for (const s of list) next[s.address] = s
       tiStates = next
-    } catch { /* старий вузол або немає мережі — картки лишаються як були */ }
+    } catch { }
   }
-  // Швидке запрошення цього друга у вже відкритий доступ (без нового IP).
   let openInvites = $state<TempInvite[]>([])
   let quickMenu = $state(false)
-  // Меню «⋯» у шапці (сповіщення / профіль / налаштування групи).
   let moreMenu = $state(false)
   function onWinDownMore(e: PointerEvent) { if (moreMenu && !(e.target as HTMLElement | null)?.closest('.sc-hmenu')) moreMenu = false }
   let quickBusy = $state(false)
@@ -1497,9 +1355,7 @@ import { windowActive } from '../windowActive.svelte'
     if (quickBusy) return
     quickMenu = !quickMenu
   }
-  // Підтягує з сервера нові картки запрошень у ВІДКРИТИЙ чат, не перезавантажуючи його.
-  // Потрібно відправнику: запрошення створює сервер, і поки він не поверне ехо,
-  // картка інакше з'являлась би лише після перевідкриття чату.
+  // Підтягує з сервера нові картки запрошень у відкритий чат, не перезавантажуючи його.
   async function pullNewInvites() {
     if (!peer?.accountId || hasNewer) return
     try {
@@ -1511,7 +1367,7 @@ import { windowActive } from '../windowActive.svelte'
       messages = mergeSorted(messages, fresh.map(m => ({ ...m, fresh: true })))
       refreshTempStates()
       scrollToBottom(false, true)
-    } catch { /* офлайн — картка з'явиться при наступному відкритті чату */ }
+    } catch { }
   }
   onMount(() => {
     if (group) return
@@ -1523,41 +1379,33 @@ import { windowActive } from '../windowActive.svelte'
     const offInv = on('tinvite:invited', (friendId: string) => {
       if (friendId && friendId !== peer?.accountId) return
       loadOpenInvites()
-      // Ехо від VPS зазвичай приходить першим (тоді дубля не буде — дедуп за id);
-      // ці два підтягування покривають старий VPS без ехо.
       timers.push(setTimeout(pullNewInvites, 700), setTimeout(pullNewInvites, 2200))
     })
     return () => { clearTimeout(t0); clearInterval(iv); timers.forEach(clearTimeout); off(); offInv() }
   })
-  // Вузол повертає стан і для постійних P2P-кімнат серверів (permanent + status). Це не тимчасовий
-  // доступ: квитка для неї немає (JoinTempInvite падає), а картка показує лише онлайн/офлайн.
+  // Вузол повертає стан і для постійних P2P-кімнат серверів (permanent + status).
   const liveStateOf = (inv: Invite) => tiStates[clean(inv.serverAddr).toLowerCase()]
   const tempOf = (inv: Invite) => { const s = liveStateOf(inv); return s && !s.permanent ? s : undefined }
   const permOf = (inv: Invite) => { const s = liveStateOf(inv); return s && s.permanent ? s : undefined }
   const tiKind = (k: string) => (k === 'lan' ? t('kind.lan') : k === 'modded' ? t('kind.modded') : t('kind.server'))
 
-  // Збірка вже запущена на цьому акаунті — бекенд віддає "…already running…". Це не збій,
-  // а підказка: замість сирої англійської помилки копіюємо адресу, щоб гравець просто
-  // вставив її в «Пряме підключення» у вже відкритій грі.
-  const isAlreadyRunning = (e: unknown) => /already running/i.test(String((e as any)?.message ?? e))
+  // Збірка вже запущена на цьому акаунті — бекенд віддає "…already running…".
+  const isAlreadyRunning = (e: unknown) => /already running/i.test(errorText(e))
   async function copyForRunningGame(addr: string) {
-    try { await App.CopyToClipboard(addr) } catch { /* нічого */ }
+    try { await App.CopyToClipboard(addr) } catch { }
     toast(`Збірка вже запущена — IP ${addr} скопійовано. Вставте його в «Пряме підключення» в грі`, 'info')
   }
 
   async function copyAddr(inv: Invite) {
     const addr = clean(inv.serverAddr)
-    try { await App.CopyToClipboard(addr) } catch { /* нічого */ }
+    try { await App.CopyToClipboard(addr) } catch { }
     toast(t('social.chat.invite.copied', { addr }), 'success')
   }
 
-  // ── «Грати» прямо з картки запрошення ────────────────────────────────────
   let playAddr = $state('')
   async function openPlayPicker(inv: Invite, ti?: TempInviteState) {
     const addr = clean(inv.serverAddr)
     if (!addr) return
-    // Тимчасовий доступ без квитка не пустить: беремо квиток ПЕРШ ніж гра
-    // спробує підключитись.
     if (ti) {
       try { await App.JoinTempInvite(addr) }
       catch (e) { toast(errText(e), 'error'); return }
@@ -1589,7 +1437,6 @@ import { windowActive } from '../windowActive.svelte'
         toast(t('social.chat.invite.launching'), 'info')
       } catch (e) {
         if (isAlreadyRunning(e)) await copyForRunningGame(addr)
-        // Збірки може не бути встановлено — тоді хоч адресу дамо скопіювати.
         else toast(errText(e), 'error')
       } finally {
         joining = false
@@ -1604,7 +1451,6 @@ import { windowActive } from '../windowActive.svelte'
     }
   }
 
-  // ── Час ──────────────────────────────────────────────────────────────────
   function timeOf(ts: number): string {
     const d = new Date(ts)
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -1649,7 +1495,6 @@ import { windowActive } from '../windowActive.svelte'
 <svelte:window onpointerdown={onWinDownMore} />
 
 <div class="sc">
-  <!-- Заголовок діалогу -->
   <div class="sc-head">
     {#if onBack}
       <button class="sc-back" onclick={onBack} use:tip={t('social.chat.back')} aria-label={t('social.chat.back')}>
@@ -1676,10 +1521,6 @@ import { windowActive } from '../windowActive.svelte'
         </div>
       {/key}
     </div>
-    <!-- ОДНА кнопка «Запросити»: сама лише іконка з підказкою + меню дій.
-         Раніше в шапці жили ДВІ різні кнопки запрошення (швидка в уже
-         відкритий світ і текстова «Запросити») — обидві легко було натиснути
-         випадково, бо вони виглядали як плейсхолдер, а не як кнопка. -->
     {#if group}
       <button class="sc-hbtn sc-hbtn-txt" onclick={() => showTempInvite = true} disabled={group.memberIds.filter(id => id !== me).length === 0}>
         <i class="ti ti-player-play"></i> {t('social.chat.inviteTip')}
@@ -1709,7 +1550,6 @@ import { windowActive } from '../windowActive.svelte'
                 </button>
               {/each}
             {:else if openInvites.length}
-              <!-- Друга вже запрошено в усі відкриті світи — це стан, а не заголовок розділу. -->
               <div class="sc-qi-sep"></div>
               <div class="sc-qi-note"><i class="ti ti-circle-check"></i><span>{t('social.chat.inviteAlready')}</span></div>
             {/if}
@@ -1717,10 +1557,6 @@ import { windowActive } from '../windowActive.svelte'
         {/if}
       </div>
     {/if}
-    <!-- Мут діалогу: тости про повідомлення не показуються (самі
-         повідомлення лишаються в чаті). Стан видно кольором і іконкою
-         вимкненого дзвінка; блокування гравця — у його ПРОФІЛІ (клік по
-         аватарці/імені в шапці), а не в чаті. -->
     <div class="sc-hmenu">
       <button class="sc-hbtn sc-hbtn-more" class:on={group ? group.muted : chatMuted} onclick={() => (moreMenu = !moreMenu)}
               aria-haspopup="menu" aria-expanded={moreMenu} use:tip={t('friends.more')} aria-label={t('friends.more')}>
@@ -1774,7 +1610,6 @@ import { windowActive } from '../windowActive.svelte'
     </div>
   {/if}
 
-  <!-- Закріплені -->
   {#if pinned.length > 0}
     {@const cur = pinnedSorted[Math.max(0, pinActiveIdx)]}
     <div class="sc-pinbar" transition:fly={{ y: -8, duration: 180, easing: cubicOut }}>
@@ -1795,7 +1630,6 @@ import { windowActive } from '../windowActive.svelte'
     </div>
   {/if}
 
-  <!-- Стрічка повідомлень -->
   <div class="sc-msgs" role="presentation" class:selecting bind:this={scroller} onscroll={onScroll}
        onwheel={userTookOver} ontouchstart={userTookOver} onpointerdown={userTookOver} onkeydown={userTookOver}>
    <div class="sc-inner" bind:this={inner}>
@@ -1977,7 +1811,6 @@ import { windowActive } from '../windowActive.svelte'
                   </div>
                 {/if}
 
-                <!-- Плаваюча панель при наведенні (як у Telegram): «Відповісти» + швидкі реакції -->
                 {#if m.id > 0 && !m.decryptFailed && !selecting && !m.failed}
                   <div class="sc-hv">
                     <button class="sc-hv-reply" onclick={(e) => { e.stopPropagation(); startReply(m) }}>
@@ -1994,7 +1827,6 @@ import { windowActive } from '../windowActive.svelte'
                 {/if}
               </div>
 
-              <!-- Підпис стану під останнім своїм повідомленням -->
               {#if own && row.m.key === lastOwnKey && m.bodyType === 'text'}
                 {#key st}
                   <div class="sc-state {st}" in:fly={{ y: -5, duration: 200, easing: cubicOut }}>
@@ -2020,8 +1852,6 @@ import { windowActive } from '../windowActive.svelte'
        </div>
       {/each}
 
-      <!-- Слот під «друкує…» має СТАЛУ висоту: поява/зникнення крапок лише fade+transform,
-           без зміни висоти стрічки — інакше чат підстрибує щоразу, коли співрозмовник друкує. -->
       <div class="sc-typslot" aria-hidden={!typingNow}>
         {#if typingNow}
           <div class="sc-row typ-row" in:fly={{ y: 8, duration: 200, easing: cubicOut }} out:fade={{ duration: 120 }}>
@@ -2116,7 +1946,6 @@ import { windowActive } from '../windowActive.svelte'
     </div>
   {/if}
 
-  <!-- Швидкі реакції на повідомлення -->
   {#if reactFor}
     {@const rm = messages.find(x => x.key === reactFor)}
     <div class="sc-reactpick" transition:fly={{ y: 8, duration: 160, easing: cubicOut }}>
@@ -2130,7 +1959,6 @@ import { windowActive } from '../windowActive.svelte'
     </div>
   {/if}
 
-  <!-- Режим зміни: показуємо, що саме редагуємо -->
   {#if editing}
     <div class="sc-replybar sc-editbar" data-testid="chat-edit-bar" transition:fly={{ y: 8, duration: 160, easing: cubicOut }}>
       <i class="ti ti-pencil"></i>
@@ -2142,7 +1970,6 @@ import { windowActive } from '../windowActive.svelte'
     </div>
   {/if}
 
-  <!-- Цитата відповіді над полем вводу -->
   {#if replyTo}
     <div class="sc-replybar" transition:fly={{ y: 8, duration: 160, easing: cubicOut }}>
       <i class="ti ti-arrow-back-up"></i>
@@ -2154,7 +1981,6 @@ import { windowActive } from '../windowActive.svelte'
     </div>
   {/if}
 
-  <!-- Поле вводу -->
   <div class="sc-foot" class:off={peerStatus === 'offline'}>
    <div class="sc-form">
     <textarea
@@ -2211,7 +2037,6 @@ import { windowActive } from '../windowActive.svelte'
   button.sc-gav:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
   .sc { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
 
-  /* ── Шапка ── */
   .sc-head { position: relative; z-index: 30; display: flex; align-items: center; gap: 10px; flex-shrink: 0; padding: 11px 16px; border-bottom: 1px solid var(--border);
     background: linear-gradient(135deg, color-mix(in srgb, var(--bg-panel) 94%, var(--orange) 6%), var(--bg-panel)); }
   .sc-back { width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; background: var(--hover); border: 0; border-radius: 9px; color: var(--text-mute); cursor: pointer; transition: background .14s, color .14s, transform .12s; }
@@ -2232,10 +2057,6 @@ import { windowActive } from '../windowActive.svelte'
   .sc-name { font: 750 13.5px/1.25 var(--font-ui); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sc-sub { font: 500 11px/1.3 var(--font-ui); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
   .sc-sub.typ { color: var(--orange); }
-  /* Кнопки-іконки в шапці діалогу (запрошення, мут) — такі самі «кнопки», як
-     .sc-back: рамка, фон, hover і фокус-кільце. Раніше це були голі іконки
-     без жодного фону — у темній шапці виглядали як залишки тексту й не
-     читались як клікабельні. */
   .sc-hbtn {
     width: 30px; height: 30px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
     border-radius: 9px; padding: 0; font-size: 15px;
@@ -2248,11 +2069,8 @@ import { windowActive } from '../windowActive.svelte'
   .sc-hbtn:active:not(:disabled) { transform: scale(.92); }
   .sc-hbtn:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
   .sc-hbtn:disabled { opacity: .5; cursor: default; }
-  /* Мут діалогу (кнопка дзвінка): увімкнено → червоний, іконка виключеного дзвінка. */
   .sc-hbtn.on { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, transparent); background: color-mix(in srgb, var(--red) 10%, transparent); }
   .sc-hbtn.on:hover:not(:disabled) { color: color-mix(in srgb, var(--red) 80%, #fff); background: color-mix(in srgb, var(--red) 16%, transparent); }
-  /* Окремий клас: .sc-more — це кнопка «Старіші повідомлення» нижче, її рамка й
-     :active-transform ламали меню (подвійна рамка, меню падало під повідомлення). */
   .sc-hmenu { position: relative; flex: 0 0 auto; }
   .sc-more-menu button.danger, .sc-more-menu button.danger i { color: var(--red); }
   .sc-more-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; width: 210px; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 14px;
@@ -2262,7 +2080,6 @@ import { windowActive } from '../windowActive.svelte'
   .sc-more-menu button:disabled { opacity: .5; cursor: default; }
   .sc-more-menu button i { font-size: 16px; flex: 0 0 auto; color: var(--orange); }
   .sc-qi { position: relative; flex: 0 0 auto; }
-  /* Меню — як .st-menu у налаштуваннях: ті самі фон, рамка, радіус і рядки. */
   .sc-qi-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; min-width: 240px; display: flex; flex-direction: column; gap: 1px; padding: 4px; border-radius: 12px; background: var(--bg-card); border: 1px solid var(--border-hi); box-shadow: 0 12px 32px rgba(0,0,0,.4); }
   .sc-qi-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: 600 13px var(--font-ui); cursor: pointer; text-align: left; transition: background .15s; }
   .sc-qi-menu button i { font-size: 16px; width: 18px; text-align: center; color: var(--text-mute); transition: color .15s; }
@@ -2278,14 +2095,12 @@ import { windowActive } from '../windowActive.svelte'
   .sc-conn i { color: var(--red); font-size: 14px; }
   .sc-conn.wait { background: rgba(234,179,8,.09); border-bottom-color: rgba(234,179,8,.3); } .sc-conn.wait i { color: #eab308; }
 
-  /* ── Стрічка ── */
   .sc-msgs { container: scm / inline-size; flex: 1; min-height: 0; overflow-y: auto; padding: 26px 16px 8px; overflow-anchor: none; }
   .sc-inner { position: relative; display: flex; flex-direction: column; min-height: 100%; }
   .sc-more-new { align-self: center; display: flex; align-items: center; gap: 6px; padding: 8px; color: var(--text-dim); font: 600 11px/1 var(--font-ui); }
   .sc-newdiv { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; color: var(--orange); font: 750 var(--fs-min)/1 var(--font-ui); }
   .sc-newdiv::before, .sc-newdiv::after { content: ''; flex: 1; height: 1px; background: rgba(var(--orange-rgb), .35); }
 
-  /* ── Закріплені ── */
   .sc-pinbar { display: flex; align-items: stretch; flex-shrink: 0; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg-panel) 92%, var(--orange) 8%); }
   .sc-pinmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 16px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background .14s; }
   .sc-pinmain:hover { background: var(--hover); }
@@ -2301,7 +2116,6 @@ import { windowActive } from '../windowActive.svelte'
   .sc-pinmark { display: inline-flex; align-items: center; gap: 3px; color: var(--orange); font-weight: 650; }
   .sc-pinmark i { font-size: 11px; }
 
-  /* ── Відповідь (цитата в бульбашці) ── */
   .sc-reply { position: relative; display: flex; align-items: stretch; gap: 9px; margin: 0 0 7px; padding: 6px 10px 6px 0; border-radius: 10px; overflow: hidden;
     background: color-mix(in srgb, var(--text) 7%, transparent); cursor: pointer; max-width: 100%; transition: background-color .14s; }
   .sc-reply::before { content: ''; flex: 0 0 3px; border-radius: 3px; background: var(--orange); }
@@ -2315,7 +2129,6 @@ import { windowActive } from '../windowActive.svelte'
   .sc-reply.missing .sc-reply-ic { color: var(--text-dim); background: var(--hover); }
   .sc-reply.missing .sc-reply-t { font-style: italic; }
 
-  /* ── Реакції: чіпи в нижньому рядку бульбашки, час — справа ── */
   .sc-bfoot { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 10px; margin-top: 4px; }
   .sc-bfoot .sc-meta { margin: 0 0 0 auto; padding: 0; }
   .sc-reacts { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; margin: 0; }
@@ -2327,15 +2140,11 @@ import { windowActive } from '../windowActive.svelte'
   .sc-react:active { transform: scale(.92); }
   .sc-react.mine { background: color-mix(in srgb, var(--orange) 32%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orange) 70%, transparent); }
   .sc-react b { font-weight: 800; }
-  /* «Додати реакцію» — постійно видима кнопка в нижньому рядку бульбашки,
-     щоб реакції працювали не лише з hover-панелі (вона на вузькому чаті й
-     на широких картках P2P виходила за межі стрічки й була недосяжна). */
   .sc-react-add { width: 24px; padding: 0; justify-content: center; color: var(--text-dim); background: transparent; }
   .sc-react-add:hover { color: var(--orange); background: color-mix(in srgb, var(--orange) 14%, transparent); }
   .sc-react-add i { font-size: 14px; }
   @keyframes sc-rpop { from { opacity: 0; transform: scale(.5); } to { opacity: 1; transform: none; } }
 
-  /* ── Панель при наведенні на повідомлення ── */
   .sc-hv { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
   .sc-hv-reply { position: absolute; left: 50%; top: -15px; transform: translate(-50%, 4px); display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px 0 10px; border: 0; border-radius: 14px; cursor: pointer; white-space: nowrap;
     font: 700 12px/1 var(--font-ui); color: var(--text); background: var(--bg-panel); box-shadow: 0 0 0 1px var(--border-hi), 0 8px 20px rgba(0,0,0,.28);
@@ -2353,14 +2162,12 @@ import { windowActive } from '../windowActive.svelte'
   .sc-bwrap:hover .sc-hv-reply, .sc-bwrap:focus-within .sc-hv-reply { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
   .sc-bwrap:hover .sc-hv-react, .sc-bwrap:focus-within .sc-hv-react { opacity: 1; transform: translate(0, -50%); pointer-events: auto; }
   .sc-row:hover, .sc-row:focus-within { z-index: 8; }
-  /* Вузький чат: реакції під бульбашкою, а не збоку. */
   @container scm (max-width: 560px) {
     .sc-hv-react, .sc-row.own .sc-hv-react { left: auto; right: 8px; top: 100%; padding: 0; transform: translate(0, -4px); }
     .sc-bwrap:hover .sc-hv-react, .sc-bwrap:focus-within .sc-hv-react { transform: translate(0, -6px); }
   }
   @media (hover: none) { .sc-hv { display: none; } }
 
-  /* ── Пікер швидких реакцій ── */
   .sc-reactpick { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; margin: 0 auto 8px; padding: 6px 8px; border-radius: 22px;
     width: min(364px, calc(100% - 28px)); max-height: 40vh; overflow-y: auto;
     background: var(--bg-panel); box-shadow: 0 0 0 1px var(--border-hi), 0 12px 28px rgba(0,0,0,.3); }
@@ -2372,7 +2179,6 @@ import { windowActive } from '../windowActive.svelte'
   .sc-reactbig.rm { color: var(--text-dim); font-size: 16px; }
   .sc-reactbig.rm i { font-size: 16px; }
 
-  /* ── Цитата над полем вводу ── */
   .sc-replybar { display: flex; align-items: center; gap: 9px; flex-shrink: 0; margin: 0 14px; padding: 7px 8px 7px 11px;
     border-left: 3px solid var(--orange); border-radius: 6px; background: rgba(var(--orange-rgb), .09); }
   .sc-replybar > i { color: var(--orange); font-size: 15px; flex: 0 0 auto; }
@@ -2408,7 +2214,6 @@ import { windowActive } from '../windowActive.svelte'
   .sc-avcol { flex: 0 0 26px; width: 26px; }
   .sc-colmsg { display: flex; flex-direction: column; min-width: 0; max-width: min(74%, 520px); }
   .sc-row.own .sc-colmsg { align-items: flex-end; }
-  /* Груповий чат: ім'я відправника над першою бульбашкою серії, аватар групи в шапці, системні події. */
   .sc-from:disabled { cursor: default; }
   .sc-from:not(:disabled):hover { text-decoration: underline; }
   .sc-from:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; border-radius: 4px; }
@@ -2431,7 +2236,6 @@ import { windowActive } from '../windowActive.svelte'
   .sc-bub.modmsg .sc-meta { padding: 0 6px; }
   .sc-txt { font: 500 13px/1.45 var(--font-ui); color: var(--text); white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
   .sc-modc { margin: 3px 7px 8px; }
-  /* Подія передачі збірки — пігулка по центру, як роздільник дня, але з кольоровою іконкою. */
   .sc-evt { align-self: center; display: inline-flex; align-items: center; gap: 8px; max-width: min(460px, 92%); margin: 6px auto;
     padding: 4px 12px 4px 4px; border-radius: 99px; border: 1px solid var(--border); cursor: pointer;
     background: color-mix(in srgb, var(--bg-input) 80%, transparent); backdrop-filter: blur(6px);
@@ -2448,7 +2252,6 @@ import { windowActive } from '../windowActive.svelte'
   .sc-bad { color: var(--text-dim); font-style: italic; display: inline-flex; align-items: center; gap: 5px; }
   .sc-meta { display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin-top: 3px; font: 500 var(--fs-min)/1 var(--font-ui); color: var(--text-dim); }
 
-  /* ── Іконки стану ── */
   .tk { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; font-size: 14px; }
   .tk.sent { color: var(--text-mute); animation: tk-pop .32s cubic-bezier(.2,1.6,.4,1); }
   .tk.read { color: var(--orange); animation: tk-pop .36s cubic-bezier(.2,1.6,.4,1); }
@@ -2464,7 +2267,6 @@ import { windowActive } from '../windowActive.svelte'
   .sc-link { background: none; border: 0; padding: 0 2px; font: 750 var(--fs-min)/1.3 var(--font-ui); color: var(--orange); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
   .sc-link.muted { color: var(--text-mute); } .sc-link:hover { filter: brightness(1.2); }
 
-  /* крапки «друкує / надсилається» */
   .dots { display: inline-flex; gap: 3px; align-items: center; }
   .dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: dot-b 1.1s ease-in-out infinite; }
   .dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
@@ -2474,32 +2276,22 @@ import { windowActive } from '../windowActive.svelte'
   .sc-typslot .sc-row { margin-top: 0; }
   .sc-typ { padding: 11px 13px; border-bottom-left-radius: 5px; }
 
-  /* ── Панель дій над повідомленням (копіювати / видалити) ── */
 
-  /* ── Запрошення на сервер: сама картка — InviteCard.svelte, тут лише обгортка-бульбашка ── */
   .sc-bub.sc-invite { padding: 5px 5px 6px; width: 100%; min-width: 0; }
   .sc-bub.sc-invite .sc-bfoot { padding: 0 6px; }
   .sc-bub.sc-invite .sc-meta { padding: 0; }
-  /* Картка запрошення ширша за звичайну бульбашку: даємо їй власну колонку,
-     щоб вона не вилазила за межі стрічки на вузькому чаті. */
   .sc-colmsg.invite-col { max-width: min(86%, 420px); }
   .sc-bwrap.invite-bwrap { width: 100%; }
-  /* Реакції для широких карток — під карткою, а не збоку (збоку вони
-     обрізались межами .sc-msgs). */
   .sc-bwrap.invite-bwrap .sc-hv-react,
   .sc-row.own .sc-bwrap.invite-bwrap .sc-hv-react { left: auto; right: 6px; top: 100%; padding: 0; transform: translate(0, -4px); }
   .sc-bwrap.invite-bwrap:hover .sc-hv-react,
   .sc-bwrap.invite-bwrap:focus-within .sc-hv-react { transform: translate(0, -6px); }
 
-  /* ── «вниз» ── */
   .sc-down { position: absolute; right: 18px; bottom: 76px; z-index: 12; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid var(--border-hi); background: var(--bg-panel); color: var(--text); font-size: 16px; cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.45); transition: transform .12s, border-color .14s, bottom .16s var(--ff-spring); }
-  /* Смуга цитати/редагування займає місце над полем вводу — кнопка «вниз»
-     піднімається вище, щоб не перекривати хрестик скасування відповіді. */
   .sc:has(.sc-replybar) .sc-down { bottom: 128px; }
   .sc-down:hover { border-color: rgba(var(--orange-rgb), .6); } .sc-down:active { transform: scale(.9); }
   .sc-down-n { position: absolute; top: -6px; right: -4px; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 10px; background: var(--orange); color: #111; font: 800 var(--fs-min)/17px var(--font-ui); text-align: center; animation: tk-pop .3s cubic-bezier(.2,1.6,.4,1); }
 
-  /* ── Поле вводу ── */
   .sc-foot { display: flex; align-items: flex-end; gap: 8px; flex-shrink: 0; padding: 10px 14px; border-top: 1px solid var(--border); }
   .sc-foot.off { opacity: .9; }
   .sc-input { flex: 1; min-width: 0; resize: none; max-height: 120px; padding: 9px 12px; border-radius: 11px; border: 1px solid var(--border-hi); background: var(--bg-input); color: var(--text); font: 500 13px/1.4 var(--font-ui); outline: none; transition: border-color .15s, box-shadow .15s; }
@@ -2536,14 +2328,12 @@ import { windowActive } from '../windowActive.svelte'
   .sc-menu button.danger, .sc-menu button.danger i { color: var(--red); }
   .sc-menu button.danger:hover { background: rgba(239,68,68,.12); }
   .sc-menu hr { border: 0; height: 1px; margin: 4px 2px; background: var(--border); }
-  /* «N переглядів» + стопка аватарок (як у Telegram) */
   .sc-menu button.sc-rd { gap: 10px; }
   .sc-rd-t { flex: 1; white-space: nowrap; }
   .sc-rd-stack { display: inline-flex; align-items: center; flex: none; padding-left: 6px; }
   .sc-rd-stack :global(.sc-av) { margin-left: -7px; box-shadow: 0 0 0 2px var(--bg-panel); }
   .sc-menu button.sc-rd:hover .sc-rd-stack :global(.sc-av) { box-shadow: 0 0 0 2px var(--hover-strong); }
 
-  /* Модалка «Переглянули» */
   .rd-list { list-style: none; margin: 0; padding: 8px; display: flex; flex-direction: column; gap: 2px; max-height: min(56vh, 420px); overflow-y: auto; }
   .rd-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; transition: background .12s; }
   .rd-row:hover { background: var(--hover-strong); }
@@ -2560,8 +2350,6 @@ import { windowActive } from '../windowActive.svelte'
   @media (prefers-reduced-motion: reduce) { .rd-sk-av, .rd-sk-line { animation: none; } }
   .sc-msgs.selecting { user-select: none; }
   .sc-menu { transform-origin: top left; }
-  /* Відкриття діалогу: рядки м'яко «спливають» знизу каскадом (як було), але без різкості:
-     менший зсув, довша плавна крива, а розділювач дня не анімується вдруге всередині рядка. */
   .sc-it.intro { animation: sc-rise .5s cubic-bezier(.16,1,.3,1) both; animation-delay: var(--d, 0ms); }
   @keyframes sc-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
   .sc-it.intro .sc-day, .sc-it.intro .sc-newdiv { animation: none; }
@@ -2571,7 +2359,6 @@ import { windowActive } from '../windowActive.svelte'
   @keyframes sc-img-in { from { opacity: 0; } to { opacity: 1; } }
   .sc-row:not(.own):not(.selecting) .sc-bub:hover { border-color: var(--border-hi); }
   .sc-row.own:not(.selecting) .sc-bub:hover { filter: brightness(1.08); }
-  /* скелетон завантаження історії */
   .sc-skel { display: flex; flex-direction: column; gap: 12px; padding: 18px 4px; }
   .sk-row { display: flex; align-items: flex-end; gap: 8px; animation: sc-fade-up .4s ease both; animation-delay: var(--sd, 0ms); }
   .sk-row.own { justify-content: flex-end; }

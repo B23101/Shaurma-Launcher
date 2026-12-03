@@ -55,8 +55,6 @@ func linkDirectory(t *testing.T, target, link string) {
 		return
 	}
 	if runtime.GOOS == "windows" {
-		// Junctions do not require Windows Developer Mode. Both paths belong
-		// to this test's temporary directories; no launcher code runs a shell.
 		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
 			t.Fatalf("create test junction: %v: %s", err, out)
 		}

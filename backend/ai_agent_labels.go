@@ -1,8 +1,5 @@
 package main
 
-// ai_agent_labels.go — людські підписи дій ШІ для плашки/журналу: назва дії українською,
-// справжня назва цілі (збірка, мод, запит), а не id, і іконка Tabler.
-
 import (
 	"encoding/json"
 	"strings"
@@ -99,7 +96,7 @@ func (a *App) aiTargetName(args map[string]any) string {
 	return ""
 }
 
-// aiResultTarget — після виконання уточнює ціль реальною назвою (напр. встановлений файл мода).
+// aiResultTarget — після виконання уточнює ціль реальною назвою.
 func aiResultTarget(tool string, res any) string {
 	if tool != "install_content" && tool != "install_mod_version" && tool != "install_content_version" {
 		return ""

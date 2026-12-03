@@ -1,24 +1,5 @@
 package main
 
-// launcher_errors.go — тихий кільцевий буфер помилок лаунчера.
-//
-// Всі внутрішні помилки (catch у фронтенді → AppendLauncherError,
-// бекендові помилки → a.logError) пишуться сюди без показу юзеру.
-// Буфер тримає останні maxErrorEntries записів (нові витісняють старі).
-// Юзер може будь-коли викликати ExportLauncherErrors — отримає діалог
-// «Зберегти файл» і JSON з усіма накопиченими помилками.
-//
-// Структура запису:
-//   {
-//     "time": "2026-08-13T23:47:00Z",
-//     "source": "cleanupUnusedVersions",   // звідки (кнопка/метод — контекст)
-//     "message": "видалення версії: ...",  // суть
-//     "detail": "full stack / raw error"  // опціонально
-//   }
-//
-// Журнал лише локальний. Користувач сам вирішує, чи ділитися файлом
-// (ExportLauncherErrors).
-
 import (
 	"encoding/json"
 	"fmt"
@@ -45,7 +26,6 @@ var (
 )
 
 // logError — внутрішній хелпер для бекенду: тихо пише помилку в буфер.
-// Використовуй так: a.logError("cleanupUnusedVersions", err)
 func (a *App) logError(source string, err error) {
 	if err == nil {
 		return
@@ -68,7 +48,6 @@ func appendError(source, message, detail string) {
 	errBufMu.Lock()
 	defer errBufMu.Unlock()
 	if len(errBuf) >= maxErrorEntries {
-		// витісняємо найстаріший запис (зрушуємо зліва)
 		copy(errBuf, errBuf[1:])
 		errBuf[len(errBuf)-1] = e
 	} else {
@@ -76,14 +55,12 @@ func appendError(source, message, detail string) {
 	}
 }
 
-// AppendLauncherError — публічний метод для фронтенду:
-// JS catch-блоки передають сюди помилки, не показуючи юзеру нічого зайвого.
+// AppendLauncherError — публічний метод для фронтенду.
 func (a *App) AppendLauncherError(source, message, detail string) {
 	appendError(source, message, detail)
 }
 
-// GetLauncherErrors повертає всі накопичені помилки (для дебагу з фронтенду,
-// якщо колись знадобиться показати кількість у UI).
+// GetLauncherErrors повертає всі накопичені помилки.
 func (a *App) GetLauncherErrors() []LauncherErrorEntry {
 	errBufMu.Lock()
 	defer errBufMu.Unlock()
@@ -99,9 +76,7 @@ func (a *App) GetLauncherErrorCount() int {
 	return len(errBuf)
 }
 
-// ExportLauncherErrors відкриває діалог «Зберегти файл» і записує JSON
-// з усіма помилками. Повертає шлях до збереженого файлу або "" якщо
-// скасовано. Формат JSON — масив об'єктів, human-readable (відступи 2 пробели).
+// ExportLauncherErrors відкриває діалог «Зберегти файл» і записує JSON з усіма помилками.
 func (a *App) ExportLauncherErrors() (string, error) {
 	errBufMu.Lock()
 	snapshot := make([]LauncherErrorEntry, len(errBuf))
@@ -114,7 +89,7 @@ func (a *App) ExportLauncherErrors() (string, error) {
 		"JSON (*.json)": {"json"},
 	})
 	if path == "" {
-		return "", nil // скасовано — не помилка
+		return "", nil
 	}
 	if !strings.HasSuffix(strings.ToLower(path), ".json") {
 		path += ".json"
@@ -130,10 +105,8 @@ func (a *App) ExportLauncherErrors() (string, error) {
 	return path, nil
 }
 
-// AutoSaveLauncherErrorLog автоматично зберігає журнал помилок у теку логів
-// при закритті лаунчера (викликається з shutdown). Файл
-// перезаписується при кожному запуску, щоб не копичитись роками.
-func (a *App) AutoSaveLauncherErrorLog() {
+// autoSaveLauncherErrorLog автоматично зберігає журнал помилок у теку логів при закритті лаунчера.
+func (a *App) autoSaveLauncherErrorLog() {
 	errBufMu.Lock()
 	if len(errBuf) == 0 {
 		errBufMu.Unlock()

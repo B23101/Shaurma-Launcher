@@ -33,15 +33,14 @@ type fakeVPS struct {
 	lastIDTk string
 	seenTok  []string
 	lastReg  map[string]any
-	mojang   map[string]string // uuid → ім'я в Mojang
+	mojang   map[string]string
 }
 type fu struct {
-	pub  ed25519.PublicKey
-	hwid string
-	nick string
-	typ  string
-	uuid string
-	// ident — «особа» акаунта (provider|known) для сценаріїв відновлення
+	pub   ed25519.PublicKey
+	hwid  string
+	nick  string
+	typ   string
+	uuid  string
 	ident string
 }
 
@@ -77,7 +76,7 @@ func (f *fakeVPS) Do(_ context.Context, method, path string, h map[string]string
 			if NormalizeUUID(uuid) != uuid {
 				return reply(400, map[string]string{"error": "bad_uuid"})
 			}
-			if mojang, ok := f.mojang[uuid]; ok { // сервер бере нік з Mojang, а не від клієнта
+			if mojang, ok := f.mojang[uuid]; ok {
 				nick = mojang
 			}
 		default:
@@ -101,7 +100,7 @@ func (f *fakeVPS) Do(_ context.Context, method, path string, h map[string]string
 		}
 		for id, u := range f.users {
 			if u.ident == s("provider")+"|known" {
-				u.pub, u.hwid = pub, hwid // сервер прив'язує акаунт до нового ключа/ПК
+				u.pub, u.hwid = pub, hwid
 				return reply(200, sessionResp{AccountID: id, Nickname: u.nick, AccessToken: "jwt-" + id, ExpiresInS: 3600,
 					Type: u.typ, UUID: u.uuid})
 			}
@@ -197,7 +196,6 @@ func TestRegisterCreatesIsolatedCells(t *testing.T) {
 	if err != nil || a.AccountID == b.AccountID {
 		t.Fatalf("кожен акаунт має свою комірку: %v", err)
 	}
-	// третій лаунчер-акаунт «лише з ніком» — комірки немає
 	if _, ok := m.Cell("offline-nick-only"); ok {
 		t.Fatal("акаунт лише з ніком не має мати комірки")
 	}
@@ -225,7 +223,6 @@ func TestSessionCachedInMemoryAndReloginBySignature(t *testing.T) {
 	if err != nil || vps.logins != 0 {
 		t.Fatalf("після реєстрації сесія вже є: logins=%d %v", vps.logins, err)
 	}
-	// «перезапуск лаунчера»: нова пам'ять, те саме сховище → вхід підписом, без refresh-токена
 	m2, _ := newMgr(t, pcA, vps, st)
 	s2, err := m2.Session(ctx, "acc")
 	if err != nil || vps.logins != 1 || s2.AccountID != s1.AccountID {
@@ -245,12 +242,10 @@ func TestWrongDeviceAndGone(t *testing.T) {
 	if _, err := mA.Register(ctx, "acc", RegisterOpts{Nickname: "Alex", Provider: "google", Type: TypeUnlicensed}, src); err != nil {
 		t.Fatal(err)
 	}
-	// ті самі файли, але інший ПК (інший HWID)
 	mB, _ := newMgr(t, pcB, vps, stA)
 	if _, err := mB.Session(ctx, "acc"); !errors.Is(err, ErrWrongDevice) {
 		t.Fatalf("інший ПК: %v", err)
 	}
-	// сервер забув акаунт
 	vps.users = map[string]*fu{}
 	mC, _ := newMgr(t, pcA, vps, stA)
 	if _, err := mC.Session(ctx, "acc"); !errors.Is(err, ErrGone) {
@@ -348,8 +343,6 @@ func TestStorageEncryptedAndDeviceBound(t *testing.T) {
 		t.Fatal("not found")
 	}
 	if runtime.GOOS == "windows" {
-		// Windows: DPAPI прив'язує секрет до КОРИСТУВАЧА (HWID не входить), тож
-		// перевіряємо інше — на диску немає відкритого тексту.
 		ents, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)
@@ -364,7 +357,6 @@ func TestStorageEncryptedAndDeviceBound(t *testing.T) {
 			}
 		}
 	} else {
-		// Не-Windows: AES-GCM із ключем від HWID — копія файлів на іншому ПК не читається.
 		if st2, err := NewSecureStorage(dir, fixedHWID(pcB)); err == nil {
 			if got, err := st2.Get("k"); err == nil && string(got) == "super-secret-material" {
 				t.Fatal("чужий ПК не повинен розшифрувати")
@@ -396,8 +388,6 @@ func TestHWIDStableOrderIndependentNoMAC(t *testing.T) {
 	}
 }
 
-// ── тип акаунта, UUID, один вхід ────────────────────────────────────────
-
 const steveUUID = "069a79f444e94726a5befca90e38aaf5"
 
 func TestUnlicensedSendsTypeAndOfflineUUID(t *testing.T) {
@@ -407,7 +397,6 @@ func TestUnlicensedSendsTypeAndOfflineUUID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// UUID, який передав виклик, ігнорується: для неліцензійного він завжди = офлайн-UUID ніка.
 	if vps.lastReg["type"] != TypeUnlicensed || vps.lastReg["uuid"] != OfflineUUID("Alex") {
 		t.Fatalf("на сервер пішло: %v", vps.lastReg)
 	}
@@ -425,7 +414,6 @@ func TestLicensedOneLoginWithNonceAndLockedNick(t *testing.T) {
 	if err != nil || len(p.Nonce()) != 43 {
 		t.Fatalf("Prepare: %v nonce=%q", err, p.Nonce())
 	}
-	// Імітуємо вхід у Microsoft, у запит якого лаунчер поклав p.Nonce(): id_token містить цей nonce.
 	idToken := "tok:" + p.Nonce()
 	c, err := m.RegisterWithToken(ctx, "acc", RegisterOpts{Nickname: "Whatever", Provider: "microsoft", Type: TypeLicensed, UUID: "069A79F4-44E9-4726-A5BE-FCA90E38AAF5"}, p, idToken)
 	if err != nil {
@@ -437,12 +425,10 @@ func TestLicensedOneLoginWithNonceAndLockedNick(t *testing.T) {
 	if c.Nickname != "Real_Steve" || !c.Licensed() || c.UUID != steveUUID {
 		t.Fatalf("комірка ліцензійного: %+v", c)
 	}
-	// нік не міняється вручну — відмова ДО мережі
 	before := len(vps.seenTok)
 	if err := m.SetNickname(ctx, "acc", "Hacker"); !errors.Is(err, ErrNickLocked) || len(vps.seenTok) != before {
 		t.Fatalf("SetNickname ліцензійного: %v", err)
 	}
-	// Mojang змінив ім'я → синхронізація оновлює локальну копію
 	vps.mojang[steveUUID] = "Renamed"
 	if n, err := m.SyncNickname(ctx, "acc"); err != nil || n != "Renamed" {
 		t.Fatalf("sync: %q %v", n, err)
@@ -495,7 +481,6 @@ func TestUnlicensedNicknameChangeMovesUUID(t *testing.T) {
 	if c.UUID != OfflineUUID("Neo") {
 		t.Fatalf("UUID має слідувати за ніком: %q", c.UUID)
 	}
-	// старий запис без type/uuid (до цієї версії) читається як неліцензійний
 	raw, _ := st.Get(key("acc"))
 	var rec cellRecord
 	json.Unmarshal(raw, &rec)
@@ -508,7 +493,6 @@ func TestUnlicensedNicknameChangeMovesUUID(t *testing.T) {
 }
 
 func TestOfflineUUIDKnownAnswer(t *testing.T) {
-	// UUID.nameUUIDFromBytes("OfflinePlayer:Notch") у Java
 	if got := OfflineUUID("Notch"); got != "b50ad385829d3141a2167e7d7539ba7f" {
 		t.Fatalf("OfflineUUID(Notch) = %s", got)
 	}
@@ -529,7 +513,6 @@ func TestPoWAndKnownAnswers(t *testing.T) {
 	if err != nil || p == "" {
 		t.Fatal(err)
 	}
-	// known-answer: рядки мусять збігатися з VPS (accounts.PowInput / RegisterMessage / LoginMessage)
 	if PowInput("pk", 123, "7") != "shaurma-pow-v1:pk:123:7" {
 		t.Fatal("PowInput")
 	}
@@ -558,7 +541,6 @@ func TestRecoverBindsExistingAccountToNewDevice(t *testing.T) {
 	m, _ := newMgr(t, pcA, vps, nil)
 	ctx := context.Background()
 
-	// особа без акаунта → ErrNoAccount, а ключ заготовки лишається придатним для Register
 	pNew, _ := m.Prepare()
 	if _, err := m.Recover(ctx, pNew, "microsoft", "tok:"+pNew.Nonce()); !errors.Is(err, ErrNoAccount) {
 		t.Fatalf("нова особа: %v", err)
@@ -567,7 +549,6 @@ func TestRecoverBindsExistingAccountToNewDevice(t *testing.T) {
 		t.Fatalf("реєстрація тим самим id_token: %v", err)
 	}
 
-	// особа з акаунтом на новому ПК → той самий акаунт, нік і тип з сервера
 	p, _ := m.Prepare()
 	r, err := m.Recover(ctx, p, "google", "tok:"+p.Nonce())
 	if err != nil {
@@ -586,7 +567,6 @@ func TestRecoverBindsExistingAccountToNewDevice(t *testing.T) {
 	if s, err := m.Session(ctx, "offline-Old_Player"); err != nil || s.AccountID != c.AccountID {
 		t.Fatalf("сесія після відновлення: %v", err)
 	}
-	// чужий id_token (інший nonce) сервер відхиляє
 	p2, _ := m.Prepare()
 	if _, err := m.Recover(ctx, p2, "google", "tok:other"); err == nil || errors.Is(err, ErrNoAccount) {
 		t.Fatalf("чужий id_token має відхилятись: %v", err)

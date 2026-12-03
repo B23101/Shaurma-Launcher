@@ -37,7 +37,6 @@ func TestHostSessionAdmitCredentials(t *testing.T) {
 	c, seen := recServer(t, 200, `{"ok":true,"accountId":"acc","expiresAt":1}`)
 	s := &HostSession{Address: "x-111111.play.example.org", lobby: c, sessionToken: tk('d')}
 
-	// Співхост: лише sessionToken оренди.
 	res, err := s.admit(tk('a'))
 	if err != nil || !res.OK || res.AccountID != "acc" {
 		t.Fatalf("%+v %v", res, err)
@@ -47,14 +46,12 @@ func TestHostSessionAdmitCredentials(t *testing.T) {
 		t.Fatalf("тіло запиту співхоста: %+v", seen.body)
 	}
 
-	// Токен оренди оновили — admit бере новий.
 	s.SetSessionToken(tk('e'))
 	_, _ = s.admit(tk('a'))
 	if seen.body["sessionToken"] != tk('e') {
 		t.Fatalf("токен не оновився: %+v", seen.body)
 	}
 
-	// Власник: ownerSecret має пріоритет, sessionToken не шлемо.
 	s.ownerSecret = strings.Repeat("a", 32)
 	_, _ = s.admit(tk('a'))
 	if seen.body["ownerSecret"] != s.ownerSecret || seen.body["sessionToken"] != nil {

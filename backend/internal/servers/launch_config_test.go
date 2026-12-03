@@ -6,9 +6,7 @@ import (
 	"testing"
 )
 
-// writeNeoForgeInstall відтворює розкладку файлів, яку лишає
-// neoforge-<ver>-installer.jar --installServer.
-// Дзеркалить write_neoforge_install з modloader_launch.rs тестів (рядки 84-91).
+// writeNeoForgeInstall відтворює розкладку файлів, яку лишає neoforge-<ver>-installer.jar --installServer.
 func writeNeoForgeInstall(t *testing.T, serverDir, version string) {
 	t.Helper()
 	loaderDir := filepath.Join(serverDir, "libraries", "net", "neoforged", "neoforge", version)
@@ -24,7 +22,6 @@ func writeNeoForgeInstall(t *testing.T, serverDir, version string) {
 }
 
 // (а) Порожній конфіг + лоадер на диску → пересканувати й зберегти.
-// Дзеркалить rederives_a_config_that_carries_no_launch_override.
 func TestResolveLaunchConfig_RederivesConfigThatCarriesNoLaunchOverride(t *testing.T) {
 	dir := t.TempDir()
 	writeNeoForgeInstall(t, dir, "21.1.77")
@@ -42,7 +39,6 @@ func TestResolveLaunchConfig_RederivesConfigThatCarriesNoLaunchOverride(t *testi
 }
 
 // (б) Те саме → результат персистентний при повторному читанні.
-// Дзеркалить rederived_config_is_persisted.
 func TestResolveLaunchConfig_RederivedConfigIsPersisted(t *testing.T) {
 	dir := t.TempDir()
 	writeNeoForgeInstall(t, dir, "21.1.77")
@@ -63,8 +59,7 @@ func TestResolveLaunchConfig_RederivedConfigIsPersisted(t *testing.T) {
 	}
 }
 
-// (в) Конфіг вже щось називає (custom jar_path) → лишити без змін, не
-// перезаписувати чужий вибір. Дзеркалить leaves_a_usable_config_alone.
+// (в) Конфіг вже щось називає (custom jar_path) → лишити без змін, не перезаписувати чужий вибір.
 func TestResolveLaunchConfig_LeavesAUsableConfigAlone(t *testing.T) {
 	dir := t.TempDir()
 	writeNeoForgeInstall(t, dir, "21.1.77")
@@ -85,8 +80,7 @@ func TestResolveLaunchConfig_LeavesAUsableConfigAlone(t *testing.T) {
 	}
 }
 
-// Vanilla-сервер (без ядра) лишається vanilla — жодного пересканування
-// не відбувається, коли core == "". Дзеркалить leaves_a_vanilla_server_vanilla.
+// Vanilla-сервер (без ядра) лишається vanilla — жодного пересканування не відбувається, коли core == "".
 func TestResolveLaunchConfig_LeavesAVanillaServerVanilla(t *testing.T) {
 	dir := t.TempDir()
 	if err := saveLaunchConfig(dir, vanillaLaunchConfig()); err != nil {
@@ -102,11 +96,7 @@ func TestResolveLaunchConfig_LeavesAVanillaServerVanilla(t *testing.T) {
 	}
 }
 
-// (г) Нічого не встановлено на диску → лишити порожній конфіг, повернути
-// (не) помилку — жодного вигаданого результату. Дзеркалить
-// leaves_config_alone_when_nothing_is_installed: "Nothing on disk to derive
-// from: keep the stored config rather than inventing one, so a genuinely
-// broken install still reports as such."
+// (г) Нічого не встановлено на диску → лишити порожній конфіг, повернути (не) помилку.
 func TestResolveLaunchConfig_LeavesConfigAloneWhenNothingIsInstalled(t *testing.T) {
 	dir := t.TempDir()
 	if err := saveLaunchConfig(dir, vanillaLaunchConfig()); err != nil {
@@ -122,10 +112,6 @@ func TestResolveLaunchConfig_LeavesConfigAloneWhenNothingIsInstalled(t *testing.
 	}
 }
 
-// TestResolveLaunchConfig_ForgeLauncherJarTakesPriorityOverArgsFile —
-// додатковий тест (не з оригіналу, специфічний для Forge — розділ 1.2):
-// коли на корені є і launcher-jar (шим/universal), і args-файл під
-// libraries/, launcher-jar має пріоритет, бо він самодостатній.
 func TestResolveLaunchConfig_ForgeLauncherJarTakesPriorityOverArgsFile(t *testing.T) {
 	dir := t.TempDir()
 	loaderDir := filepath.Join(dir, "libraries", "net", "minecraftforge", "forge", "1.20.1-47.4.10")
@@ -149,9 +135,6 @@ func TestResolveLaunchConfig_ForgeLauncherJarTakesPriorityOverArgsFile(t *testin
 	}
 }
 
-// TestFindForgeLauncherJar_ExcludesInstaller — findForgeLauncherJar не
-// має плутати installer-jar (файл, який треба ЗАПУСТИТИ) із
-// launcher-jar (файлом, яким треба ЗАПУСКАТИ).
 func TestFindForgeLauncherJar_ExcludesInstaller(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "forge-1.20.1-47.4.10-installer.jar"), []byte("fake"), 0644)

@@ -1,15 +1,4 @@
 // tracker.go — облік гравців, які реально приєднались до хост-сесії.
-//
-// ── НАВІЩО ────────────────────────────────────────────────────────────
-// Гравець, який хостить P2P-сервер, має бачити, ХТО до нього зайшов і який
-// у нього пінг — інакше це «чорна скринька»: незрозуміло, чи тунель узагалі
-// працює, чи хтось зайшов, чи це зависле з'єднання. Хостинговий проксі й так
-// приймає КОЖНЕ з'єднання, тож достатньо його зареєструвати й порахувати
-// трафік; пінг вимірюється окремо через tailscale Ping (див. host.go).
-//
-// Дані суто діагностичні: нічого не вирішують і нікуди не шлють. Тому
-// трекер ніколи не повертає помилок і не блокує проксі — якщо щось пішло не
-// так, гра має працювати далі, а UI просто не покаже рядок.
 package p2p
 
 import (
@@ -17,23 +6,53 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"tailscale.com/ipn/ipnstate"
 )
 
 // HostConnection — один гість, під'єднаний до хост-сесії (для UI хоста).
 type HostConnection struct {
-	ID string `json:"id"`
-	// GuestIP — tailnet-адреса гостя (100.64.0.0/10). За нею й рахується
-	// пінг; порожня, якщо адреса не розпізналась.
+	ID          string `json:"id"`
 	GuestIP     string `json:"guestIp,omitempty"`
 	RemoteAddr  string `json:"remoteAddr"`
-	ConnectedAt int64  `json:"connectedAt"` // unix ms
-	LastSeen    int64  `json:"lastSeen"`    // unix ms — останній байт у будь-який бік
-	// BytesIn — від гостя до хоста, BytesOut — від хоста до гостя.
-	BytesIn  int64 `json:"bytesIn"`
-	BytesOut int64 `json:"bytesOut"`
-	// PingMs — останній виміряний мережевий RTT до гостя (0 = ще не міряли
-	// або не вдалось).
-	PingMs int `json:"pingMs"`
+	ConnectedAt int64  `json:"connectedAt"`
+	LastSeen    int64  `json:"lastSeen"`
+	BytesIn     int64  `json:"bytesIn"`
+	BytesOut    int64  `json:"bytesOut"`
+	PingMs      int    `json:"pingMs"`
+	Route       string `json:"route,omitempty"`
+	Relay       string `json:"relay,omitempty"`
+}
+
+func setConnectionRoutes(guests []HostConnection, status *ipnstate.Status) {
+	if status.BackendState != "Running" {
+		return
+	}
+	peersByIP := make(map[string]*ipnstate.PeerStatus, len(status.Peer))
+	for _, peer := range status.Peer {
+		if peer == nil || !peer.Active {
+			continue
+		}
+		for _, ip := range peer.TailscaleIPs {
+			peersByIP[ip.String()] = peer
+		}
+	}
+	for i := range guests {
+		guest := &guests[i]
+		peer := peersByIP[guest.GuestIP]
+		if peer == nil {
+			continue
+		}
+		switch {
+		case peer.CurAddr != "":
+			guest.Route = "direct"
+		case peer.PeerRelay != "":
+			guest.Route = "relay"
+		case peer.Relay != "":
+			guest.Route = "relay"
+			guest.Relay = peer.Relay
+		}
+	}
 }
 
 // connectionTracker — потокобезпечний реєстр активних гостей.
@@ -44,9 +63,7 @@ type connectionTracker struct {
 }
 
 type trackedConn struct {
-	id string
-	// mu захищає лічильники: Read/Write викликаються з двох горутин
-	// pipeBoth одночасно.
+	id        string
 	mu        sync.Mutex
 	connected time.Time
 	lastSeen  time.Time
@@ -85,8 +102,7 @@ func (t *connectionTracker) remove(id string) {
 	t.mu.Unlock()
 }
 
-// setPing записує виміряний RTT для з'єднання (0 — вимір не вдався, старе
-// значення не затираємо).
+// setPing записує виміряний RTT для з'єднання (0 — вимір не вдався, старе значення не затираємо).
 func (t *connectionTracker) setPing(id string, ms int) {
 	if ms <= 0 {
 		return
@@ -130,8 +146,7 @@ func (t *connectionTracker) guests() []HostConnection {
 	return out
 }
 
-// wrap обгортає з'єднання «рахуючим» для конкретного гостя. Повертає false,
-// якщо гостя вже прибрали з реєстру (тоді просто віддаємо оригінал).
+// wrap обгортає з'єднання «рахуючим» для конкретного гостя.
 func (t *connectionTracker) wrap(id string, conn net.Conn) (net.Conn, bool) {
 	t.mu.Lock()
 	tc := t.conns[id]
@@ -156,9 +171,7 @@ func (t *connectionTracker) targets() [][2]string {
 	return out
 }
 
-// countingConn обгортає net.Conn і рахує трафік у трекері. CloseWrite
-// прокидається далі — інакше io.Copy у pipeBoth (host.go) не зміг би
-// коректно завершити напівзакрите з'єднання, і гра висіла б на розриві.
+// countingConn обгортає net.Conn і рахує трафік у трекері.
 type countingConn struct {
 	net.Conn
 	tr *trackedConn
@@ -193,9 +206,7 @@ func (c *countingConn) CloseWrite() error {
 	return nil
 }
 
-// hostOfIP витягує tailnet-адресу гостя з net.Addr з'єднання. Для з'єднань
-// усередині tsnet RemoteAddr — це та сама 100.64.0.0/10 адреса вузла гостя
-// (без порту), тому окремого API не потрібно.
+// hostOfIP витягує tailnet-адресу гостя з net.Addr з'єднання.
 func hostOfIP(addr net.Addr) string {
 	if addr == nil {
 		return ""
@@ -207,8 +218,7 @@ func hostOfIP(addr net.Addr) string {
 	return host
 }
 
-// itoa — мінімальна заміна strconv.Itoa, щоб не тягнути імпорт заради
-// одного виклику в гарячому шляху (реєстр з'єднань).
+// itoa — мінімальна заміна strconv.Itoa.
 func itoa(n int) string {
 	if n == 0 {
 		return "0"

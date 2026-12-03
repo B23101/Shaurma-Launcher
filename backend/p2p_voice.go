@@ -1,11 +1,4 @@
-// p2p_voice.go — єдина точка істини для вкладки «Мережа» сервера:
-//
-//   - збережені налаштування голосу (UDP) + що РЕАЛЬНО встановлено на сервері
-//     (Simple Voice Chat / Plasmo Voice і їхній порт з конфігів, де -1/0 = порт сервера);
-//   - жива діагностика P2P-хоста: не «онлайн», а «гість реально зможе зайти» — і якщо
-//     ні, то чому саме;
-//   - автозапуск P2P разом із сервером (на бекенді, а не у відкритій сторінці UI — раніше
-//     тунель не підіймався, якщо сервер стартував не зі сторінки сервера).
+// p2p_voice.go — єдина точка істини для вкладки «Мережа» сервера:.
 package main
 
 import (
@@ -26,37 +19,28 @@ import (
 // P2PCheck — один рядок чек-листа «чому гості можуть/не можуть зайти».
 type P2PCheck struct {
 	ID     string `json:"id"`
-	Level  string `json:"level"` // ok | info | warn | error
+	Level  string `json:"level"`
 	Title  string `json:"title"`
 	Detail string `json:"detail,omitempty"`
-	// Fix — ідентифікатор дії, яку UI може запропонувати кнопкою:
-	// "udp_on" | "udp_auto" | "start_p2p" | "restart_p2p" | "recheck".
-	Fix string `json:"fix,omitempty"`
+	Fix    string `json:"fix,omitempty"`
 }
 
 // P2PVoiceState — усе, що потрібно UI вкладки «Мережа» одним викликом.
 type P2PVoiceState struct {
-	ServerID   string `json:"serverId"`
-	ServerPort int    `json:"serverPort"`
-	Subdomain  string `json:"subdomain"`
-	// Saved — налаштування UDP уже зберігались; Enabled/CustomPort — що збережено
-	// (CustomPort 0 = «Авто»: порт підбирається з конфігу голосового моду).
-	Saved      bool `json:"saved"`
-	Enabled    bool `json:"enabled"`
-	CustomPort int  `json:"customPort"`
-	// Voice — що знайдено на сервері та які проблеми з портами.
-	Voice voicecfg.Verdict `json:"voice"`
-	// Host — жива картина тунелю.
-	Host p2p.HostLive `json:"host"`
-	// ServerStatus — стан процесу сервера (running/stopped/…).
-	ServerStatus string `json:"serverStatus"`
-	// Level/Headline — загальний вирок: off | ok | warn | error.
-	Level    string     `json:"level"`
-	Headline string     `json:"headline"`
-	Checks   []P2PCheck `json:"checks"`
-	// AutoStart / AutoStartError — автозапуск разом із сервером і чому він не спрацював.
-	AutoStart      bool   `json:"autoStart"`
-	AutoStartError string `json:"autoStartError,omitempty"`
+	ServerID       string           `json:"serverId"`
+	ServerPort     int              `json:"serverPort"`
+	Subdomain      string           `json:"subdomain"`
+	Saved          bool             `json:"saved"`
+	Enabled        bool             `json:"enabled"`
+	CustomPort     int              `json:"customPort"`
+	Voice          voicecfg.Verdict `json:"voice"`
+	Host           p2p.HostLive     `json:"host"`
+	ServerStatus   string           `json:"serverStatus"`
+	Level          string           `json:"level"`
+	Headline       string           `json:"headline"`
+	Checks         []P2PCheck       `json:"checks"`
+	AutoStart      bool             `json:"autoStart"`
+	AutoStartError string           `json:"autoStartError,omitempty"`
 }
 
 var (
@@ -122,9 +106,7 @@ func (a *App) p2pEffectiveUDP(srv servers.ServerView) int {
 	return v.EffectivePort
 }
 
-// p2pReadPref читає збережені налаштування. Старі налаштування, де порт дорівнював порту
-// сервера (дефолт старого віджета), трактуємо як «Авто»: саме через них голос ламався,
-// коли Simple Voice Chat слухав свій 24454, а лаунчер тунелював 25565.
+// p2pReadPref читає збережені налаштування.
 func (a *App) p2pReadPref(srv servers.ServerView) (enabled bool, custom int) {
 	if a.p2pAPI == nil {
 		return false, 0
@@ -140,8 +122,7 @@ func (a *App) p2pReadPref(srv servers.ServerView) (enabled bool, custom int) {
 	return p.Enabled, custom
 }
 
-// P2PGetVoiceState — повна картина для вкладки «Мережа». force=true змушує повторити
-// самоперевірку lobby (кнопка «Перевірити»), інакше береться кеш на 20 с.
+// P2PGetVoiceState — повна картина для вкладки «Мережа».
 func (a *App) P2PGetVoiceState(serverID string, force bool) P2PVoiceState {
 	st := P2PVoiceState{ServerID: serverID, Level: "off", Checks: []P2PCheck{}}
 	srv, err := a.srvAPI.GetServer(serverID)
@@ -229,7 +210,6 @@ func (a *App) p2pBuildChecks(st *P2PVoiceState, srv servers.ServerView) {
 		}
 	}
 
-	// Голос: попередження про мод/порти.
 	for _, is := range st.Voice.Issues {
 		fix := ""
 		switch is.Code {
@@ -245,12 +225,10 @@ func (a *App) p2pBuildChecks(st *P2PVoiceState, srv servers.ServerView) {
 		add("whitelist", "warn", "На сервері ввімкнено whitelist", "Друзі зможуть зайти лише якщо їхні ніки додано в whitelist (server.properties: white-list=true).", "")
 	}
 
-	// Автозапуск, що не спрацював.
 	if st.AutoStartError != "" {
 		add("autostart_failed", "warn", "Автозапуск P2P не спрацював", st.AutoStartError, "start_p2p")
 	}
 
-	// Вирок: найгірша перевірка. Коли тунель не запущено — «off», окрім жорстких блокерів.
 	rank := func(l string) int {
 		switch l {
 		case "error":
@@ -269,7 +247,6 @@ func (a *App) p2pBuildChecks(st *P2PVoiceState, srv servers.ServerView) {
 	if !h.Active && level != "error" && st.Subdomain != "" {
 		level, headline = "off", "P2P не запущено"
 	}
-	// «Усе гаразд» — лише якщо самоперевірка справді підтвердила резолв адреси.
 	if level == "ok" && h.Active && !(h.Self.Checked && h.Self.OK) {
 		level, headline = "warn", "Тунель піднято, але доступність для друзів ще не підтверджено"
 	}
@@ -296,8 +273,7 @@ func whitelistOn(dir string) bool {
 	return strings.EqualFold(readServerProp(dir, "white-list"), "true")
 }
 
-// P2PSetVoice ЗБЕРІГАЄ налаштування голосу і одразу застосовує їх до запущеного тунелю —
-// без перезапуску. customPort 0 = «Авто» (порт береться з конфігу голосового моду).
+// P2PSetVoice зберігає налаштування голосу і одразу застосовує їх до запущеного тунелю — без перезапуску.
 func (a *App) P2PSetVoice(serverID string, enabled bool, customPort int) (P2PVoiceState, error) {
 	if a.p2pDisabled() {
 		return a.P2PGetVoiceState(serverID, false), errP2PDisabled()
@@ -324,8 +300,7 @@ func (a *App) P2PSetVoice(serverID string, enabled bool, customPort int) (P2PVoi
 	return a.P2PGetVoiceState(serverID, true), applyErr
 }
 
-// P2PEnsureAuto — синхронізує тунель зі станом сервера за прапорцем «автозапуск»
-// (викликається при зміні прапорця й при зміні статусу сервера).
+// P2PEnsureAuto — синхронізує тунель зі станом сервера за прапорцем «автозапуск».
 func (a *App) P2PEnsureAuto(serverID string) {
 	go a.p2pAutoSync(serverID)
 }
@@ -349,6 +324,16 @@ func (a *App) p2pAutoSync(serverID string) {
 		return
 	}
 	active := a.p2pAPI.GetP2PHostStatus(sub).Active
+	if active {
+		if other := a.p2pTunnelServedByOther(sub, srv); other != "" {
+			if status == "running" {
+				msg := "Ця P2P-адреса зараз працює для сервера «" + other + "». Обери для цього сервера іншу адресу у вкладці «Мережа»."
+				setP2PAutoErr(serverID, msg)
+				a.emit("p2p:autostart", map[string]any{"serverId": serverID, "ok": false, "error": msg})
+			}
+			return
+		}
+	}
 	switch status {
 	case "running":
 		want := a.p2pEffectiveUDP(srv)
@@ -357,7 +342,6 @@ func (a *App) p2pAutoSync(serverID string) {
 			setP2PAutoErr(serverID, "")
 			return
 		}
-		// Сервер уже «Done», але порт може ще кілька секунд не приймати з'єднання.
 		waitLocalPort(srv.Port, 20*time.Second)
 		if _, err := a.StartP2PHost(strconv.Itoa(srv.Port), sub, want); err != nil {
 			setP2PAutoErr(serverID, err.Error())
@@ -367,11 +351,39 @@ func (a *App) p2pAutoSync(serverID string) {
 		setP2PAutoErr(serverID, "")
 		a.emit("p2p:autostart", map[string]any{"serverId": serverID, "ok": true})
 	case "stopped", "crashed", "error":
+		// «Запуск при вході»: тунель лишається відкритим і веде на сторожа порту (server_wake.go) —
+		// друг через P2P бачить «сервер запускається», а спроба зайти будить сервер.
+		if srv.WakeOnJoin && a.wakeEnsure(srv) {
+			if !active {
+				if _, err := a.StartP2PHost(strconv.Itoa(srv.Port), sub, 0); err != nil {
+					setP2PAutoErr(serverID, err.Error())
+					return
+				}
+			}
+			setP2PAutoErr(serverID, "")
+			return
+		}
 		if active {
 			_ = a.StopP2PHost(sub)
 		}
 		setP2PAutoErr(serverID, "")
 	}
+}
+
+func (a *App) p2pTunnelServedByOther(sub string, srv servers.ServerView) string {
+	lp := a.p2pAPI.HostLocalPort(sub)
+	if lp == "" || lp == strconv.Itoa(srv.Port) {
+		return ""
+	}
+	for id, o := range a.srvAPI.Store().LoadAll() {
+		if id == srv.ID || strconv.Itoa(o.Port) != lp {
+			continue
+		}
+		if a.srvAPI.Manager().IsRunning(id) {
+			return o.Name
+		}
+	}
+	return ""
 }
 
 func waitLocalPort(port int, max time.Duration) bool {
@@ -389,8 +401,7 @@ func waitLocalPort(port int, max time.Duration) bool {
 	}
 }
 
-// P2PStartForServer піднімає (або перезапускає) P2P-тунель сервера з ПРАВИЛЬНИМ UDP-портом —
-// його рахує бекенд із збережених налаштувань і конфігів голосового моду, а не UI.
+// P2PStartForServer піднімає (або перезапускає) P2P-тунель сервера з правильним UDP-портом.
 func (a *App) P2PStartForServer(serverID string) (p2p.HostStatus, error) {
 	if a.p2pDisabled() {
 		return p2p.HostStatus{Error: errP2PDisabled().Error()}, errP2PDisabled()
@@ -408,6 +419,10 @@ func (a *App) P2PStartForServer(serverID string) (p2p.HostStatus, error) {
 	l.Lock()
 	defer l.Unlock()
 	if a.p2pAPI.GetP2PHostStatus(sub).Active {
+		if other := a.p2pTunnelServedByOther(sub, srv); other != "" {
+			e := fmt.Errorf("ця P2P-адреса зараз працює для сервера «%s» — обери для цього сервера іншу", other)
+			return p2p.HostStatus{Error: e.Error()}, e
+		}
 		_ = a.p2pAPI.StopP2PHost(sub)
 	}
 	res, err := a.StartP2PHost(strconv.Itoa(srv.Port), sub, a.p2pEffectiveUDP(srv))

@@ -9,13 +9,12 @@ import (
 	"unicode/utf8"
 )
 
-// Бюджет довжини підказок інтерфейсу (див. frontend/UI_RULES.md): надто довгий
-// пояснювальний текст — це шум. Тест падає, якщо хтось додає розлогий опис.
+// Бюджет довжини підказок інтерфейсу: надто довгий пояснювальний текст — це шум.
 var uiHintKey = regexp.MustCompile(`(Desc|Hint|\.hint|\.desc|Sub|Note|Intro|\.intro)$`)
 
 func TestUITextBudget(t *testing.T) {
-	const maxHint = 140 // підказка до рядка налаштування, опис, інтро
-	const maxProp = 80  // props.<ключ>.hint (server.properties)
+	const maxHint = 140
+	const maxProp = 80
 	for _, lang := range []string{"uk", "en"} {
 		p := filepath.Join("..", "frontend", "src", "lib", "langs", lang+".json")
 		raw, err := os.ReadFile(p)

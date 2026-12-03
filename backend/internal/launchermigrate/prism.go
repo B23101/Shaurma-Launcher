@@ -9,18 +9,6 @@ import (
 	"strings"
 )
 
-// ── Prism Launcher ───────────────────────────────────────────────────────
-// Дані Prism лежать у теці даних (AppData), за замовчуванням
-// %APPDATA%/PrismLauncher на Windows. Інстанси — у <dataDir>/instances/<name>/,
-// де кожен інстанс містить:
-//   - mmc-pack.json — компоненти профілю (net.minecraft, fabric/forge/...);
-//   - instance.cfg   — INI з назвою, іконкою, Java, пам'яттю, аргументами;
-//   - .minecraft/    — тека гри (або minecraft/ для імпортованих модпаків).
-// Іконки інстансів — у <dataDir>/icons/<iconKey> (PNG/SVG).
-//
-// Джерело: PrismLauncher-develop/launcher (PackProfile.cpp, BaseInstance.cpp,
-// MinecraftInstance.cpp) — тут відтворюємо ті самі імена файлів і формати.
-
 // mmcComponent — один компонент у mmc-pack.json (uid + version).
 type mmcComponent struct {
 	UID     string `json:"uid"`
@@ -32,8 +20,7 @@ type mmcPackJSON struct {
 	Components    []mmcComponent `json:"components"`
 }
 
-// prismInstanceCfg — розібраний instance.cfg (INI). Prism пише [General]-секцію
-// з назвою/іконкою/Java/пам'яттю/аргументами.
+// prismInstanceCfg — розібраний instance.cfg (INI).
 type prismInstanceCfg struct {
 	Name          string
 	IconKey       string
@@ -45,9 +32,7 @@ type prismInstanceCfg struct {
 	WindowHeight  int
 }
 
-// parseINI — мінімалістичний INI-парсер (секції [..], key=value, коментарі
-// # і ;). Достатньо для instance.cfg Prism і prismlauncher.cfg. Ключі
-// читаються без урахування регістру — Prism пише General/IconKey/JvmArgs.
+// parseINI — мінімалістичний INI-парсер (секції [..], key=value, коментарі # і ;).
 func parseINI(data string) map[string]string {
 	out := map[string]string{}
 	sc := bufio.NewScanner(strings.NewReader(data))
@@ -62,8 +47,6 @@ func parseINI(data string) map[string]string {
 		}
 		key := strings.TrimSpace(line[:eq])
 		val := strings.TrimSpace(line[eq+1:])
-		// Prism не екранує лапки в значеннях (JavaPath з пробілами пишеться
-		// як є) — лишаємо значення без змін.
 		out[strings.ToLower(key)] = val
 	}
 	return out
@@ -92,15 +75,7 @@ func atoiSafe(s string) int {
 	return n
 }
 
-// prismDataDir визначає теку даних Prism Launcher ТАК САМО, як це робить
-// сам Prism (Application.cpp, порядок пріоритету):
-//   1. env PRISMLAUNCHER_DATA_DIR (той самий <NAME>_DATA_DIR, що Prism
-//      читає через QProcessEnvironment — на Windows NAME=PrismLauncher);
-//   2. portable-режим: поруч з exe лежить тека UserData/ або файл
-//      portable.txt (exe шукається через ярлики в Робочому столі та меню
-//      «Пуск» — обмежені стандартні теки Windows, жодного обходу дисків);
-//   3. дефолт %APPDATA%/PrismLauncher.
-// Повертає "" лише якщо APPDATA недоступний.
+// prismDataDir визначає теку даних Prism Launcher так само.
 func prismDataDir() string {
 	if env := os.Getenv("PRISMLAUNCHER_DATA_DIR"); env != "" {
 		return env
@@ -114,11 +89,7 @@ func prismDataDir() string {
 	return ""
 }
 
-// prismPortableDataDir шукає portable-установку Prism: ярлики на
-// PrismLauncher.exe у Робочому столі та меню «Пуск» (обмежені теки) →
-// шлях до exe → поруч UserData/ або portable.txt. Повертає "", якщо
-// portable-режим не виявлено. .lnk читаються як текст (шлях до цілі
-// зберігається в тілі файлу рядком) — ніякого повного парсингу формату.
+// prismPortableDataDir шукає portable-установку Prism.
 func prismPortableDataDir() string {
 	exeDirs := map[string]bool{}
 	for _, dir := range knownShortcutDirs() {
@@ -134,11 +105,6 @@ func prismPortableDataDir() string {
 			if err != nil || len(data) > 1<<20 {
 				continue
 			}
-			// Шлях до PrismLauncher.exe в тілі .lnk (юнікод-рядок). Шукаємо
-			// ім'я файлу без урахування регістру, потім відступаємо назад до
-			// початку ПОВНОГО шляху (дисковий префікс "C:\" — сам шлях містить
-			// багато розділювачів, тож зупиняємось на "x:\"). Fallback — до
-			// початку рядка шляху (нульовий/керуючий байт до нього).
 			s := strings.ToLower(string(data))
 			idx := strings.Index(s, "prismlauncher.exe")
 			if idx < 0 {
@@ -153,7 +119,7 @@ func prismPortableDataDir() string {
 					}
 				}
 				if s[start-1] < 0x20 || s[start-1] == 0x7f {
-					break // кінець попереднього блоку даних .lnk
+					break
 				}
 				start--
 			}
@@ -163,7 +129,6 @@ func prismPortableDataDir() string {
 			}
 		}
 	}
-	// Portable-маркери біля exe: UserData/ (нова схема) або portable.txt.
 	for exeDir := range exeDirs {
 		if dirExists(filepath.Join(exeDir, "UserData")) {
 			return filepath.Join(exeDir, "UserData")
@@ -175,24 +140,20 @@ func prismPortableDataDir() string {
 	return ""
 }
 
-// knownShortcutDirs — стандартні теки Windows з ярликами (Робочий стіл +
-// меню «Пуск» користувача). Обмежений список — жодного обходу дисків.
+// knownShortcutDirs — стандартні теки Windows з ярликами (Робочий стіл + меню «Пуск» користувача).
 func knownShortcutDirs() []string {
 	var out []string
 	if appdata := os.Getenv("APPDATA"); appdata != "" {
-		// %APPDATA%\Microsoft\Windows\Start Menu\Programs — меню «Пуск».
 		out = append(out, filepath.Join(appdata, "Microsoft", "Windows", "Start Menu", "Programs"))
 	}
 	if userprofile := os.Getenv("USERPROFILE"); userprofile != "" {
 		out = append(out, filepath.Join(userprofile, "Desktop"))
-		// OneDrive-десктоп (шлях може бути перенесений).
 		out = append(out, filepath.Join(userprofile, "OneDrive", "Desktop"))
 	}
 	return out
 }
 
-// scanPrism сканує Prism Launcher у стандартній теці даних. Повертає
-// Launcher з Found=false, якщо теки даних немає.
+// scanPrism сканує Prism Launcher у стандартній теці даних.
 func scanPrism() Launcher {
 	l := Launcher{Kind: LauncherPrism, Name: "Prism Launcher", Packs: []Pack{}}
 	dir := prismDataDir()
@@ -213,8 +174,6 @@ func scanPrism() Launcher {
 			continue
 		}
 		instDir := filepath.Join(instancesDir, e.Name())
-		// Валідний інстанс Prism = mmc-pack.json + instance.cfg (як у
-		// Modrinth App import_mmc::is_valid_mmc — той самий критерій).
 		packPath := filepath.Join(instDir, "mmc-pack.json")
 		cfgPath := filepath.Join(instDir, "instance.cfg")
 		packData, err := os.ReadFile(packPath)
@@ -231,9 +190,6 @@ func scanPrism() Launcher {
 		}
 		cfg := parsePrismInstanceCfg(string(cfgData))
 
-		// Тека гри: .minecraft (звичайний інстанс) або minecraft (деякі
-		// імпортовані модпаки) — той самий фолбек, що в Modrinth App
-		// (import_mmc: minecraft, потім .minecraft).
 		gameDir := filepath.Join(instDir, ".minecraft")
 		if !dirExists(gameDir) {
 			alt := filepath.Join(instDir, "minecraft")
@@ -245,21 +201,20 @@ func scanPrism() Launcher {
 		}
 
 		p := Pack{
-			Kind:       LauncherPrism,
-			ID:         e.Name(),
-			Name:       firstNonEmpty(cfg.Name, e.Name()),
-			GameDir:    gameDir,
-			JavaPath:   cfg.JavaPath,
-			JvmArgs:    cfg.JvmArgs,
-			MaxRAMMB:   cfg.MaxMemAllocMB,
-			MinRAMMB:   cfg.MinMemAllocMB,
-			HasConfig:  cfg.JavaPath != "" || cfg.JvmArgs != "" || cfg.MaxMemAllocMB > 0 || cfg.MinMemAllocMB > 0,
-			SizeBytes:  dirSize(gameDir),
-			Loader:     "vanilla",
-			MCVersion:  "",
-			IconPath:   "",
+			Kind:      LauncherPrism,
+			ID:        e.Name(),
+			Name:      firstNonEmpty(cfg.Name, e.Name()),
+			GameDir:   gameDir,
+			JavaPath:  cfg.JavaPath,
+			JvmArgs:   cfg.JvmArgs,
+			MaxRAMMB:  cfg.MaxMemAllocMB,
+			MinRAMMB:  cfg.MinMemAllocMB,
+			HasConfig: cfg.JavaPath != "" || cfg.JvmArgs != "" || cfg.MaxMemAllocMB > 0 || cfg.MinMemAllocMB > 0,
+			SizeBytes: dirSize(gameDir),
+			Loader:    "vanilla",
+			MCVersion: "",
+			IconPath:  "",
 		}
-		// Компоненти → версія Minecraft + лоадер.
 		for _, c := range mj.Components {
 			switch c.UID {
 			case "net.minecraft":
@@ -274,8 +229,6 @@ func scanPrism() Launcher {
 				p.Loader, p.LoaderVersion = "quilt", c.Version
 			}
 		}
-		// Іконка: <dataDir>/icons/<iconKey>. iconKey може бути без розширення
-		// (Prism зберігає як є — PNG або SVG); беремо файл якщо він PNG.
 		if cfg.IconKey != "" {
 			if icon := findPrismIcon(dir, cfg.IconKey); icon != "" {
 				p.IconPath = icon
@@ -287,8 +240,6 @@ func scanPrism() Launcher {
 }
 
 // findPrismIcon шукає файл іконки за iconKey у теці icons/ даних Prism.
-// Повертає шлях, лише якщо це PNG (JPG теж конвертується — приймаємо
-// .png/.jpg/.jpeg/.webp; SVG ігноруємо — картка лаунчера читає растери).
 func findPrismIcon(dataDir, iconKey string) string {
 	if iconKey == "" {
 		return ""
@@ -300,7 +251,6 @@ func findPrismIcon(dataDir, iconKey string) string {
 			return cand
 		}
 	}
-	// IconKey може вже містити розширення.
 	if strings.Contains(iconKey, ".") {
 		cand := filepath.Join(iconsDir, iconKey)
 		if fileExists(cand) && strings.HasPrefix(strings.ToLower(cand), strings.ToLower(filepath.Join(iconsDir, iconKey))) {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"shaurma-launcher-backend/internal/crashguard"
+	"shaurma-launcher-backend/internal/mods"
 	"sort"
 	"strings"
 	"sync"
@@ -14,30 +15,10 @@ import (
 
 	"shaurma-launcher-backend/internal/api"
 	"shaurma-launcher-backend/internal/model"
+	"shaurma-launcher-backend/internal/servers"
 )
 
-// ── Міграція модів між збірками ──────────────────────────────────────────
-// Той самий сценарій, що ModMigrationScreen у старому лаунчері: вибираєш
-// збірку-джерело і цільову збірку → «Аналіз» шукає для КОЖНОГО мода
-// джерела сумісну версію для цільової (MC-версія + лоадер) на Modrinth,
-// фолбек CurseForge → звіт (можна перенести / не знайдено / вже
-// встановлено / треба оновити) → «Мігрувати» качає моди в цільову збірку.
-//
-// ОПТИМІЗАЦІЯ МЕРЕЖІ (500 модів без 500 запитів): аналіз не ходить в API
-// по одному запиту на мод. Замість цього:
-//   1) batch-resolve sha1 → POST /version_files (1 запит на 200 хешів);
-//   2) batch-інфо проєктів → GET /projects?ids= (1 запит на 50 id) —
-//      іконки/слаги всіх знайдених модів парою запитів;
-//   3) пошук сумісної версії для цілі → лише для проєктів, чия знайдена
-//      за sha1 версія НЕ підходить під цільову MC/лоадер (меншість);
-//   4) пошук за назвою та CurseForge — ЛИШЕ для модів, яких немає за sha1.
-// Плюс кеш проєктів (projectCache) і загальний кеш оновлень — наступні
-// аналізи тієї ж сесії дешевші.
-
-// GetMigrationPacks повертає список усіх збірок (Shaurma-каталог + кастомні),
-// які ФІЗИЧНО встановлені і мають теки модів з .jar — для селекторів
-// «Звідки/Куди» в діалозі міграції. excludePackID виключає поточну збірку
-// зі списку джерел (мігрувати саму в себе безглуздо).
+// GetMigrationPacks повертає список усіх збірок (Shaurma-каталог + кастомні).
 func (a *App) GetMigrationPacks(excludePackID string) []model.MigrationPack {
 	out := []model.MigrationPack{}
 	seen := map[string]bool{}
@@ -53,8 +34,6 @@ func (a *App) GetMigrationPacks(excludePackID string) []model.MigrationPack {
 		})
 	}
 
-	// Shaurma-збірки з індексу (тільки встановлені — їх теки на диску).
-	// Пресет-іконки в них немає (сервер віддає лише PNG у IconURL).
 	if a.packs != nil {
 		if list, err := a.packs.GetPackIndex(); err == nil {
 			for _, e := range list {
@@ -64,7 +43,6 @@ func (a *App) GetMigrationPacks(excludePackID string) []model.MigrationPack {
 			}
 		}
 	}
-	// Icon — пресет-іконка (Tabler), IconPath (PNG) має пріоритет у UI.
 	if a.customPacks != nil {
 		for _, cp := range a.customPacks.List() {
 			iconURL := ""
@@ -74,9 +52,6 @@ func (a *App) GetMigrationPacks(excludePackID string) []model.MigrationPack {
 			add(cp.ID, cp.Name, cp.MCVersion, cp.Loader, iconURL, cp.Icon, cp.Color)
 		}
 	}
-	// Порядок — ТАКИЙ САМИЙ, як у sidebar: закріплені перші (packLayout.pinned
-	// у їхньому порядку), далі незакріплені у збереженому порядку (packLayout.
-	// order), нові — в кінці (як прийшли).
 	order := a.packLayoutOrder()
 	pinned := a.packLayoutPinned()
 	byID := map[string]model.MigrationPack{}
@@ -116,20 +91,15 @@ func (a *App) GetMigrationPacks(excludePackID string) []model.MigrationPack {
 			sorted = append(sorted, p)
 		}
 	}
-	// Страховка на випадок дублювання (одна збірка у кількох списках).
 	if len(sorted) != len(out) {
 		sorted = append([]model.MigrationPack{}, out...)
 		sort.Slice(sorted, func(i, j int) bool {
 			return strings.ToLower(sorted[i].Name) < strings.ToLower(sorted[j].Name)
 		})
 	}
-	// Сервери — після збірок: міграція, порівняння й портування модів
-	// працюють і з ними (той самий таргет менеджера модів, mod_target.go).
 	return append(sorted, a.serverMigrationTargets(excludePackID)...)
 }
 
-// serverMigrationTargets — сервери з ядром під моди чи плагіни як таргети
-// міграції/порівняння (ID "srv:<id>" або "srvp:<id>").
 func (a *App) serverMigrationTargets(excludeID string) []model.MigrationPack {
 	out := []model.MigrationPack{}
 	if a.srvAPI == nil {
@@ -184,9 +154,6 @@ func (a *App) packLayoutPinned() []string {
 	return s.PackPinned
 }
 
-// countEnabledJars — кількість увімкнених .jar у теці модів збірки (для
-// підказки «можна перенести N модів» у селекторі джерела). Простий
-// ReadDir без парсингу jar — це лише підказка, не аналіз.
 func (a *App) countEnabledJars(packID string) int {
 	dir := a.instanceModsDir(packID)
 	entries, err := os.ReadDir(dir)
@@ -205,21 +172,13 @@ func (a *App) countEnabledJars(packID string) int {
 
 // migrationStatus — статуси звіту міграції.
 const (
-	migrationStatusFound    = "found"     // знайдено сумісну версію — можна перенести
-	migrationStatusNotFound = "not-found" // не знайдено сумісної версії
-	migrationStatusAlready  = "already"   // та сама версія вже встановлена в цілі
-	migrationStatusUpdate   = "update"    // встановлено, але знайдено новішу — буде оновлено
+	migrationStatusFound    = "found"
+	migrationStatusNotFound = "not-found"
+	migrationStatusAlready  = "already"
+	migrationStatusUpdate   = "update"
 )
 
-// AnalyzeModMigration будує звіт міграції модів зі збірки-джерела в
-// цільову. targetMCVersion/targetLoader — версія гри та лоадер ЦІЛЬОВОЇ
-// збірки (саме під них шукаються версії модів). targetPackID може бути
-// порожнім (сценарій «створюю збірку» — цілі ще немає, тоді статусів
-// already/update просто не буде).
-//
-// Ціль-сервер ("srv:<id>", або modTargetNewServer для сервера, що ще
-// створюється) — кожен рядок звіту отримує Side: клієнтські моди на сервер
-// не переносяться (mods_port.go).
+// AnalyzeModMigration будує звіт міграції модів зі збірки-джерела в цільову.
 func (a *App) AnalyzeModMigration(sourcePackID, targetPackID, targetMCVersion, targetLoader string) (model.ModMigrationReport, error) {
 	report, err := a.analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, targetLoader)
 	if err == nil && isServerModTarget(targetPackID) {
@@ -241,10 +200,6 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 		return report, nil
 	}
 
-	// Скасування аналізу: контекст реєструється за targetPackID ('' для
-	// міні-картки створення збірки). CancelModMigrationAnalysis викликає
-	// cancel — горутини перестають обробляти нові моди, і метод повертає
-	// частковий звіт (report.Cancelled=true), а не падає з помилкою.
 	ctx, cancel := context.WithCancel(context.Background())
 	a.migrateAnalyzeMu.Lock()
 	if a.migrateAnalyzeCancel == nil {
@@ -265,7 +220,6 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 		report.SourcePackName = srcPack.Name
 	}
 
-	// Моди цілі: sha1-множина (already) + modId-множина (update).
 	targetSha1s := map[string]bool{}
 	targetModIDs := map[string]bool{}
 	if targetPackID != "" && targetPackID != modTargetNewServer {
@@ -281,18 +235,10 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 		}
 	}
 
-	// ── Короткий шлях: джерело і ціль на одному loader+MC-версії ───────
-	// Якщо loader і MC-версія збірки-джерела збігаються з цільовими,
-	// мережевий резолв (Modrinth batch + CurseForge fallback) не дає
-	// нічого нового: jar вже доведено робочий саме під цю пару
-	// loader+версія в джерелі, і саме туди ж і переноситься. Перевірку
-	// already/update (по sha1/modId з тим, що вже стоїть у цілі) лишаємо
-	// — вона не залежить від мережі.
 	if srcPack, ok := a.migrationPackByID(sourcePackID); ok &&
 		srcPack.Loader != "" && targetLoader != "" &&
 		strings.EqualFold(srcPack.Loader, targetLoader) &&
 		srcPack.MCVersion != "" && srcPack.MCVersion == targetMCVersion {
-
 		items := make([]model.MigrationItem, 0, len(srcMods))
 		for _, m := range srcMods {
 			item := model.MigrationItem{
@@ -333,24 +279,17 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 		return report, nil
 	}
 
-	// ── Крок 2: batch-resolve sha1 (головна оптимізація) ──────────────
 	var hashes []string
 	for _, m := range srcMods {
 		if m.Sha1 != "" {
 			hashes = append(hashes, strings.ToLower(m.Sha1))
 		}
 	}
-	// ВАЖЛИВО: помилку batch-запиту НЕ ігноруємо. Якщо її з'їсти мовчки,
-	// КОЖЕН мод провалився б у пошук за назвою/CurseForge — тобто замість
-	// 1 запиту ми б зробили до 500+, рівно те навантаження, від якого
-	// пакетна оптимізація створена. При збої мережі чесніше провалити
-	// аналіз зі зрозумілою помилкою, ніж бити API сотнями поодиноких.
 	versionsByHash, batchErr := a.modrinth.GetVersionsByHashes(hashes)
 	if batchErr != nil {
 		return report, fmt.Errorf("Modrinth batch resolve: %w", batchErr)
 	}
 
-	// ── Крок 3: batch-інфо проєктів для знайдених ─────────────────────
 	projIDs := []string{}
 	seenProj := map[string]bool{}
 	for _, v := range versionsByHash {
@@ -361,15 +300,11 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 	}
 	projects, _ := a.modrinth.GetProjectsBatch(projIDs)
 
-	// ── Кроки 4-5: резолв + статуси (з обмеженим паралелізмом для
-	// пошуку за назвою/CF — туди потрапляють лише незнайдені за sha1) ──
 	items := make([]model.MigrationItem, 0, len(srcMods))
 	var mu sync.Mutex
 	sem := make(chan struct{}, 6)
 	var wg sync.WaitGroup
 
-	// Живий прогрес аналізу: загальна кількість одразу (фронтенд показує
-	// «0 / N» ще до першого рядка), далі — по одній події на кожен мод.
 	total := len(srcMods)
 	done := 0
 	a.emit("mods:migrate-analyze", map[string]any{
@@ -382,12 +317,11 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 		m := &srcMods[i]
 		wg.Add(1)
 		go func() {
-			defer crashguard.Recover("mods_migration.go:339")
+			defer crashguard.Recover("analyzeModMigration")
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			// Скасування: моди, що ще не почали оброблятись, пропускаємо.
 			select {
 			case <-ctx.Done():
 				return
@@ -401,23 +335,15 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 				SourceModID:    m.ID,
 			}
 
-			// 1) Точний збіг за sha1 (batch уже зробив роботу).
 			if v, ok := versionsByHash[strings.ToLower(m.Sha1)]; ok {
 				a.fillResolvedFromFull(&item, v, projects)
-				// Знайдена версія може бути несумісна з ціллю (напр. інша MC
-				// або інший лоадер) — тоді шукаємо сумісну саме для цілі.
-				// Це єдиний per-project запит, і лише для несумісних.
 				if !fullVersionCompatible(v, targetMCVersion, targetLoader) {
 					if opt := a.modrinthLatest(item.ProjectID, targetMCVersion, targetLoader); opt != nil {
 						item.ResolvedVersion = opt.VersionNumber
-						item.ResolvedFilename = safeModFileName(opt.Filename)
+						item.ResolvedFilename = mods.SafeFileName(opt.Filename)
 						item.ResolvedURL = opt.URL
 						item.ResolvedSha1 = opt.Sha1
 					} else {
-						// Сумісної версії для цілі НЕ знайшлось — обов'язково
-						// чистимо дані несумісної версії: інакше status-логіка
-						// побачила б непустий ResolvedURL і позначила б мод
-						// «знайденим» з версією під ІНШУ MC/лоадер.
 						item.ResolvedVersion = ""
 						item.ResolvedFilename = ""
 						item.ResolvedURL = ""
@@ -425,14 +351,9 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 					}
 				}
 			} else {
-				// 2) Пошук за назвою на Modrinth, фолбек CurseForge (лише
-				// для незнайдених за sha1 — меншість у типових випадках).
 				a.resolveMigrationByName(&item, m, targetMCVersion, targetLoader)
 			}
 
-			// Ще одна перевірка після резолву (потенційні мережеві запити):
-			// якщо користувач натиснув «Скасувати», поки ми шукали сумісну
-			// версію — результат цього мода не додаємо у звіт.
 			select {
 			case <-ctx.Done():
 				return
@@ -448,7 +369,6 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 				item.WillReplace = true
 			} else {
 				item.Status = migrationStatusFound
-				// Файл з такою ж назвою вже лежить у цілі — буде замінений.
 				if targetPackID != "" && item.ResolvedFilename != "" {
 					if _, err := os.Stat(filepath.Join(a.instanceModsDir(targetPackID), item.ResolvedFilename)); err == nil {
 						item.WillReplace = true
@@ -464,12 +384,6 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 			iconURL, src, resolvedName := item.IconURL, item.Source, item.ResolvedName
 			mu.Unlock()
 
-			// Подія «мод проаналізовано»: рядок звіту з'являється у діалозі
-			// одразу після визначення статусу (а не після завершення всього
-			// аналізу). Порядок подій може відрізнятись від порядку модів
-			// (паралельний резолв) — це ок: UI оновлює рядки по sourceFileName.
-			// IconURL/Source/ResolvedName — з batch-проєктів: іконка видна у
-			// живому рядку одразу, а не лише у фінальному звіті.
 			a.emit("mods:migrate-analyze", map[string]any{
 				"packId":         targetPackID,
 				"sourceName":     name,
@@ -486,13 +400,8 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 	}
 	wg.Wait()
 
-	// Аналіз перервано кнопкою «Скасувати» — повертаємо частковий звіт
-	// (те, що встигло розібратись), щоб UI показав результат без закриття
-	// діалогу.
 	report.Cancelled = ctx.Err() != nil
 
-	// Звіт: спершу ті, що можна перенести (found/update), потім already,
-	// потім not-found — як ModMigrationScreen (знайдені зверху).
 	sort.SliceStable(items, func(i, j int) bool {
 		return migrationStatusOrder(items[i].Status) < migrationStatusOrder(items[j].Status)
 	})
@@ -515,10 +424,7 @@ func (a *App) analyzeModMigration(sourcePackID, targetPackID, targetMCVersion, t
 	return report, nil
 }
 
-// CancelModMigrationAnalysis зупиняє активний аналіз міграції для вказаної
-// цільової збірки (” — для міні-картки створення збірки). AnalyzeModMigration
-// повертає частковий звіт з Cancelled=true — діалог не закривається,
-// користувач бачить, що встигло розібратись.
+// CancelModMigrationAnalysis зупиняє активний аналіз міграції для вказаної цільової збірки.
 func (a *App) CancelModMigrationAnalysis(packID string) {
 	a.migrateAnalyzeMu.Lock()
 	cancel := a.migrateAnalyzeCancel[packID]
@@ -542,18 +448,12 @@ func migrationStatusOrder(s string) int {
 	}
 }
 
-// fullVersionCompatible — чи версія проєкту підходить під цільову MC і
-// лоадер. Порожні списки game_versions/loaders = невідомо — не блокуємо.
-// Завантажувальна сумісність: потрібен перетин хоча б з одним лоадером
-// (мультизавантажувальні jar-и).
+// fullVersionCompatible — чи версія проєкту підходить під цільову MC і лоадер.
 func fullVersionCompatible(v *api.FullVersion, mcVersion, loader string) bool {
 	if v == nil {
 		return false
 	}
-	// Лоадер збірки може бути "vanilla" (модів там немає взагалі) —
-	// у такому разі не фільтруємо.
 	if loader == "" || strings.EqualFold(loader, "vanilla") {
-		// все одно перевіряємо MC
 	} else if len(v.Loaders) > 0 {
 		ok := false
 		for _, l := range v.Loaders {
@@ -592,16 +492,12 @@ func (a *App) fillResolvedFromFull(item *model.MigrationItem, v *api.FullVersion
 			item.IconURL = p.IconURL
 		}
 	}
-	// FullVersion не несе назви проєкту — підставляємо з кешу/batch-інфо;
-	// якщо проєкт не прийшов, лишаємо назву джерела як фолбек.
 	if item.ResolvedName == "" {
 		item.ResolvedName = v.VersionNumber
 	}
-	// Primary-файл версії (той самий файл, який і був у джерелі — бо
-	// знайшли саме цю версію за sha1 джерела).
 	for _, f := range v.Files {
 		if f.Primary || item.ResolvedURL == "" {
-			item.ResolvedFilename = safeModFileName(f.Filename)
+			item.ResolvedFilename = mods.SafeFileName(f.Filename)
 			item.ResolvedURL = f.URL
 			item.ResolvedSha1 = f.Sha1
 		}
@@ -611,9 +507,7 @@ func (a *App) fillResolvedFromFull(item *model.MigrationItem, v *api.FullVersion
 	}
 }
 
-// resolveMigrationByName шукає мод за назвою (Modrinth → CurseForge фолбек)
-// і заповнює item найсвіжішою сумісною версією. Викликається ЛИШЕ для
-// модів, не знайдених за sha1 — щоб не плодити запити.
+// resolveMigrationByName шукає мод за назвою.
 func (a *App) resolveMigrationByName(item *model.MigrationItem, m *model.ModEntry, mcVersion, loader string) {
 	if m.Name == "" {
 		return
@@ -628,7 +522,7 @@ func (a *App) resolveMigrationByName(item *model.MigrationItem, m *model.ModEntr
 		}
 		if opt := a.modrinthLatest(projID, mcVersion, loader); opt != nil {
 			item.ResolvedVersion = opt.VersionNumber
-			item.ResolvedFilename = safeModFileName(opt.Filename)
+			item.ResolvedFilename = mods.SafeFileName(opt.Filename)
 			item.ResolvedURL = opt.URL
 			item.ResolvedSha1 = opt.Sha1
 		}
@@ -641,7 +535,7 @@ func (a *App) resolveMigrationByName(item *model.MigrationItem, m *model.ModEntr
 		item.IconURL = cf.LogoURL
 		item.ResolvedName = cf.Name
 		item.ResolvedVersion = cf.FileName
-		item.ResolvedFilename = safeModFileName(cf.FileName)
+		item.ResolvedFilename = mods.SafeFileName(cf.FileName)
 		item.ResolvedURL = cf.DownloadURL
 	}
 }
@@ -672,38 +566,21 @@ func (a *App) migrationPackByID(packID string) (model.MigrationPack, bool) {
 	return model.MigrationPack{}, false
 }
 
-// MigrateMods виконує міграцію СИНХРОННО (блокуючий виклик — для діалогу
-// міграції у менеджері модів, який показує спінер на кнопці). Прогрес
-// шлеться подією mods:migrate-progress. Для сценарію «створення збірки»
-// використовуй StartModMigration (асинхронний — UI переходить на сторінку
-// збірки одразу і дивиться прогрес живою стрічкою).
+// MigrateMods виконує міграцію синхронно.
 func (a *App) MigrateMods(targetPackID string, items []model.MigrationItem) model.ModMigrationResult {
 	return a.migrateModsInternal(targetPackID, items)
 }
 
-// StartModMigration запускає міграцію модів АСИНХРОННО (сценарій
-// «створення збірки»): метод повертається одразу, а сам перенос іде у
-// горутині. Прогрес шлеться подією mods:migrate-progress — тепер з назвою
-// та іконкою поточного мода (їх показує і картка збірки, і сторінка), а
-// завершення — подією mods:migrate-done з підсумком. Це дозволяє UI
-// перейти на сторінку щойно створеної збірки одразу і показати живий
-// прогрес міграції замість тихого блокуючого виклику.
+// StartModMigration запускає міграцію модів асинхронно (сценарій «створення збірки»).
 func (a *App) StartModMigration(targetPackID string, items []model.MigrationItem) string {
-	// Одна проста подія старту (без покрокового прогресу): UI показує
-	// «моди копіюються» і знімає банер по mods:migrate-done.
 	a.emit("mods:migrate-progress", map[string]any{
 		"packId":  targetPackID,
 		"current": 0,
 		"total":   len(items),
 	})
 	go func() {
-		defer crashguard.Recover("mods_migration.go:646")
+		defer crashguard.Recover("StartModMigration")
 		res := a.migrateModsInternal(targetPackID, items)
-		// total обов'язково передається: фронтенд використовує його, щоб
-		// зняти прогрес-банер з картки. Якщо міграція впала на самому старті
-		// (жодного progress-івента не було) — total=0, і фронтенд має
-		// надійний маркер, що прогрес треба прибрати (не зависати назавжди).
-		// Обчислюємо як фактичну кількість опрацьованих файлів + пропущені.
 		total := len(res.Migrated) + len(res.Failed) + res.Skipped
 		a.emit("mods:migrate-done", map[string]any{
 			"packId":   targetPackID,
@@ -717,11 +594,7 @@ func (a *App) StartModMigration(targetPackID string, items []model.MigrationItem
 	return "started"
 }
 
-// migrateModsInternal — тіло міграції (спільне для MigrateMods і
-// StartModMigration): качає обрані моди (статус found/update) зі звіту
-// аналізу в теки модів цільової збірки. items — рядки звіту, які
-// користувач підтвердив (уже з резолвнутими URL). Повертає підсумок:
-// скільки перенесено/провалено.
+// migrateModsInternal — тіло міграції (спільне для MigrateMods і StartModMigration).
 func (a *App) migrateModsInternal(targetPackID string, items []model.MigrationItem) model.ModMigrationResult {
 	var res model.ModMigrationResult
 	targetDir := a.instanceModsDir(targetPackID)
@@ -730,10 +603,6 @@ func (a *App) migrateModsInternal(targetPackID string, items []model.MigrationIt
 		return res
 	}
 
-	// Вже встановлені (already) пропускаємо одразу. LocalCopy-рядки не
-	// мають ResolvedURL (файл береться з диска джерела, а не мережею),
-	// тому порожній URL сам по собі більше не відсіює рядок — важливо
-	// саме LocalCopy, а не "found без URL" (це б означало биту аналітику).
 	var todo []model.MigrationItem
 	for _, it := range items {
 		if it.Status == migrationStatusAlready {
@@ -747,8 +616,6 @@ func (a *App) migrateModsInternal(targetPackID string, items []model.MigrationIt
 		}
 	}
 
-	// Резервна копія замінених файлів (та сама mods-backup-структура, що
-	// для оновлень — RestoreModBackup працює з тим самим manifest.json).
 	backupsDir := a.modsBackupsDir(targetPackID)
 	stamp := ""
 	if len(todo) > 0 {
@@ -757,14 +624,24 @@ func (a *App) migrateModsInternal(targetPackID string, items []model.MigrationIt
 	}
 
 	res.Skipped = len(items) - len(todo)
-	for _, it := range todo {
+	// Міграція модів на сервер — крок «Моди» встановлення: картка сервера показує її хід (InstallSteps).
+	srvID := strings.TrimPrefix(targetPackID, "server:")
+	toServer := srvID != targetPackID && a.srvAPI != nil && len(todo) > 0
+	if toServer {
+		a.srvAPI.Manager().NotifyInstallStatus(srvID, "installing")
+		defer a.srvAPI.Manager().NotifyInstallStatus(srvID, "stopped")
+	}
+	for i, it := range todo {
+		if toServer {
+			a.srvAPI.Manager().NotifyInstallProgress(srvID, servers.ServerInstallProgress{
+				Stage: "mods", Percent: i * 100 / len(todo),
+				Message: fmt.Sprintf("Міграція модів: %d з %d · %s", i+1, len(todo), it.SourceName),
+			})
+		}
 		installErr := a.installMigratedMod(targetDir, backupsDir, stamp, it)
 		if installErr != nil {
 			res.Failed = append(res.Failed, fmt.Sprintf("%s: %v", it.SourceName, installErr))
 		} else {
-			// Якщо була зроблена резервна копія заміненого файлу — реєструємо її
-			// в manifest.json, щоб вона з'явилась у розділі «Резервні копії» і
-			// її можна було відновити (як після «Оновити всі»).
 			if stamp != "" && it.WillReplace {
 				if _, err := os.Stat(filepath.Join(backupsDir, stamp, it.ResolvedFilename)); err == nil {
 					a.appendBackupEntry(targetPackID, model.ModEntry{
@@ -785,19 +662,14 @@ func (a *App) migrateModsInternal(targetPackID string, items []model.MigrationIt
 	return res
 }
 
-// installMigratedMod качає мод у цільову збірку, попередньо прибравши
-// старі файли того самого мода (за modId/назвою файлу), як ModMigrationScreen.
+// installMigratedMod качає мод у цільову збірку.
 func (a *App) installMigratedMod(targetDir, backupsDir, stamp string, it model.MigrationItem) error {
-	// Резервна копія старого файлу (якщо замінюємо).
 	if stamp != "" && it.WillReplace && it.ResolvedFilename != "" {
 		if old, err := os.ReadFile(filepath.Join(targetDir, it.ResolvedFilename)); err == nil {
 			os.WriteFile(filepath.Join(backupsDir, stamp, it.ResolvedFilename), old, 0644)
 		}
 	}
 
-	// Прибираємо старі версії цього мода: за modId з jar-метаданих (надійний
-	// ключ з диска — той самий мод іншої версії міг мати інше ім'я файлу), а
-	// якщо modId порожній — за projectID (менш надійно, але хоч щось).
 	a.removeModFilesForMigration(targetDir, it.SourceModID, it.ProjectID)
 	if it.ResolvedFilename != "" {
 		_ = os.Remove(filepath.Join(targetDir, it.ResolvedFilename))
@@ -806,10 +678,6 @@ func (a *App) installMigratedMod(targetDir, backupsDir, stamp string, it model.M
 
 	tmp := filepath.Join(targetDir, "."+it.ResolvedFilename+".part")
 
-	// LocalCopy: джерело і ціль на однаковому loader+MC-версії — jar
-	// копіюється з диска джерела, без мережевого запиту й без ResolvedURL
-	// (могло взагалі не бути на Modrinth/CurseForge — приватний/unlisted
-	// мод, самописний мод тощо).
 	if it.LocalCopy {
 		if it.SourcePackID == "" || it.SourceFileName == "" {
 			return fmt.Errorf("немає джерела для локального копіювання")
@@ -836,18 +704,14 @@ func (a *App) installMigratedMod(targetDir, backupsDir, stamp string, it model.M
 		return os.Rename(tmp, filepath.Join(targetDir, it.ResolvedFilename))
 	}
 
-	// Качаємо в .part, потім перейменовуємо (атомарно).
-	if err := a.downloadModFile(it.ResolvedURL, tmp); err != nil {
+	if err := downloadModFile(it.ResolvedURL, tmp, it.ResolvedSha1); err != nil {
 		os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(targetDir, it.ResolvedFilename))
 }
 
-// removeModFilesForMigration видаляє файли мода з цим modId (з jar-метаданих
-// — читається з диска одразу при скануванні) або projectID — щоб після
-// міграції не лишилось двох версій одного мода. modId перший: він точний
-// і не залежить від мережі.
+// removeModFilesForMigration видаляє файли мода з цим modId.
 func (a *App) removeModFilesForMigration(modsDir, modID, projectID string) {
 	if modID == "" && projectID == "" {
 		return

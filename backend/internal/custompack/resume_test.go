@@ -18,16 +18,12 @@ func sha1Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// TestDownloadOneFileRangeResume проверяет ключевую часть «пауза не теряет
-// прогресс»: если .part уже существует, downloadOneFile докачивает файл с
-// места остановки (Range-заголовок) и объединяет sha1 существующей части с
-// новой — финальный файл идентичен полной загрузке.
+// TestDownloadOneFileRangeResume проверяет ключевую часть «пауза не теряет прогресс».
 func TestDownloadOneFileRangeResume(t *testing.T) {
 	content := []byte("shaurma-launcher resume test payload: 0123456789")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		if r.Header.Get("Range") != "" {
-			// Сервер поддерживает Range: отдаём с запрошенного байта.
 			rangeVal := r.Header.Get("Range")
 			parts := strings.Split(strings.TrimPrefix(rangeVal, "bytes="), "-")
 			start, _ := strconv.ParseInt(parts[0], 10, 64)
@@ -45,14 +41,11 @@ func TestDownloadOneFileRangeResume(t *testing.T) {
 	dest := filepath.Join(dir, "mods", "example.jar")
 	os.MkdirAll(filepath.Dir(dest), 0755)
 
-	// 1) Первый запуск: пишем .part вручную на середину (эмуляция того,
-	//    что краш/пауза произошли на половине загрузки).
 	half := len(content) / 2
 	if err := os.WriteFile(dest+".part", content[:half], 0644); err != nil {
 		t.Fatal(err)
 	}
 
-	// 2) «Продолжить»: downloadOneFile должен докачать остаток.
 	task := importTask{
 		relPath: "mods/example.jar",
 		url:     server.URL,
@@ -65,11 +58,9 @@ func TestDownloadOneFileRangeResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("downloadOneFile resume failed: %v", err)
 	}
-	// Докачан был только хвост, а не весь файл.
 	if bytesRead != int64(len(content)-half) {
 		t.Fatalf("resume должен скачать %d байт, получили %d", len(content)-half, bytesRead)
 	}
-	// Финальный файл целостный.
 	got, err := os.ReadFile(dest)
 	if err != nil {
 		t.Fatalf("final file missing: %v", err)
@@ -77,22 +68,16 @@ func TestDownloadOneFileRangeResume(t *testing.T) {
 	if string(got) != string(content) {
 		t.Fatalf("final content mismatch: %q != %q", got, content)
 	}
-	// .part переименован в финальный файл.
 	if _, err := os.Stat(dest + ".part"); err == nil {
 		t.Fatal(".part должен исчезнуть после успешного завершения")
 	}
 }
 
-// TestDownloadOneFileResumeSha1Verification проверяет, что при resume с
-// заданным sha1 итоговый хеш считается по ВСЕМУ файлу (существующая часть +
-// докачанная), а не только по хвосту — иначе валидный файл ложно
-// отбраковывался бы.
+// TestDownloadOneFileResumeSha1Verification проверяет.
 func TestDownloadOneFileResumeSha1Verification(t *testing.T) {
 	content := []byte("resume with sha1 check across partial + tail")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Range") != "" {
-			// Range: bytes=N- — старт після першого '-', N може бути з
-			// суфіксом "-" (відкритий діапазон).
 			raw := strings.TrimPrefix(r.Header.Get("Range"), "bytes=")
 			dash := strings.IndexByte(raw, '-')
 			start, _ := strconv.ParseInt(raw[:dash], 10, 64)
@@ -106,7 +91,6 @@ func TestDownloadOneFileResumeSha1Verification(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// sha1 от всего содержимого.
 	sha1Hex := sha1Hex(content)
 
 	dir := t.TempDir()

@@ -1,23 +1,9 @@
 <script lang="ts">
-  // ── Сторінка сервера ──────────────────────────────────────────────────
-  // Тонка обгортка: банер (ServerBanner, той самий вигляд, що в збірки) +
-  // горизонтальний ковзний таббар розділів (.tabbar.tb-slide, як у збірки) +
-  // пошук параметра в рядку дій (класи .st-search* із налаштувань) + вміст
-  // поточного розділу з окремого файлу в tabs/. Жодної бізнес-логіки конкретної вкладки тут немає — лише
-  // спільний стан (srv, живий статус/статистика, активний розділ), роутинг
-  // між tabs/*.svelte і пошук, що веде до потрібного поля.
-  //
-  // Живий статус/статистика — через хуки useServerStatus/useServerStats:
-  // сторінка НЕ застигає на моменті GetServer().
-  //
-  // Сервер друга (remoteOwnerId) — ТА САМА сторінка: той самий банер,
-  // таббар і вкладки, але лише ті розділи, які дозволив власник (консоль,
-  // мережа з P2P, мережа серверів проксі), а дані йдуть через віддалений
-  // канал (remoteServers.svelte.ts), а не з локального бекенду.
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
+  import IdleCountdown from './components/IdleCountdown.svelte'
   import { tip as launcherTip } from '../friends/tooltip'
   import { App } from '../wails'
-  import { toast, confirmDialog } from '../toast.svelte'
+  import { toast, confirmDialog } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
   import type { ServerView } from '../types'
   import { MOD_CORES, PLUGIN_CORES, PROP_HIDDEN } from './constants'
@@ -39,28 +25,18 @@
   import ServerAppearanceTab from './tabs/ServerAppearanceTab.svelte'
   import ServerFilesTab from './tabs/ServerFilesTab.svelte'
   import ServerPlayersStrip from './components/ServerPlayersStrip.svelte'
-  import ShareModal from '../ShareModal.svelte'
-  import { slideTabs, smoothTabsWheel } from '../slideTabs'
-  import { tabsFit } from '../tabsFit'
+  import ShareModal from '../packs/ShareModal.svelte'
+  import { slideTabs, smoothTabsWheel } from '../ui/slideTabs'
+  import { tabsFit } from '../ui/tabsFit'
   import { remote, remoteAct, remoteAsView, startRemote } from './remoteServers.svelte'
 
   let {
     serverId = '',
     onBack = () => {},
-    // autoStart — сторінка щойно відкрилась одразу після створення сервера
-    // з увімкненою опцією «Створити й одразу запустити».
     autoStart = false,
-    // onSearchOnline — кнопка «Знайти онлайн» у менеджері модів/плагінів
-    // (ServerContentTab): відкрити «Браузер контенту» з фільтром на цей
-    // сервер. Прокидається аж з App.svelte (там живе сам ContentBrowser і
-    // навігація сторінок) — тут лише прохідний пропс. Опційно: якщо не
-    // задано, кнопки «Знайти онлайн» на вкладках не показуються.
     onSearchOnline = null,
-    // «Поділитися» сервером з друзями (обидві редакції).
     canShare = false,
-    // Перейти на сторінку іншого сервера (учасники мережі проксі).
     onOpenServer = null,
-    // Власник сервера друга ("" — свій сервер). serverId тоді — id сервера у власника.
     remoteOwnerId = '',
   }: {
     serverId?: string
@@ -72,7 +48,6 @@
     remoteOwnerId?: string
   } = $props()
 
-  // ── Сервер друга ──
   const isRemote = $derived(!!remoteOwnerId)
   $effect(() => { if (isRemote) return startRemote() })
   const rs = $derived(isRemote ? remote.servers.find(r => r.ownerId === remoteOwnerId && r.id === serverId) ?? null : null)
@@ -82,7 +57,6 @@
 
   let localSrv = $state<ServerView | null>(null)
   const srv = $derived(isRemote ? (rs ? remoteAsView(rs) : null) : localSrv)
-  // Для крихт верхньої панелі: назва відкритого сервера.
   $effect(() => {
     window.dispatchEvent(new CustomEvent('server:meta', { detail: srv ? { id: serverId, name: srv.name } : null }))
   })
@@ -93,7 +67,6 @@
   type TabId = 'proxy' | 'console' | 'players' | 'mods' | 'plugins' | 'worlds' | 'network' | 'appearance' | 'access' | 'settings' | 'files'
   let tab = $state<TabId>('console')
   let actionBusy = $state(false)
-  // 'properties' — окрема сторінка server.properties (як налаштування лаунчера)
   let view = $state<'main' | 'properties'>('main')
 
   async function loadServer() {
@@ -108,13 +81,10 @@
     loadServer()
   })
 
-  // ── Живий статус (з подій, не застигає) ──
   const live = useServerStatus(() => serverId)
   const displayStatus = $derived(isRemote ? (remoteOnline ? rs?.state || 'stopped' : 'stopped') : (live.status || srv?.status || 'stopped'))
   const isRunning = $derived(displayStatus === 'running')
 
-  // Після зупинки/краху — тихо перечитуємо GetServer (CoreInstalled/
-  // LoaderVer/JavaInstalled можуть змінитись після встановлення ядра).
   let lastStatusSeen = ''
   $effect(() => {
     const s = live.status
@@ -122,34 +92,15 @@
     lastStatusSeen = s
   })
 
-  // Консоль сама запускає сервер при autoStart — коли команда прийшла НЕ
-  // з вкладки консолі (напр. кнопка «Старт» на сторінці налаштувань
-  // колись у майбутньому), просто перемикаємось на неї.
-  let pendingAutoStart = $state(false)
-  // autoStartConsumed — автозапуск ОДНОРАЗОВИЙ. autoStart приходить зі
-  // App.svelte і лишається true, поки сторінка сервера відкрита (скидається
-  // лише кнопкою «Назад»). Без цього прапорця будь-яке ПОВТОРНЕ монтування
-  // вкладки консолі (перемикання вкладок, повернення на сервер) знову
-  // стартувало б уже зупинений сервер — це і був баг «зупинив сервер,
-  // а він сам запустився». Щойно сервер реально пішов у запуск/працює —
-  // вважаємо намір вичерпаним.
-  let autoStartConsumed = $state(false)
+  let autoStartConsumed = false
   $effect(() => {
-    if (displayStatus === 'starting' || displayStatus === 'running' || displayStatus === 'installing') {
-      autoStartConsumed = true
-      pendingAutoStart = false
-    }
+    if (!autoStart || autoStartConsumed || isRemote || !localSrv || loading) return
+    autoStartConsumed = true
+    untrack(() => { void startServer() })
   })
-  const wantAutoStart = $derived((autoStart || pendingAutoStart) && !autoStartConsumed)
 
-  // ── Live-статистика для банера (CPU/RAM/гравці) ──
   const liveStats = useServerStats(() => serverId, () => isRunning && !isRemote)
 
-  // ── Розумний аналізатор запуску ────────────────────────────────────
-  // Перевірки перед стартом (порт/RAM/Java/EULA/диск/ядро/краш) з
-  // урахуванням налаштувань лаунчера. runPreflight() повертає Promise:
-  // true — стартувати, false — людина скасувала (або є блокер).
-  // Обидва шляхи старту (кнопка на банері й консоль) йдуть через неї.
   let pfResult = $state<ServerPreflight | null>(null)
   let pfResolve: ((ok: boolean) => void) | null = null
 
@@ -159,7 +110,6 @@
     try {
       res = await App.GetServerLaunchWarnings(serverId)
     } catch {
-      // Аналізатор недоступний — не блокуємо запуск (стара поведінка).
       return true
     }
     if (!res || !res.warnings || res.warnings.length === 0) return true
@@ -170,12 +120,14 @@
   function pfProceed() { pfResolve?.(true); pfResolve = null; pfResult = null }
   function pfCancel() { pfResolve?.(false); pfResolve = null; pfResult = null }
 
-  // ── Дії банера ──
+  // Дії банера.
   async function startServer() {
     const st = displayStatus
     if (st === 'running' || st === 'starting' || st === 'stopping' || st === 'installing') return
     if (isRemote) { if (rs) await remoteAct(rs, 'start'); return }
-    if (tab !== 'console') { pendingAutoStart = true; tab = 'console'; return } // консоль стартує сама при монтуванні
+    if (actionBusy || !localSrv) return
+    platformTabApplied = true
+    tab = 'console'
 
     if (srv?.core !== 'velocity' && velocityProxyRunning) {
       toast(t('servers.page.viaProxy', { port: srv?.port ?? 25565 }), 'info')
@@ -183,12 +135,8 @@
 
     actionBusy = true
     try {
-      // Розумний аналізатор: порт/RAM/Java/EULA/диск — спершу показуємо
-      // те, що заважає, і лиш потім реально стартуємо.
       if (!(await runPreflight())) return
       await App.StartServer(serverId)
-      // Перемонтовуємо IP-рядок/віджети, щоб вони одразу перечитали стан
-      // (адреса сервера, P2P-тунель) після старту.
       ipBarKey++
     } catch (e: any) {
       toast(String(e), 'error')
@@ -203,7 +151,6 @@
     actionBusy = true
     try {
       await App.StopServer(serverId, true)
-      toast(t('servers.page.stopping'), 'info')
     } catch (e: any) {
       toast(String(e), 'error')
     } finally {
@@ -228,18 +175,14 @@
     if (srv) App.OpenFolder(srv.dir).catch(() => {})
   }
 
-  // Velocity — це не «окремий сервер», а система серверів: при відкритті
-  // без автозапуску одразу показуємо «Мережу серверів».
   let platformTabApplied = $state(false)
   $effect(() => {
-    if (!platformTabApplied && srv?.core === 'velocity' && !autoStart && !pendingAutoStart && tab === 'console') {
+    if (!platformTabApplied && srv?.core === 'velocity' && !autoStart && tab === 'console') {
       platformTabApplied = true
       tab = 'proxy'
     }
   })
 
-  // Чи є запущений Velocity проксі десь у бібліотеці (для IP-бару й
-  // підказки при старті backend-сервера).
   let velocityProxyRunning = $state(false)
   $effect(() => {
     if (!serverId || isRemote) return
@@ -248,19 +191,12 @@
     }).catch(() => {})
   })
 
-  // P2P «разом із сервером» тепер керує БЕКЕНД (backend/p2p_voice.go: p2pAutoSync, викликається
-  // зі зміни статусу сервера) — працює, навіть коли сторінку сервера не відкрито, і сам бере
-  // правильний UDP-порт. Помилки автозапуску показує картка діагностики у вкладці «Мережа».
 
-  // ── Вкладки, доступні для цього ядра ──
   const isVelocity = $derived(srv?.core === 'velocity')
   const hasMods = $derived(!!srv && MOD_CORES.has(srv.core))
   const hasPlugins = $derived(!!srv && PLUGIN_CORES.has(srv.core))
   const hasWorlds = $derived(!!srv && srv.core !== 'velocity')
 
-  // ЄДИНИЙ візуал сервера (той самий порядок пріоритету, що в ServerBanner,
-  // картці бібліотеки та списку цілей встановлення): PNG лаунчера → пресет
-  // → протокольна server-icon.png → іконка ядра.
   const vis = $derived(serverVisual({
     core: srv?.core || '',
     color: srv?.color,
@@ -270,15 +206,10 @@
   }))
   const pcol = $derived(vis.color)
 
-  // ── Розділи ─────────────────────────────────────────────────────────
-  // Групи лишились (з них будуються підписи шляхів у пошуку), а показуються
-  // розділи одним рядком вкладок, як на сторінці збірки. У вузькому вікні
-  // таббар гортається, активна вкладка сама під'їжджає у видиму зону.
-  // server.properties — теж вкладка (відкриває окрему сторінку).
+  // Групи лишились (з них будуються підписи шляхів у пошуку), а показуються розділи одним рядком вкладок, як на сторінці збірки.
   type NavItem = { id: TabId | 'properties'; icon: string; label: string }
   const navGroups = $derived.by(() => {
     if (isRemote) {
-      // Друг бачить лише дозволене: мережу серверів проксі, консоль, P2P.
       const items: NavItem[] = []
       if (remoteMembers.length > 0) items.push({ id: 'proxy', icon: 'ti-topology-star-3', label: t('proxy.tab') })
       if (rs?.canConsole) items.push({ id: 'console', icon: 'ti-terminal-2', label: t('servers.tabs.console') })
@@ -307,15 +238,42 @@
     ]
   })
   const tabItems = $derived(navGroups.flatMap(g => g.items))
-  // Друг: вкладка, на яку зникло право (або якої в нього нема), — на першу доступну.
   $effect(() => {
     if (isRemote && tabItems.length > 0 && !tabItems.some(i => i.id === tab)) tab = tabItems[0].id as TabId
   })
 
-  // Поступове стискання таббара (відступи → щільніше → іконки з кінця) — дія tabsFit,
-  // логіка й стилі спільні зі сторінкою збірки (lib/tabsFit.ts, style.css).
 
+  let scrollEl = $state<HTMLElement | null>(null)
+  let toolbarEl = $state<HTMLElement | null>(null)
+  let bannerEl = $state<HTMLElement | null>(null)
+  let tabsEl = $state<HTMLElement | null>(null)
   let contentEl = $state<HTMLElement | null>(null)
+  let toolbarHeight = $state(0)
+  let tabsHeight = $state(0)
+  let workspaceHeight = $state(0)
+  let compactBanner = $state(false)
+  const boundedTab = $derived((!isRemote || remoteOnline) &&
+    (tab === 'console' || tab === 'players' || tab === 'worlds' || tab === 'files'))
+
+  function updateHeader() {
+    if (!scrollEl || !toolbarEl || !bannerEl || !tabsEl || !contentEl) return
+    const compact = scrollEl.scrollTop >= bannerEl.offsetHeight / 2
+    if (compact !== compactBanner) {
+      compactBanner = compact
+      void tick().then(updateHeader)
+    }
+    toolbarHeight = toolbarEl.offsetHeight
+    tabsHeight = tabsEl.offsetHeight
+    workspaceHeight = Math.floor(scrollEl.clientHeight - contentEl.offsetTop + scrollEl.scrollTop)
+  }
+
+  $effect(() => {
+    if (!scrollEl || !toolbarEl || !bannerEl || !tabsEl || !contentEl) return
+    const observer = new ResizeObserver(updateHeader)
+    for (const el of [scrollEl, toolbarEl, bannerEl, tabsEl]) observer.observe(el)
+    return () => observer.disconnect()
+  })
+
   let propsFocus = $state('')
 
   function openTab(id: TabId | 'properties') {
@@ -323,11 +281,7 @@
     tab = id
   }
 
-  // ── Пошук параметра ─────────────────────────────────────────────────
-  // «Де тут змінюється порт / пам'ять / хто з друзів має доступ?» — один
-  // рядок пошуку шукає по всіх розділах сервера і по ключах
-  // server.properties. Вибір відкриває розділ, прокручує до поля й коротко
-  // підсвічує його (data-skey у вкладках, data-pkey у властивостях).
+  // «Де тут змінюється порт / пам'ять / хто з друзів має доступ?» — один рядок пошуку шукає по всіх розділах сервера і по ключах.
   type Hit = { id: string; section: TabId | 'properties'; key: string; icon: string; name: string; path: string; terms: string }
   const hit = (section: TabId | 'properties', key: string, icon: string, name: string, extra = ''): Hit => {
     const path = navGroups.flatMap(g => g.items).find(i => i.id === section)?.label ?? ''
@@ -361,7 +315,6 @@
     return out
   })
 
-  // Ключі server.properties підвантажуємо лише при першому фокусі пошуку.
   let propHits = $state<Hit[]>([])
   let propHitsFor = ''
   async function loadPropHits() {
@@ -410,7 +363,6 @@
     if (h.section === 'properties') { propsFocus = h.key; view = 'properties'; return }
     tab = h.section
     if (!h.key) return
-    // Вкладка монтується й підвантажує дані — даємо їй кілька кадрів.
     for (let i = 0; i < 20; i++) {
       await tick()
       const el = contentEl?.querySelector<HTMLElement>(`[data-skey="${CSS.escape(h.key)}"]`)
@@ -450,15 +402,13 @@
     />
   </div>
 {:else}
-  <div class="sv" style="--pcol:{pcol}">
-    <!-- Банер — ЄДИНИЙ блок ідентичності + статусу + керування + навантаження
-         (ServerBanner). Раніше тут ПОВЕРХ банера рендерився ще й окремий
-         ServerToolbar з тими самими іконкою/назвою/Старт-Стоп/навантаженням
-         — то й був той «подвійний, завеликий» блок на сторінці сервера:
-         одна й та сама інформація і кнопки двічі поспіль. ServerToolbar
-         прибрано, лишився один блок, як і задумано в самому ServerBanner. -->
+  <div class="sv sv-main" bind:this={scrollEl} onscroll={updateHeader}
+       style="--pcol:{pcol};--sv-toolbar-height:{toolbarHeight}px;--sv-tabs-height:{tabsHeight}px;--sv-workspace-height:{workspaceHeight}px">
     <ServerBanner
       {srv}
+      bind:toolbarEl
+      bind:bannerEl
+      compact={compactBanner}
       {displayStatus}
       {actionBusy}
       {velocityProxyRunning}
@@ -478,13 +428,13 @@
     >
       {#snippet toolbarExtra()}
         {#if !isRemote}
-        <!-- Пошук параметра по всіх розділах і ключах server.properties -->
         <div class="st-search sv-search">
           <i class="ti ti-search st-search-ic"></i>
           <input type="text" placeholder={t('servers.nav.searchPh')} bind:value={query} bind:this={searchEl}
                  autocomplete="off" spellcheck="false" aria-label={t('servers.nav.searchPh')} onkeydown={onSearchKey}
                  onfocus={() => { searchFocused = true; void loadPropHits() }}
                  onblur={() => setTimeout(() => (searchFocused = false), 150)} />
+    {#if displayStatus === 'running'}<div class="sv-idle"><IdleCountdown serverId={srv.id} /></div>{/if}
           {#if query}
             <button class="st-search-clear" onmousedown={(e) => e.preventDefault()} onclick={() => (query = '')} aria-label={t('servers.lib.clear')}><i class="ti ti-x"></i></button>
           {/if}
@@ -510,19 +460,20 @@
       {/snippet}
     </ServerBanner>
 
-    <!-- ═══ ВКЛАДКИ (той самий ковзний таббар, що в збірки) ═══ -->
-    <div class="tabbar tb-slide sv-tabs" use:slideTabs use:smoothTabsWheel use:tabsFit aria-label={srv.name} role="tablist">
-      {#each tabItems as it (it.id)}
-        <button class="tab-btn" class:active={tab === it.id} role="tab" aria-selected={tab === it.id} aria-label={it.label}
-                use:launcherTip={it.label} onclick={() => openTab(it.id)}>
-          <i class="ti {it.icon}"></i><span class="sv-tab-label">{it.label}</span>
-          {#if it.id === 'properties'}<i class="ti ti-arrow-up-right sv-tab-out"></i>{/if}
-        </button>
-      {/each}
+    <div class="sv-tab-header" bind:this={tabsEl}>
+      <div class="tabbar tb-slide sv-tabs" use:slideTabs use:smoothTabsWheel use:tabsFit aria-label={srv.name} role="tablist">
+        {#each tabItems as it (it.id)}
+          <button class="tab-btn" class:active={tab === it.id} role="tab" aria-selected={tab === it.id} aria-label={it.label}
+                  use:launcherTip={it.label} onclick={() => openTab(it.id)}>
+            <i class="ti {it.icon}"></i><span class="sv-tab-label">{it.label}</span>
+            {#if it.id === 'properties'}<i class="ti ti-arrow-up-right sv-tab-out"></i>{/if}
+          </button>
+        {/each}
+      </div>
     </div>
 
-    <!-- ═══ ВМІСТ РОЗДІЛУ ═══ -->
     <div class="sv-content" bind:this={contentEl}>
+      <div class="sv-body" class:sv-bounded={boundedTab}>
       {#if isRemote && !remoteOnline}
         <div class="sv-card sv-msg"><i class="ti ti-plug-off"></i> {t('servers.remote.offline')}</div>
       {:else if isRemote && tabItems.length === 0}
@@ -530,7 +481,7 @@
       {:else if tab === 'console'}
         {#key `console:${remoteOwnerId}:${serverId}`}
           <div class="sv-console-wrap">
-            <ServerConsoleTab {serverId} serverColor={pcol} autoStart={wantAutoStart && !isRemote} preflight={runPreflight} remoteServer={rs} />
+            <ServerConsoleTab {serverId} serverColor={pcol} remoteServer={rs} />
           </div>
         {/key}
       {:else if tab === 'players' && !isRemote}
@@ -540,8 +491,6 @@
       {:else if tab === 'proxy' && (isVelocity || isRemote)}
         <div class="sv-scroll"><ServerProxyTab {srv} {onOpenServer} remoteServer={rs} /></div>
       {:else if tab === 'mods'}
-        <!-- Спільний менеджер модів збірок (PackModsSection) — він не має
-             власного скролу, тому в .sv-scroll, а не в .sv-panel. -->
         <div class="sv-scroll"><ServerContentTab {srv} kind="mods" running={isRunning} {onSearchOnline} /></div>
       {:else if tab === 'plugins'}
         <div class="sv-scroll"><ServerContentTab {srv} kind="plugins" running={isRunning} {onSearchOnline} /></div>
@@ -584,6 +533,7 @@
       {:else if tab === 'files'}
         <div class="sv-panel"><ServerFilesTab {serverId} serverName={srv.name} running={isRunning} /></div>
       {/if}
+      </div>
     </div>
   </div>
 {/if}
@@ -592,7 +542,6 @@
   <ShareModal kind="server" refId={serverId} name={srv.name} onClose={() => shareOpen = false} />
 {/if}
 
-<!-- Розумний аналізатор запуску (модалка перед стартом) -->
 {#if pfResult}
   <ServerPreflightModal
     result={pfResult}
@@ -604,29 +553,32 @@
 
 <style>
   .sv { display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; }
+  .sv-main {
+    position: relative; overflow-y: auto; scrollbar-gutter: stable; overflow-anchor: none;
+    scroll-padding-top: calc(var(--sv-toolbar-height) + var(--sv-tabs-height));
+    margin-inline: -6px; padding-inline: 6px;
+  }
   .sv-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; color: var(--text-mute); font-size: 13px; }
   .sv-loading i { font-size: 28px; color: var(--orange); }
 
-  /* Пошук параметра — компактне поле в рядку дій банера. */
-  .sv-search.st-search { flex: 0 1 260px; min-width: 170px; max-width: 260px; margin: 0; }
+  .sv-search.st-search { flex: 0 1 260px; min-width: 100px; max-width: 260px; margin: 0; }
   .sv-search.st-search input { height: 32px; padding-right: 12px; }
-  /* Вкладки — акцент кольором сервера. */
-  .sv-tabs { --tb-acc: var(--pcol); flex-shrink: 0; margin-bottom: 14px; }
+  .sv-tab-header { position: sticky; top: var(--sv-toolbar-height); z-index: 20; flex: none; padding-bottom: 14px; background: var(--bg-app); }
+  .sv-tabs { --tb-acc: var(--pcol); margin-bottom: 0; }
   .sv-tab-out { font-size: 12px !important; opacity: .55; margin-left: -3px; }
-  .sv-content { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-  /* Підсвітка поля, до якого перейшли з пошуку. */
+  .sv-content { flex: 1 0 auto; min-height: calc(100% - var(--sv-toolbar-height) - var(--sv-tabs-height)); min-width: 0; }
+  .sv-body { display: flex; flex-direction: column; min-width: 0; }
+  .sv-bounded { height: max(200px, var(--sv-workspace-height)); }
   .sv-content :global(.sv-flash) { animation: sv-flash 1.6s ease; border-radius: 12px; }
   @keyframes sv-flash {
     0%, 35% { box-shadow: 0 0 0 2px var(--pcol), 0 0 0 7px color-mix(in srgb, var(--pcol) 22%, transparent); }
     100% { box-shadow: 0 0 0 0 transparent; }
   }
-  /* Консоль мусить займати ВСЮ ширину вкладки: flex + min-width:0
-     знімає «тіньову» мінімальну ширину, яку давали довгі рядки логу
-     (word-break: break-all) і тулбар з фільтрами/пошуком. */
   .sv-console-wrap { flex: 1; min-height: 0; min-width: 0; width: 100%; display: flex; }
   .sv-panel { flex: 1; min-height: 0; overflow: hidden; padding: 2px; display: flex; flex-direction: column; }
-  .sv-scroll { flex: 1; overflow-y: auto; padding: 4px 2px 20px; }
+  .sv-scroll { padding: 4px 2px 20px; }
   .sv-card { padding: 18px; border-radius: var(--r-lg, 16px); background: var(--bg-card); border: 1px solid var(--border); }
   .sv-msg { display: flex; align-items: center; gap: 10px; color: var(--text-mute); font-size: 13px; }
   .sv-msg i { font-size: 20px; }
+  .sv-idle { margin: 10px 0 0; }
 </style>

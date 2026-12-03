@@ -1,20 +1,4 @@
-// Пакет versions містить порт алгоритму FlexVer порівняння версій із
-// Prism Launcher (launcher/Version.cpp — https://git.sleeping.town/exa/FlexVer).
-//
-// Це ТОЙ САМИЙ алгоритм, яким Prism сортує всі версії (Minecraft, лоадери,
-// Java) та визначає "рекомендовану" версію. Скопійовано 1:1 з C++-коду:
-//
-//	- parse: рядок розбивається на секції Numeric / Textual / PreRelease;
-//	  '+' та все після нього ігнорується (appendices);
-//	  у Numeric-секціях зрізаються провідні нулі;
-//	  '-' або ' ' на початку секції з нецифровим наступним символом → PreRelease.
-//	- порівняння секцій: Numeric vs Numeric → за довжиною, потім кодопойнтами;
-//	  Null vs PreRelease → Null більший (pre-release сортується НИЖЧЕ за release);
-//	  Null vs Textual → Null менший; усе інше → текст-порівняння за кодопойнтами.
-//
-// SortDesc — сортування за спаданням (найновіші перші) — те саме, що
-// VersionFilterModel у Prism (SortRole = rawTime, DescendingOrder), але на
-// основі FlexVer, щоб порядок був коректним навіть без часових міток.
+// Пакет versions містить порт алгоритму FlexVer порівняння версій із Prism Launcher.
 package versions
 
 import "sort"
@@ -23,10 +7,10 @@ import "sort"
 type SectionType uint8
 
 const (
-	SectionNull      SectionType = iota // відсутня секція (рядок закінчився)
-	SectionTextual                      // будь-який текст ('.', '-', слова)
-	SectionNumeric                      // цифри (провідні нулі зрізані)
-	SectionPreRelease                   // пре-реліз компонент ("-beta", " Pre-Release")
+	SectionNull SectionType = iota
+	SectionTextual
+	SectionNumeric
+	SectionPreRelease
 )
 
 type section struct {
@@ -45,14 +29,12 @@ func parse(s string) []section {
 		t := SectionTextual
 		c := s[i]
 		if c == '+' {
-			break // ігноруємо appendices ("1.20.1+build.5" == "1.20.1")
+			break
 		}
 		var v string
 		if c == '-' || c == ' ' {
 			v += string(c)
 			i++
-			// "-" чи " " на початку секції: якщо наступний символ НЕ цифра —
-			// це пре-реліз компонент ("-beta", " Pre-Release").
 			if i < len_ && !isDigit(rune(s[i])) {
 				t = SectionPreRelease
 			}
@@ -61,9 +43,9 @@ func parse(s string) []section {
 		}
 		for ; i < len_; i++ {
 			r := s[i]
-			if (isDigit(rune(r)) != (t == SectionNumeric)) || // зміна типу = нова секція
-				(r == ' ' && t == SectionNumeric) || // числова секція + пробіл = пре-реліз
-				(r == '-' && t != SectionPreRelease) || // "---" валідний пре-реліз компонент
+			if (isDigit(rune(r)) != (t == SectionNumeric)) ||
+				(r == ' ' && t == SectionNumeric) ||
+				(r == '-' && t != SectionPreRelease) ||
 				r == '+' {
 				break
 			}
@@ -92,7 +74,6 @@ var nullSection = section{t: SectionNull}
 
 // compareSections — порт Section::operator<=>.
 func compareSections(a, b section) int {
-	// Обидві числові: порівнюємо за довжиною, потім кодопойнтами.
 	if a.t == SectionNumeric && b.t == SectionNumeric {
 		if len(a.v) != len(b.v) {
 			if len(a.v) < len(b.v) {
@@ -102,12 +83,11 @@ func compareSections(a, b section) int {
 		}
 		return compareBytes(a.v, b.v)
 	}
-	// Null секції.
 	if a.t == SectionNull {
 		if b.t == SectionPreRelease {
-			return 1 // null > prerelease
+			return 1
 		}
-		return -1 // null < textual
+		return -1
 	}
 	if b.t == SectionNull {
 		if a.t == SectionPreRelease {
@@ -115,12 +95,10 @@ func compareSections(a, b section) int {
 		}
 		return 1
 	}
-	// Текстове порівняння (різні типи або обидві текстові/пре-реліз).
 	return compareBytes(a.v, b.v)
 }
 
-// compareBytes порівнює рядки послідовно за кодопойнтами (як QChar.unicode
-// у Prism для ASCII ідентично), потім за довжиною.
+// compareBytes порівнює рядки послідовно за кодопойнтами (як QChar.unicode у Prism для ASCII ідентично).
 func compareBytes(a, b string) int {
 	minLen := len(a)
 	if len(b) < minLen {
@@ -144,14 +122,6 @@ func compareBytes(a, b string) int {
 }
 
 // Compare порівнює дві версії за FlexVer (порт Version::operator<=>).
-// Повертає -1, якщо a < b; 0, якщо рівні; 1, якщо a > b.
-//
-// Приклад (як у Prism):
-//
-//	Compare("1.20.1-47.4.10", "1.20.1-47.4.9") > 0   // числове порівняння
-//	Compare("1.20 Pre-Release 1", "1.20") < 0        // пре-реліз нижче релізу
-//	Compare("1.20.1", "1.20") > 0
-//	Compare("2.0", "10.0") < 0                       // за довжиною (2 < 10)
 func Compare(a, b string) int {
 	sa := parse(a)
 	sb := parse(b)
@@ -179,8 +149,6 @@ func Compare(a, b string) int {
 }
 
 // SortDesc сортує версії за спаданням (найновіша перша) за FlexVer.
-// Це те саме відображення, що Prism показує у VersionSelectWidget
-// (SortRole = rawTime, DescendingOrder) — найновіші зверху.
 func SortDesc(versions []string) {
 	sort.SliceStable(versions, func(i, j int) bool {
 		return Compare(versions[i], versions[j]) > 0

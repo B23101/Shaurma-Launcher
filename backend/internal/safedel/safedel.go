@@ -1,11 +1,4 @@
 // Package safedel — єдине місце, через яке код лаунчера видаляє теки.
-//
-// Правило: корінь даних (.shaurm), контейнери збірок/серверів (instances,
-// installations, servers, minecraft, ...), теку резервних копій, домашню
-// теку та корінь диска видаляти ЗАБОРОНЕНО — ні повністю, ні через батьківську
-// теку. Видалити можна лише конкретну підпапку всередині (збірку, сервер,
-// версію, кеш). Спроба видалити захищений шлях повертає ErrProtected,
-// нічого не чіпаючи.
 package safedel
 
 import (
@@ -43,14 +36,13 @@ func norm(p string) string {
 	return strings.ToLower(a)
 }
 
-// IsProtected: true, якщо target збігається з захищеним коренем або є його
-// предком (видалення предка знищило б корінь).
+// IsProtected: true.
 func IsProtected(target string) bool {
 	if strings.TrimSpace(target) == "" {
 		return true
 	}
 	t := norm(target)
-	if filepath.Dir(t) == t { // корінь диска
+	if filepath.Dir(t) == t {
 		return true
 	}
 	if home, err := os.UserHomeDir(); err == nil && norm(home) == t {

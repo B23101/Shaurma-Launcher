@@ -2,22 +2,6 @@
 
 package main
 
-// foreground_windows.go — повернення головного вікна на передній план при
-// повторному запуску лаунчера (клік по ярлику/іконці Пуск, коли він уже
-// працює у треї чи у фоні).
-//
-// Проблема: Windows забороняє процесу, який не є foreground, забирати фокус
-// (foreground lock). Перший екземпляр показував вікно через Show()+Focus(),
-// але фокус система не віддавала — вікно з'являлось позаду інших вікон або
-// лише блимало на панелі завдань, і користувачу здавалось, що «інтерфейс не
-// відкривається». Право на foreground має лише НОВИЙ процес (його щойно
-// запустив користувач), тому:
-//   1. allowAnyForeground() — новий процес (і наглядач, і дочірній) дозволяє
-//      іншим процесам перехопити фокус (ASFW_ANY) ще до передачі даних
-//      першому екземпляру;
-//   2. forceForeground() — перший екземпляр додатково піднімає вікно
-//      стандартним обходом (AttachThreadInput до потоку активного вікна).
-
 import (
 	"syscall"
 
@@ -39,18 +23,16 @@ var (
 )
 
 const (
-	asfwAny   = 0xFFFFFFFF // ASFW_ANY: (DWORD)-1
-	swRestore = 9          // SW_RESTORE
+	asfwAny   = 0xFFFFFFFF
+	swRestore = 9
 )
 
-// allowAnyForeground дозволяє будь-якому процесу вивести своє вікно на
-// передній план. Викликати з процесу, якого щойно запустив користувач.
+// allowAnyForeground дозволяє будь-якому процесу вивести своє вікно на передній план.
 func allowAnyForeground() {
 	procAllowSetForegroundWindow.Call(uintptr(asfwAny))
 }
 
-// forceForeground піднімає вікно на передній план і віддає йому фокус,
-// обходячи foreground lock. Викликати з UI-потоку. Невдача не фатальна.
+// forceForeground піднімає вікно на передній план і віддає йому фокус, обходячи foreground lock.
 func forceForeground(win *application.WebviewWindow) {
 	if win == nil {
 		return

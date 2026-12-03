@@ -1,20 +1,4 @@
 // properties_schema.go — повна схема server.properties (Java Edition).
-//
-// Джерело: офіційна Minecraft Wiki (minecraft.wiki/w/Server.properties),
-// звірена з файлом, який генерує чистий сервер 26.3 (69 ключів).
-// Довідник: https://www.gameserverkings.com/knowledge-base/minecraft/server-properties-reference/
-//
-// Особливості схеми:
-//   - Описано ВСІ ключі (а не лише частину), тож жоден не малюється в UI
-//     текстовим полем з "true"/"false".
-//   - Ліміти — за вікі: view-/simulation-distance 3..32, op-permission-level
-//     0..4, порти 1..65534, max-players 0..2^31-1, rate-limit без верхньої межі.
-//   - Групи (Group) живуть у схемі, а не в окремому списку на фронтенді —
-//     два списки розходились, і нові ключі потрапляли в «Інше».
-//   - Ключі, які Mojang прибрала (pvp → /gamerule pvp тощо), мають Until:
-//     для нових версій вони позначаються як «не діють» і не пишуться в
-//     згенерований файл.
-//   - server-name тут немає: це ключ Bedrock, у Java його не існує.
 package servers
 
 import (
@@ -42,7 +26,6 @@ func i64(n int64) *int64 { return &n }
 
 // schemaList — порядок тут = порядок показу всередині групи.
 var schemaList = []PropEntry{
-	// ── Гравці та доступ ────────────────────────────────────────────
 	{Key: "max-players", Group: PropGroupPlayers, Type: "int", Min: i64(0), Max: i64(math.MaxInt32), Default: "20", Hint: "Максимум гравців одночасно"},
 	{Key: "white-list", Group: PropGroupPlayers, Type: "bool", Default: "false", Hint: "Білий список"},
 	{Key: "enforce-whitelist", Group: PropGroupPlayers, Type: "bool", Default: "false", Hint: "Викидати гравців не зі списку"},
@@ -59,7 +42,6 @@ var schemaList = []PropEntry{
 	{Key: "command-spam-threshold-seconds", Group: PropGroupPlayers, Type: "int", Min: i64(0), Default: "10", Since: "26.2", Hint: "Ліміт команд до кіку за спам (0 = вимкнено)"},
 	{Key: "enable-code-of-conduct", Group: PropGroupPlayers, Type: "bool", Default: "false", Hint: "Показувати правила при вході"},
 
-	// ── Світ ────────────────────────────────────────────────────────
 	{Key: "level-name", Group: PropGroupWorld, Type: "string", Default: "world", Hint: "Назва папки зі світом"},
 	{Key: "level-seed", Group: PropGroupWorld, Type: "string", Default: "", NewWorldOnly: true, Hint: "Сід (порожньо = випадковий)"},
 	{Key: "level-type", Group: PropGroupWorld, Type: "enum", Open: true, NewWorldOnly: true,
@@ -72,12 +54,10 @@ var schemaList = []PropEntry{
 	{Key: "initial-enabled-packs", Group: PropGroupWorld, Type: "string", Default: "vanilla", NewWorldOnly: true, Hint: "Датапаки, увімкнені при створенні світу"},
 	{Key: "initial-disabled-packs", Group: PropGroupWorld, Type: "string", Default: "", NewWorldOnly: true, Hint: "Датапаки, вимкнені при створенні світу"},
 
-	// ── Геймплей ────────────────────────────────────────────────────
 	{Key: "gamemode", Group: PropGroupGameplay, Type: "enum", Enum: []string{"survival", "creative", "adventure", "spectator"}, Default: "survival", Hint: "Режим гри за замовчуванням"},
 	{Key: "force-gamemode", Group: PropGroupGameplay, Type: "bool", Default: "false", Hint: "Скидати режим гри при кожному вході"},
 	{Key: "difficulty", Group: PropGroupGameplay, Type: "enum", Enum: []string{"peaceful", "easy", "normal", "hard"}, Default: "easy", Hint: "Складність"},
 	{Key: "spawn-protection", Group: PropGroupGameplay, Type: "int", Min: i64(0), Unit: "блоків", Default: "16", Hint: "Радіус захисту спавну"},
-	// Прибрані з server.properties — у нових версіях це правила гри.
 	{Key: "pvp", Group: PropGroupGameplay, Type: "bool", Default: "true", Until: "1.21.9", Hint: "PvP"},
 	{Key: "enable-command-block", Group: PropGroupGameplay, Type: "bool", Default: "false", Until: "1.21.9", Hint: "Командні блоки"},
 	{Key: "allow-nether", Group: PropGroupGameplay, Type: "bool", Default: "true", Until: "1.21.9", Hint: "Незер"},
@@ -85,19 +65,16 @@ var schemaList = []PropEntry{
 	{Key: "spawn-animals", Group: PropGroupGameplay, Type: "bool", Default: "true", Until: "1.21.2", Hint: "Спавн тварин"},
 	{Key: "spawn-npcs", Group: PropGroupGameplay, Type: "bool", Default: "true", Until: "1.21.2", Hint: "Спавн жителів"},
 
-	// ── Список серверів ─────────────────────────────────────────────
 	{Key: "motd", Group: PropGroupStatus, Type: "string", Default: "A Minecraft Server", Hint: "Опис під назвою сервера (до 59 символів)"},
 	{Key: "enable-status", Group: PropGroupStatus, Type: "bool", Default: "true", Hint: "Відповідати на пінги списку серверів"},
 	{Key: "hide-online-players", Group: PropGroupStatus, Type: "bool", Default: "false", Hint: "Ховати імена гравців у списку"},
 	{Key: "bug-report-link", Group: PropGroupStatus, Type: "string", Default: "", Hint: "Посилання на баг-репорти"},
 
-	// ── Мережа ──────────────────────────────────────────────────────
 	{Key: "server-port", Group: PropGroupNetwork, Type: "int", Min: i64(1), Max: i64(65534), Default: "25565", Hint: "TCP-порт сервера"},
 	{Key: "server-ip", Group: PropGroupNetwork, Type: "string", Default: "", Hint: "IP для прив'язки (порожньо = усі)"},
 	{Key: "network-compression-threshold", Group: PropGroupNetwork, Type: "int", Min: i64(-1), Unit: "байт", Default: "256", Hint: "Поріг стиснення пакетів (-1 = вимкнено)"},
 	{Key: "use-native-transport", Group: PropGroupNetwork, Type: "bool", Default: "true", Hint: "Нативний мережевий транспорт (Linux)"},
 
-	// ── Продуктивність ──────────────────────────────────────────────
 	{Key: "view-distance", Group: PropGroupPerformance, Type: "int", Min: i64(3), Max: i64(32), Slider: true, Unit: "чанків", Default: "10", Hint: "Дальність видимості"},
 	{Key: "simulation-distance", Group: PropGroupPerformance, Type: "int", Min: i64(3), Max: i64(32), Slider: true, Unit: "чанків", Default: "10", Hint: "Дальність симуляції"},
 	{Key: "entity-broadcast-range-percentage", Group: PropGroupPerformance, Type: "int", Min: i64(10), Max: i64(1000), Slider: true, Step: 5, Unit: "%", Default: "100", Hint: "Дальність показу сутностей"},
@@ -107,7 +84,6 @@ var schemaList = []PropEntry{
 	{Key: "sync-chunk-writes", Group: PropGroupPerformance, Type: "bool", Default: "true", Hint: "Синхронний запис чанків"},
 	{Key: "region-file-compression", Group: PropGroupPerformance, Type: "enum", Enum: []string{"deflate", "lz4", "none"}, Default: "deflate", Hint: "Стиснення файлів регіонів"},
 
-	// ── Віддалений доступ ───────────────────────────────────────────
 	{Key: "enable-rcon", Group: PropGroupRemote, Type: "bool", Default: "false", Hint: "RCON"},
 	{Key: "rcon.port", Group: PropGroupRemote, Type: "int", Min: i64(1), Max: i64(65534), Default: "25575", Hint: "Порт RCON"},
 	{Key: "rcon.password", Group: PropGroupRemote, Type: "string", Secret: true, Default: "", Hint: "Пароль RCON"},
@@ -116,7 +92,6 @@ var schemaList = []PropEntry{
 	{Key: "query.port", Group: PropGroupRemote, Type: "int", Min: i64(1), Max: i64(65534), Default: "25565", Hint: "UDP-порт query"},
 	{Key: "enable-jmx-monitoring", Group: PropGroupRemote, Type: "bool", Default: "false", Hint: "JMX-моніторинг"},
 
-	// ── API керування (Management Protocol) ─────────────────────────
 	{Key: "management-server-enabled", Group: PropGroupManagement, Type: "bool", Default: "false", Since: "1.21.9", Hint: "Увімкнути API керування"},
 	{Key: "management-server-host", Group: PropGroupManagement, Type: "string", Default: "localhost", Since: "1.21.9", Hint: "Хост API"},
 	{Key: "management-server-port", Group: PropGroupManagement, Type: "int", Min: i64(0), Max: i64(65534), Default: "0", Since: "1.21.9", Hint: "Порт API (0 = випадковий)"},
@@ -127,14 +102,12 @@ var schemaList = []PropEntry{
 	{Key: "management-server-tls-keystore-password", Group: PropGroupManagement, Type: "string", Secret: true, Default: "", Since: "1.21.9", Hint: "Пароль сховища ключів"},
 	{Key: "status-heartbeat-interval", Group: PropGroupManagement, Type: "int", Min: i64(0), Default: "0", Since: "1.21.9", Hint: "Інтервал heartbeat (0 = вимкнено)"},
 
-	// ── Ресурс-пак ──────────────────────────────────────────────────
 	{Key: "resource-pack", Group: PropGroupResources, Type: "string", Default: "", Hint: "Пряме посилання на ресурс-пак (до 250 МіБ)"},
 	{Key: "resource-pack-sha1", Group: PropGroupResources, Type: "string", Default: "", Hint: "SHA-1 ресурс-паку"},
 	{Key: "resource-pack-id", Group: PropGroupResources, Type: "string", Default: "", Hint: "UUID ресурс-паку"},
 	{Key: "resource-pack-prompt", Group: PropGroupResources, Type: "string", Default: "", Hint: "Повідомлення в запиті ресурс-паку"},
 	{Key: "require-resource-pack", Group: PropGroupResources, Type: "bool", Default: "false", Hint: "Кікати тих, хто відмовився"},
 
-	// ── Журнал і консоль ────────────────────────────────────────────
 	{Key: "log-ips", Group: PropGroupLogging, Type: "bool", Default: "true", Hint: "Писати IP гравців у журнал"},
 	{Key: "broadcast-console-to-ops", Group: PropGroupLogging, Type: "bool", Default: "true", Hint: "Показувати вивід консолі операторам"},
 	{Key: "text-filtering-config", Group: PropGroupLogging, Type: "string", Default: "", Hint: "Службовий (Realms)"},
@@ -154,11 +127,7 @@ func buildSchema() map[string]PropEntry {
 	return m
 }
 
-// ── Версії Minecraft ────────────────────────────────────────────────────
-
 // parseMCVersion розбирає "1.21.9" / "26.3" / "1.21.9-rc1" у числа.
-// ok=false для порожніх рядків і снапшотів ("24w14a"): за невідомої версії
-// ми нічого не ховаємо й не вигадуємо.
 func parseMCVersion(v string) ([]int, bool) {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -174,7 +143,6 @@ func parseMCVersion(v string) ([]int, bool) {
 		if end == 0 {
 			return nil, false
 		}
-		// "24w14a" → число 24, але далі буква — це снапшот, а не реліз.
 		if end < len(p) && len(out) == 0 {
 			return nil, false
 		}
@@ -184,7 +152,7 @@ func parseMCVersion(v string) ([]int, bool) {
 		}
 		out = append(out, n)
 		if end < len(p) {
-			break // суфікс на кшталт "-rc1": далі не розбираємо
+			break
 		}
 	}
 	return out, len(out) >= 2
@@ -215,11 +183,7 @@ func cmpMCVersion(a, b string) (int, bool) {
 	return 0, true
 }
 
-// PropStatus повідомляє, чи діє ключ у версії гри:
-//
-//	""        — діє (або версія невідома);
-//	"removed" — Mojang прибрала ключ (Until ≤ версії);
-//	"new"     — ключ з'явився пізніше (Since > версії).
+// PropStatus повідомляє, чи діє ключ у версії гри:.
 func PropStatus(e PropEntry, mcVersion string) string {
 	if e.Until != "" {
 		if c, ok := cmpMCVersion(mcVersion, e.Until); ok && c >= 0 {
@@ -235,8 +199,6 @@ func PropStatus(e PropEntry, mcVersion string) string {
 }
 
 // defaultFor — значення за замовчуванням з урахуванням версії.
-// У 26.3 Mojang змінила default для white-list з false на true
-// (patch notes 26.3: «The white-list property is now true by default»).
 func defaultFor(e PropEntry, mcVersion string) string {
 	if e.Key == "white-list" {
 		if c, ok := cmpMCVersion(mcVersion, "26.3"); ok && c >= 0 {

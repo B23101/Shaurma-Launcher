@@ -12,8 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// MakeDirLink створює directory junction link → target (без прав адміністратора
-// і без запуску cmd/PowerShell). link не має існувати.
+// MakeDirLink створює directory junction link → target (без прав адміністратора і без запуску cmd/PowerShell).
 func MakeDirLink(link, target string) error {
 	abs, err := filepath.Abs(target)
 	if err != nil {
@@ -49,7 +48,7 @@ func MakeDirLink(link, target string) error {
 	pathBuf = append(pathBuf, 0, 0)
 
 	buf := make([]byte, 0, 16+len(pathBuf))
-	buf = binary.LittleEndian.AppendUint32(buf, 0xA0000003) // IO_REPARSE_TAG_MOUNT_POINT
+	buf = binary.LittleEndian.AppendUint32(buf, 0xA0000003)
 	buf = binary.LittleEndian.AppendUint16(buf, uint16(8+len(pathBuf)))
 	buf = binary.LittleEndian.AppendUint16(buf, 0)
 	buf = binary.LittleEndian.AppendUint16(buf, 0)

@@ -22,7 +22,7 @@ func relay() (a, b *Conn, chunks *int) {
 
 func TestChunkedRoundTrip(t *testing.T) {
 	a, b, n := relay()
-	msg := bytes.Repeat([]byte("0123456789"), 5) // 50 байт → 7 шматків по 8
+	msg := bytes.Repeat([]byte("0123456789"), 5)
 	if w, err := a.Write(msg); err != nil || w != len(msg) {
 		t.Fatalf("write %d %v", w, err)
 	}
@@ -41,7 +41,6 @@ func TestReadDeadlineAndWake(t *testing.T) {
 	if _, err := b.Read(make([]byte, 4)); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("want deadline, got %v", err)
 	}
-	// дедлайн, виставлений ПІД ЧАС блокуючого Read, має його розбудити
 	b.SetReadDeadline(time.Time{})
 	res := make(chan error, 1)
 	go func() { _, err := b.Read(make([]byte, 4)); res <- err }()

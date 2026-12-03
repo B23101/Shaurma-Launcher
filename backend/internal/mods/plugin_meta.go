@@ -1,5 +1,4 @@
-// plugin_meta.go — метадані плагінів серверів (Bukkit/Paper, Velocity,
-// BungeeCord) з jar: назва, версія, автори, опис, залежності й платформа.
+// plugin_meta.go — метадані плагінів серверів (Bukkit/Paper, Velocity, BungeeCord) з jar.
 package mods
 
 import (
@@ -9,8 +8,7 @@ import (
 	"strings"
 )
 
-// Платформи, на яких працює плагін кожного формату (лоадери в термінах
-// менеджера модів — ними ж рахується сумісність із ядром сервера).
+// Платформи, на яких працює плагін кожного формату.
 var (
 	bukkitLoaders   = []string{"bukkit", "spigot", "paper", "purpur", "folia"}
 	paperLoaders    = []string{"paper", "purpur", "folia"}
@@ -21,9 +19,7 @@ var (
 // Залежності, які завжди є на платформі (не окремі плагіни).
 var excludedPluginDeps = map[string]bool{"velocity": true, "paper": true, "bukkit": true}
 
-// pluginYAML — мінімальний розбір plugin.yml/bungee.yml: ключі верхнього
-// рівня зі скалярами й списками (інлайн [a, b] або блоком «- a»).
-// Вкладені мапи (commands, permissions) пропускаються.
+// pluginYAML — мінімальний розбір plugin.yml/bungee.yml.
 func pluginYAML(text string) map[string][]string {
 	out := map[string][]string{}
 	key := ""
@@ -47,7 +43,7 @@ func pluginYAML(text string) map[string][]string {
 		}
 		k, v := strings.TrimSpace(t[:i]), strings.TrimSpace(t[i+1:])
 		if v == "" {
-			key = k // далі можуть іти елементи списку
+			key = k
 			out[k] = nil
 			continue
 		}
@@ -88,8 +84,7 @@ func firstOf(m map[string][]string, key string) string {
 	return ""
 }
 
-// parsePluginYML — plugin.yml (Bukkit/Spigot/Paper), paper-plugin.yml або
-// bungee.yml.
+// parsePluginYML — plugin.yml (Bukkit/Spigot/Paper), paper-plugin.yml або bungee.yml.
 func parsePluginYML(f *zip.File, loaders []string) *jarMeta {
 	m := pluginYAML(readZipText(f, 256<<10))
 	name := firstOf(m, "name")
@@ -148,8 +143,7 @@ func parseVelocityPluginJSON(f *zip.File) *jarMeta {
 	}
 }
 
-// parsePluginMeta — метадані плагіна з jar (nil — це не плагін). Порядок:
-// paper-plugin.yml (новіший формат Paper) → plugin.yml → velocity → bungee.
+// parsePluginMeta — метадані плагіна з jar (nil — це не плагін).
 func parsePluginMeta(zr *zip.ReadCloser) *jarMeta {
 	byName := map[string]*zip.File{}
 	for _, f := range zr.File {
@@ -188,8 +182,6 @@ func parsePluginMeta(zr *zip.ReadCloser) *jarMeta {
 		add(parsePluginYML(f, bungeeLoaders))
 	}
 	if primary != nil {
-		// Мультиплатформний jar (Bukkit + Velocity в одному) — сумісний
-		// з кожною зі своїх платформ.
 		primary.Loaders = order
 	}
 	return primary

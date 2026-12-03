@@ -12,11 +12,7 @@ import (
 	"shaurma-launcher-backend/internal/custompack"
 )
 
-// legacyCustomPack — запис custom-packs.json СТАРОГО лаунчера (Java-формат
-// CustomPackMetadata). Назви полів відповідають @SerializedName старого
-// коду: mc_version, loader_type (ВЕЛИКИМИ: VANILLA/FABRIC/FORGE/...),
-// min_ram/max_ram рядком ("512M", "4G"), imported_from = "manual" або
-// ім'я файлу модпаку, dir_name/custom_dir — тека збірки.
+// legacyCustomPack — запис custom-packs.json старого лаунчера (Java-формат CustomPackMetadata).
 type legacyCustomPack struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
@@ -36,9 +32,6 @@ type legacyCustomPack struct {
 }
 
 // legacyCustomPacksFile знаходить custom-packs.json старого лаунчера.
-// Старий лаунчер тримав папку даних у %APPDATA%\.shaurm за замовчуванням
-// (та сама, що у нового — див. config.defaultBaseDir), тому спершу пробуємо
-// цей шлях, потім поточний baseDir (на випадок, якщо хтось переніс теку).
 func legacyCustomPacksFile(cfgDir string) string {
 	var paths []string
 	if appdata := os.Getenv("APPDATA"); appdata != "" {
@@ -58,20 +51,8 @@ func legacyCustomPacksFile(cfgDir string) string {
 	return ""
 }
 
-// ImportLegacyCustomPacks переносить кастомні збірки зі старого лаунчера
-// у новий: читає старий custom-packs.json, перекладає поля у новий
-// custompack.Pack і дозаписує ті записи, яких ще немає у новому Store.
-// Теки збірок у installations/ СПІЛЬНІ зі старим лаунчером (той самий
-// baseDir), тож файли вже на місці — мігровані збірки одразу позначаються
-// встановленими (картка "Готова", без вікна завантаження).
-//
-// ВАЖЛИВО (оновлення): міграція виконується РІВНО ОДИН раз. Після першого
-// успішного проходу старий custom-packs.json перейменовується у
-// custom-packs.json.migrated — інакше при кожному наступному запуску
-// міграція «воскрешала» б видалені користувачем збірки (вони відсутні у
-// новому Store, тож знову імпортувались). Файл не видаляється, а лише
-// перейменовується: дані старого лаунчера лишаються як резервна копія.
-func (a *App) ImportLegacyCustomPacks() (int, error) {
+// importLegacyCustomPacks переносить кастомні збірки зі старого лаунчера у новий.
+func (a *App) importLegacyCustomPacks() (int, error) {
 	if a.customPacks == nil || a.buildsReg == nil {
 		return 0, nil
 	}
@@ -85,7 +66,6 @@ func (a *App) ImportLegacyCustomPacks() (int, error) {
 	}
 	var legacy []legacyCustomPack
 	if err := json.Unmarshal(data, &legacy); err != nil {
-		// Старий файл іншого формату або битий — не валимо запуск.
 		return 0, nil
 	}
 	imported := 0
@@ -135,8 +115,6 @@ func (a *App) ImportLegacyCustomPacks() (int, error) {
 			pack.Source = "manual"
 		}
 
-		// Тека збірки старого лаунчера (див. LauncherConfig.packDir(meta)):
-		// customDir (відносно baseDir) → installations/dir_name → installations/id.
 		packDir := filepath.Join(instDir, id)
 		if lp.CustomDir != "" {
 			cd := lp.CustomDir
@@ -159,27 +137,14 @@ func (a *App) ImportLegacyCustomPacks() (int, error) {
 		if err := a.customPacks.Save(pack); err != nil {
 			continue
 		}
-		// Файли збірки вже в installations/<id> — позначаємо встановленою,
-		// щоб картка показувала "Готова" одразу (як у старому лаунчері).
 		a.buildsReg.SetInstalled(id, builds.KindCustom, "")
 		imported++
 	}
-	// Міграція виконана (або нічого було імпортувати — всі записи вже
-	// були у Store). Позначаємо старий файл як перенесений, щоб наступний
-	// запуск лаунчера НЕ імпортував його знову: інакше видалені
-	// користувачем збірки «повертались» би при кожному старті (вони
-	// відсутні у новому Store, тож міграція вважала б їх «ще не
-	// перенесеними»). Файл не видаляється, а лише перейменовується — дані
-	// старого лаунчера лишаються як резервна копія.
 	legacyMarkMigrated(path)
 	return imported, nil
 }
 
-// legacyMarkMigrated перейменовує старий custom-packs.json у
-// custom-packs.json.migrated (якщо його ще не перейменовано). Повертає
-// true при успіху. Помилка не критична: тоді наступний запуск просто
-// повторить ідемпотентний імпорт (гірше не стане, але й видалені збірки
-// знову воскреснуть — тому перейменування майже завжди вдається).
+// legacyMarkMigrated перейменовує старий custom-packs.json у custom-packs.json.migrated.
 func legacyMarkMigrated(path string) bool {
 	if path == "" {
 		return false
@@ -202,8 +167,7 @@ func parseLegacyTime(s string) time.Time {
 	return time.Now()
 }
 
-// parseLegacyRAM перетворює рядок RAM старого лаунчера ("4G", "512M",
-// "1536MB", "4096") у мегабайти. ok=false при порожньому/некоректному.
+// parseLegacyRAM перетворює рядок RAM старого лаунчера ("4G", "512M", "1536MB", "4096") у мегабайти.
 func parseLegacyRAM(s string, def int) (int, bool) {
 	up := strings.ToUpper(strings.TrimSpace(s))
 	if up == "" {
@@ -229,8 +193,7 @@ func parseLegacyRAM(s string, def int) (int, bool) {
 	return int(f * float64(mult)), true
 }
 
-// findLegacyAsset шукає файл асета збірки старого лаунчера (pack-icon.*,
-// pack-background.* — конвенція findPackAsset у CustomPackMetadata).
+// findLegacyAsset шукає файл асета збірки старого лаунчера.
 func findLegacyAsset(packDir, prefix string) string {
 	for _, ext := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp"} {
 		p := filepath.Join(packDir, prefix+ext)
