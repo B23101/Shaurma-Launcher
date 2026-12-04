@@ -53,6 +53,7 @@ type LobbyError struct {
 	Scope    string
 	Access   string
 	Source   string
+	Base     string // база лобі, на яку пішов запит
 }
 
 // IsGateDenied — 403 без пояснення (порожнє тіло або голе {"error":"Forbidden"}).

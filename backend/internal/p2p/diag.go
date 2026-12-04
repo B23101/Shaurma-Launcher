@@ -44,6 +44,9 @@ func explainLobbyErr(err error) string {
 	var le *LobbyError
 	if errors.As(err, &le) {
 		switch {
+		case le.IsGateDenied() && strings.Contains(le.Base, "workers.dev"):
+			return "запит /p2p/* пішов НЕ на VPS, а на Worker (" + le.Base + "), який цих маршрутів не обслуговує — " +
+				"пул VPS-вузлів не встиг завантажитись (збій DNS/мережі на старті). Перезапустіть лаунчер, коли мережа працює"
 		case le.IsGateDenied():
 			src := le.Source
 			if src == "" {

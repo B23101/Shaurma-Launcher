@@ -35,11 +35,9 @@
         {/if}
       </div>
     </div>
-    {#if status && status.foundLaunchers > 0}
-      <button class="btn btn-primary btn-sm" onclick={() => open = true}>
-        <i class="ti ti-arrows-right-left"></i> {t('migrate.settingsWidgetOpen')}
-      </button>
-    {/if}
+    <button class="btn btn-sm {status && status.foundLaunchers > 0 ? 'btn-primary' : 'btn-ghost'}" onclick={() => open = true}>
+      <i class="ti ti-arrows-right-left"></i> {t('migrate.settingsWidgetOpen')}
+    </button>
   </div>
 </div>
 

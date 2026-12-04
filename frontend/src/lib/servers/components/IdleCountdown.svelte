@@ -19,8 +19,8 @@
     <i class="ti ti-power"></i>
     <span class="idc-t" title={t('srvIdle.left', { t: text })}>{compact ? text : t('srvIdle.left', { t: text })}</span>
     <div class="idc-a">
-      <button type="button" onclick={extend(1)}>+1 хв</button>
-      {#if !compact}<button type="button" onclick={extend(5)}>+5 хв</button>{/if}
+      <button type="button" onclick={extend(1)}>+{t('acc.modal.minutes', { m: 1 })}</button>
+      {#if !compact}<button type="button" onclick={extend(5)}>+{t('acc.modal.minutes', { m: 5 })}</button>{/if}
       <button type="button" onclick={(e) => { e.stopPropagation(); App.CancelIdleTimer(serverId).catch(() => {}) }}>{t('srvIdle.cancel')}</button>
     </div>
   </div>
@@ -34,6 +34,8 @@
   .idc.soon > i { color: var(--red); }
   .idc-t { flex: 1; min-width: 0; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .idc-a { display: flex; gap: 4px; }
+  .idc:not(.compact) { flex-wrap: wrap; margin-bottom: 8px; }
+  .idc:not(.compact) .idc-t { flex: 0 0 auto; }
   .idc-a button { height: 24px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-card);
     color: var(--text-mute); font: 600 11.5px var(--font-ui); cursor: pointer; display: inline-flex; align-items: center; }
   .idc-a button:hover { color: var(--text); border-color: var(--border-hi); }

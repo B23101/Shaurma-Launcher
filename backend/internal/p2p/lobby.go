@@ -265,7 +265,7 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 		rerr := &LobbyError{
 			Status: resp.StatusCode, Code: apiErr.Error, Message: msg, Text: text,
 			HostName: apiErr.HostName, Limit: apiErr.Limit, Scope: apiErr.Scope,
-			Access: apiErr.Access,
+			Access: apiErr.Access, Base: c.baseURL,
 			Source: classifyFailureSource(resp.StatusCode, resp.Header, apiErr.Error, msg),
 		}
 		launchlog.Warn(compLobby, "[%s] ✗ %s %s → HTTP %d (%s) код=%q повідомлення=%q тіло=%s джерело=%q %s авторизація=[%s] | %s ⇒ %s",

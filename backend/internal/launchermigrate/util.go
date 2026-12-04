@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-// Scan знаходить інші лаунчери (Prism Launcher, Modrinth App) у їхніх стандартних теках даних.
+// Scan знаходить інші лаунчери (Prism Launcher, Modrinth App, CurseForge) у їхніх стандартних теках даних.
 func Scan() ScanResult {
 	prism := scanPrism()
 	modrinth := scanModrinth()
-	launchers := []Launcher{prism, modrinth}
+	launchers := []Launcher{prism, modrinth, scanCurseForge()}
 	found := 0
 	for _, l := range launchers {
 		if l.Found {
@@ -90,6 +90,8 @@ var cacheFileNames = map[string]bool{
 	"launcher_accounts.json": true,
 	"launcher_profiles.json": true,
 	"servers.dat.bak":        true,
+	"minecraftinstance.json": true, // опис збірки CurseForge App: у нашій збірці він зайвий
+	".curseclient":           true,
 }
 
 // CacheExcluded — чи шлях (відносний до кореня теки гри) є кешем і його НЕ треба переносити.

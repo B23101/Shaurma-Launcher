@@ -293,6 +293,7 @@ export const App = {
   SavePinnedServerOrder: (keys: string[]): Promise<void> => call('SavePinnedServerOrder', keys),
   PingServer: (address: string): Promise<ServerPing> => call('PingServer', address),
   MigrateScan: (): Promise<MigrationScanResult> => call('MigrateScan'),
+  MigrateScanFolder: (dir: string): Promise<MigrationScanResult> => call('MigrateScanFolder', dir),
   MigrateStatus: (): Promise<MigrateStatus> => call('MigrateStatus'),
   MigrateDismiss: (): Promise<void> => call('MigrateDismiss'),
   MigrateImport: (req: MigrateImportRequest): Promise<MigrateImportResult> =>

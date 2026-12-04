@@ -153,14 +153,28 @@ type GuestConfig struct {
 	ControlURL   string
 	PlaySuffix   string
 	LobbyBaseURL string
-	LobbyToken   string
-	LobbyAuth    AuthFunc
+	// LobbyBaseFunc — актуальна база лобі на момент запиту (пул VPS може завантажитись уже після старту).
+	// Якщо задано — має пріоритет над LobbyBaseURL.
+	LobbyBaseFunc func() string
+	LobbyToken    string
+	LobbyAuth     AuthFunc
 
 	AuthKeyFunc func(ctx context.Context) (string, error)
 
 	LocalHostPort func(subdomain string) (string, bool)
 
 	LocalHostUDPPort func(subdomain string) (string, bool)
+}
+
+// lobbyBase — поточна база лобі: функція (якщо задана) має пріоритет над рядком,
+// зафіксованим при створенні конфігу.
+func (c GuestConfig) lobbyBase() string {
+	if c.LobbyBaseFunc != nil {
+		if b := c.LobbyBaseFunc(); b != "" {
+			return b
+		}
+	}
+	return c.LobbyBaseURL
 }
 
 // NewGuestService створює сервіс, ще нічого мережевого не роблячи.
@@ -202,7 +216,7 @@ func (g *GuestService) Start() error {
 	if g.listener != nil {
 		return nil
 	}
-	logP2PEnvironment(g.cfg.ControlURL, g.cfg.LobbyBaseURL, g.cfg.PlaySuffix)
+	logP2PEnvironment(g.cfg.ControlURL, g.cfg.lobbyBase(), g.cfg.PlaySuffix)
 	ln, err := net.Listen("tcp", guestExternalAddr)
 	if err != nil {
 		launchlog.Error(compGuest, "СТАРТ гостьового входу %s ПРОВАЛЕНО: %v  ⇒ %s", guestExternalAddr, err, explainListenErr(guestExternalAddr, err))
@@ -512,7 +526,7 @@ func (g *GuestService) roomFor(address, cid string) (*guestRoom, error) {
 
 // resolveHostOnce — один справжній запит до lobby.
 func (g *GuestService) resolveHostOnce(address, tag string) (*RoomInfo, error) {
-	client := NewLobbyClient(g.cfg.LobbyBaseURL, g.cfg.LobbyToken).WithAuth(g.cfg.LobbyAuth)
+	client := NewLobbyClient(g.cfg.lobbyBase(), g.cfg.LobbyToken).WithAuth(g.cfg.LobbyAuth)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	sw := startWatch()

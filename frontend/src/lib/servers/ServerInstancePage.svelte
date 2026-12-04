@@ -434,7 +434,6 @@
                  autocomplete="off" spellcheck="false" aria-label={t('servers.nav.searchPh')} onkeydown={onSearchKey}
                  onfocus={() => { searchFocused = true; void loadPropHits() }}
                  onblur={() => setTimeout(() => (searchFocused = false), 150)} />
-    {#if displayStatus === 'running'}<div class="sv-idle"><IdleCountdown serverId={srv.id} /></div>{/if}
           {#if query}
             <button class="st-search-clear" onmousedown={(e) => e.preventDefault()} onclick={() => (query = '')} aria-label={t('servers.lib.clear')}><i class="ti ti-x"></i></button>
           {/if}
@@ -461,6 +460,9 @@
     </ServerBanner>
 
     <div class="sv-tab-header" bind:this={tabsEl}>
+      {#if !isRemote && displayStatus === 'running'}
+        <IdleCountdown serverId={srv.id} />
+      {/if}
       <div class="tabbar tb-slide sv-tabs" use:slideTabs use:smoothTabsWheel use:tabsFit aria-label={srv.name} role="tablist">
         {#each tabItems as it (it.id)}
           <button class="tab-btn" class:active={tab === it.id} role="tab" aria-selected={tab === it.id} aria-label={it.label}
@@ -580,5 +582,4 @@
   .sv-card { padding: 18px; border-radius: var(--r-lg, 16px); background: var(--bg-card); border: 1px solid var(--border); }
   .sv-msg { display: flex; align-items: center; gap: 10px; color: var(--text-mute); font-size: 13px; }
   .sv-msg i { font-size: 20px; }
-  .sv-idle { margin: 10px 0 0; }
 </style>

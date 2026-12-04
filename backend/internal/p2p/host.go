@@ -77,7 +77,7 @@ func StartHost(ctx context.Context, cfg HostConfig) (*HostSession, error) {
 	hid := newTraceID("h")
 	total := startWatch()
 	launchlog.Info(compHost, "[%s] ▶ СТАРТ хостингу: адреса=%s tcp=%s udp=%q власник=%q control=%s lobby=%s authKey=%s ownerSecret=%s токен=%s",
-		hid, cfg.Subdomain, cfg.MinecraftPort, cfg.UDPPort, cfg.OwnerName, cfg.ControlURL, cfg.LobbyBaseURL,
+		hid, cfg.Subdomain, cfg.MinecraftPort, cfg.UDPPort, cfg.OwnerName, cfg.ControlURL, cfg.lobbyBase(),
 		maskSecret(cfg.AuthKey), maskSecret(cfg.OwnerSecret), maskSecret(cfg.LobbyToken))
 
 	if cfg.MinecraftPort == "" {
@@ -184,7 +184,7 @@ func StartHost(ctx context.Context, cfg HostConfig) (*HostSession, error) {
 		started:   time.Now(),
 	}
 
-	client := NewLobbyClient(cfg.LobbyBaseURL, cfg.LobbyToken).WithAuth(cfg.LobbyAuth)
+	client := NewLobbyClient(cfg.lobbyBase(), cfg.LobbyToken).WithAuth(cfg.LobbyAuth)
 	s.lobby, s.ownerSecret, s.sessionToken = client, cfg.OwnerSecret, cfg.SessionToken
 	s.hostIP, s.hostPort, s.ownerName, s.onRevoked = ip4, cfg.MinecraftPort, cfg.OwnerName, cfg.OnRevoked
 	hsw := startWatch()
@@ -689,6 +689,7 @@ type HostConfig struct {
 	ControlURL    string
 	AuthKey       string
 	LobbyBaseURL  string
+	LobbyBaseFunc func() string // актуальна база лобі; має пріоритет над LobbyBaseURL
 	LobbyToken    string
 	LobbyAuth     AuthFunc
 	Subdomain     string
@@ -698,6 +699,16 @@ type HostConfig struct {
 	OwnerName     string
 	UDPPort       string
 	AuthKeyFunc   func(ctx context.Context) (string, error)
+}
+
+// lobbyBase — поточна база лобі (функція має пріоритет над рядком).
+func (c HostConfig) lobbyBase() string {
+	if c.LobbyBaseFunc != nil {
+		if b := c.LobbyBaseFunc(); b != "" {
+			return b
+		}
+	}
+	return c.LobbyBaseURL
 }
 
 // pipeBoth копіює трафік в обидва боки і чекає, доки обидва напрямки не завершаться.

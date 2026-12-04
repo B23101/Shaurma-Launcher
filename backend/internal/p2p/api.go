@@ -477,15 +477,16 @@ func (a *API) startHostSession(minecraftPort, subdomain string, udpPort int, sec
 		AuthKeyFunc: func(ctx context.Context) (string, error) {
 			return a.lobbyClient().RequestAuthKey(ctx, "host")
 		},
-		LobbyBaseURL: a.baseURL(),
-		LobbyToken:   a.token(),
-		LobbyAuth:    a.auth,
-		Subdomain:    subdomain,
-		OwnerSecret:  secret,
-		OwnerName:    ownerName,
-		UDPPort:      udpPortString(udpPort),
-		SessionToken: sessionToken,
-		OnRevoked:    a.handleHostRevoked,
+		LobbyBaseURL:  a.baseURL(),
+		LobbyBaseFunc: a.baseURL,
+		LobbyToken:    a.token(),
+		LobbyAuth:     a.auth,
+		Subdomain:     subdomain,
+		OwnerSecret:   secret,
+		OwnerName:     ownerName,
+		UDPPort:       udpPortString(udpPort),
+		SessionToken:  sessionToken,
+		OnRevoked:     a.handleHostRevoked,
 	})
 }
 
@@ -826,12 +827,13 @@ func (a *API) ensureGuestLocked() error {
 		return a.guestErr
 	}
 	a.guest = NewGuestService(GuestConfig{
-		StateDir:     a.stateDir(),
-		ControlURL:   ControlURL,
-		PlaySuffix:   PlaySuffix,
-		LobbyBaseURL: a.baseURL(),
-		LobbyToken:   a.token(),
-		LobbyAuth:    a.auth,
+		StateDir:      a.stateDir(),
+		ControlURL:    ControlURL,
+		PlaySuffix:    PlaySuffix,
+		LobbyBaseURL:  a.baseURL(),
+		LobbyBaseFunc: a.baseURL,
+		LobbyToken:    a.token(),
+		LobbyAuth:     a.auth,
 		AuthKeyFunc: func(ctx context.Context) (string, error) {
 			return a.lobbyClient().RequestAuthKey(ctx, "guest")
 		},

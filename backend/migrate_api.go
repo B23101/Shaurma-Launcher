@@ -40,6 +40,14 @@ func (a *App) markAlreadyImported(res *launchermigrate.ScanResult) {
 	}
 }
 
+// MigrateScanFolder шукає збірки CurseForge у теці, яку вибрав гравець (нестандартне місце інстансів, перенесений диск).
+func (a *App) MigrateScanFolder(dir string) launchermigrate.ScanResult {
+	res := launchermigrate.Scan()
+	launchermigrate.MergeFolder(&res, dir)
+	a.markAlreadyImported(&res)
+	return res
+}
+
 // MigrateStatus — стан системи міграції для пост-логін вікна і віджета в Налаштуваннях.
 type MigrateStatus struct {
 	ShouldShow     bool                       `json:"shouldShow"`
@@ -89,6 +97,8 @@ func (a *App) MigrateDismiss() error {
 type MigrateImportRequest struct {
 	Launcher string   `json:"launcher"`
 	PackIDs  []string `json:"packIds"`
+	// Folder — тека, вибрана гравцем вручну (збірки шукаються в ній, а не у стандартних місцях).
+	Folder string `json:"folder,omitempty"`
 }
 
 // MigrateImportResult — підсумок імпорту вибраних збірок.
@@ -105,6 +115,9 @@ func (a *App) MigrateImport(req MigrateImportRequest) (MigrateImportResult, erro
 		return res, nil
 	}
 	scan := launchermigrate.Scan()
+	if req.Folder != "" {
+		launchermigrate.MergeFolder(&scan, req.Folder)
+	}
 	var src *launchermigrate.Launcher
 	for i := range scan.Launchers {
 		if string(scan.Launchers[i].Kind) == req.Launcher {

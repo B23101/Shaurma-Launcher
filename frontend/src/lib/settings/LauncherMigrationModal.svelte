@@ -10,6 +10,7 @@
   import { packAsset } from '../packs/packAssets.svelte'
   import prismIcon from '../../assets/images/prism_icon.svg'
   import modrinthIcon from '../../assets/images/Modrinth_icon.png'
+  import curseforgeIcon from '../../assets/images/curseforge_icon.png'
   import type {
     MigrationLauncher, MigrationPackItem, MigrateImportProgress, MigrateImportResult
   } from '../types'
@@ -31,6 +32,9 @@
   let importing = $state(false)
   let done = $state(false)
   let unsubs: Array<() => void> = []
+  // Тека, яку гравець вибрав вручну (нестандартне місце збірок CurseForge)
+  let pickedFolder = $state('')
+  let picking = $state(false)
 
   $effect(() => {
     if (open) {
@@ -80,6 +84,32 @@
       loading = false
     }
   }
+
+  async function pickFolder() {
+    if (picking || importing) return
+    picking = true
+    try {
+      const dir = await App.BrowseFolder()
+      if (!dir) return
+      const res = await App.MigrateScanFolder(dir)
+      const list = normalizeLaunchers(res?.launchers)
+      const cf = list.find((l: MigrationLauncher) => l.kind === 'curseforge')
+      if (!cf || cf.packs.length === 0) { scanError = ''; folderMiss = dir; return }
+      folderMiss = ''
+      pickedFolder = dir
+      launchers = list
+      activeTab = 'curseforge'
+      for (const l of launchers) if (!selected[l.kind]) selected[l.kind] = new Set()
+      // нові збірки з вибраної теки одразу позначаємо
+      selected = { ...selected, curseforge: new Set(cf.packs.filter((p: MigrationPackItem) => !p.alreadyImported).map((p: MigrationPackItem) => p.id)) }
+      subscribeProgress()
+    } catch (e: any) {
+      scanError = String(e?.message ?? e)
+    } finally {
+      picking = false
+    }
+  }
+  let folderMiss = $state('')
 
   // Прогрес імпорту — подіями migrate:progress; підсумок — migrate:done.
   function subscribeProgress() {
@@ -152,7 +182,7 @@
       for (const id of packIds) {
         if (!progress[id]) progress[id] = { launcher: activeTab, packId: id, packName: '', stage: 'copying', filesDone: 0, filesTotal: 0 }
       }
-      await App.MigrateImport({ launcher: activeTab, packIds })
+      await App.MigrateImport({ launcher: activeTab, packIds, folder: activeTab === 'curseforge' ? pickedFolder : '' })
     } catch (e: any) {
       scanError = String(e?.message ?? e)
       importing = false
@@ -181,7 +211,13 @@
     {:else if scanError}
       <div class="lm-empty lm-err"><i class="ti ti-alert-triangle"></i> {scanError}</div>
     {:else if launchers.length === 0}
-      <div class="lm-empty"><i class="ti ti-search-off"></i> {t('migrate.noneFound')}</div>
+      <div class="lm-empty lm-col">
+        <span><i class="ti ti-search-off"></i> {t('migrate.noneFound')}</span>
+        {#if folderMiss}<span class="lm-miss">{t('migrate.folderMiss')}</span>{/if}
+        <button class="btn btn-primary" onclick={pickFolder} disabled={picking}>
+          <i class="ti ti-folder"></i> {t('migrate.pickFolder')}
+        </button>
+      </div>
     {:else}
       <div class="lm-head">
         <div class="lm-tabs" role="tablist">
@@ -199,6 +235,8 @@
                   <img src={prismIcon} alt="" />
                 {:else if l.kind === 'modrinth'}
                   <img src={modrinthIcon} alt="" />
+                {:else if l.kind === 'curseforge'}
+                  <img src={curseforgeIcon} alt="" />
                 {:else}
                   <i class="ti ti-box"></i>
                 {/if}
@@ -214,10 +252,15 @@
             <span class="lm-hint" class:has={selectedCount(activeTab) > 0}>
               {t('migrate.selectedHint', { n: selectedCount(activeTab), total: activeLauncher.packs.length })}
             </span>
+            <span class="lm-btns">
+            <button class="lm-all" onclick={pickFolder} disabled={importing || picking} use:launcherTip={t('migrate.pickFolderTip')}>
+              <i class="ti ti-folder"></i> {t('migrate.pickFolder')}
+            </button>
             <button class="lm-all" onclick={() => toggleAll(activeTab)} disabled={importing}>
               <i class="ti {allSelected(activeTab) ? 'ti-square-off' : 'ti-square-check'}"></i>
               {allSelected(activeTab) ? t('migrate.selectNone') : t('migrate.selectAll')}
             </button>
+            </span>
           </div>
         {/if}
       </div>
@@ -336,6 +379,7 @@
   .lm-tab.active .lm-tab-count { background: var(--orange); color: #111; }
 
   .lm-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+  .lm-btns { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .lm-hint { font-size: 12px; font-weight: 600; color: var(--text-dim); transition: color .15s; }
   .lm-hint.has { color: var(--orange); }
   .lm-all {
@@ -438,6 +482,9 @@
   }
   .lm-empty i { font-size: 22px; color: var(--text-dim); }
   .lm-empty.lm-err { color: #ef4444; }
+  .lm-empty.lm-col { flex-direction: column; text-align: center; gap: 14px; }
+  .lm-empty.lm-col > span { display: inline-flex; align-items: center; gap: 9px; }
+  .lm-miss { color: var(--text-dim); font-size: 12px; }
 
   .mono { font-family: var(--font-mono); }
 </style>

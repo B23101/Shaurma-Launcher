@@ -5,8 +5,9 @@ package launchermigrate
 type LauncherKind string
 
 const (
-	LauncherPrism    LauncherKind = "prism"
-	LauncherModrinth LauncherKind = "modrinth"
+	LauncherPrism      LauncherKind = "prism"
+	LauncherModrinth   LauncherKind = "modrinth"
+	LauncherCurseForge LauncherKind = "curseforge"
 )
 
 // DisplayName — людська назва лаунчера для UI.
@@ -16,6 +17,8 @@ func (k LauncherKind) DisplayName() string {
 		return "Prism Launcher"
 	case LauncherModrinth:
 		return "Modrinth App"
+	case LauncherCurseForge:
+		return "CurseForge"
 	default:
 		return string(k)
 	}

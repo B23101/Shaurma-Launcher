@@ -1017,6 +1017,7 @@ export interface MigrateImportProgress {
 export interface MigrateImportRequest {
   launcher: string
   packIds: string[]
+  folder?: string
 }
 
 // MigrateImportResult — підсумок імпорту (подія migrate:done).
