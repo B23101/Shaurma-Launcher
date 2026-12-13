@@ -1183,7 +1183,7 @@
   .attach-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .attach-name { font: 600 11.5px/1.2 var(--font-ui); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .attach-sub { font: 400 var(--fs-min)/1.2 var(--font-mono); color: var(--text-mute); }
-  .attach-row input[type=checkbox] { accent-color: var(--acol); width: 15px; height: 15px; flex-shrink: 0; }
+  .attach-row input[type=checkbox] { --check-c: var(--acol); }
   .loader-opt.ghost { opacity: .32; filter: grayscale(1); cursor: not-allowed; }
   .loader-opt.ghost:hover { opacity: .45; }
   .fp-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 34px 28px 28px; }

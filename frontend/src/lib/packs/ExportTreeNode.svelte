@@ -164,7 +164,7 @@
   .ep-node-lock { display: flex; align-items: center; color: var(--text-mute); font-size: 12px; flex-shrink: 0; }
   .ep-node-size { flex: none; font: 600 var(--fs-min)/1 var(--font-mono); color: var(--text-dim); }
   .ep-node-children {
-    margin-left: 22px; padding-left: 8px; border-left: 1px dashed var(--border-hi);
+    margin-left: 22px; padding-left: 8px; border-left: 1px solid var(--border);
     animation: ep-open .22s cubic-bezier(.16,1,.3,1);
   }
   @keyframes ep-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }

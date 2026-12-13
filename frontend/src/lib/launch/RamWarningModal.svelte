@@ -58,7 +58,7 @@
           </div>
 
           <label class="cb-dont" style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-mute);cursor:pointer;user-select:none">
-            <input type="checkbox" checked={dismiss} onchange={() => dismiss = !dismiss} style="accent-color:var(--orange)" />
+            <input type="checkbox" checked={dismiss} onchange={() => dismiss = !dismiss} />
             {t('ramWarning.dontShow')}
           </label>
         </div>

@@ -198,8 +198,6 @@ func TestCloseTrayReason(t *testing.T) {
 	}{
 		{"нічого не йде", CloseQuit, CloseContext{}, TrayReasonNone, false},
 		{"гра", CloseQuit, CloseContext{GameRunning: true}, TrayReasonGame, true},
-		{"p2p", CloseQuit, CloseContext{P2PActive: true}, TrayReasonP2P, true},
-		{"гра і p2p — гра першою", CloseQuit, CloseContext{GameRunning: true, P2PActive: true}, TrayReasonGame, true},
 		{"вибір користувача", CloseTray, CloseContext{}, TrayReasonCloseAction, false},
 		{"вибір + гра — теж примусово", CloseTray, CloseContext{GameRunning: true}, TrayReasonGame, true},
 	}

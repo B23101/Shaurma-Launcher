@@ -4,7 +4,7 @@
   import { t } from '../i18n.svelte'
   import { App } from '../wails'
   import { toast, confirmDialog } from '../ui/toast.svelte'
-  import SCard from './SCard.svelte'
+  import SCard from '../settings/SCard.svelte'
 
   type Status = {
     enabled: boolean

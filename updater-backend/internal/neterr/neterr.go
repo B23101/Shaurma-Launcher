@@ -40,7 +40,7 @@ func Friendly(err error, tr TrFunc) error {
 			"The update server refused the connection. It may be temporarily down, or a firewall/antivirus is blocking it.",
 		))
 
-	case strings.Contains(err.Error(), "certificate") || strings.Contains(err.Error(), "x509"):
+	case isCertificateErr(err):
 		return errors.New(tr(
 			"Помилка перевірки безпечного з'єднання (сертифікат). Перевір, що системний час і дата виставлені правильно, і що антивірус не підміняє SSL-сертифікати.",
 			"Secure connection verification failed (certificate error). Check that your system clock/date is correct and that no antivirus is intercepting SSL certificates.",
@@ -51,9 +51,15 @@ func Friendly(err error, tr TrFunc) error {
 			"Запит зайняв надто багато часу і був перерваний. Перевір інтернет-з'єднання та спробуй ще раз.",
 			"The request took too long and was cancelled. Check your internet connection and try again.",
 		))
+
+	case Transient(err):
+		return errors.New(tr(
+			"З'єднання з сервером перервалося. Це тимчасовий збій мережі — спробуй ще раз.",
+			"The connection to the server was interrupted. This is a temporary network problem — try again.",
+		))
 	}
 
-	return err
+	return errors.New(Redact(Clean(err).Error()))
 }
 
 // bilingual — короткий хелпер.
@@ -64,4 +70,10 @@ func bilingual(uk, en string) string {
 // FriendlyPlain — те саме, що Friendly, але без перекладача.
 func FriendlyPlain(err error) error {
 	return Friendly(err, bilingual)
+}
+
+// isCertificateErr — збій перевірки TLS-сертифіката (повторювати марно).
+func isCertificateErr(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "certificate") || strings.Contains(msg, "x509")
 }

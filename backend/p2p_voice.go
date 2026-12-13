@@ -33,6 +33,8 @@ type P2PVoiceState struct {
 	Saved          bool             `json:"saved"`
 	Enabled        bool             `json:"enabled"`
 	CustomPort     int              `json:"customPort"`
+	VoiceLimit     int              `json:"voiceLimit"`
+	MaxPlayers     int              `json:"maxPlayers"`
 	Voice          voicecfg.Verdict `json:"voice"`
 	Host           p2p.HostLive     `json:"host"`
 	ServerStatus   string           `json:"serverStatus"`
@@ -137,9 +139,12 @@ func (a *App) P2PGetVoiceState(serverID string, force bool) P2PVoiceState {
 	st.Subdomain = a.p2pSubdomainFor(serverID)
 	enabled, custom := a.p2pReadPref(srv)
 	if a.p2pAPI != nil {
-		_, st.Saved = a.p2pAPI.GetUDPPref(serverID)
+		var pref p2p.UDPPref
+		pref, st.Saved = a.p2pAPI.GetUDPPref(serverID)
+		st.VoiceLimit = pref.Limit
 	}
 	st.Enabled, st.CustomPort = enabled, custom
+	st.MaxPlayers = servers.ServerPropertiesMaxPlayers(srv.Dir)
 	st.Voice = voicecfg.Evaluate(voicecfg.Detect(srv.Dir, srv.Port), srv.Port, enabled, custom, srv.Core == "velocity")
 	if a.p2pAPI != nil && st.Subdomain != "" {
 		st.Host = a.p2pAPI.HostLive(st.Subdomain, true, force)
@@ -198,15 +203,40 @@ func (a *App) p2pBuildChecks(st *P2PVoiceState, srv servers.ServerView) {
 		if h.UDPError != "" {
 			add("udp_listen", "error", "UDP-тунель голосу не піднявся", h.UDPError+". Найчастіше порт зайнятий іншою програмою.", "")
 		}
-		if h.UDPPort != "" && h.UDP.PktsOut >= 10 && h.UDP.PktsIn == 0 {
-			add("udp_silent", "warn", "Гості шлють голос, але мод на сервері мовчить",
-				"Через тунель уже пройшло "+strconv.FormatInt(h.UDP.PktsOut, 10)+" UDP-пакетів, відповідей 0. Перевір, що голосовий мод справді слухає порт "+h.UDPPort+".", "udp_auto")
-		}
-		if h.UDPPort != "" && h.UDPError == "" && !(h.UDP.PktsOut >= 10 && h.UDP.PktsIn == 0) {
-			add("udp_ok", "ok", "Голосовий UDP тунелюється на порт "+h.UDPPort, "", "")
+		if h.UDPPort != "" && h.UDPError == "" {
+			switch {
+			case h.VoiceProbe.Checked && !h.VoiceProbe.Listening && h.VoiceProbe.ClosedSec >= 15 && serverUp && h.LocalGameOK && hasActiveVoiceMod(st):
+				add("udp_local_closed", "error", "Голосовий мод не слухає UDP-порт "+h.UDPPort, h.VoiceProbe.Detail+". Тунель відкрито, але голос у грі не працюватиме.", "")
+			case h.UDP.PktsIn > 0:
+				add("udp_ok", "ok", "Голос працює: пакети йдуть в обидва боки",
+					"Через тунель пройшло →"+strconv.FormatInt(h.UDP.PktsOut, 10)+" ←"+strconv.FormatInt(h.UDP.PktsIn, 10)+" UDP-пакетів.", "")
+			case h.UDP.PktsOut >= 10:
+				add("udp_silent", "warn", "Гості шлють голос, але мод на сервері мовчить",
+					"Через тунель уже пройшло "+strconv.FormatInt(h.UDP.PktsOut, 10)+" UDP-пакетів, відповідей 0. Перевір, що голосовий мод справді слухає порт "+h.UDPPort+".", "udp_auto")
+			case h.UDP.PktsOut > 0:
+				add("udp_wait_reply", "info", "Голос від гравців іде, відповідей ще нема", "Мод відповість, щойно гравець заговорить.", "")
+			default:
+				add("udp_idle", "info", "UDP-тунель відкрито, але голос ще не надходив", "Голос з’явиться тут, щойно гравці почнуть говорити.", "")
+			}
+			for i, g := range h.VoiceGuests {
+				id := "voice_guest_" + strconv.Itoa(i)
+				switch g.State {
+				case "ok":
+					add(id, "info", "Голос гравця "+g.GuestIP+" працює",
+						"Пакети через тунель: →"+strconv.FormatInt(g.PktsOut, 10)+" ←"+strconv.FormatInt(g.PktsIn, 10)+".", "")
+				case "silent":
+					add(id, "warn", "Голос гравця "+g.GuestIP+" доходить, але сервер мовчить",
+						"Від нього прийшло "+strconv.FormatInt(g.PktsOut, 10)+" пакетів, відповідей 0 — мод слухає інший порт або не відповідає.", "")
+				case "no-udp":
+					if serverUp && time.Since(time.UnixMilli(g.ConnectedAt)) > 15*time.Second {
+						add(id, "warn", "Гравець "+g.GuestIP+" у грі, але голос від нього не надходить",
+							"TCP-з’єднання живе — у нього вимкнено або немає голосового мода, або UDP блокується на його боці.", "")
+					}
+				}
+			}
 		}
 		if n := h.Guests; n > 0 {
-			add("guests", "info", "Гравців зараз через P2P: "+strconv.Itoa(n), "", "")
+			add("guests", "info", "Гравців зараз через P2P: "+strconv.Itoa(n), "Це живі TCP-з’єднання до Minecraft, а не просто відкритий тунель.", "")
 		}
 	}
 
@@ -269,6 +299,15 @@ func readServerProp(dir, key string) string {
 
 func serverIPProp(dir string) string { return readServerProp(dir, "server-ip") }
 
+func hasActiveVoiceMod(st *P2PVoiceState) bool {
+	for _, s := range st.Voice.Solutions {
+		if s.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
 func whitelistOn(dir string) bool {
 	return strings.EqualFold(readServerProp(dir, "white-list"), "true")
 }
@@ -298,6 +337,42 @@ func (a *App) P2PSetVoice(serverID string, enabled bool, customPort int) (P2PVoi
 		}
 	}
 	return a.P2PGetVoiceState(serverID, true), applyErr
+}
+
+// P2PSetVoiceLimit: 0 = як max-players, -1 = без ліміту, >0 = своє число.
+func (a *App) P2PSetVoiceLimit(serverID string, limit int) (P2PVoiceState, error) {
+	if a.p2pDisabled() {
+		return a.P2PGetVoiceState(serverID, false), errP2PDisabled()
+	}
+	if _, err := a.srvAPI.GetServer(serverID); err != nil {
+		return P2PVoiceState{ServerID: serverID}, err
+	}
+	l := p2pServerLock(serverID)
+	l.Lock()
+	defer l.Unlock()
+	if err := a.p2pAPI.SetUDPLimit(serverID, limit); err != nil {
+		return a.P2PGetVoiceState(serverID, false), err
+	}
+	if sub := a.p2pSubdomainFor(serverID); sub != "" {
+		a.p2pAPI.RefreshVoiceLimit(sub)
+	}
+	return a.P2PGetVoiceState(serverID, false), nil
+}
+
+// p2pVoiceLimit — вибраний ліміт для сервера на порту; запущений сервер має пріоритет.
+func (a *App) p2pVoiceLimit(localPort string) int {
+	limit := 0
+	for id, o := range a.srvAPI.Store().LoadAll() {
+		if strconv.Itoa(o.Port) != localPort {
+			continue
+		}
+		p, _ := a.p2pAPI.GetUDPPref(id)
+		if a.srvAPI.Manager().IsRunning(id) {
+			return p.Limit
+		}
+		limit = p.Limit
+	}
+	return limit
 }
 
 // P2PEnsureAuto — синхронізує тунель зі станом сервера за прапорцем «автозапуск».

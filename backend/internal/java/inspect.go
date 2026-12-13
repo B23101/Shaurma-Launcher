@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -55,10 +56,47 @@ func Inspect(exe string) (Info, error) {
 	if !ok {
 		return Info{}, fmt.Errorf("%w: оберіть файл %s", ErrNotJava, strings.Join(javaNames(), " або "))
 	}
+	return Probe(exe)
+}
+
+// Probe запускає Java за шляхом exe (без перевірки імені файлу) з таймаутом і прихованим вікном
+// та читає її версію, виробника і розрядність. Помилка — Java не знайдена або не запускається.
+func Probe(exe string) (Info, error) {
+	exe = filepath.Clean(exe)
 	st, err := os.Stat(exe)
 	if err != nil || st.IsDir() {
 		return Info{}, fmt.Errorf("файл не знайдено: %s", exe)
 	}
+	key := probeKey{path: exe, size: st.Size(), mod: st.ModTime().UnixNano()}
+	probeCacheMu.Lock()
+	cached, ok := probeCache[key]
+	probeCacheMu.Unlock()
+	if ok {
+		return cached, nil
+	}
+	info, err := probeUncached(exe)
+	if err == nil {
+		probeCacheMu.Lock()
+		probeCache[key] = info
+		probeCacheMu.Unlock()
+	}
+	return info, err
+}
+
+// probeKey — Java вважається тією самою, поки не змінились шлях, розмір і час зміни файлу.
+type probeKey struct {
+	path string
+	size int64
+	mod  int64
+}
+
+var (
+	probeCacheMu sync.Mutex
+	probeCache   = map[probeKey]Info{}
+)
+
+func probeUncached(exe string) (Info, error) {
+	base := strings.ToLower(filepath.Base(exe))
 	probe := exe
 	if runtime.GOOS == "windows" && base == "java.exe" {
 		if w := filepath.Join(filepath.Dir(exe), "javaw.exe"); fileExists(w) {

@@ -25,14 +25,18 @@ func parseDialogOpts(optsJSON string) dialogOpts {
 }
 
 // filterPattern перетворює ["png","jpg"] -> "*.png;*.jpg" (формат Wails).
+// Приймає і вже готові маски ("*.cert", ".cert"): без цього вийшло б "*.*.cert",
+// і діалог не показував жодного файлу.
 func filterPattern(exts []string) string {
 	if len(exts) == 0 {
 		return ""
 	}
+	out := make([]string, len(exts))
 	for i, e := range exts {
-		exts[i] = "*." + strings.TrimPrefix(e, ".")
+		e = strings.TrimPrefix(strings.TrimSpace(e), "*.")
+		out[i] = "*." + strings.TrimPrefix(e, ".")
 	}
-	return strings.Join(exts, ";")
+	return strings.Join(out, ";")
 }
 
 // dialogOpenFile — один файл або тека ("directories":true).

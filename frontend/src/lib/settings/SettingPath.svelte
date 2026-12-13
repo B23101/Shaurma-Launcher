@@ -21,7 +21,7 @@
   .sp-link {
     display: inline; padding: 0 1px; margin: 0; border: 0; background: none; cursor: pointer;
     font: inherit; font-weight: 600; color: var(--orange); text-align: left;
-    border-bottom: 1px dashed rgba(var(--orange-rgb), .5); border-radius: 2px;
+    border-bottom: 1px solid rgba(var(--orange-rgb), .5); border-radius: 2px;
     transition: background .15s, border-color .15s;
   }
   .sp-link:hover { background: rgba(var(--orange-rgb), .12); border-bottom-style: solid; }

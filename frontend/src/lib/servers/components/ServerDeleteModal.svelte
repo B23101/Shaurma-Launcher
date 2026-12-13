@@ -49,6 +49,6 @@
 <style>
   .sdm-desc { font: 400 12px/1.4 var(--font-ui); color: var(--text); margin-bottom: 12px; }
   .sdm-check { display: flex; align-items: center; gap: 8px; font: 500 12px/1 var(--font-ui); color: var(--text); cursor: pointer; padding: 8px 10px; border-radius: 8px; background: var(--hover); }
-  .sdm-check input[type=checkbox] { accent-color: #ef4444; width: 16px; height: 16px; }
+  .sdm-check input[type=checkbox] { --check-c: #ef4444; }
   .sdm-warn { display: flex; align-items: center; gap: 6px; font: 500 11px/1.3 var(--font-ui); color: #ef4444; margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(239, 68, 68, .08); border: 1px solid rgba(239, 68, 68, .2); }
 </style>

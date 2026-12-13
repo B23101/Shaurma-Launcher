@@ -18,6 +18,7 @@ import (
 	"sync"
 	"unsafe"
 
+	"shaurma-gameprocess"
 	"shaurma-launcher-backend/internal/bridgeinvoke"
 	"shaurma-launcher-backend/internal/crashguard"
 )
@@ -30,11 +31,12 @@ var (
 
 // initConfig — config_json.
 type initConfig struct {
-	InstallDir string `json:"installDir"`
-	Lang       string `json:"lang"`
-	Channel    string `json:"channel"`
-	Background bool   `json:"background"`
-	Shortcut   bool   `json:"shortcut"`
+	RuntimeHelper bool   `json:"runtimeHelper"`
+	InstallDir    string `json:"installDir"`
+	Lang          string `json:"lang"`
+	Channel       string `json:"channel"`
+	Background    bool   `json:"background"`
+	Shortcut      bool   `json:"shortcut"`
 }
 
 // backendInitConfig — збережений конфіг старту (потрібен пізніше, напр. GetInstallDir для запуску апдейтера).
@@ -56,6 +58,7 @@ func backend_init(configJSON *C.char, callbacks unsafe.Pointer) (result C.int) {
 	}()
 
 	_ = json.Unmarshal([]byte(C.GoString(configJSON)), &backendInitConfig)
+	gameprocess.HelperAvailable.Store(backendInitConfig.RuntimeHelper)
 	if backendInitConfig.Shortcut {
 		markShortcutStart()
 	} else if backendInitConfig.Background {
@@ -174,6 +177,7 @@ func dispatch(method string, argsJSON string) (res invokeResult) {
 		callArgs[i] = paramPtr.Elem()
 	}
 
+	defer perfCallBegin(method)()
 	out := m.Call(callArgs)
 
 	result, errVal := bridgeinvoke.ExtractResults(out)

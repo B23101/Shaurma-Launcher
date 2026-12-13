@@ -199,7 +199,7 @@
   .la-sw:hover { transform: scale(1.12); }
   .la-sw.sel { box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4px var(--text); }
   .la-sw-custom i { font-size: 14px; }
-  .la-sw-custom:not(.sel) { border: 1px dashed var(--border-hi); color: var(--text-mute); }
+  .la-sw-custom:not(.sel) { border: 1px solid var(--border); color: var(--text-mute); }
 
   .la-custom { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .la-seg { display: flex; background: var(--bg-input); border: 1px solid var(--border); border-radius: 10px; padding: 3px; gap: 2px; }

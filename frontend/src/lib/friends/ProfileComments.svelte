@@ -223,7 +223,7 @@
   .pc-send:focus-visible { outline: 2px solid var(--aura, var(--orange)); outline-offset: 2px; }
   .pc-hint { color: var(--text-mute); font: 500 var(--fs-min)/1.35 var(--font-ui); }
   .pc-skel { height: 56px; border-radius: 12px; background: var(--hover); opacity: .6; }
-  .pc-empty { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px 12px; border-radius: 12px; border: 1px dashed var(--border); color: var(--text-mute); font: 500 13px/1.3 var(--font-ui); }
+  .pc-empty { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px 12px; border-radius: 12px; border: 1px solid var(--border); color: var(--text-mute); font: 500 13px/1.3 var(--font-ui); }
   .pc-empty i { font-size: 18px; }
 
   .pc-list { list-style: none; margin: 0; padding: 0 2px 0 0; display: grid; gap: 8px; max-height: 340px; overflow-y: auto; }

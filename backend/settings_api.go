@@ -31,6 +31,7 @@ func (a *App) SaveSettings(s model.Settings) error {
 		a.invalidateModResolveCache()
 	}
 	a.applyDownloadLimits()
+	a.applyProxy()
 	setWebviewInactiveTrim(s.InactiveWindowMode != "off")
 	a.applyP2PToggle()
 	a.notifyHideIfDisabled()
@@ -221,7 +222,7 @@ func (a *App) SaveSetupProgress(p model.SetupProgress) error {
 // DetectJava шукає придатну Java і повертає папку Java.
 func (a *App) DetectJava() string {
 	bundled := a.cfg.JavaDir()
-	if _, err := os.Stat(filepath.Join(bundled, "bin", "javaw.exe")); err == nil {
+	if _, err := os.Stat(a.cfg.JavaExePath()); err == nil {
 		return bundled
 	}
 	candidates := []string{

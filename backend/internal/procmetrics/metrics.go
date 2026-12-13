@@ -264,3 +264,9 @@ func LoadSnapshot(stateDir, packID string) (Snapshot, bool) {
 	s.Running = false
 	return s, true
 }
+
+// TreeMemory повертає сумарну пам'ять (RSS) процесу root і всіх його нащадків та кількість процесів у дереві.
+func TreeMemory(root int) (rss uint64, procs int) {
+	_, rss, procs = treeTotals(listProcs(), root)
+	return rss, procs
+}

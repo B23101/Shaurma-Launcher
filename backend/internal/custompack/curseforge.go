@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"shaurma-launcher-backend/internal/netproxy"
 	"slices"
 	"sort"
 	"strconv"
@@ -115,7 +116,7 @@ func NewCurseForgeClient() *CurseForgeClient {
 	return &CurseForgeClient{client: &http.Client{
 		Timeout: 20 * time.Second,
 		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
+			Proxy: netproxy.Func,
 			DialContext: (&net.Dialer{
 				Timeout:   10 * time.Second,
 				KeepAlive: 30 * time.Second,
@@ -875,8 +876,9 @@ func (c *CurseForgeClient) GetModFiles(projectID int, gameVersion, loader string
 func (c *CurseForgeClient) getModFilesPages(projectID int, gameVersion, loader string, sendLoaderParam bool) ([]CFFileHit, error) {
 	const pageSize = 50
 	const maxPages = 10
-	var out []CFFileHit
-	for page := 0; page < maxPages; page++ {
+	const parallel = 4
+
+	fetchPage := func(page int) ([]CFFileHit, int, error) {
 		u := fmt.Sprintf("%s/mods/%d/files?pageSize=%d&index=%d", curseForgeAPIBase, projectID, pageSize, page*pageSize)
 		if gameVersion != "" {
 			u += "&gameVersion=" + url.QueryEscape(gameVersion)
@@ -903,7 +905,7 @@ func (c *CurseForgeClient) getModFilesPages(projectID int, gameVersion, loader s
 			return io.ReadAll(resp.Body)
 		})
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		var parsed struct {
 			Data       []CFFileHit `json:"data"`
@@ -912,9 +914,52 @@ func (c *CurseForgeClient) getModFilesPages(projectID int, gameVersion, loader s
 			} `json:"pagination"`
 		}
 		if err := json.Unmarshal(body, &parsed); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		for _, f := range parsed.Data {
+		return parsed.Data, parsed.Pagination.TotalCount, nil
+	}
+
+	// The first page tells how many files there are; the rest are fetched in parallel instead of one after another
+	// (popular mods have hundreds of files, and the project page waits for this list).
+	first, total, err := fetchPage(0)
+	if err != nil {
+		return nil, err
+	}
+	pages := [][]CFFileHit{first}
+	if len(first) >= pageSize && total > pageSize {
+		count := (total + pageSize - 1) / pageSize
+		if count > maxPages {
+			count = maxPages
+		}
+		rest := make([][]CFFileHit, count-1)
+		errs := make([]error, count-1)
+		sem := make(chan struct{}, parallel)
+		var wg sync.WaitGroup
+		for page := 1; page < count; page++ {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(page int) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				rest[page-1], _, errs[page-1] = fetchPage(page)
+			}(page)
+		}
+		wg.Wait()
+		for i, data := range rest {
+			if errs[i] != nil {
+				// Keep what loaded before the failed page, as the sequential loop did; a failed first page is an error.
+				break
+			}
+			pages = append(pages, data)
+			if len(data) < pageSize {
+				break
+			}
+		}
+	}
+
+	var out []CFFileHit
+	for _, data := range pages {
+		for _, f := range data {
 			if gameVersion != "" && !slices.Contains(f.GameVersions, gameVersion) {
 				continue
 			}
@@ -928,10 +973,6 @@ func (c *CurseForgeClient) getModFilesPages(projectID int, gameVersion, loader s
 				f.DownloadURL = cfCDNURL(f.ID, f.FileName)
 			}
 			out = append(out, f)
-		}
-		fetched := page*pageSize + len(parsed.Data)
-		if len(parsed.Data) < pageSize || fetched >= parsed.Pagination.TotalCount {
-			break
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -1154,8 +1195,9 @@ func cfLoaderNamesFrom(gameVersions []string) []string {
 	var out []string
 	for _, v := range gameVersions {
 		lv := strings.ToLower(strings.TrimSpace(v))
+		// Lowercase ids, as Modrinth and pack configs use ("forge", not "Forge"): the UI matches them exactly.
 		if lv == "forge" || lv == "fabric" || lv == "quilt" || lv == "neoforge" || lv == "cauldron" || lv == "liteloader" {
-			out = append(out, v)
+			out = append(out, lv)
 		}
 	}
 	return out

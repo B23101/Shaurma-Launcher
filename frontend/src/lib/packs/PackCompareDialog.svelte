@@ -376,7 +376,7 @@
   .pcd-mcard.same { opacity: .75; }
   .pcd-mcard.missing {
     background: color-mix(in srgb, var(--red) 5%, var(--bg-input));
-    border: 1px dashed color-mix(in srgb, var(--red) 45%, var(--border));
+    border: 1px solid color-mix(in srgb, var(--red) 45%, var(--border));
   }
 
   .pcd-status-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 18px; }

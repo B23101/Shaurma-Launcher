@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/modmatch"
 	"shaurma-launcher-backend/internal/mods"
@@ -37,10 +35,7 @@ func (a *App) OpenModsFolder(packID string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("не вдалось створити теку модів: %v", err)
 	}
-	if runtime.GOOS == "windows" {
-		return exec.Command("explorer", dir).Start()
-	}
-	return xdgOpen(dir)
+	return openDirInExplorer(dir)
 }
 
 // RevealModFile відкриває Провідник із виділеним конкретним jar-файлом мода.
@@ -52,10 +47,7 @@ func (a *App) RevealModFile(packID, fileName string) error {
 	if _, err := os.Stat(abs); err != nil {
 		return fmt.Errorf("файл мода не знайдено: %s", fileName)
 	}
-	if runtime.GOOS == "windows" {
-		return exec.Command("explorer.exe", "/select,"+abs).Start()
-	}
-	return xdgOpen(filepath.Dir(abs))
+	return revealInExplorer(abs)
 }
 
 func (a *App) ScanModsFull(packID string) []model.ModEntry {

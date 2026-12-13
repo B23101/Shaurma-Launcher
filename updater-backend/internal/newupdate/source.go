@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"shaurma-trust"
+
+	"shrm-updater-backend/internal/neterr"
 )
 
 // ErrNotFound — ассета/релізу немає (нормально: R2 ще не опубліковано).
@@ -109,15 +111,39 @@ func (s *source) AssetURL(tag, name string) string {
 	return s.githubBase + "/" + repo + "/releases/download/" + url.PathEscape(tag) + "/" + url.PathEscape(name)
 }
 
-// get читає відповідь з межею розміру.
+// getAttempts — скільки разів пробуємо запит, поки не здамося (нестабільна мережа не має валити перевірку).
+const getAttempts = 3
+
+// get читає відповідь з межею розміру; тимчасові збої мережі та 5xx/429 повторює з паузою.
 func (s *source) get(ctx context.Context, rawURL string, max int64, hdr map[string]string) ([]byte, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" {
-		return nil, fmt.Errorf("відхилено небезпечну адресу %q", rawURL)
+		return nil, fmt.Errorf("відхилено небезпечну адресу %q", neterr.Redact(rawURL))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	var lastErr error
+	for attempt := 0; attempt < getAttempts; attempt++ {
+		if attempt > 0 {
+			if neterr.Sleep(ctx, neterr.Backoff(attempt-1, 4*time.Second)) != nil {
+				break
+			}
+		}
+		data, retry, err := s.getOnce(ctx, u, max, hdr)
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
+		if !retry || ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, lastErr
+}
+
+// getOnce робить одну спробу; retry каже, чи має сенс повторити.
+func (s *source) getOnce(ctx context.Context, u *url.URL, max int64, hdr map[string]string) (data []byte, retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req.Header.Set("User-Agent", "ShaurmaLauncher/updater")
 	for k, v := range hdr {
@@ -125,26 +151,27 @@ func (s *source) get(ctx context.Context, rawURL string, max int64, hdr map[stri
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, err
+		// Без *url.Error: у ньому повна адреса (разом із підписом GitHub), а не хост.
+		return nil, neterr.Transient(err), neterr.Clean(err)
 	}
 	defer resp.Body.Close()
 	if d, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
 		s.serverDate = d
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, ErrNotFound
+		return nil, false, ErrNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, u.Host+u.Path)
+		return nil, neterr.TransientStatus(resp.StatusCode), fmt.Errorf("HTTP %d: %s", resp.StatusCode, u.Host+u.Path)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	data, err = io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil {
-		return nil, err
+		return nil, neterr.Transient(err), neterr.Clean(err)
 	}
 	if int64(len(data)) > max {
-		return nil, errors.New("відповідь завелика")
+		return nil, false, errors.New("відповідь завелика")
 	}
-	return data, nil
+	return data, false, nil
 }
 
 // Asset — ассет релізу і його .sig.
@@ -165,7 +192,7 @@ func (s *source) Signal(ctx context.Context, channel, current, platform string) 
 	if s.signalURL == "" {
 		return nil, errors.New("signal_url не задано")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	q := url.Values{"channel": {channel}, "current": {current}, "platform": {platform}}
 	data, err := s.get(ctx, s.signalURL+"/v1/update/check?"+q.Encode(), 16<<10, map[string]string{"Accept": "application/json"})

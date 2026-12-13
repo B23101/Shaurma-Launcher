@@ -938,7 +938,7 @@
   }
   .note-box {
     display: flex; align-items: flex-start; gap: 9px; margin-top: 10px; padding: 11px 13px;
-    border-radius: 12px; border: 1px dashed var(--border-hi); background: var(--hover);
+    border-radius: 12px; border: 1px solid var(--border); background: var(--hover);
     color: var(--text-mute); font-size: 12.5px; line-height: 1.45;
   }
   .note-box i { color: var(--orange); font-size: 16px; margin-top: 1px; }

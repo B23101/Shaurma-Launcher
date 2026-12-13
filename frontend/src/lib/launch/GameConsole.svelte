@@ -173,6 +173,7 @@
       case 'worker_update': return t('launch.stage.workerUpdate')
       case 'java': return t('launch.stage.java')
       case 'loader': return t('launch.stage.loader')
+      case 'starting': return t('launch.stage.starting')
       default: return t('console.launching')
     }
   }

@@ -14,13 +14,14 @@ import (
 	"sync"
 	"time"
 
+	"shaurma-gameprocess"
 	"shaurma-launcher-backend/internal/console"
 	"shaurma-launcher-backend/internal/model"
 )
 
 // processInfo — внутрішня інформація про запущений процес сервера.
 type processInfo struct {
-	cmd       *exec.Cmd
+	process   *os.Process
 	stdin     io.WriteCloser
 	startTime time.Time
 	status    ServerStatus
@@ -121,72 +122,68 @@ func (m *Manager) GetBuffer(serverID string) *console.Buffer {
 
 // Start запускає сервер.
 func (m *Manager) Start(srv *Server, javaPath string) error {
-	m.mu.Lock()
-	if _, ok := m.running[srv.ID]; ok {
-		m.mu.Unlock()
-		return fmt.Errorf("сервер %s вже запущено", srv.ID)
-	}
-	m.mu.Unlock()
-
 	args := buildCommand(srv)
 	if len(args) == 0 {
 		return fmt.Errorf("неможливо сформувати команду запуску для ядра %s", srv.Core)
 	}
-
-	_ = os.MkdirAll(filepath.Join(srv.Dir, ".shaurma"), 0755)
-	_ = os.Remove(GCLogPath(srv.Dir))
 
 	cmd := exec.Command(javaPath, args...)
 	cmd.Dir = srv.Dir
 	setNewProcessGroup(cmd)
 	hideConsoleWindow(cmd)
 
-	stdin, err := cmd.StdinPipe()
+	input, stdin, err := os.Pipe()
 	if err != nil {
 		return fmt.Errorf("stdin pipe: %w", err)
 	}
+	defer input.Close()
+	m.mu.Lock()
+	if _, exists := m.running[srv.ID]; exists {
+		m.mu.Unlock()
+		stdin.Close()
+		return fmt.Errorf("сервер %s вже запущено", srv.ID)
+	}
+	_ = os.MkdirAll(filepath.Join(srv.Dir, ".shaurma"), 0755)
+	_ = os.Remove(GCLogPath(srv.Dir))
 	consoleFile, err := openServerConsoleLog(srv.Dir)
 	if err != nil {
+		m.mu.Unlock()
 		stdin.Close()
 		return fmt.Errorf("console log: %w", err)
 	}
-	cmd.Stdout = consoleFile
-	cmd.Stderr = consoleFile
-
-	buf := m.EnsureBuffer(srv.ID)
-	m.mu.Lock()
 	pi := &processInfo{
-		cmd:       cmd,
 		stdin:     stdin,
 		startTime: time.Now(),
-		status:    ServerStatus{Status: "starting", PID: 0},
+		status:    ServerStatus{Status: "starting"},
 		core:      srv.Core,
 		dir:       srv.Dir,
 		exited:    make(chan struct{}),
 	}
+	pi.mu.Lock()
 	m.running[srv.ID] = pi
+	buf := m.ensureBufferLocked(srv.ID)
 	m.mu.Unlock()
 
-	if err := cmd.Start(); err != nil {
+	proc, err := gameprocess.Start(cmd, input, consoleFile)
+	consoleFile.Close()
+	if err != nil {
 		stdin.Close()
-		consoleFile.Close()
+		pi.status.Status = "stopped"
+		pi.mu.Unlock()
 		m.mu.Lock()
 		delete(m.running, srv.ID)
 		delete(m.bufers, srv.ID)
 		m.mu.Unlock()
-		return fmt.Errorf("cmd.Start: %w", err)
+		close(pi.exited)
+		return fmt.Errorf("start server: %w", err)
 	}
-
-	pi.mu.Lock()
-	pi.status.PID = cmd.Process.Pid
-	pi.status.Status = "starting"
+	pi.process = proc
+	pi.status.PID = proc.Pid
 	statusSnapshot := pi.status
 	pi.mu.Unlock()
 	m.notifyStatus(srv.ID, statusSnapshot)
 
-	log.Printf("[servers] запущено %s (PID %d) у %s", srv.Name, cmd.Process.Pid, srv.Dir)
-
-	_ = consoleFile.Close()
+	log.Printf("[servers] запущено %s (PID %d) у %s", srv.Name, proc.Pid, srv.Dir)
 
 	go func(id string, info *processInfo, b *console.Buffer, path string) {
 		defer crashguard.Recover("m.followLogFile")
@@ -194,8 +191,8 @@ func (m *Manager) Start(srv *Server, javaPath string) error {
 	}(srv.ID, pi, buf, serverConsoleLogPath(srv.Dir))
 
 	writeRuntimeRecord(srv.Dir, runtimeRecord{
-		PID:       cmd.Process.Pid,
-		CreatedNs: snapshotProcess(cmd.Process.Pid).CreateNs,
+		PID:       proc.Pid,
+		CreatedNs: snapshotProcess(proc.Pid).CreateNs,
 		StartedAt: pi.startTime.UnixMilli(),
 		Core:      srv.Core,
 		Port:      srv.Port,
@@ -205,7 +202,7 @@ func (m *Manager) Start(srv *Server, javaPath string) error {
 	StartStatsCollection(srv.ID, pi, srv.Port, srv.Dir, srv.RAMMB)
 
 	{
-		_f, _a0, _a1 := m.watchProcess, srv.ID, cmd
+		_f, _a0, _a1 := m.watchProcess, srv.ID, proc
 		go func() {
 			defer crashguard.Recover("m.watchProcess")
 			_f(_a0, _a1)
@@ -300,19 +297,26 @@ func (m *Manager) killProcess(serverID string) error {
 	m.mu.RLock()
 	pi, ok := m.running[serverID]
 	m.mu.RUnlock()
-	if !ok || pi.cmd.Process == nil {
+	if !ok {
+		return nil
+	}
+	pi.mu.Lock()
+	proc := pi.process
+	pi.mu.Unlock()
+	if proc == nil {
 		return nil
 	}
 
 	if runtime.GOOS == "windows" {
-		cmd := exec.Command("taskkill", "/T", "/F", "/PID", fmt.Sprintf("%d", pi.cmd.Process.Pid))
+		cmd := exec.Command("taskkill", "/T", "/F", "/PID", fmt.Sprintf("%d", proc.Pid))
 		hideConsoleWindow(cmd)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			log.Printf("[servers] taskkill %s: %v (%s)", serverID, err, strings.TrimSpace(string(out)))
+			return proc.Kill()
 		}
 	} else {
-		_ = pi.cmd.Process.Signal(os.Interrupt)
-		pid := pi.cmd.Process.Pid
+		_ = proc.Signal(os.Interrupt)
+		pid := proc.Pid
 		time.AfterFunc(3*time.Second, func() {
 			if !m.IsRunning(serverID) {
 				return
@@ -346,8 +350,8 @@ func (m *Manager) markServerReady(serverID string) {
 }
 
 // watchProcess спостерігає за завершенням процесу.
-func (m *Manager) watchProcess(serverID string, cmd *exec.Cmd) {
-	waitErr := cmd.Wait()
+func (m *Manager) watchProcess(serverID string, proc *os.Process) {
+	state, waitErr := proc.Wait()
 
 	m.mu.Lock()
 	pi, ok := m.running[serverID]
@@ -357,8 +361,8 @@ func (m *Manager) watchProcess(serverID string, cmd *exec.Cmd) {
 	}
 
 	exitCode := 0
-	if cmd.ProcessState != nil {
-		exitCode = cmd.ProcessState.ExitCode()
+	if state != nil {
+		exitCode = state.ExitCode()
 	} else if waitErr != nil {
 		exitCode = -1
 	}
@@ -378,6 +382,7 @@ func (m *Manager) watchProcess(serverID string, cmd *exec.Cmd) {
 	pi.mu.Unlock()
 
 	delete(m.running, serverID)
+	pi.stdin.Close()
 	m.mu.Unlock()
 
 	removeRuntimeRecord(pi.dir)
@@ -395,6 +400,10 @@ func (m *Manager) watchProcess(serverID string, cmd *exec.Cmd) {
 func (m *Manager) EnsureBuffer(serverID string) *console.Buffer {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.ensureBufferLocked(serverID)
+}
+
+func (m *Manager) ensureBufferLocked(serverID string) *console.Buffer {
 	if buf, ok := m.bufers[serverID]; ok {
 		return buf
 	}
@@ -474,9 +483,26 @@ func (m *Manager) StopAll() {
 		ids = append(ids, id)
 	}
 	m.mu.RUnlock()
+	var wg sync.WaitGroup
 	for _, id := range ids {
-		_ = m.Stop(id, true)
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			_ = m.Stop(id, true)
+		}(id)
 	}
+	wg.Wait()
+}
+
+// RunningIDs — ідентифікатори серверів, що зараз запущені (для вікна зупинки при виході).
+func (m *Manager) RunningIDs() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ids := make([]string, 0, len(m.running))
+	for id := range m.running {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // Розділ 2.1.

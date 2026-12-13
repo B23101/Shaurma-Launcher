@@ -236,7 +236,7 @@ func (a *App) observeActivity(name string, payload any) {
 			return
 		}
 		id := actLaunchPrep + ":" + p.InstanceID
-		if !p.Done && p.Error == "" && (p.Stage == LaunchStageJava || p.Stage == LaunchStageLoader) {
+		if !p.Done && p.Error == "" && (p.Stage == LaunchStageJava || p.Stage == LaunchStageLoader || p.Stage == LaunchStageStarting) {
 			a.actUpdate(activity.Activity{ID: id, Kind: actLaunchPrep, Target: p.InstanceID, Percent: p.Percent,
 				Detail: p.Message, Title: actTitle(id, func() string { return a.activityPackName(p.InstanceID) })})
 		} else if p.Warning == "" {

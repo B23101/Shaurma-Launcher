@@ -169,7 +169,7 @@
   .f-t small { font-size: 11.5px; color: var(--text-mute); }
   .f-btns { display: flex; gap: 6px; flex-shrink: 0; }
 
-  .scan, .empty { display: flex; align-items: center; gap: 10px; padding: 14px; border-radius: 14px; background: var(--bg-card); border: 1px dashed var(--border-hi); font-size: 12.5px; color: var(--text-mute); }
+  .scan, .empty { display: flex; align-items: center; gap: 10px; padding: 14px; border-radius: 14px; background: var(--bg-card); border: 1px solid var(--border); font-size: 12.5px; color: var(--text-mute); }
   .empty i { font-size: 24px; color: var(--orange); }
   .empty div { display: flex; flex-direction: column; } .empty b { color: var(--text); font-size: 13px; } 
 

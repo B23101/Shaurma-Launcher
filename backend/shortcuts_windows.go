@@ -36,3 +36,9 @@ func startMenuDir() (string, error) {
 	}
 	return windows.KnownFolderPath(windows.FOLDERID_Programs, 0)
 }
+
+// shortcutFileExt — розширення файлу ярлика на Windows.
+const shortcutFileExt = ".lnk"
+
+// shortcutIconExt — Windows-ярлик бере іконку з .ico.
+const shortcutIconExt = ".ico"

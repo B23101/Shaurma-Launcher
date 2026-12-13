@@ -121,6 +121,7 @@ func windowCreate(id, optsJSON string) {
 	})
 	win.RegisterHook(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
 		setLauncherWindowIcon(win)
+		routeNewWindowsToBrowser(win)
 	})
 	if o.Background == "solid" && o.BackgroundHex != "" {
 		if c, err := parseHexColor(o.BackgroundHex); err == nil {
@@ -140,7 +141,7 @@ func windowCreate(id, optsJSON string) {
 			return
 		}
 		action := backendDispatch("window:closing:"+id, "")
-		if action == "hide" {
+		if shouldHideOnClose(action) {
 			e.Cancel()
 			win.Hide()
 			if id == "main" {
@@ -234,6 +235,16 @@ func windowOp(id, op string) {
 		winMu.Unlock()
 		win.Close()
 	}
+}
+
+func shouldHideOnClose(reply string) bool {
+	if reply == "hide" {
+		return true
+	}
+	var result struct {
+		Action string `json:"action"`
+	}
+	return json.Unmarshal([]byte(reply), &result) == nil && result.Action == "hide"
 }
 
 func windowSetSize(id string, w, h int) {

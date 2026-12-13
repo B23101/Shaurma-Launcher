@@ -544,12 +544,12 @@
   }
   .skin-it:hover { transform: translateY(-3px); border-color: var(--border-hi); }
   .skin-it.sel { border-color: var(--orange); box-shadow: 0 0 0 4px rgba(var(--orange-rgb), .18); transform: translateY(-2px); }
-  .skin-it.up { border-style: dashed; }
+  .skin-it.up { border-style: solid; }
   .skin-it.up:hover { color: var(--orange); }
   .cust-face { width: 38px; height: 38px; border-radius: 8px; image-rendering: pixelated; background-size: 304px 304px; background-position: -38px -38px; }
   .skin-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
   .chk { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-  .chk input { accent-color: var(--orange); width: 16px; height: 16px; }
+  .chk input { flex-shrink: 0; }
 
   .prof { margin-top: 10px; max-width: 460px; }
   .pcard { border-radius: 16px; overflow: hidden; background: color-mix(in srgb, var(--pc) 8%, var(--bg-card)); border: 1px solid color-mix(in srgb, var(--pc) 40%, var(--border)); transition: background .3s, border-color .3s; }

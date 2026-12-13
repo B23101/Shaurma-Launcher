@@ -15,6 +15,7 @@ const udpPrefsFileName = "udp-prefs.json"
 type UDPPref struct {
 	Enabled bool `json:"enabled"`
 	Port    int  `json:"port"`
+	Limit   int  `json:"limit,omitempty"` // сесій голосу: 0 = max-players, -1 = без ліміту, >0 = своє число
 }
 
 type udpPrefsFile struct {
@@ -84,6 +85,24 @@ func (a *API) SetUDPPref(serverKey string, enabled bool, port int) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f := a.readUDPPrefsLocked()
-	f.Servers[k] = UDPPref{Enabled: enabled, Port: port}
+	f.Servers[k] = UDPPref{Enabled: enabled, Port: port, Limit: f.Servers[k].Limit}
+	return a.writeUDPPrefsLocked(f)
+}
+
+// SetUDPLimit зберігає ліміт голосових сесій, не чіпаючи решту налаштувань.
+func (a *API) SetUDPLimit(serverKey string, limit int) error {
+	k, err := cleanPrefKey(serverKey)
+	if err != nil {
+		return err
+	}
+	if limit < -1 || limit > 10000 {
+		return fmt.Errorf("p2p: ліміт голосових підключень має бути 1–10000")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	f := a.readUDPPrefsLocked()
+	p := f.Servers[k]
+	p.Limit = limit
+	f.Servers[k] = p
 	return a.writeUDPPrefsLocked(f)
 }

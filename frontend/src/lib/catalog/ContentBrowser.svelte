@@ -7,6 +7,10 @@
 
   import UiModal from '../ui/UiModal.svelte'
   import ContentInstallProgress from './ContentInstallProgress.svelte'
+  import WorldPickDialog from './WorldPickDialog.svelte'
+  import { pickRecommended } from './versionPick'
+  import TargetTabs from './TargetTabs.svelte'
+  import PackTargetRow from './PackTargetRow.svelte'
   import { t } from '../i18n.svelte'
   import { tagLabel } from './browserTags'
   import { browserCatalogURL, browserProjectLink, browserReportURL } from './browserLinks'
@@ -527,8 +531,6 @@
   let results = $state<BrowserSearchResult>({ modrinth: [], curseforge: [], cfDisabled: false, totalHits: 0, hasMore: false })
   let searchingModrinth = $state(false)
   let searchingCurseForge = $state(false)
-  const hasAnyResult = $derived((results.modrinth?.length ?? 0) > 0 || (results.curseforge?.length ?? 0) > 0)
-  const searching = $derived((searchingModrinth || searchingCurseForge) && !hasAnyResult)
   let searched = $state(false)
   let pageSize = $state(30)
   const pageSizes = [5, 10, 15, 20, 30, 50, 100]
@@ -594,17 +596,7 @@
     check: BrowserModpackInstallCheck | null
   } | null>(null)
 
-   let worldDialog = $state<{
-     entry: BrowserEntry
-     packId: string
-     packName: string
-     worlds: string[]
-     loading: boolean
-     selectedWorlds: string[]
-     versionId: string
-   } | null>(null)
-   let worldInstalling = $state(false)
-   let worldGlobal = $state(false)
+  let worldDialog = $state<{ entry: BrowserEntry; packId: string; packName: string; versionId: string } | null>(null)
 
   let cbScrolled = $state(false)
 
@@ -692,6 +684,9 @@
       ? { id: serverContext.id, name: serverContext.name, mcVersion: serverContext.mcVersion, loader: serverContext.loader, isServer: true }
       : packFilterId ? (packs.find((p: { id: string }) => p.id === packFilterId) ?? null) : null
   )
+  // Results appear only once every requested source has answered (and, with a target pack, its installed state is known):
+  // partial lists that reshuffle or flip a card's button a second later read as broken.
+  const searching = $derived(searchingModrinth || searchingCurseForge || (!!activePack && installedMapLoading))
 
   const filteredPackPicker = $derived.by(() => {
     if (!packPicker) return null
@@ -1344,7 +1339,6 @@
   }
 
   let selectedProjects = $state.raw(new Map<string, BrowserEntry>())
-  let batchMode = $state(false)
   let batchRunning = $state(false)
   let batchDone = $state(0)
   let hideInstalled = $state(false)
@@ -1390,18 +1384,35 @@
     if (key === selectedTarget) return
     selectedTarget = key
     selectedProjects = new Map()
-    batchMode = false
     hideInstalled = false
     hideSelected = false
   })
 
-  function toggleBatchMode() {
-    batchMode = !batchMode
-    if (!batchMode) {
-      selectedProjects = new Map()
-      hideSelected = false
-    }
+  function clearSelection() {
+    selectedProjects = new Map()
+    hideSelected = false
   }
+
+  // Projects already in the target cannot be picked for a batch install.
+  function canSelectEntry(item: BrowserEntry): boolean {
+    return viewMode === 'search' && canSelectProjects && packButtonState(item) !== 'update'
+  }
+
+  // Card click: Ctrl/Cmd+click picks the project; once something is picked, a plain click picks too (as in photo galleries).
+  function onCardClick(e: MouseEvent, item: BrowserEntry) {
+    if (canSelectEntry(item) && !batchRunning && (e.ctrlKey || e.metaKey || selectedProjects.size > 0)) {
+      toggleBatchProject(item)
+      return
+    }
+    openEntry(item)
+  }
+
+  $effect(() => {
+    if (selectedProjects.size === 0) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !batchRunning) clearSelection() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
 
   function toggleBatchProject(item: BrowserEntry) {
     const key = item.source + '|' + entryKey(item)
@@ -1514,55 +1525,23 @@
   }
 
   // Відкриває модалку вибору світів для датапака (світи цієї збірки).
-  async function openWorldDialog(packId: string, packName: string, entry: BrowserEntry, versionId = '') {
-    worldGlobal = false
-    worldDialog = { entry, packId, packName, worlds: [], loading: true, selectedWorlds: [], versionId }
-    try {
-      const worlds = (await App.ListInstanceWorlds(packId)) ?? []
-      if (worldDialog && worldDialog.packId === packId) {
-        worldDialog.worlds = worlds
-      }
-    } catch (e: any) {
-      if (worldDialog && worldDialog.packId === packId) worldDialog.worlds = []
-      toast(t('error.withMessage', { message: e }), 'error')
-    } finally {
-      if (worldDialog && worldDialog.packId === packId) worldDialog.loading = false
-    }
+  function openWorldDialog(packId: string, packName: string, entry: BrowserEntry, versionId = '') {
+    worldDialog = { entry, packId, packName, versionId }
   }
 
-  function toggleWorld(w: string) {
-    if (!worldDialog) return
-    worldDialog.selectedWorlds = worldDialog.selectedWorlds.includes(w)
-      ? worldDialog.selectedWorlds.filter(x => x !== w)
-      : [...worldDialog.selectedWorlds, w]
-  }
-
-  function selectAllWorlds(on: boolean) {
-    if (!worldDialog) return
-    worldDialog.selectedWorlds = on ? [...worldDialog.worlds] : []
-  }
-
-  async function installDatapackToWorlds() {
+  async function installDatapackToWorlds(worlds: string[], global: boolean) {
     const d = worldDialog
-    if (!d || (!d.selectedWorlds.length && !worldGlobal) || worldInstalling) return
-    worldInstalling = true
-    try {
-      if (worldGlobal) {
-        await App.InstallBrowserContentVersion(d.packId, d.entry.source, entryKey(d.entry), d.versionId, 'datapacks', false)
-      }
-      if (d.selectedWorlds.length > 0) {
-        const res = await App.InstallDatapackToWorlds(d.packId, d.selectedWorlds, d.entry.source, entryKey(d.entry), d.versionId)
-        toast(res?.message || t('browser.installed'), 'success')
-      } else {
-        toast(t('browser.installed'), 'success')
-      }
-      worldDialog = null
-      if (d.packId === packFilterId) await loadInstalledMap()
-    } catch (e: any) {
-      toast(t('error.withMessage', { message: e }), 'error')
-    } finally {
-      worldInstalling = false
+    if (!d) return
+    if (global) {
+      await App.InstallBrowserContentVersion(d.packId, d.entry.source, entryKey(d.entry), d.versionId, 'datapacks', false)
     }
+    if (worlds.length > 0) {
+      const res = await App.InstallDatapackToWorlds(d.packId, worlds, d.entry.source, entryKey(d.entry), d.versionId)
+      toast(res?.message || t('browser.installed'), 'success')
+    } else {
+      toast(t('browser.installed'), 'success')
+    }
+    if (d.packId === packFilterId) await loadInstalledMap()
   }
 
   // Кнопка «Встановити» у packPickDialog: для датапака після вибору збірки одразу відкриваємо вибір світів цієї збірки.
@@ -1622,8 +1601,7 @@
       )
       dialog.versions = matches
       dialog.check = check || null
-      const preferred = ['release', 'beta', 'alpha'].map(kind => matches.find(v => v.versionType === kind)).find(Boolean)
-      dialog.selectedVersionId = (preferred ?? matches[0])?.id ?? ''
+      dialog.selectedVersionId = pickRecommended(matches)?.id ?? ''
     } catch (e: any) {
       if (modpackDialog !== dialog) return
       toast(t('error.withMessage', { message: e }), 'error')
@@ -2197,12 +2175,22 @@
   {@const srcName = item.source === 'curseforge' ? 'CurseForge' : 'Modrinth'}
   {@const srcIcon = item.source === 'curseforge' ? curseforgeIcon : modrinthIcon}
   {@const projectURL = browserCatalogURL(item)}
-  <div class="cb-card" onclick={() => openEntry(item)} oncontextmenu={event => openCardMenu(event, item)} role="button" tabindex="0"
+  {@const selectable = canSelectEntry(item)}
+  {@const picked = selectedProjects.has(bmKey)}
+  <div class="cb-card" class:selectable class:picked onclick={(e) => onCardClick(e, item)} oncontextmenu={event => openCardMenu(event, item)} role="button" tabindex="0"
        onkeydown={(e) => {
          if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
          e.preventDefault()
          openEntry(item)
        }}>
+    {#if selectable}
+      <button type="button" class="cb-card-check" class:on={picked} role="checkbox" aria-checked={picked}
+        aria-label={t('browser.batch.toggleProject', { name: item.name })} use:launcherTip={t('browser.batch.select')}
+        disabled={batchRunning || installedMapLoading || busy}
+        onclick={(e) => { e.stopPropagation(); toggleBatchProject(item) }}>
+        <i class="ti ti-check"></i>
+      </button>
+    {/if}
     {#if mode === 'grid'}
       <div class="cb-card-banner">
         {#if item.bannerUrl}
@@ -2264,14 +2252,6 @@
         </span>
       {/if}
       <div class="cb-card-actions">
-        {#if viewMode === 'search' && batchMode && canSelectProjects && state !== 'update'}
-          <button type="button" class="cb-bookmark-btn" class:on={selectedProjects.has(bmKey)}
-            aria-label={t('browser.batch.toggleProject', { name: item.name })}
-            aria-pressed={selectedProjects.has(bmKey)} disabled={batchRunning || installedMapLoading || busy}
-            onclick={(e) => { e.stopPropagation(); toggleBatchProject(item) }}>
-            <i class="ti {selectedProjects.has(bmKey) ? 'ti-square-check' : 'ti-square'}"></i>
-          </button>
-        {/if}
         {#if projectURL}
           <button type="button" class="cb-bookmark-btn" aria-label={t('browser.catalog.actions')}
             use:launcherTip={t('browser.catalog.actions')}
@@ -2332,22 +2312,8 @@
 {/snippet}
 
 
-<div class="cb-wrap" data-view={displayMode} bind:clientWidth={cbW}
+<div class="cb-wrap" class:has-selection={selectedProjects.size > 0} data-view={displayMode} bind:clientWidth={cbW}
      class:cb-lt900={cbW < 900} class:cb-lt620={cbW < 620}>
-  {#if packContext}
-    <div class="cb-context-bar">
-      <i class="ti ti-box"></i>
-      <span>{t('browser.contextFor', { pack: packContext.name })}</span>
-      <span class="cb-ctx-meta">{packContext.loader} {packContext.mcVersion}</span>
-    </div>
-  {:else if serverContext}
-    <div class="cb-context-bar">
-      <i class="ti ti-server-2"></i>
-      <span>{t('browser.contextForServer', { server: serverContext.name })}</span>
-      <span class="cb-ctx-meta">{serverContext.loader} {serverContext.mcVersion}</span>
-    </div>
-  {/if}
-
   <div class="cb-tabs" class:has-ind={ind.w > 0} class:lvl1={tabLevel === 1} class:lvl2={tabLevel === 2} bind:this={tabsEl}>
     <span class="cb-tab-ind" class:anim={ind.anim} class:saved={ind.saved} aria-hidden="true"
           style="transform:translateX({ind.x}px);width:{ind.w}px;--ind-c:{ind.c || 'var(--orange)'};opacity:{ind.w > 0 ? 1 : 0}"></span>
@@ -2558,11 +2524,6 @@
         </button>
         </div>
         <div class="cb-controls-end">
-          <SelectField value={String(effectivePageSize)}
-            options={pageSizes.filter(size => size <= 50 || sourceFilter === 'modrinth').map(size => ({ value: String(size), label: t('browser.catalog.pageSize', { count: size }) }))}
-            onchange={value => { pageSize = Number(value); doSearch(1, { record: false }) }}
-            minWidth="0"
-            ariaLabel={t('browser.catalog.pageSizeLabel')} />
           {#if mergedResults.length > 0}
             <span class="cb-count">{hideInstalled && results.cfHasMore && !results.cfTotalHits
               ? t('browser.catalog.visibleCount', { count: shownResults.length })
@@ -2572,27 +2533,18 @@
         </div>
       </div>
 
-      {#if canHideInstalled}
-        <div class="cb-batch-toolbar">
-          <label class="cb-batch-hide"><input type="checkbox" bind:checked={hideInstalled} disabled={activeType !== 'modpack' && installedMapLoading} onchange={toggleHideInstalled} />{t(activeType === 'modpack' ? 'browser.catalog.hideModpacks' : 'browser.batch.hideInstalled')}</label>
-          {#if canSelectProjects}
-          <button type="button" class="btn btn-ghost btn-sm" aria-pressed={batchMode} disabled={batchRunning} onclick={toggleBatchMode}>
-            <i class="ti {batchMode ? 'ti-x' : 'ti-checklist'}"></i>
-            {t(batchMode ? 'browser.batch.cancel' : 'browser.batch.select')}
-          </button>
-          {#if batchMode}
-            <label class="cb-batch-hide"><input type="checkbox" bind:checked={hideSelected} />{t('browser.catalog.hideSelected')}</label>
-            <button type="button" class="btn btn-primary btn-sm" disabled={batchRunning || selectedProjects.size === 0 || installedMapLoading} onclick={installSelectedProjects}>
-              <i class="ti {batchRunning ? 'ti-loader spin' : 'ti-download'}"></i>
-              {batchRunning ? t('browser.batch.progress', { done: batchDone, total: selectedProjects.size }) : t('browser.batch.install', { count: selectedProjects.size })}
-            </button>
-          {/if}
-          {/if}
-        </div>
-      {/if}
 
-      {#if activeFilterChips.length > 0}
+      {#if activeFilterChips.length > 0 || (activePack && activeType !== 'modpack')}
         <div class="cb-chips">
+          {#if activePack && activeType !== 'modpack'}
+            {@const picon = packAsset(activePack.iconUrl)}
+            <span class="cb-chip cb-chip-target" style="--pcol:{activePack.color || 'var(--orange)'}" use:launcherTip={t('browser.installTarget')}>
+              {#if picon}<img src={picon} alt="" />{:else}<i class="ti {activePack.isServer ? 'ti-server-2' : (activePack.icon || 'ti-box')}"></i>{/if}
+              <span class="cb-chip-label">{activePack.name}</span>
+              <span class="cb-chip-meta">{activePack.loader} {activePack.mcVersion}</span>
+              <button type="button" class="cb-chip-x" use:launcherTip={t('browser.removePackFilter')} aria-label={t('browser.removePackFilter')} onclick={() => setPackFilter('')}><i class="ti ti-x"></i></button>
+            </span>
+          {/if}
           {#if mrOnlyFilters && sourceFilter === 'all'}
             <span class="cb-chip"><img src={modrinthIcon} alt="" />{t('browser.catalog.modrinthOnly')}</span>
           {/if}
@@ -2603,24 +2555,12 @@
               <button type="button" class="cb-chip-x" use:launcherTip={t('browser.chips.remove')} aria-label={t('browser.chips.remove')} onclick={ch.onRemove}><i class="ti ti-x"></i></button>
             </span>
           {/each}
-          <button type="button" class="cb-chips-clear" onclick={clearFilterChips}><i class="ti ti-refresh"></i> {t('browser.reset')}</button>
+          {#if activeFilterChips.length > 0}
+            <button type="button" class="cb-chips-clear" onclick={clearFilterChips}><i class="ti ti-refresh"></i> {t('browser.reset')}</button>
+          {/if}
         </div>
       {/if}
 
-      {#if activePack && activeType !== 'modpack'}
-        <div class="cb-active-pack">
-          {#if packAsset(activePack.iconUrl)}
-            <img class="cb-pack-mini" src={packAsset(activePack.iconUrl)} alt="" />
-          {:else}
-            <i class="ti {activePack.icon || 'ti-puzzle'} cb-pack-mini-fallback" style="--pcol:{activePack.color || 'var(--orange)'}"></i>
-          {/if}
-          <span>{t('browser.filterByPack', { pack: activePack.name })}</span>
-          <span class="cb-ctx-meta">{activePack.loader} {activePack.mcVersion}</span>
-          <button class="btn btn-ghost btn-sm" onclick={() => { resetFilters(); doSearch() }}>
-            <i class="ti ti-x"></i> {t('browser.removePackFilter')}
-          </button>
-        </div>
-      {/if}
     </div>
 
     <div class="cb-main">
@@ -2681,7 +2621,24 @@
           </div>
         {/if}
 
-        {@render pager()}
+        {#if selectedProjects.size > 0}
+          <div class="cb-selbar" role="toolbar" aria-label={t('browser.batch.select')}>
+            <button type="button" class="cb-selbar-x" aria-label={t('browser.batch.cancel')} use:launcherTip={t('browser.batch.cancel')} disabled={batchRunning} onclick={clearSelection}><i class="ti ti-x"></i></button>
+            <label class="cb-batch-hide"><input type="checkbox" bind:checked={hideSelected} />{t('browser.catalog.hideSelected')}</label>
+            <button type="button" class="btn btn-primary btn-sm" disabled={batchRunning || installedMapLoading} onclick={installSelectedProjects}>
+              <i class="ti {batchRunning ? 'ti-loader spin' : 'ti-download'}"></i>
+              {batchRunning ? t('browser.batch.progress', { done: batchDone, total: selectedProjects.size }) : t('browser.batch.install', { count: selectedProjects.size })}
+            </button>
+          </div>
+        {/if}
+        <div class="cb-bottom">
+          {@render pager()}
+          <SelectField value={String(effectivePageSize)}
+            options={pageSizes.filter(size => size <= 50 || sourceFilter === 'modrinth').map(size => ({ value: String(size), label: t('browser.catalog.pageSize', { count: size }) }))}
+            onchange={value => { pageSize = Number(value); doSearch(1, { record: false }) }}
+            minWidth="0"
+            ariaLabel={t('browser.catalog.pageSizeLabel')} />
+        </div>
       {/if}
     </div>
 
@@ -2716,34 +2673,12 @@
         </button>
         <div class="cbs-fold"><div class="cbs-body cbs-body-list">
           {#if hasTargetServers}
-          <div class="cb-target-tabs" role="tablist">
-            {#if activeType !== 'plugin'}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={pickMode === 'packs'}
-              class="cb-target-tab"
-              class:on={pickMode === 'packs'}
-              onclick={() => { pickMode = 'packs'; onClearServerContext?.() }}
-            >
-              <i class="ti ti-box"></i> {t('browser.target.packs')}
-            </button>
-            {/if}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={pickMode === 'servers'}
-              class="cb-target-tab"
-              class:on={pickMode === 'servers'}
-              onclick={() => {
-                pickMode = 'servers'
-                // Сервер тримає лише моди/плагіни.
-                if (activeType !== 'mod' && activeType !== 'plugin') activeType = 'mod'
-              }}
-            >
-              <i class="ti ti-server"></i> {t('browser.target.servers')}
-            </button>
-          </div>
+          <TargetTabs value={pickMode} showPacks={activeType !== 'plugin'} onchange={(v) => {
+            if (v === 'packs') { pickMode = 'packs'; onClearServerContext?.(); return }
+            pickMode = 'servers'
+            // Сервер тримає лише моди/плагіни.
+            if (activeType !== 'mod' && activeType !== 'plugin') activeType = 'mod'
+          }} />
           {/if}
 
           {#if pickMode === 'servers'}
@@ -2786,6 +2721,13 @@
           {/if}
         </div></div>
       </section>
+      {/if}
+
+      {#if canHideInstalled}
+        <label class="cb-batch-hide cbs-hide-installed">
+          <input type="checkbox" bind:checked={hideInstalled} disabled={activeType !== 'modpack' && installedMapLoading} onchange={toggleHideInstalled} />
+          {t(activeType === 'modpack' ? 'browser.catalog.hideModpacks' : 'browser.batch.hideInstalled')}
+        </label>
       {/if}
 
         {#if !activePack || activeType === 'modpack'}
@@ -3053,6 +2995,19 @@
   {/if}
 {/snippet}
 
+{#snippet pickButton(p: BrowserCompatiblePack)}
+  <button class="btn btn-sm {p.alreadyInstalled ? 'btn-ghost' : 'btn-primary'}" onclick={() => installToPickedPack(p.packId)} disabled={!!packPickDialog?.loading}>
+    {#if p.alreadyInstalled}<i class="ti ti-refresh"></i> {t('browser.install.reinstall')}{:else}<i class="ti ti-download"></i> {t('browser.install')}{/if}
+  </button>
+{/snippet}
+
+{#snippet pickRow(p: BrowserCompatiblePack, shaurma: boolean)}
+  <PackTargetRow pack={p} accent={shaurma ? 'var(--violet)' : 'var(--orange)'} highlight={shaurma} dimmed={p.alreadyInstalled}
+    warn={p.alreadyInstalled ? t('browser.alreadyInstalled', { file: p.installedFileName ?? p.name }) : ''}>
+    {#snippet actions()}{@render pickButton(p)}{/snippet}
+  </PackTargetRow>
+{/snippet}
+
 {#if packPickDialog}
   {@const dlg = packPickDialog}
   <UiModal
@@ -3068,16 +3023,7 @@
       <ContentInstallProgress progress={dlg.install.progress} />
     {:else}
       {#if packPickServers.length > 0 || packPickType === 'plugin'}
-        <div class="cb-target-tabs cb-dlg-target-tabs" role="tablist">
-          {#if packPickType !== 'plugin'}
-            <button type="button" role="tab" aria-selected={packPickTab === 'packs'} class="cb-target-tab" class:on={packPickTab === 'packs'} onclick={() => (packPickTab = 'packs')}>
-              <i class="ti ti-box"></i> {t('browser.target.packs')}
-            </button>
-          {/if}
-          <button type="button" role="tab" aria-selected={packPickTab === 'servers'} class="cb-target-tab" class:on={packPickTab === 'servers'} onclick={() => (packPickTab = 'servers')}>
-            <i class="ti ti-server"></i> {t('browser.target.servers')}
-          </button>
-        </div>
+        <TargetTabs value={packPickTab} onchange={(v) => (packPickTab = v as 'packs' | 'servers')} showPacks={packPickType !== 'plugin'} />
       {/if}
       {#if packPickTab === 'servers' && (packPickServers.length > 0 || packPickType === 'plugin')}
         {#if dlg.serverCompat?.clientOnly}
@@ -3111,29 +3057,8 @@
               <span>{t('browser.install.shaurmaAllowed')}</span>
             </div>
             <div class="cb-pack-list cb-pack-list-shaurma">
-              {#each packPickWhitelistedPacks as p}
-                {@const picon = packAsset(p.iconUrl)}
-                <div class="cb-pack-row cb-pack-row-shaurma" class:installed={p.alreadyInstalled} style="--pcol:{p.color || 'var(--violet)'}">
-                  <div class="cb-pack-info">
-                    <span class="cb-pack-ic" class:has-icon={!!picon}>
-                      {#if picon}<img src={picon} alt="" loading="lazy" />{:else}<i class="ti {p.icon || 'ti-puzzle'}"></i>{/if}
-                    </span>
-                    <div>
-                      <div class="cb-pack-name">{p.name}</div>
-                      <div class="cb-pack-meta">{p.loader} · {p.mcVersion}</div>
-                      {#if p.alreadyInstalled}
-                        <div class="cb-warn"><i class="ti ti-alert-triangle"></i> {t('browser.alreadyInstalled', { file: p.installedFileName ?? p.name })}</div>
-                      {/if}
-                    </div>
-                  </div>
-                  <button class="btn btn-primary btn-sm" onclick={() => installToPickedPack(p.packId)} disabled={packPickDialog.loading}>
-                    {#if p.alreadyInstalled}
-                      <i class="ti ti-refresh"></i> {t('browser.install.reinstall')}
-                    {:else}
-                      <i class="ti ti-download"></i> {t('browser.install')}
-                    {/if}
-                  </button>
-                </div>
+              {#each packPickWhitelistedPacks as p (p.packId)}
+                {@render pickRow(p, true)}
               {/each}
             </div>
             {#if filteredPackPickPacks.length > 0 || (filteredPackPicker && filteredPackPicker.items.length > 0)}
@@ -3149,29 +3074,8 @@
               {/if}
             {:else}
               <div class="cb-pack-list">
-                {#each filteredPackPickPacks as p}
-                  {@const picon = packAsset(p.iconUrl)}
-                  <div class="cb-pack-row" class:installed={p.alreadyInstalled} style="--pcol:{p.color || 'var(--orange)'}">
-                    <div class="cb-pack-info">
-                      <span class="cb-pack-ic" class:has-icon={!!picon}>
-                        {#if picon}<img src={picon} alt="" loading="lazy" />{:else}<i class="ti {p.icon || 'ti-puzzle'}"></i>{/if}
-                      </span>
-                      <div>
-                        <div class="cb-pack-name">{p.name}</div>
-                        <div class="cb-pack-meta">{p.loader} · {p.mcVersion}</div>
-                        {#if p.alreadyInstalled}
-                          <div class="cb-warn"><i class="ti ti-alert-triangle"></i> {t('browser.alreadyInstalled', { file: p.installedFileName ?? p.name })}</div>
-                        {/if}
-                      </div>
-                    </div>
-                    <button class="btn btn-primary btn-sm" onclick={() => installToPickedPack(p.packId)} disabled={packPickDialog.loading}>
-                      {#if p.alreadyInstalled}
-                        <i class="ti ti-refresh"></i> {t('browser.install.reinstall')}
-                      {:else}
-                        <i class="ti ti-download"></i> {t('browser.install')}
-                      {/if}
-                    </button>
-                  </div>
+                {#each filteredPackPickPacks as p (p.packId)}
+                  {@render pickRow(p, false)}
                 {/each}
               </div>
             {/if}
@@ -3196,13 +3100,7 @@
                       <i class="ti ti-circle-check"></i>
                     </span>
                   {/if}
-                  <button class="btn btn-primary btn-sm" onclick={() => installToPickedPack(packId)} disabled={dlg.loading}>
-                    {#if p.alreadyInstalled}
-                      <i class="ti ti-refresh"></i> {t('browser.install.reinstall')}
-                    {:else}
-                      <i class="ti ti-download"></i> {t('browser.install')}
-                    {/if}
-                  </button>
+                  {@render pickButton(p)}
                 {/if}
               {/snippet}
             </PackPicker>
@@ -3269,57 +3167,13 @@
 {/if}
 
 {#if worldDialog}
-  {@const dlg = worldDialog}
-  <UiModal
-    open={true}
-    title={dlg.packName}
-    subtitle={t('browser.world.chooseFor', { pack: dlg.entry.name })}
-    icon="ti-world"
-    color="var(--tb-c, var(--orange))"
-    width="480px"
+  <WorldPickDialog
+    packId={worldDialog.packId}
+    title={worldDialog.entry.name}
+    subtitle={t('browser.world.chooseFor', { pack: worldDialog.packName })}
+    oninstall={installDatapackToWorlds}
     onclose={() => (worldDialog = null)}
-  >
-    {#if worldDialog.loading}
-      <div class="cb-loading sm"><i class="ti ti-loader spin"></i> {t('browser.compatChecking')}</div>
-    {:else if worldDialog.worlds.length === 0}
-      <div class="cb-empty sm"><i class="ti ti-mood-sad"></i><div>{t('browser.world.noWorlds')}</div></div>
-      <div class="cb-hint" style="margin-top:8px"><i class="ti ti-info-circle"></i><span>{t('browser.world.noWorldsHint')}</span></div>
-    {:else}
-      <div class="cb-world-tools">
-        <button class="btn btn-ghost btn-sm" onclick={() => selectAllWorlds(true)}><i class="ti ti-checkbox"></i> {t('browser.world.selectAll')}</button>
-        <button class="btn btn-ghost btn-sm" onclick={() => selectAllWorlds(false)}><i class="ti ti-square"></i> {t('browser.world.selectNone')}</button>
-      </div>
-      <div class="cb-world-list">
-        {#each worldDialog.worlds as w (w)}
-          <label class="cb-world-row">
-            <input type="checkbox" checked={worldDialog.selectedWorlds.includes(w)} onchange={() => toggleWorld(w)} />
-            <i class="ti ti-world"></i>
-            <span>{w}</span>
-          </label>
-        {/each}
-      </div>
-    {/if}
-    <label class="cb-world-global">
-      <input type="checkbox" checked={worldGlobal} onchange={() => (worldGlobal = !worldGlobal)} />
-      <i class="ti ti-folder-data"></i>
-      <span>{t('browser.world.installGlobal')}</span>
-    </label>
-    {#snippet footer()}
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%">
-      <span class="cb-world-count">{t('browser.world.selected', { n: dlg.selectedWorlds.length, total: dlg.worlds.length })}</span>
-      <button class="btn btn-primary" onclick={installDatapackToWorlds} disabled={(!dlg.selectedWorlds.length && !worldGlobal) || worldInstalling}>
-        <i class="ti ti-download"></i>
-        {worldGlobal
-          ? (dlg.selectedWorlds.length ? t('browser.world.installGlobalAndWorlds') : t('browser.world.installGlobalBtn'))
-          : dlg.selectedWorlds.length === 0
-            ? t('browser.world.installBtn')
-            : dlg.selectedWorlds.length < 5
-              ? t('browser.world.installBtnPlural2', { n: dlg.selectedWorlds.length })
-              : t('browser.world.installBtnPlural5', { n: dlg.selectedWorlds.length })}
-      </button>
-      </div>
-    {/snippet}
-  </UiModal>
+  />
 {/if}
 
 {#if collectionEditDialog}
@@ -3416,16 +3270,12 @@
     onclose={() => (collectionInstallDialog = null)}
   >	    {#if dlg.step === 'pick-pack'}
 	      {#if servers.length > 0}
-	        <div class="cb-target-tabs cb-dlg-target-tabs" role="tablist">
-	          <button type="button" role="tab" aria-selected={dlg.target === 'pack'} class="cb-target-tab" class:on={dlg.target === 'pack'}
-	            onclick={() => { if (collectionInstallDialog) collectionInstallDialog = { ...collectionInstallDialog, target: 'pack', packId: packFilterId || (packs[0]?.id ?? '') } }}>
-	            <i class="ti ti-box"></i> {t('browser.target.packs')}
-	          </button>
-	          <button type="button" role="tab" aria-selected={dlg.target === 'server'} class="cb-target-tab" class:on={dlg.target === 'server'}
-	            onclick={() => { if (collectionInstallDialog) collectionInstallDialog = { ...collectionInstallDialog, target: 'server', packId: '' } }}>
-	            <i class="ti ti-server"></i> {t('browser.target.servers')}
-	          </button>
-	        </div>
+	        <TargetTabs value={dlg.target} packsId="pack" serversId="server" onchange={(v) => {
+	          if (!collectionInstallDialog) return
+	          collectionInstallDialog = v === 'pack'
+	            ? { ...collectionInstallDialog, target: 'pack', packId: packFilterId || (packs[0]?.id ?? '') }
+	            : { ...collectionInstallDialog, target: 'server', packId: '' }
+	        }} />
 	      {/if}
 	      {#if dlg.target === 'server'}
 	        <!-- svelte-ignore a11y_label_has_associated_control -->
@@ -3527,9 +3377,16 @@
 {/if}
 
 <style>
-  .cb-batch-toolbar, .cb-batch-hide { display: flex; align-items: center; gap: 8px; }
-  .cb-batch-toolbar { flex-wrap: wrap; padding-block: 4px; }
-  .cb-batch-hide { font-size: 12px; color: var(--text-mute); }
+  .cb-batch-hide { display: flex; align-items: center; gap: 8px; }
+  .cb-batch-hide {
+    gap: 7px; padding: 5px 11px 5px 8px; cursor: pointer; user-select: none;
+    font: 600 12px/1 var(--font-ui); color: var(--text-mute);
+    border: 1px solid var(--border); border-radius: 999px;
+    transition: color .15s ease, border-color .15s ease, background-color .15s ease;
+  }
+  .cb-batch-hide:hover { color: var(--text); border-color: var(--border-hi); }
+  .cb-batch-hide:has(input:checked) { color: var(--orange); border-color: rgba(var(--orange-rgb), .45); background: rgba(var(--orange-rgb), .1); }
+  .cb-batch-hide:has(input:disabled) { opacity: .55; cursor: default; }
   .cb-dependency-filter { display: grid; gap: 6px; margin-top: 10px; font-size: 12px; }
   .cb-dependency-input, .cbs-category-choice { display: flex; align-items: center; gap: 3px; }
   .cb-dependency-input .input { min-width: 0; flex: 1; }
@@ -3611,18 +3468,6 @@
   }
   @keyframes cb-page-in { from { opacity: 0; } to { opacity: 1; } }
 
-  .cb-context-bar {
-    display: flex; align-items: center; gap: 10px;
-    padding: 11px 14px 11px 15px;
-    background: linear-gradient(90deg, rgba(var(--orange-rgb), .12), transparent 80%);
-    border: 1px solid rgba(var(--orange-rgb), .28);
-    border-left: 3px solid var(--orange);
-    border-radius: var(--cb-radius-md);
-    color: var(--text); font-size: 13px; font-weight: 600;
-  }
-  .cb-context-bar > i:first-child { color: var(--orange); font-size: 16px; }
-  .cb-context-bar .cb-ctx-meta { color: var(--orange); font-size: 11px; font-family: var(--font-mono); }
-  .cb-context-bar :global(.btn) { margin-left: auto; }
 
   .cb-tabs {
     position: sticky; top: 0; z-index: 20;
@@ -3780,6 +3625,51 @@
   .cb-chip > i { font-size: 13px; color: var(--orange); }
   .cb-chip > img { width: 14px; height: 14px; object-fit: contain; }
   .cb-chip-label { white-space: nowrap; }
+  .cb-chip-target {
+    border-color: color-mix(in srgb, var(--pcol) 45%, var(--border));
+    background: color-mix(in srgb, var(--pcol) 10%, var(--bg-input));
+  }
+  .cb-chip-target > i { color: var(--pcol); }
+  .cb-chip-target > img { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; }
+  .cb-chip-target .cb-chip-label { font-weight: 700; }
+  .cb-chip-meta { font: 500 11px/1 var(--font-mono); color: var(--text-mute); white-space: nowrap; }
+  .cb-card-check {
+    position: absolute; top: 8px; left: 8px; z-index: 3;
+    width: 22px; height: 22px; padding: 0; display: grid; place-items: center;
+    border-radius: 7px; border: 1.5px solid color-mix(in srgb, var(--text) 45%, transparent);
+    background: color-mix(in srgb, var(--bg-card) 75%, transparent); backdrop-filter: blur(4px);
+    color: transparent; cursor: pointer; opacity: 0; transform: scale(.85);
+    transition: opacity .15s ease, transform .15s ease, background-color .15s ease, border-color .15s ease, color .15s ease;
+  }
+  .cb-card-check i { font-size: 14px; }
+  .cb-card:hover .cb-card-check, .cb-card:focus-within .cb-card-check,
+  .cb-wrap.has-selection .cb-card-check, .cb-card-check.on { opacity: 1; transform: none; }
+  .cb-card-check:hover { border-color: var(--orange); color: color-mix(in srgb, var(--orange) 60%, transparent); }
+  .cb-card-check.on { background: var(--orange); border-color: var(--orange); color: var(--accent-ink); }
+  .cb-card-check:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(var(--orange-rgb), .35); opacity: 1; }
+  .cb-card.picked {
+    border-color: rgba(var(--orange-rgb), .7);
+    box-shadow: 0 0 0 1px rgba(var(--orange-rgb), .45) inset;
+    background: color-mix(in srgb, var(--orange) 6%, var(--bg-card));
+  }
+  .cb-wrap.has-selection .cb-card.selectable { cursor: copy; }
+  .cb-selbar {
+    position: sticky; bottom: 12px; z-index: 5; width: fit-content; margin: 12px auto 0;
+    display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 8px;
+    background: color-mix(in srgb, var(--bg-card) 92%, transparent); backdrop-filter: blur(10px);
+    border: 1px solid rgba(var(--orange-rgb), .35); border-radius: 14px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+    animation: cb-selbar-in .18s ease;
+  }
+  .cb-selbar-x {
+    width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px;
+    background: transparent; border: none; color: var(--text-mute); cursor: pointer;
+  }
+  .cb-selbar-x:hover { background: var(--hover); color: var(--text); }
+  @keyframes cb-selbar-in { from { opacity: 0; transform: translateY(8px); } }
+  @media (prefers-reduced-motion: reduce) { .cb-selbar { animation: none; } .cb-card-check { transition: none; } }
+  .cb-bottom { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+  .cbs-hide-installed { margin: 2px 0 10px; justify-content: flex-start; border-radius: 10px; padding: 9px 12px; }
   .cb-chip-x {
     width: 20px; height: 20px; border: none; border-radius: 50%; cursor: pointer;
     display: inline-flex; align-items: center; justify-content: center;
@@ -3839,16 +3729,6 @@
   .cb-sort { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .cb-sort > i { color: var(--text-mute); font-size: 15px; }
 
-  .cb-active-pack {
-    display: flex; align-items: center; gap: 9px;
-    padding: 10px 13px; margin-bottom: 12px;
-    background: color-mix(in srgb, var(--green) 9%, var(--bg-card));
-    border: 1px solid color-mix(in srgb, var(--green) 32%, transparent);
-    border-radius: var(--cb-radius-md);
-    color: var(--text); font-size: 12.5px; font-weight: 600;
-  }
-  .cb-active-pack .btn { margin-left: auto; }
-  .cb-active-pack .cb-ctx-meta { color: var(--green); font-size: var(--fs-min); font-family: var(--font-mono); white-space: nowrap; }
 
   .cb-section { margin-bottom: 22px; }
   .cb-section-head {
@@ -3858,7 +3738,7 @@
   .cb-count {
     padding: 4px 12px; border-radius: 999px;
     background: var(--bg-input); border: 1px solid var(--border);
-    font: 700 var(--fs-min)/1 var(--font-mono);
+    font: 600 var(--fs-min)/1 var(--font-ui); font-variant-numeric: tabular-nums;
     color: var(--text-mute); white-space: nowrap;
   }
 
@@ -3972,6 +3852,16 @@
     white-space: nowrap; width: 100%;
     display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   }
+  /* Thirty solid buttons in a list shout over the content: tonal at rest, solid when the card is hovered or focused. */
+  .cb-install-btn.btn-primary:not(:disabled) {
+    background: rgba(var(--orange-rgb), .13); color: var(--orange);
+    box-shadow: inset 0 0 0 1px rgba(var(--orange-rgb), .3);
+    transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
+  }
+  .cb-card:hover .cb-install-btn.btn-primary:not(:disabled),
+  .cb-card:focus-within .cb-install-btn.btn-primary:not(:disabled) {
+    background: var(--orange); color: var(--accent-ink); box-shadow: none;
+  }
   .cb-progress-mini { width: 90px; }
   .cb-progress-bar {
     height: 5px; border-radius: 999px;
@@ -3999,7 +3889,7 @@
   .cb-empty {
     display: flex; flex-direction: column; align-items: center; gap: 10px;
     padding: 56px 20px; color: var(--text-mute); font-size: 13px; text-align: center;
-    border: 1px dashed var(--border-hi); border-radius: var(--cb-radius-lg);
+    border: 1px solid var(--border); border-radius: var(--cb-radius-lg);
   }
   .cb-empty i { font-size: 34px; opacity: .6; }
   .cb-empty-error i { color: var(--red); opacity: .9; }
@@ -4134,25 +4024,6 @@
   }
   .cbs-reset:hover { color: var(--text); border-color: var(--border-hi); background: var(--hover-strong); }
 
-  .cb-target-tabs {
-    display: flex; gap: 4px; padding: 3px; margin-bottom: 8px;
-    background: var(--bg-input); border: 1px solid var(--border);
-    border-radius: 11px; flex-shrink: 0;
-  }
-  .cb-target-tab {
-    flex: 1; min-width: 0;
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    min-height: 32px; padding: 0 8px;
-    font: 650 11.5px/1 var(--font-ui); color: var(--text-mute);
-    background: transparent; border: 1px solid transparent; border-radius: 8px;
-    cursor: pointer;
-    transition: color .15s ease, background-color .15s ease;
-  }
-  .cb-target-tab:hover { color: var(--text); }
-  .cb-target-tab.on { background: var(--bg-card); color: var(--text); border-color: rgba(var(--orange-rgb), .4); }
-  .cb-target-tab i { font-size: 13px; }
-  .cb-target-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cb-dlg-target-tabs { margin-bottom: 10px; }
   .cb-target-empty { padding: 10px 8px; font: 500 11.5px/1.45 var(--font-ui); color: var(--text-dim); text-align: center; }
 
   .cb-opt {
@@ -4198,18 +4069,6 @@
   .cb-saved-type-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-top: -4px; }
 
   .cb-pack-list { display: flex; flex-direction: column; gap: 8px; }
-  .cb-pack-row {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 10px; padding: 10px 12px;
-    background: var(--bg-input); border: 1px solid var(--border);
-    border-radius: var(--cb-radius-md);
-    transition: border-color .15s ease, background-color .15s ease;
-  }
-  .cb-pack-row:hover {
-    border-color: color-mix(in srgb, var(--pcol, var(--orange)) 50%, var(--border));
-    background: color-mix(in srgb, var(--pcol, var(--orange)) 5%, var(--bg-input));
-  }
-  .cb-pack-row.installed { opacity: .55; }
   .cb-pp-shaurma-head {
     display: flex; align-items: center; gap: 7px;
     padding: 2px 2px 8px;
@@ -4218,24 +4077,7 @@
   }
   .cb-pp-shaurma-head i { font-size: 13px; }
   .cb-pack-list-shaurma { margin-bottom: 4px; }
-  .cb-pack-row-shaurma {
-    background: color-mix(in srgb, var(--pcol, var(--violet)) 6%, var(--bg-input));
-    border-color: color-mix(in srgb, var(--pcol, var(--violet)) 22%, var(--border));
-  }
   .cb-pp-shaurma-sep { height: 1px; background: var(--border); margin: 12px 0; }
-  .cb-pack-info { display: flex; gap: 11px; align-items: center; min-width: 0; }
-  .cb-pack-ic {
-    width: 32px; height: 32px; min-width: 32px; border-radius: 8px;
-    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-    background: color-mix(in srgb, var(--pcol, var(--orange)) 18%, var(--bg-input));
-    color: var(--pcol, var(--orange)); font-size: 14px;
-    overflow: hidden; position: relative;
-  }
-  .cb-pack-ic.has-icon { background: transparent; }
-  .cb-pack-ic img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; }
-  .cb-pack-name { font: 700 13px/1.2 var(--font-ui); color: var(--text); }
-  .cb-pack-meta { font: 500 11px/1.2 var(--font-mono); color: var(--text-mute); margin-top: 3px; }
-  .cb-warn { display: flex; align-items: center; gap: 6px; font-size: var(--fs-min); color: var(--orange); margin-top: 4px; }
   .cb-hint {
     display: flex; gap: 8px; align-items: flex-start;
     padding: 10px 12px;
@@ -4259,38 +4101,6 @@
   .cb-dlg-actions-stacked { flex-direction: column; align-items: stretch; justify-content: flex-start; margin-top: 10px; }
   .cb-dlg-actions-stacked :global(.btn) { width: 100%; justify-content: center; }
 
-  .cb-world-tools { display: flex; gap: 6px; margin-bottom: 10px; }
-  .cb-world-list {
-    display: flex; flex-direction: column; gap: 6px;
-    max-height: 300px; overflow-y: auto;
-    border: 1px solid var(--border); border-radius: var(--cb-radius-md); padding: 6px;
-  }
-  .cb-world-row {
-    display: flex; align-items: center; gap: 9px;
-    padding: 9px 11px;
-    background: var(--bg-input); border: 1px solid transparent;
-    border-radius: var(--cb-radius-sm); cursor: pointer;
-    font-size: 12.5px;
-    transition: border-color .15s ease, background-color .15s ease;
-  }
-  .cb-world-row:hover { border-color: var(--border-hi); }
-  .cb-world-row:has(input:checked) { border-color: rgba(var(--orange-rgb), .5); background: rgba(var(--orange-rgb), .07); }
-  .cb-world-row input { accent-color: var(--orange); cursor: pointer; }
-  .cb-world-row i { color: var(--text-mute); font-size: 15px; }
-  .cb-world-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cb-world-global {
-    display: flex; align-items: center; gap: 9px;
-    margin-top: 12px; padding: 10px 12px;
-    background: var(--hover); border: 1px dashed var(--border-hi);
-    border-radius: var(--cb-radius-md); cursor: pointer;
-    font: 700 12px/1.3 var(--font-ui); color: var(--text-mute);
-    transition: border-color .15s ease, background-color .15s ease;
-  }
-  .cb-world-global:hover { border-color: rgba(var(--orange-rgb), .5); background: rgba(var(--orange-rgb), .04); }
-  .cb-world-global input { accent-color: var(--orange); cursor: pointer; margin: 0; }
-  .cb-world-global i { color: var(--orange); font-size: 14px; }
-  .cb-world-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
-  .cb-world-count { font: 600 11.5px/1 var(--font-mono); color: var(--text-mute); }
   .btn-sm { padding: 6px 12px; font-size: 11.5px; }
 
   .cb-add-col-count { font-size: var(--fs-min); color: var(--text-mute); background: var(--bg); padding: 1px 7px; border-radius: 999px; }
@@ -4473,7 +4283,7 @@
   .cb-col-custom {
     position: relative; width: 30px; height: 30px; border-radius: 9px;
     display: flex; align-items: center; justify-content: center;
-    border: 1.5px dashed color-mix(in srgb, var(--pcol, var(--violet)) 60%, var(--border));
+    border: 1.5px solid color-mix(in srgb, var(--pcol, var(--violet)) 60%, var(--border));
     color: var(--pcol, var(--violet)); cursor: pointer; overflow: hidden;
   }
   .cb-col-custom input[type='color'] { position: absolute; inset: -6px; width: 44px; height: 44px; opacity: 0; cursor: pointer; }

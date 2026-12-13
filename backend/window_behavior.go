@@ -104,6 +104,57 @@ func (a *App) quitBlocked() bool {
 	return false
 }
 
+// warnIfActive показує попередження замість виходу, якщо є запущені сервери чи живі P2P-з'єднання.
+func (a *App) warnIfActive() bool {
+	servers := a.srvAPI != nil && a.srvAPI.HasRunningServers()
+	p2pLive := a.p2pAPI != nil && a.p2pAPI.HasActiveSessions()
+	if !servers && !p2pLive {
+		return false
+	}
+	a.emit("app:quit-warning", map[string]any{"servers": servers, "p2p": p2pLive})
+	return true
+}
+
+// quitStopping — іде зупинка серверів перед виходом (рядки їхньої консолі йдуть у вікно прогресу).
+var quitStopping atomic.Bool
+
+// quitProgressHold — скільки вікно прогресу лишається на екрані після останньої зупинки.
+const quitProgressHold = 700 * time.Millisecond
+
+// ConfirmQuitActive — гравець підтвердив вихід: зупиняємо сервери з прогресом у вікні,
+// тунелі гасить shutdown. Повертається одразу, вихід робить фонова зупинка.
+func (a *App) ConfirmQuitActive() {
+	if quitStopping.Swap(true) {
+		return
+	}
+	type quitServer struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	var list []quitServer
+	if a.srvAPI != nil {
+		for _, id := range a.srvAPI.RunningServerIDs() {
+			name := id
+			if v, err := a.srvAPI.GetServer(id); err == nil && v.Name != "" {
+				name = v.Name
+			}
+			list = append(list, quitServer{ID: id, Name: name})
+		}
+	}
+	if len(list) == 0 {
+		quitStopping.Store(false)
+		a.quitNow()
+		return
+	}
+	a.emit("app:quit-progress", map[string]any{"phase": "start", "servers": list})
+	go func() {
+		a.srvAPI.StopAllServers()
+		a.emit("app:quit-progress", map[string]any{"phase": "done"})
+		time.Sleep(quitProgressHold)
+		a.quitNow()
+	}()
+}
+
 // applyWindowAction виконує рішення winbehavior.
 func (a *App) applyWindowAction(act winbehavior.WindowAction) {
 	switch act {

@@ -1146,7 +1146,7 @@
   .sl-newtile {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 180px;
     padding: 18px; border-radius: var(--r-lg); cursor: pointer; text-align: center; color: var(--text-mute);
-    background: transparent; border: 1px dashed var(--border-hi, var(--border)); font: 500 11.5px/1.4 var(--font-ui);
+    background: transparent; border: 1px solid var(--border); font: 500 11.5px/1.4 var(--font-ui);
     transition: border-color .15s, color .15s, background .15s;
   }
   .sl-newtile b { font: 700 13px/1.2 var(--font-ui); color: var(--text); }
@@ -1171,7 +1171,7 @@
   :global(body.sl-dragging), :global(body.sl-dragging *) { cursor: grabbing !important; user-select: none !important; }
 
   .sl-pick { display: flex; flex-direction: column; gap: 4px; max-height: min(34vh, 280px); overflow-y: auto; padding: 4px; margin: 0 -4px; }
-  .sl-pick-empty { padding: 14px; text-align: center; font-size: 12px; color: var(--text-dim); border: 1px dashed var(--border-hi); border-radius: 10px; }
+  .sl-pick-empty { padding: 14px; text-align: center; font-size: 12px; color: var(--text-dim); border: 1px solid var(--border); border-radius: 10px; }
   .sl-pick-row {
     all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; cursor: pointer;
     border: 1.5px solid transparent; transition: background .12s, border-color .12s;

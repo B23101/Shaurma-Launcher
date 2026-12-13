@@ -41,30 +41,32 @@ func (a *App) reportMemory() {
 		return
 	}
 	memProfileLast = time.Now()
-	a.writeHeapProfile()
+	if path := a.writeHeapProfile(); path != "" {
+		launchlog.Warn("memory", "Go-купа понад %d МБ — знімок купи збережено: %s", memProfileThreshold>>20, path)
+	}
 }
 
-func (a *App) writeHeapProfile() {
+// writeHeapProfile зберігає знімок купи в теку логів і повертає шлях до нього (порожній рядок — не вдалося).
+func (a *App) writeHeapProfile() string {
 	if a.cfg == nil {
-		return
+		return ""
 	}
 	dir := a.cfg.LogsDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return
+		return ""
 	}
 	path := filepath.Join(dir, "heap-"+time.Now().Format("20060102-150405")+".pprof")
 	f, err := os.Create(path)
 	if err != nil {
-		return
+		return ""
 	}
 	runtime.GC()
 	werr := pprof.WriteHeapProfile(f)
 	_ = f.Close()
 	if werr != nil {
 		_ = os.Remove(path)
-		return
+		return ""
 	}
-	launchlog.Warn("memory", "Go-купа понад %d МБ — знімок купи збережено: %s", memProfileThreshold>>20, path)
 
 	old, _ := filepath.Glob(filepath.Join(dir, "heap-*.pprof"))
 	sort.Strings(old)
@@ -72,4 +74,5 @@ func (a *App) writeHeapProfile() {
 		_ = os.Remove(old[0])
 		old = old[1:]
 	}
+	return path
 }

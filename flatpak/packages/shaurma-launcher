@@ -1,0 +1,50 @@
+#!/bin/sh
+# shaurma-launcher — запуск Shaurma Launcher, встановленого пакетом .deb, .rpm або Arch.
+#
+# Сам лаунчер — Flatpak (однаковий на всіх дистрибутивах, оновлюється сам без root).
+# Пакет лише доставляє його: на першому запуску, а також коли пакет новіший за встановлену
+# копію, ставить /usr/lib/shaurma-launcher/ShaurmaLauncher.flatpak для поточного користувача.
+set -u
+
+APP=com.shaurma.Launcher
+DIR=/usr/lib/shaurma-launcher
+BUNDLE="$DIR/ShaurmaLauncher.flatpak"
+FLATHUB=https://dl.flathub.org/repo/flathub.flatpakrepo
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in uk*) UK=1 ;; *) UK=0 ;; esac
+
+# t "українською" "English"
+t() { if [ "$UK" = 1 ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+
+say() {
+  printf 'Shaurma Launcher: %s\n' "$1" >&2
+  if [ ! -t 2 ] && command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "Shaurma Launcher" -i "$APP" "Shaurma Launcher" "$1" 2>/dev/null || true
+  fi
+}
+
+[ "$(id -u)" -ne 0 ] || { say "$(t "запускайте без sudo: лаунчер ставиться для вашого користувача" "run it without sudo: the launcher is installed for your user")"; exit 1; }
+command -v flatpak >/dev/null 2>&1 || { say "$(t "не встановлено flatpak" "flatpak is not installed")"; exit 1; }
+
+installed_version() { LC_ALL=C flatpak info "$1" "$APP" 2>/dev/null | sed -n 's/^ *Version: *//p' | head -n 1; }
+# newer A B — версія A строго новіша за B.
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+
+want="$(cat "$DIR/version" 2>/dev/null || true)"
+scope="" have=""
+for s in --user --system; do
+  have="$(installed_version "$s")"
+  if [ -n "$have" ]; then scope=$s; break; fi
+done
+
+if [ -z "$scope" ] || { [ "$scope" = --user ] && [ -n "$want" ] && newer "$want" "$have"; }; then
+  [ -r "$BUNDLE" ] || { say "$(t "немає $BUNDLE — перевстановіть пакет" "missing $BUNDLE, reinstall the package")"; exit 1; }
+  say "$(t "готуємо лаунчер ${want}, перший раз це триває трохи довше…" "setting up the launcher ${want}, the first time takes a moment…")"
+  flatpak remote-add --user --if-not-exists flathub "$FLATHUB" >/dev/null 2>&1 || true
+  if ! flatpak install --user --noninteractive -y --reinstall --bundle "$BUNDLE" >&2; then
+    say "$(t "flatpak не зміг встановити лаунчер — запустіть shaurma-launcher у терміналі, щоб побачити причину" "flatpak could not install the launcher, run shaurma-launcher in a terminal to see why")"
+    exit 1
+  fi
+  scope=--user
+fi
+
+exec flatpak run "$scope" "$APP" "$@"

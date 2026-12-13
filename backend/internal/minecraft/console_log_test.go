@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // lineSink — потоко-безпечний збирач рядків для перевірок у тестах.
@@ -333,7 +334,7 @@ func TestLiveLaunchPath_TailsFileAndReportsExitCode(t *testing.T) {
 	l.mu.Lock()
 	l.running = true
 	l.mu.Unlock()
-	l.finishLaunch(cmd, LaunchConfig{GameDir: gameDir}, "sh", nil)
+	l.finishLaunch(cmd.Process, LaunchConfig{GameDir: gameDir}, "sh", nil)
 
 	select {
 	case c := <-code:
@@ -365,7 +366,7 @@ func TestLiveLaunchPath_SaveLogsWritesLatestLog(t *testing.T) {
 	l.mu.Lock()
 	l.running = true
 	l.mu.Unlock()
-	l.finishLaunch(cmd, LaunchConfig{GameDir: gameDir, SaveLogs: true}, "sh", nil)
+	l.finishLaunch(cmd.Process, LaunchConfig{GameDir: gameDir, SaveLogs: true}, "sh", nil)
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
@@ -377,5 +378,19 @@ func TestLiveLaunchPath_SaveLogsWritesLatestLog(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "persisted-line") {
 		t.Fatalf("latest.log без виводу гри: %q", b)
+	}
+}
+
+func TestDecodeConsoleLineKeepsValidUTF8(t *testing.T) {
+	in := "Logging file: C:\\Users\\User\\збірка\\authlib-injector.log"
+	if got := decodeConsoleLine(in); got != in {
+		t.Fatalf("валідний UTF-8 не має змінюватись: %q", got)
+	}
+}
+
+func TestDecodeConsoleLineNeverReturnsInvalidUTF8(t *testing.T) {
+	got := decodeConsoleLine("path \xcd\xee\xe2\xe0")
+	if !utf8.ValidString(got) {
+		t.Fatalf("результат має бути валідним UTF-8: %q", got)
 	}
 }

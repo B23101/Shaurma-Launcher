@@ -196,7 +196,10 @@ DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 ; Оновити іконки/асоціації Провідника після встановлення (.mrpack/.shaurmpack/.shaurmbundle).
 ChangesAssociations=yes
-PrivilegesRequired=admin
+; Права адміністратора не потрібні: тека користувача, а правила брандмауера для P2P лаунчер
+; додає сам і лише після згоди в діалозі Windows. Наявні admin-встановлення зберігають свій режим
+; (UsePreviousPrivileges=yes за замовчуванням).
+PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#OutputDir}
 OutputBaseFilename={#MyOutputBaseFilename}
@@ -263,16 +266,11 @@ ukrainian.AppControlDocButton=Прочитати офіційну докумен
 ukrainian.AppControlDocUrl=https://support.microsoft.com/uk-ua/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003
 ukrainian.AppControlText=Windows може заблокувати програму через репутацію, підпис або результати перевірки безпеки. Саме блокування не доводить безпечність файла.%n%nЗалиште захист Windows увімкненим. Відкрийте Безпеку Windows, перегляньте Журнал захисту й точне повідомлення. Збережіть назву файла, SHA-256, назву виявлення та дані підпису видавця.%n%nЯкщо виявлено загрозу, припиніть встановлення й передайте ці дані розробнику для перевірки. Скористайтеся перевіреним офіційним релізом після усунення проблеми. Не відновлюйте файли з карантину й не додавайте винятки антивірусу заради встановлення.%n%nКнопка нижче відкриває документацію Microsoft про Smart App Control.
 
-english.P2PFirewallTask=Allow launcher P2P connections on private and public networks (administrator rights required)
-english.SkinServiceTask=Enable the Shaurma skin service for game accounts (skin and game session requests may pass through Shaurma)
-ukrainian.SkinServiceTask=Увімкнути сервіс скінів Shaurma для ігрових акаунтів (запити скінів та ігрових сесій можуть проходити через Shaurma)
-ukrainian.P2PFirewallTask=Дозволити P2P-з'єднання лаунчера у приватних і публічних мережах (потрібні права адміністратора)
-english.P2PFirewallError=Could not configure Windows Firewall for P2P. Run this installer as administrator with the P2P option selected. Existing block rules or organization policies may still block connections.
-ukrainian.P2PFirewallError=Не вдалося налаштувати брандмауер Windows для P2P. Запустіть інсталятор як адміністратор з обраною опцією P2P. Наявні блокувальні правила або політики організації можуть і далі блокувати з'єднання.
+english.SkinServiceTask=Enable the Shaurma skin service (Shaurma receives only skin and profile requests; game sign-in goes directly to Mojang)
+ukrainian.SkinServiceTask=Увімкнути сервіс скінів Shaurma (Shaurma отримує лише запити скінів і профілів; вхід у гру йде напряму в Mojang)
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
-Name: "p2pfirewall"; Description: "{cm:P2PFirewallTask}"
 Name: "skinservice"; Description: "{cm:SkinServiceTask}"
 
 [Files]
@@ -652,61 +650,8 @@ begin
   DeleteFile(OtherExePath + '~');
 end;
 
-// Native Windows Firewall API: no PowerShell/cmd/netsh subprocesses.
-// Only the launcher EXE is allowed, on private (2) and public (4) profiles.
-procedure ConfigureP2PFirewall;
-var
-  Policy, Rule: Variant;
-  Direction: Integer;
-  RuleName, ExePath: String;
-begin
-  if not WizardIsTaskSelected('p2pfirewall') then
-    Exit;
-  try
-    if not IsAdmin then
-      RaiseException('P2P firewall rules require administrator rights');
-    Policy := CreateOleObject('HNetCfg.FwPolicy2');
-    ExePath := ExpandConstant('{app}\{#MyShellExeName}');
-    for Direction := 1 to 2 do
-    begin
-      RuleName := '{#MyRulePrefix} P2P-{#MyShellExeName}-' + IntToStr(Direction);
-      Rule := Unassigned;
-      try
-        Rule := Policy.Rules.Item(RuleName);
-      except
-        // Missing rule: create it below.
-      end;
-      if VarIsEmpty(Rule) then
-      begin
-        Rule := CreateOleObject('HNetCfg.FWRule');
-        Rule.Name := RuleName;
-        Rule.Grouping := 'Shaurma Launcher P2P';
-        Rule.ApplicationName := ExePath;
-        Rule.Protocol := 256; // NET_FW_IP_PROTOCOL_ANY (TCP and UDP)
-        Rule.Direction := Direction; // inbound / outbound
-        Rule.Profiles := 6; // private | public, no domain profile
-        Rule.Action := 1; // NET_FW_ACTION_ALLOW
-        Rule.Enabled := True;
-        Policy.Rules.Add(Rule);
-      end
-      else
-      begin
-        if (Rule.Grouping <> 'Shaurma Launcher P2P') or
-           (CompareText(Rule.ApplicationName, ExePath) <> 0) then
-          RaiseException('Firewall rule name is already used by another rule');
-        Rule.Profiles := 6;
-        Rule.Protocol := 256;
-        Rule.Direction := Direction;
-        Rule.Action := 1;
-        Rule.Enabled := True;
-      end;
-    end;
-  except
-    Log('P2P firewall configuration failed: ' + GetExceptionMessage);
-    MsgBox(CustomMessage('P2PFirewallError'), mbError, MB_OK);
-  end;
-end;
-
+// P2P firewall rules are created by the launcher itself, only after the user approves it in Windows.
+// The uninstaller removes them (native Windows Firewall API, no PowerShell/cmd/netsh).
 procedure RemoveP2PFirewallRules(ExeName: String);
 var
   Policy, Rule: Variant;
@@ -784,7 +729,6 @@ begin
     else
       DeleteFile(ExpandConstant('{app}\disable-skins-once'));
     RemoveP2PFirewallRules('{#MyOtherShellExeName}');
-    ConfigureP2PFirewall();
   end;
 end;
 

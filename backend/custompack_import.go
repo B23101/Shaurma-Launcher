@@ -533,3 +533,36 @@ func (a *App) popBlockedCheckedMods(packID string) []string {
 	delete(a.blockedCheckedMods, packID)
 	return checked
 }
+
+// PreparePackwizImport завантажує збірку packwiz за посиланням на pack.toml і перетворює її на .mrpack
+// у кеші лаунчера. Повертає шлях до архіву: далі його ставить звичайний імпорт (DetectModpackArchive/ImportModpackArchive).
+// Прогрес — подія "packwiz:progress".
+func (a *App) PreparePackwizImport(packURL string) (string, error) {
+	dir := filepath.Join(a.cfg.CacheDir(), "packwiz")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if old, _ := filepath.Glob(filepath.Join(dir, "*.mrpack")); len(old) > 0 {
+		for _, p := range old {
+			if st, err := os.Stat(p); err == nil && time.Since(st.ModTime()) > 24*time.Hour {
+				_ = os.Remove(p)
+			}
+		}
+	}
+	f, err := os.CreateTemp(dir, "packwiz-*.mrpack")
+	if err != nil {
+		return "", err
+	}
+	out := f.Name()
+	f.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	err = custompack.ConvertPackwizToMrpack(ctx, packURL, out, custompack.NewCurseForgeClient(), func(p custompack.PackwizProgress) {
+		a.emit("packwiz:progress", p)
+	})
+	if err != nil {
+		_ = os.Remove(out)
+		return "", err
+	}
+	return out, nil
+}

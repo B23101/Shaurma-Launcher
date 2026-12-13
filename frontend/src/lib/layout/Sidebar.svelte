@@ -16,7 +16,7 @@
   import { safeFolderIcon } from '../packs/folderMeta'
   import { App, on } from '../wails'
   import { toast } from '../ui/toast.svelte'
-  import { aiBusyLabel } from '../packs/aiAgentEdit.svelte'
+  import { aiBusyLabel } from '../aiagent/aiAgentEdit.svelte'
   import type { Account, BuildView, ServerView, LaunchProgress, PackFolder, SocialConn, SocialFriend, SocialPresenceEvent, SocialState } from '../types'
   import appIcon from '../../assets/images/appicon.png'
 
@@ -418,7 +418,7 @@
       </div>
       <div class="logo-text">
         <span class="logo-title">Shaurma</span>
-        <span class="logo-sub">LAUNCHER</span>
+        <span class="logo-sub" aria-label="LAUNCHER">{#each 'LAUNCHER'.split('') as ch}<span aria-hidden="true">{ch}</span>{/each}</span>
       </div>
     </div>
 
@@ -534,7 +534,7 @@
               {:else if othersRunning.length}
                 <span class="sp-heads" use:launcherTip={othersRunning.map(o => o.username).join(', ')}>
                   {#each othersRunning as o (o.id)}
-                    <img src={headFor(o.uuid)} alt="" use:launcherTip={o.username} />
+                    <img src={headFor(o.uuid)} alt="" />
                   {/each}
                 </span>
               {:else}
@@ -707,7 +707,7 @@
               {:else if othersRunning.length}
                 <span class="sp-heads" use:launcherTip={othersRunning.map(o => o.username).join(', ')}>
                   {#each othersRunning as o (o.id)}
-                    <img src={headFor(o.uuid)} alt="" use:launcherTip={o.username} />
+                    <img src={headFor(o.uuid)} alt="" />
                   {/each}
                 </span>
               {:else}

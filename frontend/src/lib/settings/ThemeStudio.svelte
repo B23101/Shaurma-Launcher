@@ -330,7 +330,7 @@
   .ts-ctl { display: flex; align-items: center; gap: 8px; flex: none; }
   .ts-ctl.wide { min-width: 190px; }
   .ts-chip { position: relative; width: 30px; height: 30px; border-radius: 9px; cursor: pointer; border: 1px solid var(--border-hi); overflow: hidden; flex: none; }
-  .ts-row.auto .ts-chip { border-style: dashed; }
+  .ts-row.auto .ts-chip { border-style: solid; }
   .ts-chip input { position: absolute; inset: -6px; width: 44px; height: 44px; opacity: 0; cursor: pointer; }
   .ts-hex {
     width: 90px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-input);

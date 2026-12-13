@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"shaurma-gameprocess"
 )
 
 const startupGraceDelay = 700 * time.Millisecond
@@ -75,6 +76,9 @@ func dispatchFriendLinkToBackend() {
 // revealFromSecondInstance — користувач запустив лаунчер ще раз, поки працює перший екземпляр («у фоні»/в трей).
 func revealFromSecondInstance() {
 	startBackground = false
+	if getWindow("main") == nil && backendModule != nil && current == backendModule && !quitting.Load() {
+		createMainWindow()
+	}
 	if getWindow("main") != nil {
 		windowOp("main", "show")
 		windowOp("main", "unminimise")
@@ -83,8 +87,13 @@ func revealFromSecondInstance() {
 		backendDispatch("window:reveal", "")
 		return
 	}
-	if getWindow(splashWindowID) != nil {
-		windowOp(splashWindowID, "show")
+	for _, id := range []string{"fatal-error", splashWindowID} {
+		if win := getWindow(id); win != nil {
+			windowOp(id, "show")
+			windowOp(id, "unminimise")
+			forceForeground(win)
+			break
+		}
 	}
 	backendDispatch("window:reveal", "")
 }
@@ -201,6 +210,7 @@ func dispatchLaunchToBackend() {
 
 // main — життєвий цикл:.
 func main() {
+	gameprocess.HandleHelper()
 	handleP2PFirewallCommand()
 	handleAIStartCommand()
 	initCrashLog()
@@ -309,6 +319,8 @@ func main() {
 		},
 		OnShutdown: shutdownShell,
 	})
+
+	applyFlatpakAppID()
 
 	applyAppIcon(app)
 

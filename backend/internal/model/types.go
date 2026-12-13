@@ -166,6 +166,21 @@ type Settings struct {
 	MaxRetries             int `json:"maxRetries"`
 	HTTPTimeoutSec         int `json:"httpTimeoutSec"`
 
+	ProxyMode     string `json:"proxyMode"`
+	ProxyHost     string `json:"proxyHost"`
+	ProxyPort     int    `json:"proxyPort"`
+	ProxyUser     string `json:"proxyUser"`
+	ProxyPassword string `json:"proxyPassword"`
+
+	UseGameMode     bool `json:"useGameMode"`
+	UseMangoHud     bool `json:"useMangoHud"`
+	UseZink         bool `json:"useZink"`
+	UseSystemGLFW   bool `json:"useSystemGLFW"`
+	UseSystemOpenAL bool `json:"useSystemOpenAL"`
+
+	VisualVMPath  string `json:"visualVMPath"`
+	JProfilerPath string `json:"jprofilerPath"`
+
 	PreLaunchCommand string `json:"preLaunchCommand"`
 	WrapperCommand   string `json:"wrapperCommand"`
 	PostExitCommand  string `json:"postExitCommand"`

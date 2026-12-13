@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"shaurma-launcher-backend/internal/netproxy"
 	"slices"
 	"strings"
 	"sync"
@@ -28,7 +29,7 @@ func NewModrinthClient() *ModrinthClient {
 		client: &http.Client{
 			Timeout: 30 * time.Second,
 			Transport: &http.Transport{
-				Proxy:                 http.ProxyFromEnvironment,
+				Proxy:                 netproxy.Func,
 				ForceAttemptHTTP2:     true,
 				MaxIdleConns:          64,
 				MaxIdleConnsPerHost:   32,

@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"shaurma-launcher-backend/internal/shaurmaid"
 	"shaurma-launcher-backend/internal/social"
 )
 
@@ -22,7 +24,7 @@ func (a *App) currentSocialIdent() socialIdent {
 	if sanitizeIdentityID(acc.ID) == "" {
 		return socialIdent{}
 	}
-	if _, ok := a.shaurmaCell(acc.ID); !ok {
+	if _, err := a.shaurmaManager().CellState(acc.ID); err != nil && !errors.Is(err, shaurmaid.ErrStorageUnavailable) {
 		return socialIdent{}
 	}
 	return socialIdent{key: "cell-" + acc.ID, launcherID: acc.ID}
@@ -75,8 +77,12 @@ func (a *App) p2pIdentity() (string, string, error) {
 	if id.key == "" {
 		return "", "", errors.New("P2P доступний лише з акаунтом Шаурми — створіть його для цього акаунта")
 	}
-	c, ok := a.shaurmaCell(id.launcherID)
-	if !ok || c.AccountID == "" || strings.TrimSpace(c.Nickname) == "" {
+	c, cerr := a.shaurmaManager().CellState(id.launcherID)
+	if errors.Is(cerr, shaurmaid.ErrStorageUnavailable) {
+		// Акаунт є, але сховище зараз не читається: просити створити новий — хибно й шкідливо.
+		return "", "", errors.New("не вдалося прочитати збережений акаунт Шаурми (сховище тимчасово недоступне) — акаунт не втрачено, перезапустіть лаунчер і спробуйте ще раз")
+	}
+	if cerr != nil || c.AccountID == "" || strings.TrimSpace(c.Nickname) == "" {
 		return "", "", errors.New("акаунт Шаурми пошкоджений — створіть його знову")
 	}
 	return c.AccountID, strings.TrimSpace(c.Nickname), nil
@@ -88,7 +94,21 @@ func (a *App) p2pAuth() (string, string) {
 	if id.key == "" {
 		return "", ""
 	}
-	tok, err := a.shaurmaToken(id.launcherID)
+	// Разовий збій мережі не має лишати запит до лобі без токена (сервер відповів би 401, і це виглядало б як «немає акаунта»).
+	var tok string
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 700 * time.Millisecond)
+		}
+		tok, err = a.shaurmaToken(id.launcherID)
+		if err == nil && tok != "" {
+			break
+		}
+		if err != nil && err.Error() != "social:network" {
+			break
+		}
+	}
 	if err != nil || tok == "" {
 		return "", ""
 	}

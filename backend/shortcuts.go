@@ -140,7 +140,7 @@ func (a *App) shortcutIconsDir() string {
 
 // shortcutIconPath — де має лежати .ico збірки.
 func (a *App) shortcutIconPath(packID string) string {
-	return filepath.Join(a.shortcutIconsDir(), packID+".ico")
+	return filepath.Join(a.shortcutIconsDir(), packID+shortcutIconExt)
 }
 
 // legacyShortcutIconPath — де .ico лежав у старих версіях (cache/shortcuts).
@@ -174,7 +174,11 @@ func (a *App) existingShortcutIcon(packID string) string {
 // ensureShortcutIcon готує .ico іконки збірки в постійній теці (shortcutIconsDir).
 func (a *App) ensureShortcutIcon(packID string) string {
 	if png, ok := a.packIconPNG(packID); ok {
-		if ico, err := shortcuts.PNGToICO(png); err == nil {
+		ico, err := png, error(nil)
+		if shortcutIconExt == ".ico" {
+			ico, err = shortcuts.PNGToICO(png)
+		}
+		if err == nil {
 			if err := os.MkdirAll(a.shortcutIconsDir(), 0755); err == nil {
 				path := a.shortcutIconPath(packID)
 				if atomicfile.WriteFile(path, ico, 0o644) == nil {
@@ -244,7 +248,7 @@ func (a *App) discoverShortcuts(reg shortcutRegistry) bool {
 			continue
 		}
 		for _, de := range entries {
-			if de.IsDir() || !strings.EqualFold(filepath.Ext(de.Name()), ".lnk") {
+			if de.IsDir() || !strings.EqualFold(filepath.Ext(de.Name()), shortcutFileExt) {
 				continue
 			}
 			path := filepath.Join(dir, de.Name())
@@ -391,7 +395,7 @@ func (a *App) CreateShortcut(packID string, opts ShortcutOptions) (DesktopShortc
 			lnkName = pid
 		}
 	}
-	lnkName += ".lnk"
+	lnkName += shortcutFileExt
 	lnkPath := filepath.Join(targetDir, lnkName)
 
 	reg := a.loadShortcutRegistry()
@@ -499,7 +503,7 @@ func (a *App) updateDesktopShortcut(packID string) error {
 			newName = pid
 		}
 	}
-	newName += ".lnk"
+	newName += shortcutFileExt
 	newPath := filepath.Join(filepath.Dir(oldPath), newName)
 
 	if newName != oldName && newPath != oldPath {

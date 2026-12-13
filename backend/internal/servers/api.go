@@ -963,6 +963,11 @@ func (a *API) HasRunningServers() bool {
 	return len(a.manager.running) > 0
 }
 
+// RunningServerIDs — запущені сервери (для вікна зупинки при виході).
+func (a *API) RunningServerIDs() []string {
+	return a.manager.RunningIDs()
+}
+
 // StopAllServers зупиняє всі запущені сервери (graceful).
 func (a *API) StopAllServers() {
 	a.manager.StopAll()

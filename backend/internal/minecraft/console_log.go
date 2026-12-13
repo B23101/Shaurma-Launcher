@@ -4,11 +4,11 @@ import (
 	"bufio"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"shaurma-launcher-backend/internal/crashguard"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ConsoleLogName — ім'я файлу з виводом гри в теці logs/ збірки.
@@ -84,11 +84,20 @@ func TailFile(path string, waitForFile time.Duration, stop <-chan struct{}, onLi
 
 // emitLine віддає накопичений рядок, прибираючи хвостовий \r (Windows CRLF), і скидає накопичувач.
 func emitLine(sb *strings.Builder, onLine func(string)) {
-	line := strings.TrimSuffix(sb.String(), "\r")
+	line := decodeConsoleLine(strings.TrimSuffix(sb.String(), "\r"))
 	sb.Reset()
+	if isAuthlibHTTPWarning(line) {
+		return
+	}
 	if onLine != nil {
 		onLine(line)
 	}
+}
+
+// isAuthlibHTTPWarning — попередження authlib-injector про HTTP. Скінова служба працює через локальний
+// loopback-проксі, тому воно не стосується безпеки і лише засмічує консоль.
+func isAuthlibHTTPWarning(line string) bool {
+	return strings.Contains(line, "[authlib-injector] [WARNING] You are using HTTP protocol")
 }
 
 // openWithWait відкриває файл на читання, за потреби чекаючи його появи.
@@ -116,19 +125,26 @@ type procExit struct {
 	code int
 }
 
-func newProcExit(cmd *exec.Cmd) *procExit {
+func newProcExit(proc *os.Process) *procExit {
 	pe := &procExit{done: make(chan struct{})}
 	go func() {
 		defer crashguard.Recover("newProcExit")
-		code := 0
-		if err := cmd.Wait(); err != nil {
-			var ee *exec.ExitError
-			if errors.As(err, &ee) {
-				code = ee.ExitCode()
-			}
+		code := -1
+		if state, err := proc.Wait(); err == nil {
+			code = state.ExitCode()
 		}
 		pe.code = code
 		close(pe.done)
 	}()
 	return pe
+}
+
+// decodeConsoleLine виправляє рядки не в UTF-8. Частина виводу (напр. authlib-injector) Java пише в системному
+// кодуванні Windows (cp1251), і без перекодування шлях «Нова збірка» у консолі лаунчера стає «����� ���������».
+// Коректний UTF-8 лишається без змін.
+func decodeConsoleLine(line string) string {
+	if utf8.ValidString(line) {
+		return line
+	}
+	return decodeNativeConsole(line)
 }

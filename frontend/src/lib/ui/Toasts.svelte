@@ -29,7 +29,11 @@
     {#each toasts as t (t.id)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
       <div class="toast toast-{t.kind}" role="status" onclick={() => dismissToast(t.id)}>
-        <span class="toast-ico"><i class="ti {icons[t.kind] ?? 'ti-info-circle'}"></i></span>
+        {#if t.avatar}
+          <img class="toast-av" src={t.avatar} alt="" draggable="false" />
+        {:else}
+          <span class="toast-ico"><i class="ti {icons[t.kind] ?? 'ti-info-circle'}"></i></span>
+        {/if}
         <span class="toast-msg">{t.message}</span>
         {#if t.kind === 'error' || t.kind === 'warn'}
           <button
@@ -91,6 +95,10 @@
     animation: toastPop .45s cubic-bezier(.34, 1.56, .64, 1) backwards .1s;
   }
   @keyframes toastPop { from { transform: scale(.4); opacity: 0 } }
+  .toast-av {
+    flex-shrink: 0; width: 30px; height: 30px; border-radius: 8px; image-rendering: pixelated;
+    animation: toastPop .45s cubic-bezier(.34, 1.56, .64, 1) backwards .1s;
+  }
   .toast .toast-msg { min-width: 0; }
   .toast .toast-x { margin-left: auto; color: var(--text-dim); font-size: 13px; flex-shrink: 0; }
   .toast-act {
@@ -125,5 +133,5 @@
   .toast-warn .toast-ico { color: var(--yellow); background: rgba(234, 179, 8, .15); }
   .toast-info .toast-ico { color: var(--blue); background: rgba(59, 130, 246, .15); }
   @keyframes toastIn { from { opacity: 0; transform: translateX(44px); } to { opacity: 1; transform: translateX(0); } }
-  @media (prefers-reduced-motion: reduce) { .toast, .toast-ico { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .toast, .toast-ico, .toast-av { animation: none; } }
 </style>

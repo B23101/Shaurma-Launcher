@@ -9,6 +9,8 @@
   let report = $state<P2PNetworkReport | null>(null)
   let error = $state('')
   let repaired = $state(false)
+  let blockedMode = $state(false)
+  let appsOpened = $state(false)
   let notified = false
 
   async function diagnose() {
@@ -18,10 +20,12 @@
     catch { error = 'p2p_repair_unavailable' }
     finally { busy = false }
   }
-  function show(manual = false) {
+  function show(manual = false, blocked = false) {
     if (open || (!manual && notified)) return
     notified = true
     open = true
+    blockedMode = blocked
+    appsOpened = false
     repaired = false
     report = null
     void diagnose()
@@ -38,15 +42,21 @@
       try { report = await App.DiagnoseP2PNetwork() } catch { }
     } finally { busy = false }
   }
+  async function openApps() {
+    error = ''
+    try { await App.OpenWindowsFirewallApps(); appsOpened = true }
+    catch { error = 'p2p_repair_unavailable' }
+  }
   onMount(() => {
     const failed = () => show()
     const manual = () => show(true)
+    const blocked = () => show(true, true)
     const shareFailed = (v: { error?: string }) => {
       if (v?.error && /timeout|deadline|network|connection|dial tcp|мереж|з'єднан|з’єднан/i.test(v.error)) show()
     }
     window.addEventListener('p2p-network-failure', failed)
     window.addEventListener('p2p-network-settings', manual)
-    const off = [on('p2p:network_failure', failed), on('share:in', shareFailed), on('share:out', shareFailed)]
+    const off = [on('p2p:network_failure', failed), on('p2p:firewall_blocked', blocked), on('share:in', shareFailed), on('share:out', shareFailed)]
     return () => {
       window.removeEventListener('p2p-network-failure', failed)
       window.removeEventListener('p2p-network-settings', manual)
@@ -68,7 +78,7 @@
 
 <UiModal {open} title={t('p2p.network.title')} icon="ti-network" color="var(--orange)" locked={busy} onclose={() => open = false}>
   <div class="pn" aria-live="polite">
-    <div class="pn-intro"><i class="ti ti-info-circle"></i><span>{t('p2p.network.intro')}</span></div>
+    <div class="pn-intro"><i class="ti ti-info-circle"></i><span>{t(blockedMode ? 'p2p.network.introBlocked' : 'p2p.network.intro')}</span></div>
 
     {#if busy && !report}
       <div class="pn-row busy">
@@ -85,7 +95,9 @@
           t('p2p.network.row.control'),
           t('p2p.network.control.' + report.control),
         )}
-        {#if report.blocked || report.policyRestricted}
+        {#if report.blocked && !report.policyRestricted}
+          {@render row('bad', 'ti-shield-x', t('p2p.network.row.rules'), t('p2p.network.blocked'), appsOpened ? t('p2p.network.appsOpened') : '')}
+        {:else if report.blocked || report.policyRestricted}
           {@render row('bad', 'ti-shield-x', t('p2p.network.row.rules'), t('p2p.network.restricted'))}
         {:else if !report.supported}
           {@render row('muted', 'ti-shield-question', t('p2p.network.row.rules'), t('p2p.network.unsupported'))}
@@ -105,7 +117,9 @@
     <button class="btn btn-ghost" disabled={busy} onclick={diagnose}>
       <i class="ti {busy ? 'ti-loader-2 spin' : 'ti-refresh'}"></i> {t('p2p.network.check')}
     </button>
-    {#if report?.supported && !report.configured && !report.blocked && !report.policyRestricted}
+    {#if report?.supported && report.blocked && !report.policyRestricted}
+      <button class="btn btn-primary" disabled={busy} onclick={openApps}><i class="ti ti-external-link"></i> {t('p2p.network.openApps')}</button>
+    {:else if report?.supported && !report.configured && !report.blocked && !report.policyRestricted}
       <button class="btn btn-primary" disabled={busy} onclick={repair}><i class="ti ti-shield-check"></i> {t('p2p.network.repair')}</button>
     {/if}
   {/snippet}

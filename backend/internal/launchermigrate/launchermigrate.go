@@ -19,6 +19,12 @@ func (k LauncherKind) DisplayName() string {
 		return "Modrinth App"
 	case LauncherCurseForge:
 		return "CurseForge"
+	case LauncherATLauncher:
+		return "ATLauncher"
+	case LauncherFTB:
+		return "FTB App"
+	case LauncherTechnic:
+		return "Technic Launcher"
 	default:
 		return string(k)
 	}

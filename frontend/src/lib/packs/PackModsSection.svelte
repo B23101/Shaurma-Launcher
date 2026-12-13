@@ -201,14 +201,27 @@
   }
   function closeRowMenu() { menuFor = '' }
 
-  // Клік по іконці/назві мода → сторінка мода в Браузері контенту.
-  function openModPage(m: ModEntry) {
-    if (!onOpenModPage) return
-    if (!m.projectId || !m.source || m.source === 'unknown') return
-    onOpenModPage(m.source, m.projectId)
+  // Клік по іконці/назві мода → сторінка мода в Браузері контенту. Якщо фонова перевірка ще не знайшла проєкт — шукаємо його зараз (як «Отримати посилання»).
+  let openingPage = $state('')
+  async function openModPage(m: ModEntry) {
+    if (!onOpenModPage || openingPage) return
+    if (m.projectId && m.source && m.source !== 'unknown') {
+      onOpenModPage(m.source, m.projectId)
+      return
+    }
+    openingPage = m.fileName
+    try {
+      const ref = await App.GetModProjectRef(packId, m.fileName, mcVersion, loader)
+      if (ref?.projectId && ref.source) onOpenModPage(ref.source, ref.projectId)
+      else toast(t('mods.copyLinkFailed'), 'info')
+    } catch (e: any) {
+      toast(t('error.withMessage', { message: e }), 'error')
+    } finally {
+      openingPage = ''
+    }
   }
   function isModPageClickable(m: ModEntry): boolean {
-    return !!onOpenModPage && !!m.projectId && !!m.source && m.source !== 'unknown'
+    return !!onOpenModPage
   }
 
   let importing = $state(false)
@@ -1905,7 +1918,7 @@
   .suggest-mod-card {
     display: flex; align-items: center; gap: 12px;
     padding: 10px 12px; border-radius: var(--r-md);
-    background: var(--bg-panel); border: 1px dashed var(--border-hi);
+    background: var(--bg-panel); border: 1px solid var(--border);
   }
   .suggest-mod-icon {
     width: 32px; height: 32px; border-radius: var(--r-sm);
@@ -2101,7 +2114,7 @@
 
   .mods-dropzone { position: relative; border-radius: var(--r-md); transition: background .15s; }
   .mods-dropzone.drag {
-    background: rgba(255,138,0,.06); outline: 2px dashed rgba(255,138,0,.5); outline-offset: 4px;
+    background: rgba(255,138,0,.06); outline: 2px solid rgba(255,138,0,.5); outline-offset: 4px;
   }
 
   :global(.ui-body.ver-modal-body) {

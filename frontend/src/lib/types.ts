@@ -89,6 +89,18 @@ export interface Settings {
   maxConcurrentDownloads: number
   maxRetries: number
   httpTimeoutSec: number
+  proxyMode?: 'system' | 'none' | 'http' | 'socks5'
+  proxyHost?: string
+  proxyPort?: number
+  proxyUser?: string
+  proxyPassword?: string
+  useGameMode?: boolean
+  useMangoHud?: boolean
+  useZink?: boolean
+  useSystemGLFW?: boolean
+  useSystemOpenAL?: boolean
+  visualVMPath?: string
+  jprofilerPath?: string
 
   preLaunchCommand: string
   wrapperCommand: string
@@ -1366,7 +1378,7 @@ export interface RunningAccount {
 }
 
 // Стадії ensure-Java/ensure-Loader/worker-перевірки перед стартом процесу гри — не плутати з BuildProgress (той про якання файлів модпаку).
-export type LaunchStage = 'checking' | 'worker_update' | 'java' | 'loader' | 'done' | ''
+export type LaunchStage = 'checking' | 'worker_update' | 'java' | 'loader' | 'starting' | 'done' | ''
 
 export interface LaunchProgress {
   instanceId: string
@@ -2978,6 +2990,15 @@ export interface VoiceSolution {
   bindAddr?: string
 }
 export interface P2PUDPStats { sessions: number; active: number; pktsOut: number; pktsIn: number }
+export interface P2PVoiceProbe { checked: boolean; at: number; listening: boolean; port?: string; detail?: string; closedSec?: number }
+export interface P2PVoiceGuest {
+  guestIp: string
+  remoteAddr?: string
+  connectedAt: number
+  state: 'ok' | 'silent' | 'no-udp'
+  pktsOut: number
+  pktsIn: number
+}
 export interface P2PHostLive {
   active: boolean
   subdomain: string
@@ -2996,6 +3017,8 @@ export interface P2PHostLive {
   udpPort?: string
   udpError?: string
   udp: P2PUDPStats
+  voiceProbe?: P2PVoiceProbe
+  voiceGuests?: P2PVoiceGuest[]
   self: { checked: boolean; ok: boolean; at: number; problem?: string }
 }
 export interface P2PVoiceState {
@@ -3005,6 +3028,8 @@ export interface P2PVoiceState {
   saved: boolean
   enabled: boolean
   customPort: number
+  voiceLimit: number
+  maxPlayers: number
   voice: {
     solutions: VoiceSolution[]
     autoPort: number

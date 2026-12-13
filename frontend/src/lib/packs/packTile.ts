@@ -27,7 +27,7 @@ export function packIconSrc(icon: string | undefined): string {
 // Клас кольору кнопки: під час качки — жовта «пауза», на паузі — зелена «продовжити» (як у кнопки «Грати»).
 export function glowClass(bv: BuildView, lp?: LaunchProgress | null): string {
   if (lp && !lp.done) {
-    if (lp.stage === 'java' || lp.stage === 'loader') return 'glow-red'
+    if (lp.stage === 'java' || lp.stage === 'loader' || lp.stage === 'starting') return 'glow-red'
     if (lp.stage === 'worker_update') return 'glow-blue'
     return ''
   }

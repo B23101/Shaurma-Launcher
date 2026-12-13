@@ -273,12 +273,27 @@
   }
 
   // Відкрити сторінку проєкту (якщо є projectId та source).
+  // Файл ще не розпізнано фоновою перевіркою — шукаємо проєкт у момент кліку.
   function isPageClickable(e: ContentFileEntry) {
-    return !!onOpenModPage && !!e.projectId && !!e.source && e.source !== 'unknown'
+    return !!onOpenModPage && !e.isDir
   }
-  function openProjectPage(e: ContentFileEntry) {
-    if (!onOpenModPage || !e.projectId || !e.source) return
-    onOpenModPage(e.source, e.projectId)
+  let openingPage = $state('')
+  async function openProjectPage(e: ContentFileEntry) {
+    if (!onOpenModPage || openingPage) return
+    if (e.projectId && e.source && e.source !== 'unknown') {
+      onOpenModPage(e.source, e.projectId)
+      return
+    }
+    openingPage = e.fileName
+    try {
+      const ref = await App.GetContentProjectRef(packId, activeTab.contentDir, e.fileName, mcVersion)
+      if (ref?.projectId && ref.source) onOpenModPage(ref.source, ref.projectId)
+      else toast(t('content.noLink'), 'info')
+    } catch (ex: any) {
+      toast(t('error.withMessage', { message: ex }), 'error')
+    } finally {
+      openingPage = ''
+    }
   }
 
   // Імпорт файлів (діалог + drag&drop).
@@ -927,7 +942,7 @@
   .ct-dropzone { position: relative; border-radius: var(--r-md); transition: background .15s; }
   .ct-dropzone.drag {
     background: color-mix(in srgb, var(--ct-c) 6%, transparent);
-    outline: 2px dashed color-mix(in srgb, var(--ct-c) 50%, transparent);
+    outline: 2px solid color-mix(in srgb, var(--ct-c) 50%, transparent);
     outline-offset: 4px;
   }
 

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -86,10 +85,7 @@ func (a *App) OpenPackFolder(packID string) error {
 
 // openPathInExplorer відкриває теку у системному файловому менеджері (Провідник Windows).
 func openPathInExplorer(dir string) error {
-	if runtime.GOOS == "windows" {
-		return exec.Command("explorer", dir).Start()
-	}
-	return xdgOpen(dir)
+	return openDirInExplorer(dir)
 }
 
 // OpenInstancesFolder відкриває теку ЗІ всіма збірками (installations/) у системному файловому менеджері.

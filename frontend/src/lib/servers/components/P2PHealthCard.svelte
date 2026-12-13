@@ -23,6 +23,8 @@
   let busy = $state(false)
   let customDraft = $state('')
   let customOpen = $state(false)
+  let limitDraft = $state('')
+  let limitOpen = $state(false)
   let seq = 0
 
   async function load(force = false) {
@@ -33,6 +35,7 @@
       if (my !== seq) return
       st = next
       if (!customOpen) customDraft = next.customPort > 0 ? String(next.customPort) : ''
+      if (!limitOpen) limitDraft = next.voiceLimit > 0 ? String(next.voiceLimit) : ''
     } catch { }
   }
 
@@ -54,6 +57,25 @@
       toast(p2pErr(e), 'error')
       await load(true)
     } finally { busy = false }
+  }
+
+  async function setLimit(limit: number) {
+    if (busy || !serverId) return
+    busy = true
+    seq++
+    try {
+      st = await App.P2PSetVoiceLimit(serverId, limit)
+      limitOpen = false
+      limitDraft = st.voiceLimit > 0 ? String(st.voiceLimit) : ''
+    } catch (e: any) {
+      toast(p2pErr(e), 'error')
+      await load(true)
+    } finally { busy = false }
+  }
+  function applyLimit() {
+    const n = Number(limitDraft)
+    if (!Number.isInteger(n) || n < 1 || n > 10000) { toast(t('servers.p2p.health.badLimit'), 'error'); return }
+    void setLimit(n)
   }
 
   function toggleVoice() { if (st) void setVoice(!st.enabled, st.customPort) }
@@ -111,6 +133,23 @@
       </button>
     </div>
 
+    {#if st.host.active && st.enabled && (st.host.voiceGuests?.length ?? 0) > 0}
+      <div class="phc-players">
+        <div class="phc-ptitle">{t('servers.p2p.health.playersNow')}</div>
+        <ul class="phc-plist">
+          {#each st.host.voiceGuests ?? [] as g (g.guestIp)}
+            <li class="phc-pitem">
+              <span class="phc-pip mono">{g.guestIp}</span>
+              <span class="phc-pstate ps-{g.state}">{t(`servers.p2p.health.guest.${g.state}`)}</span>
+              {#if g.pktsOut || g.pktsIn}
+                <span class="phc-ppk">{g.pktsOut} → · {g.pktsIn} ←</span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+
     {#if showChecks.length}
       <ul class="phc-list">
         {#each showChecks as c (c.id)}
@@ -164,7 +203,24 @@
               onfocus={() => (customOpen = true)} onchange={applyCustom} aria-label={t('servers.p2p.udp.portLabel')} />
           {/if}
         </div>
-        
+
+        <div class="phc-port">
+          <span class="phc-vd">{t('servers.p2p.health.limit')}:</span>
+          <button class="phc-chip" class:on={st.voiceLimit === 0 && !limitOpen} type="button" disabled={busy} onclick={() => setLimit(0)}>
+            {t('servers.p2p.health.auto')} · {st.maxPlayers}
+          </button>
+          <button class="phc-chip" class:on={st.voiceLimit > 0 || limitOpen} type="button" disabled={busy} onclick={() => (limitOpen = true)}>
+            {t('servers.p2p.health.custom')}
+          </button>
+          {#if limitOpen || st.voiceLimit > 0}
+            <NumberInput style="width:88px" class="input mono phc-input" min="1" max="10000" bind:value={limitDraft}
+              onfocus={() => (limitOpen = true)} onchange={applyLimit} aria-label={t('servers.p2p.health.limit')} />
+          {/if}
+          <button class="phc-chip" class:on={st.voiceLimit < 0 && !limitOpen} type="button" disabled={busy} onclick={() => setLimit(-1)}>
+            {t('servers.p2p.health.limitOff')}
+          </button>
+        </div>
+
         <div class="phc-exposure"><i class="ti ti-alert-triangle"></i><span>{t('servers.p2p.health.exposure')}</span></div>
       {/if}
     </div>
@@ -200,6 +256,14 @@
   .phc-fix:hover { filter: brightness(1.08); }
   .phc-fix:disabled { opacity: .55; cursor: default; }
 
+  .phc-players { display: flex; flex-direction: column; gap: 6px; }
+  .phc-ptitle { font: 600 10.5px/1.2 var(--font-ui); color: var(--text-mute); text-transform: uppercase; letter-spacing: .04em; }
+  .phc-plist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .phc-pitem { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-radius: 9px; background: var(--bg-input); font: 500 11.5px/1.2 var(--font-ui); }
+  .phc-pip { color: var(--text); }
+  .phc-pstate { font-weight: 600; white-space: nowrap; }
+  .ps-ok { color: #22c55e; } .ps-silent { color: #f59e0b; } .ps-no-udp { color: #ef4444; }
+  .phc-ppk { margin-left: auto; color: var(--text-mute); font: 500 10.5px/1.2 var(--font-mono, ui-monospace, monospace); white-space: nowrap; }
   .phc-voice { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
   .phc-vrow { display: flex; align-items: center; gap: 12px; }
   .phc-vtxt { flex: 1; min-width: 0; }

@@ -129,6 +129,7 @@ export interface P2PNetworkReport {
 export const App = {
   DiagnoseP2PNetwork: (): Promise<P2PNetworkReport> => call('DiagnoseP2PNetwork'),
   RepairP2PNetwork: (): Promise<P2PNetworkReport> => call('RepairP2PNetwork'),
+  OpenWindowsFirewallApps: (): Promise<void> => call('OpenWindowsFirewallApps'),
   AwaitMSLogin: (): Promise<SignInResult> => call('AwaitMSLogin'),
   SignInGoogle: (): Promise<SignInResult> => call('SignInGoogle'),
   CompleteSignIn: (nickname: string): Promise<SignInResult> => call('CompleteSignIn', nickname),
@@ -393,6 +394,7 @@ export const App = {
   UpdateAIGameAgent: (): Promise<any> => call('UpdateAIGameAgent'),
   GetAIAgentActivity: (): Promise<any> => call('GetAIAgentActivity'),
   ClearPackLogs: (): Promise<void> => call('ClearPackLogs'),
+  ReportUIStall: (kind: string, durationMs: number): Promise<void> => call('ReportUIStall', kind, durationMs),
   AppendLauncherError: (source: string, message: string, detail: string): Promise<void> =>
     call('AppendLauncherError', source, message, detail),
   GetLauncherErrors: (): Promise<LauncherErrorEntry[]> => call('GetLauncherErrors'),
@@ -410,6 +412,9 @@ export const App = {
   GetSystemInfo: (): Promise<SystemInfo> => call('GetSystemInfo'),
   GetVersion: (): Promise<string> => call('GetVersion'),
   GetPlatform: (): Promise<string> => call('GetPlatform'),
+  TestProxyConnection: (): Promise<string> => call('TestProxyConnection'),
+  GetProfilerTools: (): Promise<{ visualVM: boolean; jprofiler: boolean }> => call('GetProfilerTools'),
+  ProfileGame: (packID: string, tool: string): Promise<void> => call('ProfileGame', packID, tool),
   CheckNetwork: (): Promise<boolean> => call('CheckNetwork'),
   GetWizardDefaults: (): Promise<SetupProgress> => call('GetWizardDefaults'),
   HideToTray: (): Promise<void> => call('HideToTray'),
@@ -584,6 +589,7 @@ export const App = {
   CancelGameInstall: (instanceId: string): Promise<void> => call('CancelGameInstall', instanceId),
   StopInstance: (instanceID: string): Promise<void> => call('StopInstance', instanceID),
   QuitLauncher: (): Promise<void> => call('QuitLauncher'),
+  ConfirmQuitActive: (): Promise<void> => call('ConfirmQuitActive'),
 
   ListServers: (): Promise<ServerView[]> => call('ListServers'),
   GetServer: (id: string): Promise<ServerView> => call('GetServer', id),
@@ -643,6 +649,8 @@ export const App = {
     call('P2PGetVoiceState', serverId, force),
   P2PSetVoice: (serverId: string, enabled: boolean, customPort = 0): Promise<P2PVoiceState> =>
     call('P2PSetVoice', serverId, enabled, customPort),
+  P2PSetVoiceLimit: (serverId: string, limit: number): Promise<P2PVoiceState> =>
+    call('P2PSetVoiceLimit', serverId, limit),
   P2PStartForServer: (serverId: string): Promise<P2PHostStatus> => call('P2PStartForServer', serverId),
   P2PEnsureAuto: (serverId: string): Promise<void> => call('P2PEnsureAuto', serverId),
   GetP2PUDPPref: (serverId: string): Promise<{ found: boolean; enabled: boolean; port: number }> =>
@@ -748,6 +756,7 @@ export const App = {
   RepairPack: (id: string): Promise<void> => call('RepairPack', id),
   ReinstallPack: (id: string): Promise<void> => call('ReinstallPack', id),
   DetectModpackArchive: (archivePath: string): Promise<DetectedPack> => call('DetectModpackArchive', archivePath),
+  PreparePackwizImport: (packURL: string): Promise<string> => call('PreparePackwizImport', packURL),
   ImportModpackArchive: (archivePath: string, detected: DetectedPack, name: string, color: string, iconSrcPath: string, icon: string): Promise<CustomPack> =>
     call('ImportModpackArchive', archivePath, detected, name, color, iconSrcPath, icon),
   CancelModpackImport: (packID: string): Promise<void> => call('CancelModpackImport', packID),
@@ -944,6 +953,8 @@ export const App = {
     call('InstallContentVersion', packID, contentDir, fileName, opt),
   GetContentFileLink: (packID: string, contentDir: string, fileName: string, mcVersion: string): Promise<string> =>
     call('GetContentFileLink', packID, contentDir, fileName, mcVersion),
+  GetContentProjectRef: (packID: string, contentDir: string, fileName: string, mcVersion: string): Promise<{ source: string; projectId: string }> =>
+    call('GetContentProjectRef', packID, contentDir, fileName, mcVersion),
   RunPackHealthCheck: (packID: string): Promise<HealthCheckReport> =>
     call('RunPackHealthCheck', packID),
   DiagnosePack: (packID: string): Promise<RepairReport> => call('DiagnosePack', packID),

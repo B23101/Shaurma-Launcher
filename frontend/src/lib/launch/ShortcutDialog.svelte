@@ -43,7 +43,7 @@
           }
           const lower = sc.path.toLowerCase()
           if (lower.includes('\\desktop\\') || lower.includes('/desktop/')) location = 'desktop'
-          else if (lower.includes('start menu\\programs') || lower.includes('start menu/programs')) location = 'startmenu'
+          else if (lower.includes('start menu\\programs') || lower.includes('start menu/programs') || lower.includes('/.local/share/applications/')) location = 'startmenu'
           else { location = 'custom'; customDir = sc.path.replace(/[\\/][^\\/]*$/, '') }
           accountId = sc.accountId || ''
           autoJoinServer = sc.autoJoinServer || ''

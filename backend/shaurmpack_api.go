@@ -13,6 +13,7 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/netproxy"
 	"strings"
 	"sync"
 	"time"
@@ -362,7 +363,7 @@ func validatePackDownloadURL(raw string) error {
 var shaurmpackHTTP = &http.Client{
 	Timeout: 5 * time.Minute,
 	Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy:                 netproxy.Func,
 		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:     true,
 		DisableCompression:    true,

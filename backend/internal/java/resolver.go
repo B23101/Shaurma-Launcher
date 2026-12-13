@@ -1,10 +1,12 @@
 package java
 
 import (
+	"context"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var versionRe = regexp.MustCompile(`version "(\d+)(?:\.(\d+))?`)
@@ -14,7 +16,11 @@ func DetectMajor(javaExe string) int {
 	if javaExe == "" {
 		return 0
 	}
-	out, err := exec.Command(javaExe, "-version").CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, javaExe, "-version")
+	hideConsole(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return 0
 	}

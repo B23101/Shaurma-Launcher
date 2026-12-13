@@ -14,6 +14,7 @@ import (
 	"shaurma-launcher-backend/internal/ai"
 	"shaurma-launcher-backend/internal/api"
 	"shaurma-launcher-backend/internal/custompack"
+	"shaurma-launcher-backend/internal/gtranslate"
 	"shaurma-launcher-backend/internal/model"
 )
 
@@ -69,7 +70,7 @@ func (a *App) TranslateBrowserProject(source, projectID, lang string) (BrowserTr
 	if lang == "" {
 		lang = "uk"
 	}
-	cacheKey := fmt.Sprintf("v2-%s-%s-%s", cacheKeySafe(source), cacheKeySafe(projectID), cacheKeySafe(lang))
+	cacheKey := fmt.Sprintf("v3-%s-%s-%s", cacheKeySafe(source), cacheKeySafe(projectID), cacheKeySafe(lang))
 
 	if st := a.cfg.Store(); st != nil {
 		if e, ok, err := st.GetAICache(cacheKey); err == nil && ok {
@@ -86,14 +87,18 @@ func (a *App) TranslateBrowserProject(source, projectID, lang string) (BrowserTr
 		return BrowserTranslation{}, fmt.Errorf("не вдалося отримати проєкт для перекладу: %w", err)
 	}
 
-	if a.groqAPIKeyResolved() == "" {
-		return BrowserTranslation{}, fmt.Errorf("ШІ-ключ (Groq) не вбудовано у цю збірку лаунчера — переклад недоступний. Додайте ключ у Налаштуваннях або передайте -GroqApiKey при збірці")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	desc, body, err := a.groqClient().TranslateDescription(ctx, langNameForAI(lang), detail.Description, detail.Body)
+	// Google Translate first: free, keyless and fast; the AI translator stays as a fallback.
+	desc, body, err := googleTranslateProject(lang, detail.Description, detail.Body)
 	if err != nil {
-		return BrowserTranslation{}, fmt.Errorf("ШІ-переклад не вдався: %w", err)
+		if a.groqAPIKeyResolved() == "" {
+			return BrowserTranslation{}, fmt.Errorf("переклад не вдався: %w", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		desc, body, err = a.groqClient().TranslateDescription(ctx, langNameForAI(lang), detail.Description, detail.Body)
+		if err != nil {
+			return BrowserTranslation{}, fmt.Errorf("переклад не вдався: %w", err)
+		}
 	}
 	if body == "" {
 		body = detail.Body
@@ -121,6 +126,20 @@ func (a *App) TranslateBrowserProject(source, projectID, lang string) (BrowserTr
 		}
 	}
 	return res, nil
+}
+
+func googleTranslateProject(lang, description, body string) (string, string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	desc, err := gtranslate.Text(ctx, description, lang)
+	if err != nil {
+		return "", "", err
+	}
+	out, err := gtranslate.Markdown(ctx, body, lang)
+	if err != nil {
+		return "", "", err
+	}
+	return desc, out, nil
 }
 
 // GetBrowserProjectReview генерує відгук про проєкт.

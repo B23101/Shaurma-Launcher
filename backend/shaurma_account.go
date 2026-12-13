@@ -24,7 +24,7 @@ import (
 )
 
 var (
-	shaurmaMgrOnce sync.Once
+	shaurmaMgrMu   sync.Mutex
 	shaurmaMgr     *shaurmaid.Manager
 	shaurmaHW      = shaurmaid.NewHWIDGenerator()
 
@@ -71,18 +71,27 @@ func (vpsTransport) Do(ctx context.Context, method, path string, headers map[str
 }
 
 // shaurmaManager — менеджер комірок (ключі лежать у захищеному сховищі ОС: DPAPI на Windows).
+// Невдалу ініціалізацію сховища не запам'ятовуємо: наступний виклик спробує ще раз, інакше разовий збій
+// (зайнятий файл, DPAPI) до перезапуску лаунчера виглядав би як «акаунта Шаурми немає».
 func (a *App) shaurmaManager() *shaurmaid.Manager {
-	shaurmaMgrOnce.Do(func() {
-		st, err := shaurmaid.NewSecureStorage(filepath.Join(a.cfg.Dir(), ".shaurma", "vault"), shaurmaHW)
-		if err != nil {
-			st = deadStorage{}
-		}
-		shaurmaMgr = shaurmaid.NewManager(shaurmaid.Config{
-			HWID: shaurmaHW, Crypto: shaurmaid.NewCrypto(), Storage: st, Transport: vpsTransport{},
-			ClientVersion: appVersion, OSName: shaurmaOSName(), DeviceName: shaurmaDeviceName,
-		})
+	shaurmaMgrMu.Lock()
+	defer shaurmaMgrMu.Unlock()
+	if shaurmaMgr != nil {
+		return shaurmaMgr
+	}
+	st, err := shaurmaid.NewSecureStorage(filepath.Join(a.cfg.Dir(), ".shaurma", "vault"), shaurmaHW)
+	failed := err != nil
+	if failed {
+		st = deadStorage{}
+	}
+	mgr := shaurmaid.NewManager(shaurmaid.Config{
+		HWID: shaurmaHW, Crypto: shaurmaid.NewCrypto(), Storage: st, Transport: vpsTransport{},
+		ClientVersion: appVersion, OSName: shaurmaOSName(), DeviceName: shaurmaDeviceName,
 	})
-	return shaurmaMgr
+	if !failed {
+		shaurmaMgr = mgr
+	}
+	return mgr
 }
 
 type deadStorage struct{}
@@ -90,7 +99,7 @@ type deadStorage struct{}
 func (deadStorage) Put(string, []byte) error {
 	return errors.New("захищене сховище недоступне")
 }
-func (deadStorage) Get(string) ([]byte, error) { return nil, shaurmaid.ErrNotFound }
+func (deadStorage) Get(string) ([]byte, error) { return nil, shaurmaid.ErrStorageUnavailable }
 func (deadStorage) Delete(string) error        { return nil }
 
 func (a *App) shaurmaCell(launcherID string) (*shaurmaid.Cell, bool) {
@@ -169,6 +178,8 @@ func shaurmaSessionErr(err error) error {
 		return social.ErrClockSkew
 	case errors.Is(err, shaurmaid.ErrNoCell):
 		return social.ErrNotLoggedIn
+	case errors.Is(err, shaurmaid.ErrStorageUnavailable):
+		return social.ErrStorageUnavailable
 	case errors.Is(err, shaurmaid.ErrGone):
 		// Локальний акаунт є і підпис валідний, а сервер відповів 401 — проблема на боці сервера.
 		return social.ErrServerRejected
@@ -211,6 +222,10 @@ func (a *App) GetShaurmaAccount() ShaurmaAccountInfo {
 	}
 	if shaurmaHWID() == "" {
 		info.Reason = "no_hwid"
+		return info
+	}
+	if _, err := a.shaurmaManager().CellState(acc.ID); errors.Is(err, shaurmaid.ErrStorageUnavailable) {
+		info.Reason = "storage_unavailable"
 		return info
 	}
 	if c, ok := a.shaurmaCell(acc.ID); ok {
@@ -654,6 +669,9 @@ func (a *App) GetShaurmaProfile() ShaurmaProfile {
 	cell, ok := a.shaurmaCell(acc.ID)
 	if !ok {
 		p.Reason = "no_shaurma_account"
+		if _, err := a.shaurmaManager().CellState(acc.ID); errors.Is(err, shaurmaid.ErrStorageUnavailable) {
+			p.Reason = "storage_unavailable"
+		}
 		return p
 	}
 	p.HasAccount = true

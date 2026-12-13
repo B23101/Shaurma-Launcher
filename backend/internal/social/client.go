@@ -22,6 +22,8 @@ var (
 	ErrBudgetExhausted = errors.New("social:budget_exhausted")
 	// ErrServerRejected — акаунт Шаурми є на цьому ПК, а сервер його не впізнав (401 на свіжий вхід): збій сервера, а не відсутність акаунта.
 	ErrServerRejected error = &sessionErr{code: "server_rejected"}
+	// ErrStorageUnavailable — локальне сховище акаунта Шаурми зараз не читається (не «акаунта немає»).
+	ErrStorageUnavailable = errors.New("social:storage_unavailable")
 	// ErrWrongDevice — сервер каже, що акаунт прив'язаний до іншого ПК.
 	ErrWrongDevice error = &sessionErr{code: "wrong_device"}
 )

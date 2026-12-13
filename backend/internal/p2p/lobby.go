@@ -213,7 +213,7 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 
 	launchlog.Debug(compLobby, "[%s] → %s %s%s тіло=%s токен=%s авторизація=%s", rid, method, c.baseURL, path, bodyLog, maskSecret(c.token), describeAuth(req.Header))
 
-	resp, err := c.hc.Do(req)
+	resp, err := c.doWithRetry(req)
 	if err != nil {
 		wrapped := fmt.Errorf("p2p: запит до lobby: %w", err)
 		launchlog.Error(compLobby, "[%s] ✗ %s %s: ПОМИЛКА ЗАПИТУ за %s: %v | %s  ⇒ %s",

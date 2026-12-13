@@ -70,9 +70,9 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
   `build-launcher.yml` from a commit on `main`. Nothing built outside this repository is signed.
 - Multi-factor authentication is required for everyone with access to this repository and to SignPath.
 - The signed binaries contain no proprietary components. Like other open-source launchers, `backend.dll`
-  embeds public client identifiers of third-party APIs (CurseForge API key, Google OAuth desktop sign-in
-  client); they identify the app, not a user, and grant no access to user data or project infrastructure.
-  No signing keys, tokens of users or server secrets are embedded. Private modpacks are data on a server,
+  embeds the project's own service keys so that features work right after installation (Google sign-in
+  client, CurseForge, and the Gemini/Groq keys for AI helpers). They identify the app, not a user, and give
+  no access to user data or project servers. No signing keys, user tokens or server secrets are embedded. Private modpacks are data on a server,
   not code of the launcher.
 - Linux archives are not Authenticode-signed; they carry GitHub build-provenance attestations instead.
 - Report a suspicious binary through [security reporting](.github/SECURITY.md).
@@ -82,8 +82,8 @@ update manifest (for the launcher). A failure of one does not open the other.
 
 ## Privacy policy
 
-This program does not transfer personal information to other networked systems unless you use a feature that needs it
-(accounts, friends, cloud playtime, mod downloads, updates). Details: [PRIVACY.md](PRIVACY.md).
+The launcher sends data only where a feature needs it (game downloads, updates, accounts, friends, cloud play time).
+It has no ads and no usage statistics. Details: [PRIVACY.md](PRIVACY.md) · [українською](PRIVACY.uk.md).
 
 ## License
 
@@ -92,10 +92,10 @@ Mod-loader and platform names/logos belong to their respective owners.
 
 ## Network features and release preparation
 
-P2P is optional. The installer offers inbound/outbound permissions for the launcher EXE on
-private and public Windows networks, with administrator approval. Remote server control
-requires the owner's explicit permission. Existing firewall blocks and organization policies
-can still take precedence. No global firewall or antivirus protection is disabled.
+Playing with friends directly (P2P) is optional and can be turned off in Settings. The installer does not change
+Windows Firewall and needs no administrator rights. If Windows blocks the launcher, the launcher explains it and
+opens Windows' own "Allowed apps" page; firewall rules change only after your approval in Windows. A friend can start or stop your Minecraft server only after you allow
+it; this gives no access to your computer.
 
 There are no editions any more. Access to private modpacks is granted by the server: you add the
 shared certificate file once (next to `setup.exe` or in Settings → Access), the launcher creates a
@@ -107,8 +107,9 @@ See [release preparation and remaining account settings](scripts/RELEASING.md),
 [security reporting](.github/SECURITY.md), [contributing](.github/CONTRIBUTING.md), and
 [third-party notices](frontend/public/licenses/THIRD_PARTY_NOTICES.md).
 
-The optional skin service can route game session requests through Shaurma for all account types.
-Review the privacy policy; it can be disabled during installation or in Settings.
+The optional skin service shows Shaurma skins in the game through a small local server on your computer;
+game sign-in checks still go directly to Mojang/Microsoft. It can be turned off during installation or in
+Settings; see the [privacy policy](PRIVACY.md#skin-service).
 
 ## Component downloads and verification
 

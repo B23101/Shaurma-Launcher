@@ -84,6 +84,7 @@ export interface SearchItem {
   section: SectionId
   card: string
   kw?: string
+  os?: string // лише для цієї ОС (runtime.GOOS), напр. 'linux'
 }
 
 const I = (section: SectionId, card: string, entries: Array<string | [string, string]>): SearchItem[] =>
@@ -176,6 +177,17 @@ export const searchItems: SearchItem[] = [
     ['javaArgs', 'jvm аргументи java args xmx флаги'],
   ]),
   ...I('java', 'gpu', [['useDedicatedGPU', 'gpu відеокарта nvidia amd ноутбук дискретна']]),
+  ...I('java', 'linux', [
+    ['useGameMode', 'gamemode feral linux продуктивність'],
+    ['useMangoHud', 'mangohud fps оверлей linux'],
+    ['useZink', 'zink vulkan opengl mesa linux'],
+    ['useSystemGLFW', 'glfw wayland системна бібліотека linux'],
+    ['useSystemOpenAL', 'openal звук системна бібліотека linux'],
+  ]).map((it) => ({ ...it, os: 'linux' })),
+  ...I('java', 'profiling', [
+    ['visualVMPath', 'visualvm профілювання profiler лаги jvm'],
+    ['jprofilerPath', 'jprofiler профілювання profiler лаги jvm'],
+  ]),
   ...I('java', 'commands', [
     ['preLaunchCommand', 'команда перед запуском pre-launch'],
     ['wrapperCommand', 'wrapper обгортка optirun gamemode'],
@@ -187,7 +199,7 @@ export const searchItems: SearchItem[] = [
   ...I('defaults', 'defaultServers', [['x:defaultServers', 'сервери за замовчуванням нові збірки servers default версії діапазон']]),
   ...I('defaults', 'mcOptions', [['x:mcOptions', 'options.txt мова звук клавіші керування fov fps sensitivity чутливість гучність']]),
   ...I('defaults', 'autopacks', [['x:autopacks', 'auto-vanilla auto-snapshot снапшот реліз автоматичні']]),
-  ...I('defaults', 'import', [['x:import', 'prism modrinth міграція імпорт інші лаунчери']]),
+  ...I('defaults', 'import', [['x:import', 'prism modrinth curseforge atlauncher ftb technic міграція імпорт інші лаунчери']]),
 
   ...I('console', 'show', [
     ['showConsoleOnLaunch', 'консоль при запуску'],
@@ -222,6 +234,13 @@ export const searchItems: SearchItem[] = [
     ['disableModSuggestions', 'рекомендації модів підказки'],
   ]),
   ...I('downloads', 'curseforge', [['curseForgeApiKey', 'curseforge api ключ key']]),
+  ...I('downloads', 'proxy', [
+    ['proxyMode', 'проксі proxy socks socks5 http мережа vpn'],
+    ['proxyHost', 'проксі адреса host сервер'],
+    ['proxyPort', 'проксі порт port'],
+    ['proxyUser', 'проксі логін користувач user'],
+    ['proxyPassword', 'проксі пароль password'],
+  ]),
 
   ...I('privacy', 'skins', [['disableSkins', 'скіни офлайн skins'], ['disableMojangSkinFallback', 'скіни mojang']]),
   ...I('privacy', 'p2p', [['disableP2P', 'p2p lan через інтернет мережа гра з друзями']]),
@@ -301,7 +320,9 @@ export function searchSettings(query: string, t: (k: string) => string, limit = 
   const tokens = norm(query).split(' ').filter(Boolean)
   if (!tokens.length) return []
   const out: SearchHit[] = []
+  const platform = typeof document !== 'undefined' ? document.documentElement.getAttribute('data-platform') ?? '' : ''
   searchItems.forEach((it, idx) => {
+    if (it.os && it.os !== platform) return
     const label = norm(t(labelKeyOf(it.id)))
     const hintRaw = t(hintKeyOf(it.id))
     const hint = hintRaw === hintKeyOf(it.id) ? '' : norm(hintRaw)

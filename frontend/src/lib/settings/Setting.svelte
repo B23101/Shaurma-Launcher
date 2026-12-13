@@ -194,7 +194,7 @@
                 aria-label={title} onchange={(e) => onchange((e.currentTarget as HTMLTextAreaElement).value)}></textarea>
 
     {:else}
-      <input class="st-input mono grow" type={def.key === 'consoleAIKey' || def.key === 'curseForgeApiKey' ? 'password' : 'text'}
+      <input class="st-input mono grow" type={def.key === 'consoleAIKey' || def.key === 'curseForgeApiKey' || def.key === 'proxyPassword' ? 'password' : 'text'}
              autocomplete="off" spellcheck="false" value={value ?? ''} placeholder={def.placeholder} {disabled}
              aria-label={title} onchange={(e) => onchange((e.currentTarget as HTMLInputElement).value)} />
       {#if def.action}

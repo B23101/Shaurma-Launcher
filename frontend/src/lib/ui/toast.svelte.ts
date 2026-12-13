@@ -7,6 +7,7 @@ export interface ToastItem {
   kind: ToastKind
   message: string
   action?: { label: string; onClick: () => void }
+  avatar?: string
 }
 
 export const toasts = $state<ToastItem[]>([])
@@ -27,6 +28,12 @@ export function toast(message: string, kind: ToastKind = 'info', duration = 3500
     setTimeout(() => dismissToast(id), duration)
   }
   return id
+}
+
+// Підставити аватар (data URL голови гравця), коли він завантажиться; тост уже на екрані.
+export function setToastAvatar(id: number, avatar: string) {
+  const item = toasts.find((t) => t.id === id)
+  if (item) item.avatar = avatar
 }
 
 export function dismissToast(id: number) {

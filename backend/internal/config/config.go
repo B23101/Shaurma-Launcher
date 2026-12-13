@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"shaurma-launcher-backend/internal/atomicfile"
@@ -55,6 +56,7 @@ var DefaultSettings = model.Settings{
 	MaxConcurrentDownloads:  10,
 	MaxRetries:              6,
 	HTTPTimeoutSec:          60,
+	ProxyMode:               "system",
 	WindowWidth:             854,
 	WindowHeight:            480,
 	RecordGameTime:          true,
@@ -118,8 +120,50 @@ type Manager struct {
 	logsDirOverride  string
 }
 
+// inFlatpak — лаунчер працює в пісочниці Flatpak.
+func inFlatpak() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	if os.Getenv("FLATPAK_ID") != "" {
+		return true
+	}
+	_, err := os.Stat("/.flatpak-info")
+	return err == nil
+}
+
+// flatpakDataBaseDir — папка даних лаунчера у Flatpak: $XDG_DATA_HOME/.shaurm
+// (~/.var/app/<id>/data/.shaurm). Лише ця гілка домашньої теки переживає перезапуск
+// пісочниці й видима для хоста; решта $HOME у Flatpak — тимчасова.
+func flatpakDataBaseDir() string {
+	base := os.Getenv("XDG_DATA_HOME")
+	if base == "" {
+		home, _ := os.UserHomeDir()
+		base = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(base, ".shaurm")
+}
+
+// lostFlatpakHomePath — шлях усередині $HOME/.shaurm, збережений у Flatpak ранішою версією:
+// там нічого не живе між запусками, тож його треба ігнорувати.
+func lostFlatpakHomePath(p string) bool {
+	if p == "" || !inFlatpak() {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	lost := filepath.Clean(filepath.Join(home, ".shaurm"))
+	p = filepath.Clean(p)
+	return p == lost || strings.HasPrefix(p, lost+string(filepath.Separator))
+}
+
 // defaultBaseDir — системний дефолт папки даних лаунчера.
 func defaultBaseDir() string {
+	if inFlatpak() {
+		return flatpakDataBaseDir()
+	}
 	var dir string
 	if os.Getenv("OS") == "Windows_NT" {
 		if appdata := os.Getenv("APPDATA"); appdata != "" {
@@ -191,8 +235,13 @@ func (m *Manager) loadLocationConfig() {
 	if err := json.Unmarshal(data, &loc); err != nil {
 		return
 	}
-	if loc.BaseDir != "" {
+	if loc.BaseDir != "" && !lostFlatpakHomePath(loc.BaseDir) {
 		m.dir = loc.BaseDir
+	}
+	for _, p := range []*string{&loc.Installations, &loc.Java, &loc.Cache, &loc.Logs} {
+		if lostFlatpakHomePath(*p) {
+			*p = ""
+		}
 	}
 	m.instDirOverride = loc.Installations
 	m.javaDirOverride = loc.Java
@@ -313,7 +362,7 @@ func (m *Manager) customDirFor(kind string) string {
 			custom = s
 		}
 	}
-	if custom != "" && dirExists(custom) {
+	if custom != "" && dirExists(custom) && !lostFlatpakHomePath(custom) {
 		return custom
 	}
 	return ""
@@ -407,9 +456,9 @@ func (m *Manager) JavaDir() string {
 	return filepath.Join(m.dir, "java")
 }
 
-// JavaExePath — шлях до виконуваного файлу вбудованої Java (Windows).
+// JavaExePath — шлях до виконуваного файлу вбудованої Java (javaw.exe на Windows, java деінде).
 func (m *Manager) JavaExePath() string {
-	return filepath.Join(m.JavaDir(), "bin", "javaw.exe")
+	return filepath.Join(m.JavaDir(), "bin", javaExeNameFor(runtime.GOOS))
 }
 
 func (m *Manager) EnsureDirs() error {
@@ -463,15 +512,64 @@ func (m *Manager) migrateConfigFiles() {
 	}
 }
 
-// ResolveJavaExe перетворює збережений javaPath у шлях до javaw.exe для запуску гри.
+// ResolveJavaExe перетворює збережений javaPath (тека Java або сам виконуваний файл) у шлях до
+// виконуваного файлу для запуску гри: javaw.exe на Windows, java на Linux і macOS.
 func (m *Manager) ResolveJavaExe(path string) string {
 	if path == "" {
 		return m.JavaExePath()
 	}
-	if strings.HasSuffix(strings.ToLower(path), "javaw.exe") {
+	// Просто ім'я команди (напр. "java") — шукаємо в PATH, як це зробила б консоль.
+	if !strings.ContainsAny(path, `/\`) && !fileExists(path) {
+		if found, err := exec.LookPath(path); err == nil {
+			if abs, err := filepath.Abs(found); err == nil {
+				found = abs
+			}
+			path = found
+		}
+	}
+	return resolveJavaExeFor(runtime.GOOS, path)
+}
+
+func resolveJavaExeFor(goos, path string) string {
+	base := strings.ToLower(filepath.Base(path))
+	switch base {
+	case "javaw.exe":
+		return path
+	case "java.exe":
+		// javaw.exe не відкриває вікно консолі; java.exe лишаємо, якщо javaw.exe поруч немає.
+		if w := filepath.Join(filepath.Dir(path), "javaw.exe"); fileExists(w) {
+			return w
+		}
+		return path
+	case "java":
+		if goos != "windows" {
+			return path
+		}
+	}
+	if goos != "windows" && fileExists(path) {
 		return path
 	}
-	return filepath.Join(path, "bin", "javaw.exe")
+	exe := javaExeNameFor(goos)
+	if goos == "darwin" {
+		// JDK на macOS: Foo.jdk/Contents/Home/bin/java.
+		if p := filepath.Join(path, "Contents", "Home", "bin", exe); fileExists(p) {
+			return p
+		}
+	}
+	return filepath.Join(path, "bin", exe)
+}
+
+// javaExeNameFor — ім'я виконуваного файлу JVM для гри на ОС goos.
+func javaExeNameFor(goos string) string {
+	if goos == "windows" {
+		return "javaw.exe"
+	}
+	return "java"
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
 }
 
 // openStore відкриває SQLite-базу в стабільній теці конфігурації (ConfigDir/shaurma.db).
@@ -577,10 +675,10 @@ func (m *Manager) normalize() {
 	if s.Font == "custom" && s.FontPath == "" {
 		s.Font = DefaultSettings.Font
 	}
-	if s.InstanceDir == "" {
+	if s.InstanceDir == "" || lostFlatpakHomePath(s.InstanceDir) {
 		s.InstanceDir = m.InstancesDir()
 	}
-	if s.JavaPath == "" {
+	if s.JavaPath == "" || lostFlatpakHomePath(s.JavaPath) {
 		s.JavaPath = m.JavaDir()
 	}
 	if strings.HasSuffix(s.JavaPath, "javaw.exe") {
@@ -690,6 +788,9 @@ func (m *Manager) normalize() {
 	}
 	if s.MaxRetries <= 0 {
 		s.MaxRetries = DefaultSettings.MaxRetries
+	}
+	if s.ProxyMode == "" {
+		s.ProxyMode = DefaultSettings.ProxyMode
 	}
 	if s.HTTPTimeoutSec <= 0 {
 		s.HTTPTimeoutSec = DefaultSettings.HTTPTimeoutSec

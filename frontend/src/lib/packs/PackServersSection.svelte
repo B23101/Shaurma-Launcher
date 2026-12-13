@@ -742,7 +742,7 @@
   .srv-card.dragging {
     opacity: .35;
     cursor: grabbing;
-    border-style: dashed;
+    border-style: solid;
     transform: scale(.98);
   }
   .srv-card.sel {
@@ -929,7 +929,7 @@
   .srv-status-label { font-size:11px; color:var(--green); }
   .srv-name { flex-wrap:wrap; }
   .srv-actions { flex-wrap:wrap; }
-  .srv-empty { border:1px dashed var(--border-hi); border-radius:16px; background:var(--bg-card); }
+  .srv-empty { border:1px solid var(--border); border-radius:16px; background:var(--bg-card); }
   .srv-action-btn:focus-visible, .srv-check:focus-visible { outline:2px solid var(--orange); outline-offset:3px; }
   @container (max-width:820px) {
     .srv-card { flex-wrap:wrap; }

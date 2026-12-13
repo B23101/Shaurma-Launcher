@@ -10,11 +10,13 @@
     kind = 'mods',
     running = false,
     onSearchOnline = null,
+    onOpenModPage = null,
   }: {
     srv: ServerView
     kind?: ServerContentKind
     running?: boolean
     onSearchOnline?: ((serverId: string, kind: ServerContentKind) => void) | null
+    onOpenModPage?: ((source: string, projectId: string) => void) | null
   } = $props()
 
   const serverId = $derived(srv.id)
@@ -43,6 +45,7 @@
     color={visual.color}
     {running}
     onSearchMods={onSearchOnline ? () => onSearchOnline?.(serverId, kind) : null}
+    {onOpenModPage}
   />
   {/if}
 {/key}

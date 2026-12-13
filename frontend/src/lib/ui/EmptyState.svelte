@@ -33,7 +33,7 @@
     display: flex; flex-direction: column; align-items: center; text-align: center;
     gap: 8px; padding: 44px 24px; margin: 4px 0;
     background: color-mix(in srgb, var(--bg-card) 55%, transparent);
-    border: 1px dashed var(--border-hi); border-radius: var(--r-lg);
+    border: 1px solid var(--border); border-radius: var(--r-lg);
     animation: rise-in .3s ease both;
   }
   .es-ic {

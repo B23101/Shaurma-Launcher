@@ -57,7 +57,7 @@ func (a *App) GetAccessStatus() access.Status { return a.accessManager().Status(
 // PickAndActivateAccess — «Вибрати файл сертифіката» (файловий діалог).
 func (a *App) PickAndActivateAccess() (access.Status, error) {
 	path := bridgeDialogOpenFile("Виберіть файл сертифіката", false, map[string][]string{
-		"Сертифікат ШАУРМА (*.cert)": {"*.cert"},
+		"Сертифікат ШАУРМА (*.cert)": {"cert"},
 	})
 	if path == "" {
 		return a.GetAccessStatus(), nil

@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"shaurma-launcher-backend/internal/autopacks"
 	"shaurma-launcher-backend/internal/crashguard"
+	"shaurma-launcher-backend/internal/netproxy"
 	"shaurma-launcher-backend/internal/newsbanner"
 	"sync"
 	"sync/atomic"
@@ -268,6 +269,8 @@ func (a *App) serviceStartup() error {
 	}
 
 	a.cfg.Load()
+	netproxy.Install()
+	a.applyProxy()
 	if err := a.applyInstallerSkinPreference(); err != nil {
 		log.Printf("installer skin preference: %v", err)
 	}
@@ -351,6 +354,7 @@ func (a *App) serviceStartup() error {
 
 	a.applyMemoryProfile(a.cfg.GetSettings().LowMemoryMode)
 	a.startMemoryTrimmer()
+	a.startPerfWatch()
 	a.startSocialIdleWatcher()
 
 	if a.consoleBuf != nil {
@@ -431,10 +435,14 @@ func (a *App) rewireComponents() {
 	})
 	a.p2pAPI = p2p.NewAPI(a.cfg.Dir(), update.Token, p2pLobbyBase)
 	a.p2pAPI.SetAuth(a.p2pAuth)
+	a.p2pAPI.VoiceLimit = a.p2pVoiceLimit
 	a.wireP2PEvents()
 	a.srvAPI.Manager().SetCallbacks(
 		func(serverID string, line model.ConsoleLine) {
 			a.remoteOnLine(serverID, line)
+			if quitStopping.Load() {
+				a.emit("app:quit-line", map[string]any{"serverId": serverID, "level": line.Level, "text": line.Text})
+			}
 		},
 		func(serverID string, status servers.ServerStatus) {
 			a.emit("server:status", map[string]any{

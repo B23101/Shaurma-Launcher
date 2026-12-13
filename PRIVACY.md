@@ -1,115 +1,177 @@
 # Privacy policy
 
-Shaurma Launcher is open source. This page lists what the program sends over the network and why.
-It does not contain advertising and does not sell data.
+[Українською](PRIVACY.uk.md)
+
+Shaurma Launcher is open source: everything below can be checked in the code of this repository.
+This page lists what the launcher sends over the network, to whom, and where to turn it off.
+The launcher has no ads and no usage statistics; data is not sold.
+
+## Summary
+
+| What | Where to | When | How to turn off |
+|---|---|---|---|
+| Game files, mods, modpacks | Mojang/Microsoft, Modrinth, CurseForge, mod-loader sites | when installing and starting | — (the game cannot start without them) |
+| Update check | `api.shaurma-launcher.org`, GitHub | at start | — |
+| Microsoft sign-in | Microsoft, in your browser | when you add an account | do not add a Microsoft account |
+| Friends, chat | Shaurma servers | with a Shaurma account | sign out of the Shaurma account or do not create one |
+| Cloud play time | Shaurma servers | with a Shaurma account | Settings → "Don't store play time in the cloud" |
+| Playing with friends directly (P2P) | Shaurma servers | when you play over P2P | Settings → P2P connection → "Direct P2P connection by IP" |
+| Friends' access to your server | your friend, through Shaurma servers | only after you allow it | server page → "Friend access" |
+| Shaurma skins in the game | Shaurma servers (skins and profiles only) | while playing | installer option or Settings |
+| AI helpers | Groq, Google Gemini | when you press the button | Settings → AI crash analysis; others: do not press |
+| Log sharing | mclo.gs | when you press the button | do not press |
+| Private modpacks | Shaurma servers | only if you added a certificate | Settings → Access → "Unlink this device" |
+| Discord Rich Presence | the Discord app on your computer | while you play | Settings → Discord Rich Presence |
+
+Each item in detail below.
 
 ## Always (needed for the launcher to work)
 
-- **Game files and metadata:** Mojang/Microsoft (versions, libraries, assets, skins), mod-loader metadata and downloads
-  (Forge, NeoForge, Fabric, Quilt, Paper, Purpur and others), Modrinth and CurseForge (mod/modpack search and downloads).
-- **Updates:** the launcher asks `api.shaurma-launcher.org` which version is current (it sends the release channel and the
-  installed version; the updater also sends the platform). If that server is silent, the launcher reads the latest release
-  manifest from this repository on GitHub. Components are downloaded from this repository's GitHub Releases and verified
-  against an Ed25519-signed manifest. If the updater rejects an update, it sends a short report (version and reason, no
-  personal data). Older builds still fetch updates from the Shaurma CDN with a channel access token.
-- **Access to private modpacks (only if you add a certificate):** activation sends the certificate file, a public device key
-  generated on your computer, the launcher version and operating system, and optionally your nickname. The server stores the
-  device record (key, time, IP address, launcher version) to grant, log and revoke access; inactive devices expire after
-  180 days. The private part of the device key never leaves your computer (Windows: protected with DPAPI). "Unlink this
-  device" in Settings → Access deletes the key locally and revokes it on the server.
-- **Microsoft sign-in:** handled by Microsoft/Xbox services in your browser; the launcher stores the resulting tokens locally.
+- **Game files and metadata:** Mojang/Microsoft (versions, libraries, assets, skins), mod loaders (Forge, NeoForge,
+  Fabric, Quilt, Paper, Purpur and others), Modrinth and CurseForge (searching and downloading mods and modpacks).
+- **Updates:** the launcher asks `api.shaurma-launcher.org` which version is current. It sends the update channel (stable
+  or beta) and the installed version; the updater also sends the platform (Windows or Linux). If that server does not
+  answer, the launcher reads the latest release from this repository on GitHub. Files are downloaded from this repository's
+  GitHub Releases and compared with a signed list of files before installation: a file that is missing from the list or
+  differs by a single byte is not installed. If an update is rejected, the updater sends a short report: the version and
+  the reason. Older builds still download updates from the Shaurma CDN.
+- **Microsoft sign-in:** happens on Microsoft's own page in your browser; the launcher never sees your password. The
+  resulting sign-in tokens are kept on your computer only.
 
-## Only if you use the feature
+## Private modpacks (only if you add an access certificate)
 
-- **Friends, chat:** your account identifiers, nickname, friend list and messages are exchanged with Shaurma servers.
-- **Cloud playtime (on by default once you are signed in to a Shaurma account):** the launcher sends your total play time per
-  day (seconds and session count, for the last 14–80 days), older history once as monthly totals, and the number of packs
-  that have playtime. Pack names, mod lists and the per-pack breakdown are not sent; they stay on your computer. You can
-  see your own data; friends who can open your profile see only the total time and the pack count. Turn it off in
-  Settings ("Don't store play time in the cloud") or stop recording time altogether ("Record time in packs").
-- **Peer-to-peer play and server tools:** connections are relayed or brokered by Shaurma servers. A friend can start or stop
-  your servers remotely **only** if you explicitly grant that permission; nothing is allowed by default and every attempt is
-  logged locally.
-- **AI helpers (translation, review, crash analysis):** the text you submit is sent to the AI provider (Groq / Google Gemini).
-  For crash analysis the launcher first removes tokens, session ids, launch arguments, your nickname, OS user name,
-  computer name and server addresses from the log.
-- **Log sharing:** if you choose to upload a game log, it is sent to mclo.gs.
-- **Discord Rich Presence:** talks to your local Discord client only.
+Some modpacks are private. To open them, you add a certificate file once. Activation sends the certificate, a device key
+created on your computer (its public part only), the launcher version, the operating system and, if you enter it, your
+nickname. The server keeps a device record (public key, time, IP address, launcher version) so that access can be granted
+and withdrawn. Devices not used for 180 days are removed automatically. The secret part of the device key stays on your
+computer (on Windows it is protected by the system).
 
-## No usage statistics
+**How to turn off:** Settings → Access → "Unlink this device" removes the key from your computer and from the server at
+once. Without a certificate this section does not appear at all.
 
-The launcher does not send usage analytics or telemetry. The "Analytics" page in the launcher is computed from local
-playtime records on your computer; the only playtime that leaves it is the optional cloud playtime described above.
+## Shaurma account: friends, chat, play time
 
-## Local data
+- **Friends and chat:** your account ID, nickname, friend list and messages go to Shaurma servers, which deliver them to
+  your friends and keep the history so it is available on each of your computers. Messages in private chats and groups are
+  not end-to-end encrypted: the connection to the server is protected, but the Shaurma server itself can read the text.
+  This is so that your conversations are available on any of your devices and accounts in the launcher: with end-to-end
+  encryption the history is tied to one device and is lost when you sign in elsewhere. Do not send passwords or other
+  secrets in chat.
+- **Cloud play time:** turned on together with the Shaurma account, so your total play time is shown on your profile on any
+  computer. Only daily totals are sent (seconds and number of sessions for the last 14–80 days; older history once as
+  monthly totals) and how many modpacks have play time. Modpack names, mod lists and time per modpack stay on your
+  computer. Friends who open your profile see only the total time and the number of modpacks.
 
-Settings, accounts and modpacks are stored on your computer (default `%APPDATA%\.shaurm`). Uninstalling keeps them unless you
-choose to delete them.
+**How to turn off:** play time — Settings → "Don't store play time in the cloud", or stop recording time altogether with
+"Record time in packs". Friends and chat work only with a Shaurma account; without one, none of this is sent.
 
-## Contact
+## Playing with friends directly (P2P)
 
-Open an issue in this repository.
+Shaurma servers help the two computers find each other and, if a direct connection is not possible, pass the connection
+between them. This happens only when you play with a friend over P2P.
 
-## Providers' privacy policies
+**How to turn off:** Settings → P2P connection → "Direct P2P connection by IP". For the firewall, see the section below.
 
-The services you choose also process connection metadata such as IP addresses according to their own policies:
+## Friends' access to your game server
+
+If you run a Minecraft server in the launcher, you can let a specific friend manage that server from their own launcher.
+Permissions are given separately for each friend and each server:
+
+- **Start** and **Stop** the server;
+- **Console** — see what the server prints;
+- **Commands** — type commands in the server console (only together with Console);
+- **Network servers** — for a proxy network: also start and stop the servers of that network.
+
+Two more switches apply to this server for all friends at once, and both stay off until you turn them on:
+
+- "Stop while players are online" — without it a friend cannot stop the server while someone is playing;
+- "Privileged commands" — without it a friend cannot run `op`, `deop`, `whitelist`, `save-off`, permission-plugin
+  commands (`lp`, `pex`) or `sudo`, even hidden inside `execute … run`.
+
+Console commands are Minecraft server commands, not Windows commands: they control the world and the players. These
+permissions give no access to your desktop, files or other programs on your computer. A friend can manage the server only while your launcher is running. The friend's launcher shows how the
+connection goes: "encrypted" — directly between you, and Shaurma servers cannot see the content; "via Shaurma server" —
+actions and console lines pass through a Shaurma server, which can see them. If the connection's protection key
+suddenly changes, the launcher shows a warning. Every action by a friend (start, stop, opening the console, each command)
+is written to the "Friends activity log" on your computer.
+
+**How to turn off:** by default nobody has any permission. Server page → "Friend access": remove single permissions there,
+or press "Pause all access" to block every friend action at once and close open consoles. Removing a friend removes their
+permissions.
+
+## Skin service
+
+The Shaurma skin service shows Shaurma skins and capes in the game, also for Microsoft accounts. For this the launcher starts a
+small local server on your computer and connects it to Minecraft through authlib-injector. What goes where:
+
+- game sign-in checks for servers (`join`, `hasJoined`) and Minecraft services requests go directly to Mojang/Microsoft;
+  your game access token is not sent to Shaurma;
+- Shaurma only receives requests for skins and profiles by nickname.
+
+If the local server cannot start, licensed accounts start without it, using only the official services. Accounts without a
+licence (offline) get Shaurma skins directly.
+
+The launcher downloads authlib-injector v1.2.8, a separate open-source program (AGPL-3.0) that is not built by this project.
+Its SHA-256 is fixed to the value published in the official authlib-injector release and is checked every time.
+
+**How to turn off:** untick the skin service during installation or turn off the Shaurma skin service in Settings. Then
+nothing is attached to the game and skin previews are not loaded automatically.
+
+## AI helpers, logs, Discord
+
+- **AI helpers (translation, review, crash analysis):** the text you submit is sent to Groq or Google Gemini. Before a crash
+  log is sent, the launcher removes tokens, session IDs, launch arguments, your nickname, Windows user name, computer name
+  and server addresses from it.
+  **How to turn off:** crash analysis — Settings → AI crash analysis. The other helpers run only when you press their button.
+- **Log sharing:** a game log goes to mclo.gs only when you press the button.
+- **Discord Rich Presence:** passes the modpack name to the Discord app on your computer, and Discord shows it to your
+  friends. **How to turn off:** Settings → Discord Rich Presence.
+
+## Windows Firewall
+
+The installer does not change Windows Firewall and does not ask for administrator rights.
+
+The firewall matters only for playing with friends directly (P2P), without renting a server. If a permission is needed for
+that, Windows shows its own standard "Allow access" window, and the decision is yours.
+
+If you press "Cancel" there, Windows creates a rule that blocks the launcher. Then, after a P2P host starts, the launcher
+notices it and shows a window with an explanation and an "Open Windows permissions" button. It opens the standard "Allowed
+apps" page in Control Panel, where you can tick the boxes next to the launcher. The launcher does not remove block rules
+itself and does not bypass company policies; it only tells you about them.
+
+If P2P does not connect and nothing is blocked, the same window has a "Configure Windows access" button. Windows asks for
+administrator approval, and the launcher adds two rules (incoming and outgoing) for its own program only, on private and
+public networks. The firewall stays on and other rules are not changed. If you decline, nothing changes. You can check the
+network at any time: Settings → P2P connection → "Check P2P connection". The uninstaller removes these two rules when run with administrator rights;
+otherwise they can be deleted in "Allowed apps" — they apply only to the launcher file.
+
+## Keys built into the launcher
+
+To make AI helpers and CurseForge search work right after installation, release builds include the project's own service
+keys for Gemini, Groq and CurseForge. They belong to the project, not to you, and are not connected to your accounts or
+data. As in any desktop program, such keys can be read from the file; they open only these public services, not user data
+or Shaurma servers. You can enter your own Gemini and CurseForge keys in Settings. Releases are built automatically by
+GitHub Actions in this repository; the keys are taken from the repository's secret storage and are not stored in the code.
+
+## Your data and deleting it
+
+- **On your computer:** settings, accounts and modpacks are stored in `%APPDATA%\.shaurm` (the folder name is `.shaurm`).
+  Uninstalling the launcher keeps them, so a reinstall picks them up; to remove them, delete this folder.
+- **Shaurma account:** Account → Profile → "Delete Shaurma account". For 7 days it can be restored by signing in again;
+  after that the account, friends, chat and skin are deleted from the server. Removing an account only from the launcher's
+  account list keeps it on the server.
+- **Access device record:** Settings → Access → "Unlink this device", or automatically after 180 days of no use.
+
+If something does not work, open an issue in this repository. Do not attach account files or unedited logs to public issues.
+Security problems: [security reporting](.github/SECURITY.md).
+
+## Other services' privacy policies
+
+Services you choose to use also see technical connection data such as your IP address, under their own policies:
 
 - Microsoft/Mojang/Xbox sign-in and game services: https://privacy.microsoft.com/privacystatement
 - Google sign-in and Gemini (when used): https://policies.google.com/privacy
 - Groq (when used): https://groq.com/privacy-policy/
 - Modrinth: https://modrinth.com/legal/privacy
 - CurseForge: https://www.curseforge.com/legal/privacy-policy
-- Discord (when Rich Presence is enabled): https://discord.com/privacy
-
-Release builds made by the project's CI embed Gemini and Groq API keys taken from GitHub Secrets, and may embed a
-CurseForge key. Any key shipped in a client binary must be treated as publicly recoverable; users may replace the CurseForge
-key with their own in Settings. No credential in a client binary can serve as proof of membership or permission to access private data.
-
-## Network permissions and optional features
-
-The Windows installer offers a P2P permission option, selected by default, which adds
-application-specific inbound and outbound firewall rules for private and public networks.
-It requires administrator approval. The firewall is not disabled. Uninstallation removes
-the rules belonging to this installation. Existing block rules and organization policies
-may still prevent P2P access. P2P, remote server access, AI helpers and social features are
-activated by using those features.
-
-After a P2P connection failure, or when you select the network check in Settings,
-the launcher can inspect its Windows Firewall rules and contact the P2P control
-server's health endpoint. Missing allow rules do not by themselves mean a connection
-is blocked. The optional repair button requests Windows administrator approval and
-configures only the launcher's own inbound/outbound rules for private and public
-networks. It does not disable protection, remove block rules, or override organization
-policies. Declining approval leaves the rules unchanged. Active sessions are not
-restarted by this repair. The helper runs directly in the launcher EXE without scripts.
-
-Account deletion and server-side retention must be confirmed with the operator of Shaurma
-services; uninstalling removes local application files, not remote account data. Never attach
-account databases or unredacted logs to public issues. Security reporting instructions:
-https://github.com/B23101/Shaurma-Launcher/blob/main/.github/SECURITY.md
-
-## Shared account and skin service
-
-The launcher supports a Shaurma identity for skin management and Google/Microsoft sign-in.
-The identity service receives the provider identity token needed to verify sign-in and account
-identifiers used for the skin account. Friends, chat, P2P sharing, remote server access and
-cloud playtime follow the same account and permission rules for everyone. The private modpack
-catalog is shown only on devices activated with an access certificate (see above).
-
-When the Shaurma skin service is enabled, the launcher attaches authlib-injector to Minecraft
-for all account types, including Microsoft accounts. The local proxy sends game session
-authorization (`join`, `hasJoined`) and Minecraft services requests directly to Mojang/Microsoft,
-without forwarding game access tokens to Shaurma. Authentication redirects are refused.
-Shaurma receives skin/profile lookups, not arbitrary session requests. If the local proxy
-cannot start, licensed accounts launch without the injector using official services.
-Only offline accounts with no credentials (empty access token or the offline placeholder `0`)
-may fall back directly to Shaurma skins. Disabling Mojang skin fallback does not disable the
-local authentication proxy. This is separate from browser-based Microsoft sign-in and the
-identity token used to create or recover the Shaurma account.
-To avoid this routing, deselect the skin-service option during Windows installation or turn
-off the Shaurma skin service in Settings. This prevents agent attachment and automatic
-Shaurma skin previews. Explicit account-management actions still contact the chosen service.
-
-The downloaded authlib-injector v1.2.8 is separate upstream software (AGPL-3.0), not signed
-under this project's certificate. Its SHA-256 is pinned to the digest published with the
-official GitHub release and checked for cached and newly downloaded files.
+- Discord (when Rich Presence is on): https://discord.com/privacy

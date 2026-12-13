@@ -30,7 +30,7 @@
     <div style="display:flex;flex-direction:column;gap:14px">
       <div style="font-size:13px;color:var(--text-mute);line-height:1.6">{t('crashBanner.text')}</div>
       <label class="cb-dont" style="align-self:flex-start;display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-mute);cursor:pointer;user-select:none">
-        <input type="checkbox" checked={dontShow} onchange={ondontshow} style="accent-color:var(--red)" />
+        <input type="checkbox" checked={dontShow} onchange={ondontshow} style="--check-c:var(--red)" />
         {t('crashBanner.dontShowAgain')}
       </label>
     </div>

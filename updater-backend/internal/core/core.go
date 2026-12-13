@@ -177,6 +177,12 @@ func Run(ctx context.Context, installDir string, edition Channel, updateChannel 
 		return fmt.Errorf("%s: %w", cb.tr("читання локального маніфесту", "reading local manifest"), err)
 	}
 
+	if runningInFlatpak() {
+		if msg := checkFlatpakPending(installDir, runningFlatpakVersion(), cb); msg != "" {
+			notify(cb, StatusChecking, msg)
+		}
+	}
+
 	if newupdate.Enabled() {
 		return runNew(ctx, installDir, edition, updateChannel, installUpdates, local, token, start, cb)
 	}
@@ -221,6 +227,15 @@ func Run(ctx context.Context, installDir string, edition Channel, updateChannel 
 	if installUpdates {
 		toDownload = mergeUnique(toDownload, missingRequiredComponents(installDir, remote))
 	}
+	// У Flatpak оновлюється лише цілим пакетом: окремі файли в теці даних не змінили б shell у /app,
+	// а новий маніфест показував би версію, якої насправді немає.
+	inFlatpak := runningInFlatpak()
+	toDownload = filterFlatpakBundle(toDownload, inFlatpak)
+	if inFlatpak && len(toDownload) > 0 && flatpakRetryBlocked(installDir, remote.Version, time.Now()) {
+		notify(cb, StatusUpToDate, cb.tr("Оновлення %s не встановилося — повторимо пізніше", "Update %s failed to install — will retry later", remote.Version))
+		cb.hold(start)
+		return nil
+	}
 
 	if len(toDownload) == 0 {
 		notify(cb, StatusUpToDate, cb.tr("Лаунчер актуальний", "Launcher is up to date"))
@@ -263,6 +278,12 @@ func Run(ctx context.Context, installDir string, edition Channel, updateChannel 
 	}
 
 	notify(cb, StatusInstalling, cb.meme(StatusInstalling, 0))
+
+	if inFlatpak {
+		notify(cb, StatusUpToDate, applyFlatpakUpdate(ctx, installDir, downloaded, remote.Version, local.Version, cb, nil))
+		cb.hold(start)
+		return nil
+	}
 
 	if err := install.Apply(ctx, installDir, downloaded, remote, cb.Lang, func(msg string) {
 		notify(cb, StatusInstalling, msg)
@@ -368,7 +389,7 @@ func fetchRemoteManifest(ctx context.Context, token, fileName string, cb Callbac
 	req.Header.Set("X-Shaurma-Token", token)
 
 	client := cdnClient(20 * time.Second)
-	resp, err := client.Do(req)
+	resp, err := doWithRetry(ctx, client, req)
 	if err != nil {
 		return nil, neterr.Friendly(err, cb.tr2)
 	}
@@ -424,8 +445,16 @@ func fetchBestRemoteManifest(ctx context.Context, token, updateChannel string, c
 }
 
 func exeExists(installDir string, ch Channel) bool {
-	_, err := os.Stat(filepath.Join(installDir, launcherExeName(ch)))
-	return err == nil
+	return launcherPresent(installDir, launcherExeName(ch))
+}
+
+// launcherPresent — чи є з чого запустити поточну версію. У Flatpak shell живе в read-only /app/bin,
+// а в теці даних лише розкладений набір (backend, updater, frontend), тож дивимось на backend.
+func launcherPresent(installDir, shellName string) bool {
+	if runningInFlatpak() {
+		return fileExists(filepath.Join(installDir, backendLibraryName()))
+	}
+	return fileExists(filepath.Join(installDir, shellName))
 }
 
 // otherChannel повертає протилежний канал (shaurma ↔ base).
@@ -462,7 +491,7 @@ func verifyManifestSignature(ctx context.Context, token, fileName string, data [
 	}
 	req.Header.Set("User-Agent", "ShaurmaLauncher/updater")
 	req.Header.Set("X-Shaurma-Token", token)
-	resp, err := cdnClient(20 * time.Second).Do(req)
+	resp, err := doWithRetry(ctx, cdnClient(20*time.Second), req)
 	if err != nil {
 		return "", neterr.Friendly(err, cb.tr2)
 	}
@@ -497,4 +526,32 @@ func cdnClient(timeout time.Duration) *http.Client {
 			return nil
 		},
 	}
+}
+
+// doWithRetry виконує GET без тіла до трьох разів: тимчасові обриви мережі та 5xx/429 не мають
+// зривати перевірку оновлень. Остання відповідь віддається як є, щоб викликач показав її статус.
+func doWithRetry(ctx context.Context, client *http.Client, req *http.Request) (*http.Response, error) {
+	const attempts = 3
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			if neterr.Sleep(ctx, neterr.Backoff(attempt-1, 4*time.Second)) != nil {
+				break
+			}
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			if !neterr.TransientStatus(resp.StatusCode) || attempt == attempts-1 {
+				return resp, nil
+			}
+			resp.Body.Close()
+			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+			continue
+		}
+		lastErr = err
+		if !neterr.Transient(err) || ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, lastErr
 }

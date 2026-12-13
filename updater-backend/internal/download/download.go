@@ -35,7 +35,7 @@ type Progress struct {
 type ProgressFunc func(Progress)
 
 const (
-	maxRetries    = 3
+	maxRetries    = 4
 	retryBaseWait = 2 * time.Second
 
 	maxConcurrent = 4
@@ -152,8 +152,8 @@ func DownloadWith(ctx context.Context, baseURL, token, tmpDir string, components
 					mu.Unlock()
 				}); err != nil {
 					lastErr = err
-					if errors.Is(err, context.DeadlineExceeded) ||
-						strings.Contains(err.Error(), "Timeout") || strings.Contains(err.Error(), "timed out") {
+					if errors.Is(err, ErrIntegrity) {
+						// Файл дійшов, але не збігається з маніфестом: повтор нічого не змінить.
 						mu.Lock()
 						if firstErr == nil {
 							firstErr = fmt.Errorf("%s: %w", c.Path, err)
@@ -283,7 +283,7 @@ func downloadOne(ctx context.Context, client *http.Client, baseURL, token string
 			break
 		}
 		if readErr != nil {
-			return fail(readErr)
+			return fail(neterr.FriendlyPlain(readErr))
 		}
 	}
 	if err := out.Sync(); err != nil {

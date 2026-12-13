@@ -11,11 +11,14 @@ import (
 	"shaurma-launcher-backend/internal/discordrpc"
 	"shaurma-launcher-backend/internal/java"
 	"shaurma-launcher-backend/internal/jvmargs"
+	"shaurma-launcher-backend/internal/legacyproxy"
 	"shaurma-launcher-backend/internal/minecraft"
 	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/neterr"
+	"shaurma-launcher-backend/internal/netproxy"
 	"shaurma-launcher-backend/internal/sessions"
 	"shaurma-launcher-backend/internal/sysinfo"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,6 +32,7 @@ const (
 	LaunchStageWorkerUpdate LaunchStage = "worker_update"
 	LaunchStageJava         LaunchStage = "java"
 	LaunchStageLoader       LaunchStage = "loader"
+	LaunchStageStarting     LaunchStage = "starting"
 	LaunchStageDone         LaunchStage = "done"
 )
 
@@ -315,7 +319,7 @@ func (a *App) LaunchInstance(instanceID string) error {
 						build.Name,
 					))
 				} else {
-					err = wrapRefreshErr("token refresh", err)
+					err = wrapRefreshErrFor("token refresh", account, err)
 					a.emitLaunchError(instanceID, err)
 					return err
 				}
@@ -378,6 +382,7 @@ func (a *App) LaunchInstance(instanceID string) error {
 
 	javaPath := rawJavaPath
 	javaWarn := ""
+	var customJava *java.Info
 	managedJava := a.isLauncherManagedJava(javaPath)
 	managedJavaDir := javaPath
 	if a.launchAborted(instanceID) {
@@ -401,7 +406,14 @@ func (a *App) LaunchInstance(instanceID string) error {
 		javaPath = installed
 	} else {
 		javaPath = a.cfg.ResolveJavaExe(javaPath)
-		if major := java.DetectMajor(javaPath); major > 0 && major != recommended {
+		info, perr := java.Probe(javaPath)
+		if perr != nil {
+			err := fmt.Errorf("Обрана Java не запускається (%s): %v. Вкажіть робочу Java у Налаштуваннях → Теки та шляхи або використайте вбудовану Java лаунчера", javaPath, perr)
+			a.emitLaunchError(instanceID, err)
+			return err
+		}
+		customJava = &info
+		if major := info.Major; major > 0 && major != recommended {
 			if major < recommended {
 				if l := strings.ToLower(build.Loader); l == "forge" || l == "neoforge" {
 					err := fmt.Errorf("Java %d замало для %s %s: потрібна Java %d+ (Forge/NeoForge). Оберіть відповідну Java у Налаштуваннях → Теки та шляхи, або використайте вбудовану Java лаунчера", major, build.Loader, build.MCVersion, recommended)
@@ -450,7 +462,8 @@ func (a *App) LaunchInstance(instanceID string) error {
 			}
 			javaPath = installed
 		} else {
-			if major := java.DetectMajor(javaPath); major > 0 && major != recommended {
+			if customJava != nil && customJava.Major > 0 && customJava.Major != recommended {
+				major := customJava.Major
 				javaWarn = fmt.Sprintf("Попередження: version.json цієї збірки вказує Java %d, а обрана Java — %d. Гра може не запуститись.", recommended, major)
 			}
 		}
@@ -459,6 +472,7 @@ func (a *App) LaunchInstance(instanceID string) error {
 	if a.launchAborted(instanceID) {
 		return ErrLaunchCancelled
 	}
+	a.emitLaunchProgress(instanceID, LaunchStageStarting, "Запуск гри...")
 	inst := model.Instance{
 		ID:            build.ID,
 		Name:          build.Name,
@@ -501,6 +515,9 @@ func (a *App) LaunchInstance(instanceID string) error {
 	if javaWarn != "" {
 		buf.AppendLevel(console.LevelWarn, javaWarn)
 	}
+	if w := java32BitRAMWarning(customJava, maxRAM); w != "" {
+		buf.AppendLevel(console.LevelWarn, w)
+	}
 
 	keptJava, rejJava := jvmargs.SanitizeUser(javaArgs)
 	javaArgs = strings.Join(keptJava, " ")
@@ -519,6 +536,22 @@ func (a *App) LaunchInstance(instanceID string) error {
 	}
 	extraJVMArgs := a.prepareOfflineAccount(account, build.ID, gameDir)
 	extraJVMArgs = append(extraJVMArgs, a.aiGameJVMArgs(build.ID, account)...)
+	legacyPort := 0
+	if minecraft.IsLegacyOnlineVersion(build.MCVersion) {
+		if port, err := legacyproxy.Ensure(); err == nil {
+			legacyPort = port
+			extraJVMArgs = append(extraJVMArgs, "-Dhttp.proxyHost=127.0.0.1", "-Dhttp.proxyPort="+strconv.Itoa(port))
+		} else {
+			buf.AppendLevel(console.LevelWarn, "Не вдалося запустити проксі для старої версії: "+err.Error())
+		}
+	}
+	for _, a := range netproxy.JVMArgs() {
+		// HTTP старих версій уже йде через legacyproxy, а той — через проксі лаунчера.
+		if legacyPort > 0 && strings.HasPrefix(a, "-Dhttp.") {
+			continue
+		}
+		extraJVMArgs = append(extraJVMArgs, a)
+	}
 	a.wireSessionLauncher(launcher, account, build, buf, nil)
 	if err := a.sessionsM.Start(&sessions.Session{
 		AccountID:   account.ID,
@@ -548,7 +581,15 @@ func (a *App) LaunchInstance(instanceID string) error {
 		WindowWidth:  windowWidth,
 		WindowHeight: windowHeight,
 
-		DedicatedGPU: settings.UseDedicatedGPU,
+		DedicatedGPU:    settings.UseDedicatedGPU,
+		LegacyProxyPort: legacyPort,
+		LinuxPerf: minecraft.LinuxPerf{
+			GameMode:     settings.UseGameMode,
+			MangoHud:     settings.UseMangoHud,
+			Zink:         settings.UseZink,
+			SystemGLFW:   settings.UseSystemGLFW,
+			SystemOpenAL: settings.UseSystemOpenAL,
+		},
 
 		PreLaunchCommand: preLaunch,
 		WrapperCommand:   wrapper,

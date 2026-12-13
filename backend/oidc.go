@@ -1,6 +1,7 @@
 package main
 
 import (
+	"shaurma-launcher-backend/internal/neterr"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -144,7 +145,7 @@ func (a *App) oidcIDTokenRaw(ctx context.Context, providerName, nonce string) (s
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.tokenURL, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second, Transport: &neterr.RetryTransport{}}).Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", nil, ctx.Err()

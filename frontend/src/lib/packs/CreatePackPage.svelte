@@ -306,6 +306,29 @@
   )
   const backgroundPreviewUrl = $derived(backgroundSrcPath ? packAsset('local-file://' + backgroundSrcPath) : '')
 
+  // packwiz: посилання на pack.toml → бекенд готує .mrpack → далі звичайний імпорт архіву.
+  let packwizURL = $state('')
+  let packwizBusy = $state(false)
+  let packwizProgress = $state<{ done: number; total: number } | null>(null)
+  async function importPackwiz() {
+    const url = packwizURL.trim()
+    if (!url || packwizBusy) return
+    packwizBusy = true
+    packwizProgress = null
+    detectError = ''
+    const off = on('packwiz:progress', (p: { done: number; total: number }) => { packwizProgress = p })
+    try {
+      const path = await App.PreparePackwizImport(url)
+      await detectArchive(path)
+    } catch (e: any) {
+      detectError = t('createPack.import.error', { message: String(e?.message ?? e) })
+    } finally {
+      off()
+      packwizBusy = false
+      packwizProgress = null
+    }
+  }
+
   async function pickArchive() {
     try {
       const p = await App.BrowseModpackArchive()
@@ -824,6 +847,17 @@
 
           </div>
         </div>
+        <div class="row">
+          <input class="input" placeholder={t('createPack.import.packwizPlaceholder')} bind:value={packwizURL}
+            aria-label={t('createPack.import.packwiz')} disabled={packwizBusy}
+            onkeydown={(e) => { if (e.key === 'Enter') importPackwiz() }} />
+          <button class="btn btn-sm" onclick={importPackwiz} disabled={packwizBusy || !packwizURL.trim()}>
+            <i class="ti {packwizBusy ? 'ti-loader spin' : 'ti-link'}"></i> {t('createPack.import.packwiz')}
+          </button>
+        </div>
+        {#if packwizBusy && packwizProgress && packwizProgress.total > 0}
+          <div class="row"><div class="rl-sub"><i class="ti ti-loader spin"></i> {t('createPack.import.packwizProgress', { done: packwizProgress.done, total: packwizProgress.total })}</div></div>
+        {/if}
 
         {#if detecting}
           <div class="row"><div class="rl-sub"><i class="ti ti-loader spin"></i> {t('createPack.import.detecting')}</div></div>

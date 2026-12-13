@@ -15,16 +15,19 @@ import (
 const PowBits = 18
 
 var (
-	ErrNoCell        = errors.New("shaurmaid: для цього акаунта немає акаунта Шаурми")
-	ErrCellExists    = errors.New("shaurmaid: акаунт Шаурми для цього акаунта вже створено")
-	ErrWrongDevice   = errors.New("shaurmaid: акаунт Шаурми прив'язаний до іншого ПК")
-	ErrGone          = errors.New("shaurmaid: сервер не знає цього акаунта Шаурми")
-	ErrNoNickname    = errors.New("shaurmaid: некоректний нік")
-	ErrNickLocked    = errors.New("shaurmaid: нік ліцензійного акаунта береться лише з Mojang")
-	ErrBadType       = errors.New("shaurmaid: некоректний тип акаунта або UUID")
-	ErrDeviceRevoked = errors.New("shaurmaid: цей пристрій вилучено з акаунта")
-	ErrClockSkew     = errors.New("shaurmaid: неправильні дата й час на цьому ПК")
-	ErrNoAccount     = errors.New("shaurmaid: акаунта Шаурми для цього входу ще немає")
+	ErrNoCell = errors.New("shaurmaid: для цього акаунта немає акаунта Шаурми")
+	// ErrStorageUnavailable — сховище ключів не вдалося прочитати (збій DPAPI, файл зайнятий). Це не «акаунта немає»:
+	// акаунт на місці, просто зараз недоступний, тому створювати новий не треба.
+	ErrStorageUnavailable = errors.New("shaurmaid: сховище акаунта Шаурми тимчасово недоступне")
+	ErrCellExists         = errors.New("shaurmaid: акаунт Шаурми для цього акаунта вже створено")
+	ErrWrongDevice        = errors.New("shaurmaid: акаунт Шаурми прив'язаний до іншого ПК")
+	ErrGone               = errors.New("shaurmaid: сервер не знає цього акаунта Шаурми")
+	ErrNoNickname         = errors.New("shaurmaid: некоректний нік")
+	ErrNickLocked         = errors.New("shaurmaid: нік ліцензійного акаунта береться лише з Mojang")
+	ErrBadType            = errors.New("shaurmaid: некоректний тип акаунта або UUID")
+	ErrDeviceRevoked      = errors.New("shaurmaid: цей пристрій вилучено з акаунта")
+	ErrClockSkew          = errors.New("shaurmaid: неправильні дата й час на цьому ПК")
+	ErrNoAccount          = errors.New("shaurmaid: акаунта Шаурми для цього входу ще немає")
 )
 
 // APIError — відповідь сервера з кодом (текст не показуємо — лише стабільний код).
@@ -109,11 +112,19 @@ func (m *Manager) lock(id string) func() {
 
 func (m *Manager) load(id string) (*cellRecord, *Identity, error) {
 	raw, err := m.c.Storage.Get(key(id))
+	// Файл може бути на мить зайнятий антивірусом чи синхронізацією: пробуємо ще, перш ніж здатись.
+	for i := 0; i < 3 && err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrStorageUnavailable); i++ {
+		time.Sleep(150 * time.Millisecond)
+		raw, err = m.c.Storage.Get(key(id))
+	}
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil, ErrNoCell
 	}
 	if err != nil {
-		return nil, nil, err
+		if errors.Is(err, ErrStorageUnavailable) {
+			return nil, nil, err
+		}
+		return nil, nil, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
 	}
 	var r cellRecord
 	if json.Unmarshal(raw, &r) != nil {
@@ -124,6 +135,15 @@ func (m *Manager) load(id string) (*cellRecord, *Identity, error) {
 		return nil, nil, ErrNoCell
 	}
 	return &r, ident, nil
+}
+
+// CellState — як Cell, але розрізняє «акаунта немає» (ErrNoCell) і «сховище недоступне» (ErrStorageUnavailable).
+func (m *Manager) CellState(id string) (*Cell, error) {
+	r, _, err := m.load(id)
+	if err != nil {
+		return nil, err
+	}
+	return r.cell(), nil
 }
 
 func (m *Manager) save(id string, r *cellRecord) error {

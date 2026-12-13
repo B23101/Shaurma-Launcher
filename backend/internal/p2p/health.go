@@ -93,7 +93,19 @@ type HostLive struct {
 	UDPPort      string          `json:"udpPort,omitempty"`
 	UDPError     string          `json:"udpError,omitempty"`
 	UDP          UDPStats        `json:"udp"`
+	VoiceProbe   VoiceProbe      `json:"voiceProbe"`
+	VoiceGuests  []VoiceGuest    `json:"voiceGuests"`
 	Self         SelfCheckResult `json:"self"`
+}
+
+// VoiceGuest — гравець, який реально зайшов через P2P, і стан його голосового UDP.
+type VoiceGuest struct {
+	GuestIP     string `json:"guestIp"`
+	RemoteAddr  string `json:"remoteAddr,omitempty"`
+	ConnectedAt int64  `json:"connectedAt"`
+	State       string `json:"state"` // ok | silent | no-udp
+	PktsOut     int64  `json:"pktsOut"`
+	PktsIn      int64  `json:"pktsIn"`
 }
 
 // Live збирає знімок.
@@ -132,7 +144,10 @@ func (s *HostSession) Live(withSelfCheck, forceSelf bool) HostLive {
 		_ = c.Close()
 		l.LocalGameOK = true
 	}
+	voicePeers := s.VoicePeers()
+	l.VoiceGuests = mergeVoiceGuests(s.Connections(), voicePeers)
 	if withSelfCheck {
+		l.VoiceProbe = s.VoiceProbe()
 		l.Self = s.SelfCheck(forceSelf)
 	} else {
 		s.selfMu.Lock()
@@ -140,6 +155,41 @@ func (s *HostSession) Live(withSelfCheck, forceSelf bool) HostLive {
 		s.selfMu.Unlock()
 	}
 	return l
+}
+
+// mergeVoiceGuests зіставляє TCP-гостей (реально зайшли в гру) з їхніми UDP-сесіями голосу.
+func mergeVoiceGuests(guests []HostConnection, peers []UDPPeer) []VoiceGuest {
+	byIP := make(map[string]*VoiceGuest, len(guests))
+	order := make([]string, 0, len(guests))
+	for _, g := range guests {
+		if g.GuestIP == "" {
+			continue
+		}
+		if _, ok := byIP[g.GuestIP]; !ok {
+			byIP[g.GuestIP] = &VoiceGuest{GuestIP: g.GuestIP, RemoteAddr: g.RemoteAddr, ConnectedAt: g.ConnectedAt, State: "no-udp"}
+			order = append(order, g.GuestIP)
+		}
+	}
+	for _, p := range peers {
+		g := byIP[p.IP]
+		if g == nil {
+			continue
+		}
+		g.PktsOut += p.PktsOut
+		g.PktsIn += p.PktsIn
+	}
+	out := make([]VoiceGuest, 0, len(order))
+	for _, ip := range order {
+		g := byIP[ip]
+		switch {
+		case g.PktsIn > 0:
+			g.State = "ok"
+		case g.PktsOut > 0:
+			g.State = "silent"
+		}
+		out = append(out, *g)
+	}
+	return out
 }
 
 func explainLocalDial(err error) string {

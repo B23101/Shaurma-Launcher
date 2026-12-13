@@ -56,6 +56,10 @@ func (a *App) onTrayClick(id string) {
 	case "ai_off":
 		_, _ = a.SetAIAgentEnabled(false)
 	case "quit":
+		if a.warnIfActive() {
+			a.revealMainWindow()
+			return
+		}
 		a.quitNow()
 	}
 }
@@ -100,7 +104,6 @@ func (a *App) shutdown() {
 func (a *App) onMainWindowClosing() string {
 	closeCtx := winbehavior.CloseContext{
 		GameRunning: a.sessionsM != nil && a.sessionsM.AnyRunning(),
-		P2PActive:   a.p2pAPI != nil && a.p2pAPI.HasActiveSessions(),
 	}
 	if reason := winbehavior.CloseTrayReason(a.windowSettings(), closeCtx); reason != winbehavior.TrayReasonNone {
 		logHideToTray("window-close:" + reason)
@@ -122,6 +125,12 @@ func (a *App) onMainWindowClosing() string {
 		logHideToTray("window-close:share-active")
 		a.ensureTray()
 		a.emit("share:quit-warning")
+		return `{"action":"hide"}`
+	}
+
+	if !consoleAppQuitting.Load() && a.warnIfActive() {
+		// Відповіді «скасувати» в shell немає: ховаємо й одразу повертаємо вікно з діалогом.
+		time.AfterFunc(150*time.Millisecond, a.revealMainWindow)
 		return `{"action":"hide"}`
 	}
 

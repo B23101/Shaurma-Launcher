@@ -1671,7 +1671,7 @@
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 10px;
     aspect-ratio: 3 / 4; min-height: 0;
-    border: 1.5px dashed var(--border-hi);
+    border: 1.5px solid var(--border);
     border-radius: 12px;
     background: transparent;
     color: var(--text-mute);
@@ -1773,7 +1773,7 @@
     padding: 0;
     height: 130px;
     background: color-mix(in srgb, var(--wr2-white) 2%, transparent);
-    border: 1.5px dashed var(--wr2-border-hi);
+    border: 1.5px solid var(--wr2-border-hi);
     color: color-mix(in srgb, var(--wr2-white) 35%, transparent);
     font-size: 20px;
   }
@@ -1976,7 +1976,7 @@
     display: flex; align-items: center; gap: 12px;
     width: 100%; padding: 12px 13px;
     background: var(--bg-input);
-    border: 1.5px dashed var(--border-hi);
+    border: 1.5px solid var(--border);
     border-radius: var(--r-md);
     color: inherit; font-family: inherit;
     cursor: pointer;
@@ -2069,7 +2069,7 @@
   .wm-cape-swatch-none {
     display: flex; align-items: center; justify-content: center;
     background: color-mix(in srgb, var(--wr2-white) 3%, transparent);
-    border: 1.5px dashed var(--wr2-border-hi);
+    border: 1.5px solid var(--wr2-border-hi);
     box-sizing: border-box;
     color: var(--wr2-text-dim); font-size: 13px;
   }

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"shaurma-launcher-backend/internal/neterr"
 )
 
 type Node struct {
@@ -142,8 +144,21 @@ func (p *Pool) ranked(key string) []Node {
 	}
 	p.mu.Lock()
 	stale := p.now().Sub(p.fetched) > ttl
+	empty := len(p.nodes) == 0
 	p.mu.Unlock()
-	if stale {
+	switch {
+	case empty:
+		// Списку немає (перше завантаження не вдалося — нестабільна мережа): не чекаємо TTL,
+		// а пробуємо ще раз одразу, інакше всі запити падали б, поки не мине пауза.
+		for attempt := 0; attempt < 2; attempt++ {
+			if attempt > 0 {
+				time.Sleep(neterr.Backoff(0, time.Second))
+			}
+			if p.Refresh() == nil {
+				break
+			}
+		}
+	case stale:
 		_ = p.Refresh()
 		p.mu.Lock()
 		if p.fetched.IsZero() {
@@ -166,6 +181,24 @@ func (p *Pool) ranked(key string) []Node {
 }
 
 func (p *Pool) markBad(id string) { p.markBadFor(id, 60*time.Second) }
+
+// MarkBadURL відправляє вузол із цією адресою в карантин: для клієнтів, що ходять на вузол напряму
+// (не через Do) і самі побачили, що він недоступний.
+func (p *Pool) MarkBadURL(base string) {
+	base = strings.TrimRight(base, "/")
+	p.mu.Lock()
+	var id string
+	for _, n := range p.nodes {
+		if n.URL == base {
+			id = n.ID
+			break
+		}
+	}
+	p.mu.Unlock()
+	if id != "" {
+		p.markBad(id)
+	}
+}
 
 func (p *Pool) markBadFor(id string, d time.Duration) {
 	p.mu.Lock()
@@ -197,11 +230,21 @@ func (p *Pool) Do(key string, build func(base string) (*http.Request, error)) (*
 		if i >= tries {
 			break
 		}
-		req, err := build(n.URL)
-		if err != nil {
-			return nil, err
+		var resp *http.Response
+		var err error
+		for attempt := 0; attempt < 2; attempt++ {
+			req, berr := build(n.URL)
+			if berr != nil {
+				return nil, berr
+			}
+			resp, err = p.client().Do(req)
+			// Разовий обрив каналу (Wi-Fi, VPN, провайдер) не привід оголошувати вузол мертвим:
+			// повторюємо на тому ж вузлі, але лише коли це безпечно для методу.
+			if err == nil || attempt == 1 || req.Context().Err() != nil || !neterr.RetrySafe(req.Method, err) {
+				break
+			}
+			time.Sleep(neterr.Backoff(0, time.Second))
 		}
-		resp, err := p.client().Do(req)
 		if err == nil && resp.StatusCode < 500 {
 			return resp, nil
 		}

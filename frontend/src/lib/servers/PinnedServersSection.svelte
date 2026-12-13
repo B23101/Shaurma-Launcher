@@ -446,7 +446,7 @@
   .pss-row[draggable="true"]:active { cursor: grabbing; }
   .pss-row.dragging {
     opacity: .35;
-    border-style: dashed;
+    border-style: solid;
     transform: scale(.98);
   }
 

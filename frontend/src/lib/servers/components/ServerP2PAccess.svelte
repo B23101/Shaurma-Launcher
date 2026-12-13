@@ -321,7 +321,7 @@
   .spa-who small { font: 400 var(--fs-min)/1.2 var(--font-mono); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .spa-x { width: 24px; height: 24px; border-radius: 7px; cursor: pointer; background: transparent; border: 1px solid transparent; color: var(--text-dim); }
   .spa-x:hover { color: #ef4444; border-color: rgba(239, 68, 68, .4); background: rgba(239, 68, 68, .08); }
-  .spa-empty { flex: 1; display: grid; place-items: center; min-height: 56px; border: 1px dashed var(--border); border-radius: 9px; font: 500 12px/1 var(--font-mono); color: var(--text-dim); }
+  .spa-empty { flex: 1; display: grid; place-items: center; min-height: 56px; border: 1px solid var(--border); border-radius: 9px; font: 500 12px/1 var(--font-mono); color: var(--text-dim); }
   .spa-empty.box { padding: 22px; }
   .spa-hint { display: flex; align-items: center; gap: 6px; font: 400 11.5px/1.4 var(--font-ui); color: var(--text-mute); }
 

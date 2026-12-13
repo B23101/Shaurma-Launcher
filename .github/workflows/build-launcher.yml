@@ -256,12 +256,40 @@ jobs:
           flatpak run --command=sh com.shaurma.Launcher -c 'ls -la /app/bin/ShaurmLauncher /app/shaurma-seed /app/bin/xrandr && cat /app/shaurma-seed/launcher-version.json'
           flatpak run --command=sh com.shaurma.Launcher -c '! ldd /app/bin/ShaurmLauncher | grep "not found"'
 
+      # .deb/.rpm/Arch: той самий Flatpak усередині + команда shaurma-launcher і ярлик
+      # (flatpak/packages/). Перевіряємо, що .deb справді ставить і запускає лаунчер.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+
+      - name: Build .deb, .rpm and Arch packages
+        run: |
+          GOTOOLCHAIN=auto go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.1
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          bash scripts/build-linux-packages.sh "$BUILD_VERSION" dist/linux/ShaurmaLauncher.flatpak dist/linux
+
+      - name: Smoke test (.deb installs and starts the Flatpak)
+        run: |
+          flatpak uninstall --user --noninteractive -y com.shaurma.Launcher
+          sudo apt-get install -y ./dist/linux/ShaurmaLauncher.deb
+          test -x /usr/bin/shaurma-launcher
+          desktop-file-validate /usr/share/applications/com.shaurma.Launcher.desktop || true
+          # Обгортка ставить Flatpak для користувача; GUI тут немає, тож замість лаунчера — true.
+          sed 's/^exec flatpak run "\$scope" "\$APP" "\$@"$/exec flatpak run "$scope" --command=true "$APP"/' /usr/bin/shaurma-launcher > /tmp/shaurma-launcher-check
+          sh /tmp/shaurma-launcher-check
+          LC_ALL=C flatpak info --user com.shaurma.Launcher | grep -q "Version: $BUILD_VERSION"
+          sudo apt-get remove -y shaurma-launcher
+
       - name: Upload Linux package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-flatpak
           path: |
             dist/linux/ShaurmaLauncher.flatpak
+            dist/linux/ShaurmaLauncher.deb
+            dist/linux/ShaurmaLauncher.rpm
+            dist/linux/ShaurmaLauncher.pkg.tar.zst
             dist/linux/install-linux.sh
           if-no-files-found: error
           retention-days: 14
@@ -346,8 +374,8 @@ jobs:
           $setup = @(Get-ChildItem "$setupDir/*-setup.exe")
           if ($setup.Count -ne 1) { throw "expected exactly one setup.exe, found $($setup.Count)" }
           Copy-Item $setup[0].FullName "$inst/ShaurmaLauncher-setup.exe"
-          '{0}  {1}' -f (Get-FileHash "$inst/ShaurmaLauncher-setup.exe" -Algorithm SHA256).Hash.ToLower(), 'ShaurmaLauncher-setup.exe' |
-            Set-Content "$inst/SHA256SUMS" -Encoding ascii
+          "{0}  {1}`n" -f (Get-FileHash "$inst/ShaurmaLauncher-setup.exe" -Algorithm SHA256).Hash.ToLower(), 'ShaurmaLauncher-setup.exe' |
+            Set-Content "$inst/SHA256SUMS" -Encoding ascii -NoNewline
           Copy-Item dist/final/shaurma/ShaurmLauncher.exe "$out/ShaurmLauncher.exe"
           Copy-Item dist/final/shaurma/backend.dll "$out/backend.dll"
           Copy-Item dist/final/shaurma/updater.dll "$out/updater.dll"
@@ -356,9 +384,13 @@ jobs:
           # Linux: пакет Flatpak (входить у підписаний маніфест) і скрипт встановлення.
           Copy-Item dist/linux/ShaurmaLauncher.flatpak "$out/ShaurmaLauncher.flatpak"
           Copy-Item dist/linux/install-linux.sh "$out/install-linux.sh"
+          # Пакети для apt/dnf/pacman (лише засіб встановлення; оновлює лаунчер сам Flatpak).
+          foreach ($pkg in 'ShaurmaLauncher.deb', 'ShaurmaLauncher.rpm', 'ShaurmaLauncher.pkg.tar.zst') {
+            Copy-Item "dist/linux/$pkg" "$out/$pkg"
+          }
           Get-ChildItem $out -File | Sort-Object Name | ForEach-Object {
-            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
-          } | Set-Content "$out/SHA256SUMS" -Encoding ascii
+            "{0}  {1}`n" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content "$out/SHA256SUMS" -Encoding ascii -NoNewline
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
@@ -368,6 +400,9 @@ jobs:
             dist/release/*.dll
             dist/release/*.zip
             dist/release/*.flatpak
+            dist/release/*.deb
+            dist/release/*.rpm
+            dist/release/*.pkg.tar.zst
             dist/release/*.sh
             dist/release/SHA256SUMS
             dist/installer/ShaurmaLauncher-setup.exe

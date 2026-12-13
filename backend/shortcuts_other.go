@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package main
 
@@ -25,3 +25,7 @@ func startMenuDir() (string, error) {
 func readShellLink(lnkPath string) (target, args string, err error) {
 	return "", "", errShortcutsWindowsOnly
 }
+
+const shortcutFileExt = ".lnk"
+
+const shortcutIconExt = ".ico"

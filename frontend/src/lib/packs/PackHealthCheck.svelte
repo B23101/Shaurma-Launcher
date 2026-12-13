@@ -296,7 +296,7 @@
   .hc-ram-meta .ti-star { font-size: 12px; color: var(--yellow); }
   .hc-ram input[type=range] { width: 100%; }
   .hc-ram-acts { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-  .hc-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 999px; border: 1px dashed rgba(var(--orange-rgb), .5); background: rgba(var(--orange-rgb), .08); color: var(--orange); font: 700 12px var(--font-ui); cursor: pointer; margin-right: auto; }
+  .hc-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 999px; border: 1px solid rgba(var(--orange-rgb), .5); background: rgba(var(--orange-rgb), .08); color: var(--orange); font: 700 12px var(--font-ui); cursor: pointer; margin-right: auto; }
   .hc-chip:hover { background: rgba(var(--orange-rgb), .15); }
 
   .hc-oks { display: flex; flex-wrap: wrap; gap: 6px; }

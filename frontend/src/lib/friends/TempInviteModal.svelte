@@ -532,7 +532,7 @@
   .inv-dot { display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--text-dim); vertical-align: 0; }
   .inv-dot.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
 
-  .inv-port { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-radius: 12px; border: 1px dashed var(--border-hi); }
+  .inv-port { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-radius: 12px; border: 1px solid var(--border); }
   .inv-port > i { color: var(--text-mute); font-size: 16px; }
   .inv-port input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--text); font: 500 12.5px/1 var(--font-ui); padding: 8px 0; }
   .inv-voice { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--bg-input) 55%, transparent); }
@@ -575,13 +575,13 @@
   .inv-fr:active:not(:disabled) { transform: scale(.985); }
   .inv-fr.on { background: rgba(var(--orange-rgb), .1); border-color: rgba(var(--orange-rgb), .55); }
   .inv-fr.off:not(.on) { opacity: .72; }
-  .inv-fr.invited { opacity: .5; cursor: default; border-style: dashed; }
+  .inv-fr.invited { opacity: .5; cursor: default; border-style: solid; }
   .inv-fr-txt { display: grid; gap: 3px; min-width: 0; flex: 1; }
   .inv-nick { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 650 12.5px/1.2 var(--font-ui); }
   .inv-fr-txt small { color: var(--text-mute); font: 400 var(--fs-min)/1.2 var(--font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .inv-fr-ck { flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--border-hi); color: transparent; font-size: 12px; transition: all .18s cubic-bezier(.34,1.56,.64,1); }
   .inv-fr.on .inv-fr-ck { background: var(--orange); border-color: var(--orange); color: #111; transform: scale(1.08); }
-  .inv-fr.invited .inv-fr-ck { color: var(--text-mute); border-style: dashed; }
+  .inv-fr.invited .inv-fr-ck { color: var(--text-mute); border-style: solid; }
 
   .inv-mini { display: inline-flex; align-items: center; gap: 5px; font: 600 11px/1 var(--font-ui); padding: 7px 11px; border-radius: 9px; border: 1px solid var(--border); background: var(--hover); color: var(--text); cursor: pointer; transition: background .12s, border-color .12s; white-space: nowrap; }
   .inv-mini:hover:not(:disabled) { background: var(--hover-strong); border-color: var(--border-hi); }

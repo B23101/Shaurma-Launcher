@@ -242,7 +242,7 @@
   .cv-earlier {
     display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
     margin: 0 0 6px; padding: 4px; cursor: pointer; border-radius: 8px;
-    background: var(--hover); border: 1px dashed var(--border-hi); color: var(--text-dim);
+    background: var(--hover); border: 1px solid var(--border); color: var(--text-dim);
     font: 600 var(--fs-min)/1 var(--font-ui);
   }
   .cv-earlier:hover { color: var(--text); }

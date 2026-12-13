@@ -10,8 +10,8 @@
   import { App, on } from '../wails'
   import { toast, confirmDialog } from '../ui/toast.svelte'
   import UiModal from '../ui/UiModal.svelte'
-  import AIEditWindow from './AIEditWindow.svelte'
-  import { aiBusyLabel } from './aiAgentEdit.svelte'
+  import AIEditWindow from '../aiagent/AIEditWindow.svelte'
+  import { aiBusyLabel } from '../aiagent/aiAgentEdit.svelte'
   import { packAsset } from './packAssets.svelte'
   import { registerPendingConfig, clearPendingConfig } from './pendingConfigFlush'
   import { getPackUI, setPackUI, readContentScroll, restoreContentScroll, anchorScroll } from '../layout/uiState'
@@ -127,28 +127,12 @@
   let runningLocked = $state(false)
 
   // Загальний вхід для «Оновити»: Шаурма → одразу DownloadPack; Modrinth/CurseForge → діалог зі списком версій.
-  async function protectWorlds(): Promise<boolean> {
-    const worlds = await App.ListInstanceWorlds(pack.id)
-    if (!worlds?.length) return true
-    const ok = await confirmDialog('Захист світів перед оновленням',
-      'Створимо копію одиночних світів перед зміною збірки. Якщо копіювання не вдасться, оновлення не почнеться. Відновлення доступне в розділі «Продуктивність».',
-      { confirmLabel: 'Зберегти світи й оновити', cancelLabel: 'Скасувати', danger: false })
-    if (!ok) return false
-    if (!isSourcePack) await App.CreatePackWorldSnapshot(pack.id)
-    return true
-  }
-
-  let preparingWorlds = $state(false)
-  async function handleUpdate() {
-    if (preparingWorlds) return
+  function handleUpdate() {
     if (isSourcePack) {
       openUpdateDialog()
       return
     }
-    preparingWorlds = true
-    try { if (await protectWorlds()) onDownload(pack.id) }
-    catch (e) { toast(String(e), 'error') }
-    finally { preparingWorlds = false }
+    onDownload(pack.id)
   }
 
   async function openUpdateDialog() {
@@ -179,7 +163,6 @@
     }
     updatingVersion = true
     try {
-      if (!await protectWorlds()) return
       await App.UpdatePackFromSource(pack.id, updateDialog.selectedId)
       toast(t('pack.updateDone', { name: pack.name }), 'success')
       updateDialog = null
@@ -867,11 +850,11 @@
       </div>
       {/if}
       {#if runningAccounts.length}
-        <div class="ib-running" use:launcherTip={t('pack.runningOnAccounts')}>
+        <div class="ib-running" use:launcherTip={`${t('pack.runningOnAccounts')} ${runningAccounts.map((a: Account) => a.username).join(', ')}`}>
           <i class="ti ti-users"></i>
           <span class="ib-running-heads">
             {#each runningAccounts as acc (acc.id)}
-              <img src={headOf(acc)} alt="" use:launcherTip={acc.username} />
+              <img src={headOf(acc)} alt="" />
             {/each}
           </span>
         </div>
@@ -930,9 +913,9 @@
     </div>
   </div>
   {#if runningAccounts.length}
-    <span class="pt-heads" use:launcherTip={(t('pack.runningOnAccounts')) + ": " + (runningAccounts.map((a: Account) => a.username).join(', '))}>
+    <span class="pt-heads" use:launcherTip={`${t('pack.runningOnAccounts')} ${runningAccounts.map((a: Account) => a.username).join(', ')}`}>
       {#each runningAccounts as acc (acc.id)}
-        <img class="pt-head" src={headOf(acc)} alt="" use:launcherTip={acc.username} />
+        <img class="pt-head" src={headOf(acc)} alt="" />
       {/each}
     </span>
   {/if}

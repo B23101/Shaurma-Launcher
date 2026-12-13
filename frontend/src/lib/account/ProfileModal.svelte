@@ -773,7 +773,7 @@
   .am-copyname:hover:not(:disabled) .am-nn { color: var(--aura); }
   .am-copyname i.ok { color: var(--ff-ok, #22c55e); }
   .am-copyname:focus-visible { outline: 2px solid var(--aura); outline-offset: 3px; border-radius: 6px; }
-  .am-handle { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 10px; cursor: pointer; border: 1px dashed var(--border-hi); background: transparent; color: var(--text-dim); font: 600 12px/1 var(--font-ui); transition: all .15s; position: relative; overflow: hidden; }
+  .am-handle { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 10px; cursor: pointer; border: 1px solid var(--border); background: transparent; color: var(--text-dim); font: 600 12px/1 var(--font-ui); transition: all .15s; position: relative; overflow: hidden; }
   .am-handle::after { content: ''; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, color-mix(in srgb, var(--aura) 35%, transparent) 50%, transparent 70%); transform: translateX(-120%); animation: am-shine 4.5s ease-in-out infinite; }
   @keyframes am-shine { 0%, 60% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
   .am-handle:hover { color: var(--text); border-style: solid; border-color: var(--aura); }

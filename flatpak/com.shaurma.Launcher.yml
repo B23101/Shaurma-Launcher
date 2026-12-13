@@ -53,9 +53,24 @@ finish-args:
   - --talk-name=org.freedesktop.Flatpak
   # Автозапуск (~/.config/autostart хоста).
   - --filesystem=xdg-config/autostart:create
+  # Ярлики збірок: робочий стіл і меню застосунків хоста.
+  - --filesystem=xdg-desktop
+  - --filesystem=xdg-data/applications:create
   # Discord Rich Presence.
   - --filesystem=xdg-run/discord-ipc-0
   - --filesystem=xdg-run/app/com.discordapp.Discord
+
+# Vulkan-шари з Flathub (зокрема MangoHud: flatpak install
+# org.freedesktop.Platform.VulkanLayer.MangoHud). Лаунчер шукає їхні маніфести
+# у /app/lib/extensions/vulkan для перемикача «MangoHud».
+add-extensions:
+  org.freedesktop.Platform.VulkanLayer:
+    directory: lib/extensions/vulkan
+    version: '25.08'
+    add-ld-path: lib
+    merge-dirs: share/vulkan/implicit_layer.d
+    subdirectories: true
+    no-autodownload: true
 
 modules:
   # wl-copy/wl-paste для буфера обміну на Wayland (у рантаймі їх немає).
@@ -89,6 +104,7 @@ modules:
         GOFLAGS: -mod=mod -modcacherw
     build-commands:
       - sh ./build-in-sdk.sh
+      - mkdir -p ${FLATPAK_DEST}/lib/extensions/vulkan
     sources:
       - type: archive
         url: https://go.dev/dl/go1.26.10.linux-amd64.tar.gz

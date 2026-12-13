@@ -209,6 +209,18 @@ func NewGuestService(cfg GuestConfig) *GuestService {
 // ActiveRoomCount — скільки P2P-кімнат гість тримає відкритими просто зараз (для показу "2/3" у статусі UI).
 func (g *GuestService) ActiveRoomCount() int { return g.pool.count() }
 
+// hasLiveConns — чи є зараз з'єднання хоч в одній кімнаті (порожня кімната ще живе roomIdleTimeout).
+func (g *GuestService) hasLiveConns() bool {
+	g.roomsMu.Lock()
+	defer g.roomsMu.Unlock()
+	for _, r := range g.rooms {
+		if _, idle := r.idleFor(); !idle {
+			return true
+		}
+	}
+	return false
+}
+
 // Start піднімає єдиний зовнішній TCP-listener на guestExternalAddr.
 func (g *GuestService) Start() error {
 	g.mu.Lock()

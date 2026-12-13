@@ -6,6 +6,10 @@
   import ShareToFriend from '../friends/ShareToFriend.svelte'
   import UiModal from '../ui/UiModal.svelte'
   import ContentInstallProgress from './ContentInstallProgress.svelte'
+  import WorldPickDialog from './WorldPickDialog.svelte'
+  import { pickRecommended } from './versionPick'
+  import TargetTabs from './TargetTabs.svelte'
+  import PackTargetRow from './PackTargetRow.svelte'
   import { t, getLanguage } from '../i18n.svelte'
   import { untrack } from 'svelte'
   import { projectTags, tagLabel } from './browserTags'
@@ -231,8 +235,7 @@
   let topbarScrolled = $state(false)
   let heroVisible = $state(true)
 
-  let worldDialog = $state<{ packId: string; packName: string; version: BrowserVersionView; worlds: string[]; loading: boolean; selectedWorlds: string[] } | null>(null)
-  let worldGlobal = $state(false)
+  let worldDialog = $state<{ packId: string; packName: string; version: BrowserVersionView } | null>(null)
 
   let packDialog = $state<{ packs: BrowserCompatiblePack[]; versions: BrowserVersionView[]; loading: boolean; install?: { targetId: string; progress?: BrowserProgress }; selectedVersionId: string; serverCompat?: BrowserServerCompat | null; serverChecking?: boolean } | null>(null)
   let packDialogFilter = $state('')
@@ -369,11 +372,11 @@
     const packActive = packContext && detail?.projectType !== 'modpack'
     if (packActive) {
       const mc = packContext!.mcVersion
-      const ld = packContext!.loader
+      const ld = (packContext!.loader ?? '').toLowerCase()
       const loaderRelevant = detail?.projectType === 'mod' || detail?.projectType === 'plugin'
       return versions.filter(v =>
         (!mc || !(v.gameVersions ?? []).length || (v.gameVersions ?? []).includes(mc)) &&
-        (!ld || !loaderRelevant || !(v.loaders ?? []).length || (v.loaders ?? []).includes(ld)),
+        (!ld || !loaderRelevant || !(v.loaders ?? []).length || (v.loaders ?? []).some(l => l.toLowerCase() === ld)),
       )
     }
     return versions.filter(v =>
@@ -433,16 +436,7 @@
 
   // Коли змінились фільтри (або завантажились версії) — підбираємо рекомендовану версію за правилом Modrinth: остання release → beta → alpha.
   function applyRecommendedSelection() {
-    const list = visibleVersionRows
-    if (list.length === 0) {
-      selectedVersionId = ''
-      return
-    }
-    const rel = list.find(v => v.versionType === 'release')
-    const beta = list.find(v => v.versionType === 'beta')
-    const alpha = list.find(v => v.versionType === 'alpha')
-    const best = rel ?? beta ?? alpha ?? list[0]
-    selectedVersionId = best.id
+    selectedVersionId = pickRecommended(visibleVersionRows)?.id ?? ''
   }
 
   const DETAIL_TIMEOUT_MS = 45000
@@ -491,7 +485,7 @@
           if (versions.length > 0) {
             applyRecommendedSelection()
             autoMatched = filteredVersions.length > 0
-            packUnsupported = false
+            packUnsupported = filteredVersions.length === 0
           } else {
             versions = []
             autoMatched = false
@@ -541,6 +535,11 @@
       if (loadId === loadSeq) loading = false
     }
   }
+
+  // Until versions (and, with a target pack, its installed state) are known the button must not claim anything.
+  const installCheckPending = $derived(
+    loadingVersions || (!!packContext && detail?.projectType !== 'modpack' && !installedChecked && !versionsError),
+  )
 
   function selectedVersion(): BrowserVersionView | null {
     return versions.find(v => v.id === selectedVersionId) ?? null
@@ -763,65 +762,25 @@
   }
 
   // Відкриває модалку вибору світів для датапака (saves/<world>/datapacks).
-  async function openWorldDialog(packId: string, packName: string, v: BrowserVersionView) {
-    worldGlobal = false
-    worldDialog = { packId, packName, version: v, worlds: [], loading: true, selectedWorlds: [] }
-    try {
-      const worlds = (await App.ListInstanceWorlds(packId)) ?? []
-      if (worldDialog && worldDialog.packId === packId) {
-        worldDialog.worlds = worlds
-      }
-    } catch (e: any) {
-      if (worldDialog && worldDialog.packId === packId) worldDialog.worlds = []
-      toast(t('error.withMessage', { message: e }), 'error')
-    } finally {
-      if (worldDialog && worldDialog.packId === packId) worldDialog.loading = false
-    }
+  function openWorldDialog(packId: string, packName: string, v: BrowserVersionView) {
+    worldDialog = { packId, packName, version: v }
   }
 
-  // Позначити всі світи / зняти всі позначки (мультивибір).
-  function selectAllWorlds(on: boolean) {
-    if (!worldDialog) return
-    worldDialog.selectedWorlds = on ? [...worldDialog.worlds] : []
-  }
-
-  // Чи входить світ у вибір (для class:sel у списку).
-  function worldSelected(w: string): boolean {
-    return !!worldDialog?.selectedWorlds.includes(w)
-  }
-
-  // Українська множина для кнопки: 1 світ, 2-4 світи, 5+ світів.
-  function installBtnLabel(n: number): string {
-    if (n <= 1) return t('browser.world.installBtn')
-    const mod10 = n % 10
-    const mod100 = n % 100
-    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-      return t('browser.world.installBtnPlural2', { n })
-    }
-    return t('browser.world.installBtnPlural5', { n })
-  }
-
-  async function installDatapackToWorld() {
+  async function installDatapackToWorld(worlds: string[], global: boolean) {
     const d = worldDialog
-    if (!d || (!d.selectedWorlds.length && !worldGlobal) || !detail) return
-    const v = d.version
-    d.loading = true
+    if (!d || !detail) return
     installing = true
     try {
-      if (worldGlobal) {
-        await App.InstallBrowserContentVersion(d.packId, source, detail.projectId, v.id, 'datapacks', false)
+      if (global) {
+        await App.InstallBrowserContentVersion(d.packId, source, detail.projectId, d.version.id, 'datapacks', false)
       }
-      if (d.selectedWorlds.length > 0) {
-        const res = await App.InstallDatapackToWorlds(d.packId, d.selectedWorlds, source, detail.projectId, v.id)
+      if (worlds.length > 0) {
+        const res = await App.InstallDatapackToWorlds(d.packId, worlds, source, detail.projectId, d.version.id)
         toast(res?.message || t('browser.installed'), 'success')
       } else {
         toast(t('browser.installed'), 'success')
       }
-      worldDialog = null
-    } catch (e: any) {
-      toast(t('error.withMessage', { message: e }), 'error')
     } finally {
-      if (worldDialog) worldDialog.loading = false
       installing = false
     }
   }
@@ -864,12 +823,7 @@
 
   // Рекомендована версія під збірку-фільтр (release → beta → alpha зі списку, вже відфільтрованого бекендом під mc/loader збірки).
   function recommendedVersionForPack(): BrowserVersionView | null {
-    const list = filteredVersions
-    if (list.length === 0) return null
-    const rel = list.find(v => v.versionType === 'release')
-    const beta = list.find(v => v.versionType === 'beta')
-    const alpha = list.find(v => v.versionType === 'alpha')
-    return rel ?? beta ?? alpha ?? list[0]
+    return pickRecommended(filteredVersions)
   }
 
   // Мод/ресурспак/шейдер: у збірку-фільтр або діалог вибору збірки.
@@ -1862,9 +1816,11 @@
             </button>
           {/if}
 
-          <button class="btn btn-primary btn-lg mp-dl-btn" onclick={primaryInstall} disabled={installing || (detail.projectType !== 'modpack' ? false : !selectedVersion()) || (!!packContext && packUnsupported && detail.projectType !== 'modpack')}>
+          <button class="btn btn-primary btn-lg mp-dl-btn" onclick={primaryInstall} disabled={installing || installCheckPending || (detail.projectType !== 'modpack' ? false : !selectedVersion()) || (!!packContext && packUnsupported && detail.projectType !== 'modpack')}>
             {#if installing}
               <i class="ti ti-loader spin"></i> {t('browser.project.downloading')}
+            {:else if installCheckPending}
+              <i class="ti ti-loader spin"></i> {t('loading')}
             {:else if packContext && packUnsupported && detail.projectType !== 'modpack'}
               <i class="ti ti-alert-triangle"></i> {t('browser.project.notSupported')}
             {:else if installedItem && hasNewerSelected()}
@@ -2066,13 +2022,9 @@
 {#snippet packDialogRowActions(pid: string)}
   {@const p = packDialogCompatibleById.get(pid)}
   {#if p}
-    {#if p.alreadyInstalled}
-      <button class="btn btn-ghost btn-sm" disabled><i class="ti ti-check"></i> {t('browser.installed.short')}</button>
-    {:else}
-      <button class="btn btn-primary btn-sm" onclick={() => installToPickedPack(pid)} disabled={installing}>
-        <i class="ti ti-download"></i> {t('browser.install')}
-      </button>
-    {/if}
+    <button class="btn btn-sm {p.alreadyInstalled ? 'btn-ghost' : 'btn-primary'}" onclick={() => installToPickedPack(pid)} disabled={installing}>
+      {#if p.alreadyInstalled}<i class="ti ti-refresh"></i> {t('browser.install.reinstall')}{:else}<i class="ti ti-download"></i> {t('browser.install')}{/if}
+    </button>
   {/if}
 {/snippet}
 
@@ -2096,14 +2048,7 @@
       <ContentInstallProgress progress={packDialog.install.progress} />
     {:else}
       {#if canPickServer}
-        <div class="mp-target-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={dialogTab === 'packs'} class="mp-target-tab" class:on={dialogTab === 'packs'} onclick={() => (dialogTab = 'packs')}>
-            <i class="ti ti-box"></i> {t('browser.target.packs')}
-          </button>
-          <button type="button" role="tab" aria-selected={dialogTab === 'servers'} class="mp-target-tab" class:on={dialogTab === 'servers'} onclick={() => (dialogTab = 'servers')}>
-            <i class="ti ti-server"></i> {t('browser.target.servers')}
-          </button>
-        </div>
+        <TargetTabs value={dialogTab} onchange={(v) => (dialogTab = v as 'packs' | 'servers')} />
       {/if}
       {#if dialogTab === 'servers' && canPickServer}
         {#if packDialog.serverCompat?.clientOnly || (projectServerTab === 'mod' && detail?.serverSide === 'unsupported')}
@@ -2151,29 +2096,11 @@
               />
             {:else}
               <div class="cb-pack-list">
-                {#each filteredPackDialogPacks as p}
-                  {@const picon = packAsset(p.iconUrl)}
-                  <div class="cb-pack-row" class:installed={p.alreadyInstalled} style="--pcol:{p.color || 'var(--orange)'}">
-                    <div class="cb-pack-info">
-                      <span class="cb-pack-ic" class:has-icon={!!picon}>
-                        {#if picon}<img src={picon} alt="" loading="lazy" />{:else}<i class="ti {p.icon || 'ti-puzzle'}"></i>{/if}
-                      </span>
-                      <div>
-                        <div class="cb-pack-name">{p.name}</div>
-                        <div class="cb-pack-meta">{p.loader} · {p.mcVersion}</div>
-                        {#if p.alreadyInstalled}
-                          <div class="cb-warn"><i class="ti ti-alert-triangle"></i> {t('browser.alreadyInstalled', { file: p.installedFileName ?? p.name })}</div>
-                        {/if}
-                      </div>
-                    </div>
-                    {#if p.alreadyInstalled}
-                      <button class="btn btn-ghost btn-sm" disabled><i class="ti ti-check"></i> {t('browser.installed.short')}</button>
-                    {:else}
-                      <button class="btn btn-primary btn-sm" onclick={() => installToPickedPack(p.packId)} disabled={installing}>
-                        <i class="ti ti-download"></i> {t('browser.install')}
-                      </button>
-                    {/if}
-                  </div>
+                {#each filteredPackDialogPacks as p (p.packId)}
+                  <PackTargetRow pack={p} dimmed={p.alreadyInstalled}
+                    warn={p.alreadyInstalled ? t('browser.alreadyInstalled', { file: p.installedFileName ?? p.name }) : ''}>
+                    {#snippet actions()}{@render packDialogRowActions(p.packId)}{/snippet}
+                  </PackTargetRow>
                 {/each}
               </div>
             {/if}
@@ -2194,14 +2121,7 @@
     onclose={() => { packSwitcherOpen = false; packSwitcherFilter = '' }}
   >
     {#if canPickServer}
-      <div class="mp-target-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={switcherTab === 'packs'} class="mp-target-tab" class:on={switcherTab === 'packs'} onclick={() => (switcherTab = 'packs')}>
-          <i class="ti ti-box"></i> {t('browser.target.packs')}
-        </button>
-        <button type="button" role="tab" aria-selected={switcherTab === 'servers'} class="mp-target-tab" class:on={switcherTab === 'servers'} onclick={() => (switcherTab = 'servers')}>
-          <i class="ti ti-server"></i> {t('browser.target.servers')}
-        </button>
-      </div>
+      <TargetTabs value={switcherTab} onchange={(v) => (switcherTab = v as 'packs' | 'servers')} />
     {/if}
 
     {#if switcherTab === 'servers' && canPickServer}
@@ -2237,22 +2157,10 @@
       {:else}
         <div class="cb-pack-list">
           {#each filteredPackSwitcherPacks as p (p.id)}
-            {@const picon = packAsset(p.iconUrl)}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <div class="cb-pack-row" class:installed={!packContext?.isServer && p.id === packContext?.id} style="--pcol:{p.color || 'var(--orange)'}" onclick={() => pickPackContext(p)} role="button" tabindex="0">
-              <div class="cb-pack-info">
-                <span class="cb-pack-ic" class:has-icon={!!picon}>
-                  {#if picon}<img src={picon} alt="" loading="lazy" />{:else}<i class="ti {p.icon || 'ti-puzzle'}"></i>{/if}
-                </span>
-                <div>
-                  <div class="cb-pack-name">{p.name}</div>
-                  <div class="cb-pack-meta">{p.loader} · {p.mcVersion}</div>
-                </div>
-              </div>
-              {#if !packContext?.isServer && p.id === packContext?.id}
-                <i class="ti ti-check" style="color:var(--tacc, var(--orange))"></i>
-              {/if}
-            </div>
+            {@const on = !packContext?.isServer && p.id === packContext?.id}
+            <PackTargetRow pack={p} highlight={on} onclick={() => pickPackContext(p)}>
+              {#snippet actions()}{#if on}<i class="ti ti-check mp-pick-check"></i>{/if}{/snippet}
+            </PackTargetRow>
           {/each}
         </div>
       {/if}
@@ -2261,56 +2169,13 @@
 {/if}
 
 {#if worldDialog}
-  {@const dlg = worldDialog}
-  <UiModal
-    open={true}
+  <WorldPickDialog
+    packId={worldDialog.packId}
     title={detail?.name ?? ''}
-    subtitle={t('browser.world.chooseFor', { pack: dlg.packName })}
-    icon="ti-world"
-    color="var(--tb-c, var(--orange))"
-    width="480px"
+    subtitle={t('browser.world.chooseFor', { pack: worldDialog.packName })}
+    oninstall={installDatapackToWorld}
     onclose={() => (worldDialog = null)}
-  >
-    {#if worldDialog.loading}
-      <div class="cb-loading sm"><i class="ti ti-loader spin"></i> {t('browser.compatChecking')}</div>
-    {:else if worldDialog.worlds.length === 0}
-      <div class="cb-empty sm"><i class="ti ti-mood-sad"></i><div>{t('browser.world.noWorlds')}</div></div>
-      <div class="cb-hint"><i class="ti ti-info-circle"></i><span>{t('browser.world.noWorldsHint')}</span></div>
-    {:else}
-      <div class="cb-world-toolbar">
-        <span class="cb-world-count">{t('browser.world.selected', { n: worldDialog.selectedWorlds.length, total: worldDialog.worlds.length })}</span>
-        <div class="cb-world-quick">
-          <button class="btn btn-ghost btn-sm" onclick={() => selectAllWorlds(true)} disabled={worldDialog.selectedWorlds.length === worldDialog.worlds.length}>
-            {t('browser.world.selectAll')}
-          </button>
-          <button class="btn btn-ghost btn-sm" onclick={() => selectAllWorlds(false)} disabled={worldDialog.selectedWorlds.length === 0}>
-            {t('browser.world.selectNone')}
-          </button>
-        </div>
-      </div>
-      <div class="cb-world-list">
-        {#each worldDialog.worlds as w}
-          <label class="cb-world-row" class:sel={worldSelected(w)}>
-            <input type="checkbox" bind:group={worldDialog.selectedWorlds} value={w} />
-            <i class="ti ti-world"></i>
-            <span class="cb-world-name">{w}</span>
-          </label>
-        {/each}
-      </div>
-    {/if}
-    <label class="cb-world-global">
-      <input type="checkbox" bind:checked={worldGlobal} />
-      <i class="ti ti-folder-data"></i>
-      <span>{t('browser.world.installGlobal')}</span>
-    </label>
-    {#snippet footer()}
-      <button class="btn btn-ghost" onclick={() => worldDialog = null}>{t('browser.alreadyInstalled.cancel')}</button>
-      <button class="btn btn-primary" onclick={installDatapackToWorld} disabled={(!dlg.selectedWorlds.length && !worldGlobal) || installing || dlg.loading}>
-        {#if installing}<i class="ti ti-loader spin"></i>{:else}<i class="ti ti-download"></i>{/if}
-        {worldGlobal ? (dlg.selectedWorlds.length ? t('browser.world.installGlobalAndWorlds') : t('browser.world.installGlobalBtn')) : installBtnLabel(dlg.selectedWorlds.length)}
-      </button>
-    {/snippet}
-  </UiModal>
+  />
 {/if}
 
 {#if alreadyInstalledDialog}
@@ -2804,14 +2669,14 @@
   .mp-body :global(li > ul),
   .mp-body :global(li > ol) { margin: 3px 0 6px; }
   .mp-body :global(input[type='checkbox']) {
-    margin-right: 7px; vertical-align: middle; accent-color: var(--orange);
+    margin-right: 7px; vertical-align: middle;
   }
   .mp-body :global(hr) {
     border: none; border-top: 1px solid var(--border); margin: 20px 0;
   }
   .mp-body :global(a) {
     color: var(--orange); text-decoration: none;
-    border-bottom: 1px dashed transparent;
+    border-bottom: 1px solid transparent;
     transition: border-color .15s;
   }
   .mp-body :global(a:hover) { border-bottom-color: var(--orange); }
@@ -3198,24 +3063,6 @@
   .mp-tgt-ic img { width: 100%; height: 100%; object-fit: contain; }
   .mp-auto-badge .mp-tgt-ic i { color: var(--pcol, var(--orange)); }
 
-  .mp-target-tabs {
-    display: flex; gap: 4px; padding: 3px; margin-bottom: 10px;
-    background: color-mix(in srgb, var(--bg-card) 60%, var(--bg-input));
-    border: 1px solid var(--border);
-    border-radius: 10px;
-  }
-  .mp-target-tab {
-    flex: 1; min-width: 0;
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    padding: 8px 10px;
-    font: 700 12px/1 var(--font-ui);
-    color: var(--text-mute);
-    background: transparent; border: none; border-radius: 8px;
-    cursor: pointer;
-    transition: color .15s, background .15s;
-  }
-  .mp-target-tab:hover { color: var(--text); background: color-mix(in srgb, var(--hover) 70%, transparent); }
-  .mp-target-tab.on { color: var(--orange); background: rgba(var(--orange-rgb), .14); }
 
   .mp-target-badge-empty {
     width: 100%; cursor: pointer; text-align: left; font-family: inherit;
@@ -3556,42 +3403,8 @@
     from { opacity: 0; }
     to   { opacity: 1; }
   }
-  .cb-pack-list { display: flex; flex-direction: column; gap: 8px; }
-  .cb-pack-row {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 10px; padding: 10px 12px;
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    border-radius: var(--mp-radius-md);
-    transition: border-color .18s, background .18s, transform .18s var(--mp-ease);
-  }
-  .cb-pack-row:hover {
-    border-color: color-mix(in srgb, var(--pcol, var(--orange)) 50%, var(--border));
-    background: color-mix(in srgb, var(--pcol, var(--orange)) 5%, var(--bg-input));
-    transform: translateY(-1px);
-  }
-  .cb-pack-row.installed { opacity: .55; }
-  .cb-pack-info { display: flex; gap: 11px; align-items: center; min-width: 0; }
-  .cb-pack-ic {
-    width: 32px; height: 32px; min-width: 32px;
-    border-radius: 8px; overflow: hidden; position: relative;
-    display: flex; align-items: center; justify-content: center;
-    background: color-mix(in srgb, var(--pcol, var(--orange)) 18%, var(--bg-input-hi));
-    color: var(--pcol, var(--orange)); font-size: 14px;
-    flex-shrink: 0;
-  }
-  .cb-pack-ic.has-icon { background: transparent; }
-  .cb-pack-ic img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; }
-  .cb-pack-name { font: 700 13px/1.2 var(--font-ui); color: var(--text); }
-  .cb-pack-meta {
-    font: 500 11px/1.2 var(--font-mono);
-    color: var(--text-mute); margin-top: 3px;
-  }
-  .cb-warn {
-    display: flex; align-items: center; gap: 6px;
-    font-size: var(--fs-min); color: var(--orange);
-    margin-top: 4px;
-  }
+  .cb-pack-list { display: flex; flex-direction: column; gap: 6px; }
+  .mp-pick-check { color: var(--orange); font-size: 16px; }
   .cb-hint {
     display: flex; gap: 8px; align-items: flex-start;
     padding: 10px 12px;
@@ -3614,57 +3427,6 @@
   }
   .cb-empty.sm i { font-size: 26px; color: var(--border-hi); }
 
-  .cb-world-toolbar {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 8px; margin-bottom: 10px;
-  }
-  .cb-world-count {
-    font: 700 11px/1 var(--font-mono);
-    color: var(--text-mute);
-    padding: 4px 10px; border-radius: 999px;
-    background: var(--bg-input); border: 1px solid var(--border);
-  }
-  .cb-world-quick { display: flex; gap: 6px; }
-  .cb-world-list {
-    display: flex; flex-direction: column; gap: 7px;
-    max-height: 280px; overflow-y: auto;
-  }
-  .cb-world-row {
-    display: flex; align-items: center; gap: 10px;
-    padding: 10px 12px;
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--mp-radius-md);
-    cursor: pointer;
-    transition: border-color .15s, background .15s, transform .18s var(--mp-ease);
-  }
-  .cb-world-row:hover {
-    border-color: var(--border-hi);
-    transform: translateX(2px);
-  }
-  .cb-world-row.sel {
-    border-color: rgba(var(--orange-rgb), .5);
-    background: rgba(var(--orange-rgb), .05);
-  }
-  .cb-world-row input { accent-color: var(--orange); cursor: pointer; }
-  .cb-world-row i { color: var(--text-mute); font-size: 15px; }
-  .cb-world-global {
-    display: flex; align-items: center; gap: 9px;
-    margin-top: 12px; padding: 10px 12px;
-    background: color-mix(in srgb, var(--bg-input) 55%, transparent);
-    border: 1px dashed var(--border-hi);
-    border-radius: var(--mp-radius-md);
-    cursor: pointer;
-    font: 700 12px/1.3 var(--font-ui); color: var(--text-mute);
-    transition: border-color .15s, background .15s;
-  }
-  .cb-world-global:hover { border-color: rgba(var(--orange-rgb), .5); background: rgba(var(--orange-rgb), .04); }
-  .cb-world-global input { accent-color: var(--orange); cursor: pointer; margin: 0; }
-  .cb-world-global i { color: var(--orange); font-size: 14px; }
-  .cb-world-name {
-    font: 700 12.5px/1.2 var(--font-ui);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
 
   .lb-overlay {
     position: fixed; inset: 0; z-index: 1000010;

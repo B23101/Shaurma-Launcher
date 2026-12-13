@@ -352,9 +352,6 @@ func (a *App) resolveContentEntry(packID, contentDir, fileName, mcVersion string
 	res.ProjectID = v.ProjectID
 	res.Source = "modrinth"
 	res.Version = v.VersionNumber
-	if len(v.Files) > 0 {
-		res.Slug = v.Files[v.PrimaryFileIndex()].Filename
-	}
 	if latest, lerr := a.modrinth.LatestVersionFor(v.ProjectID, mcVersion, "", a.cfg.GetSettings().AllowAlphaBetaModUpdates); lerr == nil && latest != nil {
 		normCur := modmatch.NormalizeDepName(res.Version)
 		normLat := modmatch.NormalizeDepName(latest.VersionNumber)
@@ -364,6 +361,7 @@ func (a *App) resolveContentEntry(packID, contentDir, fileName, mcVersion string
 	if p, perr := a.modrinth.GetProject(v.ProjectID); perr == nil && p != nil {
 		res.Author = p.Title
 		res.IconURL = p.IconURL
+		res.Slug = p.Slug
 	}
 
 	contentResolve.Set(key, res)
@@ -482,6 +480,15 @@ func (a *App) GetContentFileLink(packID, contentDir, fileName, mcVersion string)
 		}
 	}
 	return ""
+}
+
+// GetContentProjectRef finds the catalog project of an installed content file, so its name can open the project page
+// even before the background update check has resolved it.
+func (a *App) GetContentProjectRef(packID, contentDir, fileName, mcVersion string) ModProjectRef {
+	if info, ok := a.resolveContentEntry(packID, contentDir, fileName, mcVersion); ok && info.ProjectID != "" {
+		return ModProjectRef{Source: info.Source, ProjectID: info.ProjectID}
+	}
+	return ModProjectRef{}
 }
 
 // contentProjectType — Modrinth-тип проєкту для теки контенту.

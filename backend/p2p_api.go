@@ -94,6 +94,9 @@ func (a *App) StartP2PHost(minecraftPort string, subdomain string, udpPort int) 
 	}
 	st, err := a.p2pAPI.StartP2PHost(minecraftPort, subdomain, udpPort, accountID, ownerName)
 	a.remoteOnP2PChanged()
+	if err == nil {
+		a.notifyIfP2PBlocked()
+	}
 	return st, err
 }
 
@@ -200,6 +203,7 @@ func (a *App) wireP2PEvents() {
 		return
 	}
 	p2p.SetNetworkFailureHandler(func() { a.emit("p2p:network_failure", nil) })
+	p2p.SetBaseFailureHandler(func(base string) { vpsPool().MarkBadURL(base) })
 	a.p2pAPI.OnHostStopped = func(subdomain, reason string) {
 		a.emit("p2p:host_stopped", map[string]string{"subdomain": subdomain, "reason": reason})
 	}
@@ -217,7 +221,11 @@ func (a *App) P2PHostStartCohost(minecraftPort, address string, udpPort int) (p2
 	if err != nil {
 		return p2p.HostStatus{Error: err.Error()}, err
 	}
-	return a.p2pAPI.StartCohostSession(minecraftPort, address, udpPort, ownerName)
+	st, err := a.p2pAPI.StartCohostSession(minecraftPort, address, udpPort, ownerName)
+	if err == nil {
+		a.notifyIfP2PBlocked()
+	}
+	return st, err
 }
 
 // P2PHostStop — зупинка хостингу (віддає оренду).

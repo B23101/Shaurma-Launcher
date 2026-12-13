@@ -29,7 +29,7 @@ func (a *App) refreshAccountForWardrobe(accountID string) (model.Account, error)
 		if needRefresh && account.RefreshToken != "" {
 			refreshed, err := a.msAuth.RefreshTokens(account.RefreshToken)
 			if err != nil {
-				return model.Account{}, wrapRefreshErr("wardrobe: token refresh", err)
+				return model.Account{}, wrapRefreshErrFor("wardrobe: token refresh", account, err)
 			}
 			account = *refreshed
 			_ = a.cfg.UpdateAccount(account)

@@ -35,6 +35,7 @@
     onBack = () => {},
     autoStart = false,
     onSearchOnline = null,
+    onOpenModPage = null,
     canShare = false,
     onOpenServer = null,
     remoteOwnerId = '',
@@ -43,6 +44,7 @@
     onBack?: () => void
     autoStart?: boolean
     onSearchOnline?: ((serverId: string, kind: 'mods' | 'plugins') => void) | null
+    onOpenModPage?: ((source: string, projectId: string) => void) | null
     canShare?: boolean
     onOpenServer?: ((id: string) => void) | null
     remoteOwnerId?: string
@@ -493,9 +495,9 @@
       {:else if tab === 'proxy' && (isVelocity || isRemote)}
         <div class="sv-scroll"><ServerProxyTab {srv} {onOpenServer} remoteServer={rs} /></div>
       {:else if tab === 'mods'}
-        <div class="sv-scroll"><ServerContentTab {srv} kind="mods" running={isRunning} {onSearchOnline} /></div>
+        <div class="sv-scroll"><ServerContentTab {srv} kind="mods" running={isRunning} {onSearchOnline} {onOpenModPage} /></div>
       {:else if tab === 'plugins'}
-        <div class="sv-scroll"><ServerContentTab {srv} kind="plugins" running={isRunning} {onSearchOnline} /></div>
+        <div class="sv-scroll"><ServerContentTab {srv} kind="plugins" running={isRunning} {onSearchOnline} {onOpenModPage} /></div>
       {:else if tab === 'worlds'}
         <div class="sv-panel"><ServerWorldsTabPanel {serverId} running={isRunning} /></div>
       {:else if tab === 'network'}

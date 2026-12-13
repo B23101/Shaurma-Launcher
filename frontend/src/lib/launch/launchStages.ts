@@ -6,7 +6,8 @@ export const LAUNCH_STAGES: { key: string; color: string; icon: string; weight: 
   { key: 'mod_sources',   color: 'var(--violet)', icon: 'ti-puzzle',         weight: 5 },
   { key: 'worker_update', color: 'var(--blue)',   icon: 'ti-cloud-download', weight: 35 },
   { key: 'java',          color: 'var(--red)',    icon: 'ti-coffee',         weight: 20 },
-  { key: 'loader',        color: 'var(--green)',  icon: 'ti-tool',           weight: 35 }
+  { key: 'loader',        color: 'var(--green)',  icon: 'ti-tool',           weight: 35 },
+  { key: 'starting',      color: 'var(--green)',  icon: 'ti-rocket',         weight: 5 }
 ]
 
 const LAUNCH_WEIGHT_TOTAL = LAUNCH_STAGES.reduce((n, s) => n + s.weight, 0)
@@ -18,6 +19,7 @@ export function launchStageLabel(stage?: string): string {
     case 'worker_update': return t('launch.stage.workerUpdate')
     case 'java': return t('launch.stage.java')
     case 'loader': return t('launch.stage.loader')
+    case 'starting': return t('launch.stage.starting')
     default: return t('launch.stage.checking')
   }
 }

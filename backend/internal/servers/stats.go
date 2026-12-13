@@ -59,7 +59,7 @@ func StartStatsCollection(serverID string, pi *processInfo, port int, dir string
 	globalStats.mu.Lock()
 	globalStats.running[serverID] = pi
 	globalStats.stats[serverID] = &LiveStats{
-		PID:        pi.cmd.Process.Pid,
+		PID:        pi.process.Pid,
 		MaxPlayers: int(mc.Load()),
 		HeapMaxMB:  int64(heapMaxMB),
 		HeapSource: "rss",
@@ -197,7 +197,7 @@ func collectLoop(serverID string, pi *processInfo, stop <-chan struct{}, gc *GCL
 			globalStats.mu.RLock()
 			s, ok := globalStats.stats[serverID]
 			globalStats.mu.RUnlock()
-			if !ok || pi.cmd.Process == nil {
+			if !ok || pi.process == nil {
 				return
 			}
 
@@ -206,7 +206,7 @@ func collectLoop(serverID string, pi *processInfo, stop <-chan struct{}, gc *GCL
 			pi.mu.Unlock()
 			s.UptimeSec = int64(now.Sub(start).Seconds())
 
-			s.RAMMB = getProcessRAM(pi.cmd.Process.Pid)
+			s.RAMMB = getProcessRAM(pi.process.Pid)
 
 			gc.Poll()
 			sample, gcCount, pauseTotal, valid := gc.Snapshot()
@@ -229,7 +229,7 @@ func collectLoop(serverID string, pi *processInfo, stop <-chan struct{}, gc *GCL
 			}
 			elapsed := now.Sub(lastWall).Seconds()
 			if elapsed > 0.5 {
-				currentCPU := getProcessCPU(pi.cmd.Process.Pid)
+				currentCPU := getProcessCPU(pi.process.Pid)
 				if lastCPUSet {
 					cpuDelta := currentCPU - lastCPU
 					perCore := float64(cpuDelta) / float64(time.Duration(int64(elapsed*float64(time.Second)))) * 100

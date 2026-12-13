@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"shaurma-launcher-backend/internal/p2p"
@@ -24,6 +25,12 @@ type P2PNetworkReport struct {
 }
 
 var p2pRepairMu sync.Mutex
+
+// p2pBlockNoticeArmed: the blocked-launcher notice is shown at most once per launcher session.
+var p2pBlockNoticeArmed atomic.Bool
+
+// p2pBlockCheckDelay leaves time to answer Windows' own "Allow access" prompt, which appears on the first listen.
+const p2pBlockCheckDelay = 20 * time.Second
 
 func readP2PFirewall() P2PNetworkReport {
 	var report P2PNetworkReport
@@ -94,4 +101,30 @@ func (a *App) RepairP2PNetwork() (P2PNetworkReport, error) {
 		return r, errors.New("p2p_repair_listener")
 	}
 	return r, nil
+}
+
+// notifyIfP2PBlocked runs after hosting starts: if Windows has a block rule for the launcher EXE
+// (for example after "Cancel" in its firewall prompt), the UI offers to open Windows' allowed apps page.
+// Company policies are left alone: the dialog only explains them.
+func (a *App) notifyIfP2PBlocked() {
+	if runtime.GOOS != "windows" || !p2pBlockNoticeArmed.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		time.Sleep(p2pBlockCheckDelay)
+		r := readP2PFirewall()
+		if r.Supported && r.Blocked && !r.PolicyRestricted {
+			a.emit("p2p:firewall_blocked", nil)
+			return
+		}
+		p2pBlockNoticeArmed.Store(false) // nothing blocked yet: check again on the next host start
+	}()
+}
+
+// OpenWindowsFirewallApps opens Windows' own "Allowed apps" page; changes there go through Windows' approval.
+func (a *App) OpenWindowsFirewallApps() error {
+	if runtime.GOOS != "windows" {
+		return errors.New("p2p_repair_unavailable")
+	}
+	return openFirewallAllowedApps()
 }

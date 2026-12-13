@@ -1,54 +1,39 @@
 package main
 
 import (
-	"net/http"
+	"context"
 	"shaurma-launcher-backend/internal/crashguard"
+	"shaurma-launcher-backend/internal/netstate"
 	"time"
 )
 
 const (
 	networkStatusInterval = 20 * time.Second
-	networkCheckTimeout   = 4 * time.Second
-	networkCheckURL       = "https://api.modrinth.com/v2"
+	// networkRecheckInterval — після невдалої перевірки дивимось швидше, щоб не тримати хибний «офлайн».
+	networkRecheckInterval = 5 * time.Second
+	networkCheckTimeout    = 5 * time.Second
 )
 
-// checkNetwork робить один легкий HEAD-запит і повертає, чи інтернет є.
+// checkNetwork опитує кілька незалежних сайтів і каже, чи інтернет є: достатньо відповіді від будь-якого.
 func checkNetwork() bool {
-	client := &http.Client{Timeout: networkCheckTimeout}
-	req, err := http.NewRequest(http.MethodHead, networkCheckURL, nil)
-	if err != nil {
-		return false
-	}
-	req.Header.Set("User-Agent", "ShaurmaLauncher/2.0 (+netcheck)")
-	resp, err := client.Do(req)
-	if err != nil {
-		return false
-	}
-	_ = resp.Body.Close()
-	return true
+	return netstate.Online(context.Background(), netstate.DefaultProbes, networkCheckTimeout)
 }
 
 // startNetworkStatusLoop запускає фоновий пінгер.
 func (a *App) startNetworkStatusLoop() {
 	go func() {
 		defer crashguard.Recover("startNetworkStatusLoop")
-		last := -1
-		check := func() {
+		tr := &netstate.Tracker{}
+		for {
 			online := checkNetwork()
-			cur := 0
-			if online {
-				cur = 1
+			if state, changed := tr.Update(online); changed {
+				a.emit("network:status", map[string]bool{"online": state})
 			}
-			if cur != last {
-				last = cur
-				a.emit("network:status", map[string]bool{"online": online})
+			wait := networkStatusInterval
+			if !online {
+				wait = networkRecheckInterval
 			}
-		}
-		check()
-		ticker := time.NewTicker(networkStatusInterval)
-		defer ticker.Stop()
-		for range ticker.C {
-			check()
+			time.Sleep(wait)
 		}
 	}()
 }

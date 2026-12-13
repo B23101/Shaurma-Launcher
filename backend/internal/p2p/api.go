@@ -60,6 +60,8 @@ type API struct {
 
 	OnHostStopped  func(subdomain, reason string)
 	OnDisabledJoin func(address string)
+	// VoiceLimit — вибраний гравцем ліміт голосу для сервера на цьому локальному порту.
+	VoiceLimit func(localPort string) int
 
 	guest        *GuestService
 	guestStarted bool
@@ -471,6 +473,12 @@ func (a *API) startHostSession(minecraftPort, subdomain string, udpPort int, sec
 
 	return StartHost(ctx, HostConfig{
 		MinecraftPort: minecraftPort,
+		VoiceLimit: func() int {
+			if a.VoiceLimit == nil {
+				return 0
+			}
+			return a.VoiceLimit(minecraftPort)
+		},
 		StateDir:      a.stateDir(),
 		ControlURL:    ControlURL,
 		AuthKey:       authKey,
@@ -625,10 +633,13 @@ func (a *API) StopP2PHost(subdomain string) error {
 func (a *API) HasActiveSessions() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.hosts) > 0 {
-		return true
+	// Відкритий тунель без гравців не рахується: його вимкне вихід із лаунчера.
+	for _, h := range a.hosts {
+		if len(h.Connections()) > 0 {
+			return true
+		}
 	}
-	return a.guest != nil && a.guest.ActiveRoomCount() > 0
+	return a.guest != nil && a.guest.hasLiveConns()
 }
 
 // StopAllP2PHosts зупиняє усі активні хостингові сесії (закриття лаунчера).
@@ -914,6 +925,22 @@ func (a *API) HostLive(subdomain string, withSelfCheck, force bool) HostLive {
 		return HostLive{Active: false, Subdomain: subdomain}
 	}
 	return host.Live(withSelfCheck, force)
+}
+
+// RefreshVoiceLimit одразу застосовує новий ліміт до запущеного хоста.
+func (a *API) RefreshVoiceLimit(subdomain string) {
+	a.mu.Lock()
+	host := a.hosts[strings.ToLower(strings.TrimSpace(subdomain))]
+	a.mu.Unlock()
+	if host == nil {
+		return
+	}
+	host.udpMu.Lock()
+	relay := host.udpRelay
+	host.udpMu.Unlock()
+	if relay != nil {
+		host.applyVoiceLimit(relay)
+	}
 }
 
 // SetHostUDP вмикає/вимикає/перемикає UDP-тунель голосу НА запущеному хості.

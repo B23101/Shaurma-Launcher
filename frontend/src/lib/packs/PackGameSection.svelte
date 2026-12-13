@@ -1141,7 +1141,7 @@
   .sk-cape { width: 34px; height: 40px; border-radius: 9px; }
   .sk-cape.empty {
     display: flex; align-items: center; justify-content: center;
-    background: var(--bg-input-hi); color: var(--text-dim); font-size: 13px; border-style: dashed;
+    background: var(--bg-input-hi); color: var(--text-dim); font-size: 13px; border-style: solid;
   }
 
   .sk-status {

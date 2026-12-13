@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"shaurma-launcher-backend/internal/netproxy"
 	"strings"
 	"sync"
 	"time"
@@ -51,8 +52,8 @@ func NewAuthenticator() *Authenticator {
 	return &Authenticator{
 		client: &http.Client{
 			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				Proxy: http.ProxyFromEnvironment,
+			Transport: &neterr.RetryTransport{Base: &http.Transport{
+				Proxy: netproxy.Func,
 				DialContext: (&net.Dialer{
 					Timeout:       10 * time.Second,
 					KeepAlive:     30 * time.Second,
@@ -63,7 +64,7 @@ func NewAuthenticator() *Authenticator {
 				IdleConnTimeout:       60 * time.Second,
 				TLSHandshakeTimeout:   10 * time.Second,
 				ExpectContinueTimeout: time.Second,
-			},
+			}},
 		},
 	}
 }

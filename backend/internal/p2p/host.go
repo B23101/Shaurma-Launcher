@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"shaurma-launcher-backend/internal/launchlog"
+	"shaurma-launcher-backend/internal/minecraft"
 
 	"tailscale.com/tsnet"
 )
@@ -50,6 +51,8 @@ type HostSession struct {
 
 	Disabled bool
 
+	voiceLimit func() int // вибір гравця (див. UDPPref.Limit)
+
 	udpMu        sync.Mutex
 	udpPC        net.PacketConn
 	udpRelay     *udpRelay
@@ -57,6 +60,12 @@ type HostSession struct {
 	voicePort    string
 	udpErr       error
 	lastUDPStats UDPStats
+
+	probeMu       sync.Mutex
+	probeAt       time.Time
+	probePort     string
+	probeRes      VoiceProbe
+	probeClosedAt time.Time
 
 	pubAt   atomic.Int64
 	pubErr  atomic.Value
@@ -185,6 +194,7 @@ func StartHost(ctx context.Context, cfg HostConfig) (*HostSession, error) {
 	}
 
 	client := NewLobbyClient(cfg.lobbyBase(), cfg.LobbyToken).WithAuth(cfg.LobbyAuth)
+	s.voiceLimit = cfg.VoiceLimit
 	s.lobby, s.ownerSecret, s.sessionToken = client, cfg.OwnerSecret, cfg.SessionToken
 	s.hostIP, s.hostPort, s.ownerName, s.onRevoked = ip4, cfg.MinecraftPort, cfg.OwnerName, cfg.OnRevoked
 	hsw := startWatch()
@@ -401,8 +411,56 @@ func (s *HostSession) connectionsWithRoutes() []HostConnection {
 	return guests
 }
 
+// defaultVoiceSessions — стеля, поки сервер не відповів на пінг (стандартний max-players).
+const defaultVoiceSessions = 20
+
+// watchVoiceLimit періодично оновлює ліміт: max-players може змінитись після перезапуску сервера.
+func (s *HostSession) watchVoiceLimit(relay *udpRelay) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for !relay.isClosed() {
+		s.applyVoiceLimit(relay)
+		select {
+		case <-s.closed:
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (s *HostSession) voiceLimitChoice() int {
+	if s.voiceLimit == nil {
+		return 0
+	}
+	return s.voiceLimit()
+}
+
+func (s *HostSession) applyVoiceLimit(relay *udpRelay) {
+	switch n := s.voiceLimitChoice(); {
+	case n < 0:
+		relay.limit.Store(0)
+	case n > 0:
+		relay.limit.Store(int64(n))
+	default:
+		ping := minecraft.PingMinecraftServer(net.JoinHostPort("127.0.0.1", s.LocalPort), 3*time.Second)
+		if s.voiceLimitChoice() != 0 {
+			return // поки чекали на пінг, вибір змінили
+		}
+		if ping.Online && ping.MaxPlayers > 0 {
+			relay.limit.Store(int64(ping.MaxPlayers))
+		} else {
+			relay.limit.CompareAndSwap(0, defaultVoiceSessions)
+		}
+	}
+}
+
 // udpLoop читає датаграми з tailnet-адреси ноди.
 func (s *HostSession) udpLoop(pc net.PacketConn, relay *udpRelay, voicePort string) {
+	relay.limit.Store(defaultVoiceSessions)
+	go func() {
+		defer crashguard.Recover("s.watchVoiceLimit")
+		s.watchVoiceLimit(relay)
+	}()
 	buf := make([]byte, udpDatagramSize)
 	for {
 		n, src, err := pc.ReadFrom(buf)
@@ -450,6 +508,40 @@ func (s *HostSession) UDPStatsSnapshot() UDPStats {
 	st.PktsOut += s.lastUDPStats.PktsOut
 	st.PktsIn += s.lastUDPStats.PktsIn
 	return st
+}
+
+// VoicePeers — живі UDP-сесії голосу через тунель (хто реально шле пакети).
+func (s *HostSession) VoicePeers() []UDPPeer {
+	s.udpMu.Lock()
+	r := s.udpRelay
+	s.udpMu.Unlock()
+	return r.peersList()
+}
+
+// VoiceProbe — чи голосовий мод справді слухає UDP-порт (результат кешується).
+func (s *HostSession) VoiceProbe() VoiceProbe {
+	port := s.UDPPort()
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	if port == "" {
+		s.probeAt, s.probePort, s.probeRes, s.probeClosedAt = time.Time{}, "", VoiceProbe{}, time.Time{}
+		return VoiceProbe{}
+	}
+	res := s.probeRes
+	if port != s.probePort || s.probeAt.IsZero() || time.Since(s.probeAt) >= voiceProbeTTL {
+		res = probeVoicePort(port)
+		s.probeAt, s.probePort, s.probeRes = time.Now(), port, res
+	}
+	if res.Checked && !res.Listening {
+		if s.probeClosedAt.IsZero() {
+			s.probeClosedAt = time.Now()
+		}
+		res.ClosedSec = int64(time.Since(s.probeClosedAt).Seconds())
+	} else {
+		s.probeClosedAt = time.Time{}
+		res.ClosedSec = 0
+	}
+	return res
 }
 
 // Новий порт одразу публікується в lobby.
@@ -685,6 +777,7 @@ func addrString(a net.Addr) string {
 // HostConfig — параметри для StartHost.
 type HostConfig struct {
 	MinecraftPort string
+	VoiceLimit    func() int
 	StateDir      string
 	ControlURL    string
 	AuthKey       string

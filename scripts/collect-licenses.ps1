@@ -25,11 +25,15 @@ foreach ($module in @('backend', 'shell', 'bootstrap', 'updater-backend')) {
         foreach ($dependency in $dependencies) {
             if ($dependency.Main) { continue }
             if ($dependency.Replace) {
-                # Єдина дозволена заміна — власний модуль довіри цього репозиторію
-                # (updater-backend/trust, ліцензія проєкту). Будь-яка інша — стоп.
-                $ownTrust = [IO.Path]::GetFullPath((Join-Path $root 'updater-backend/trust'))
-                if ($dependency.Path -eq 'shaurma-trust' -and $dependency.Replace.Dir -and
-                    [IO.Path]::GetFullPath($dependency.Replace.Dir) -eq $ownTrust) { continue }
+                # Дозволені заміни — лише власні модулі цього репозиторію
+                # (updater-backend/trust і backend/gameprocess), ліцензія проєкту.
+                # Будь-яка інша — стоп.
+                $ownModules = @{
+                    'shaurma-trust'       = [IO.Path]::GetFullPath((Join-Path $root 'updater-backend/trust'))
+                    'shaurma-gameprocess' = [IO.Path]::GetFullPath((Join-Path $root 'backend/gameprocess'))
+                }
+                if ($ownModules.ContainsKey($dependency.Path) -and $dependency.Replace.Dir -and
+                    [IO.Path]::GetFullPath($dependency.Replace.Dir) -eq $ownModules[$dependency.Path]) { continue }
                 throw "Unreviewed module replacement: $($dependency.Path)"
             }
             $id = ($dependency.Path + '@' + $dependency.Version) -replace '[^A-Za-z0-9._@-]', '_'

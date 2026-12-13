@@ -62,3 +62,11 @@ func elevateP2PFirewall() error {
 	}
 	return nil
 }
+
+// openFirewallAllowedApps shows Control Panel's "Allow an app through Windows Firewall" page.
+func openFirewallAllowedApps() error {
+	verb, _ := windows.UTF16PtrFromString("open")
+	file, _ := windows.UTF16PtrFromString("control.exe")
+	args, _ := windows.UTF16PtrFromString("/name Microsoft.WindowsFirewall /page pageConfigureApps")
+	return windows.ShellExecute(0, verb, file, args, nil, windows.SW_SHOWNORMAL)
+}

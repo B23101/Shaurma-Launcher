@@ -10,7 +10,7 @@
   import MinecraftDefaultsTab from './MinecraftDefaultsTab.svelte'
   import MigrationSettingsWidget from './MigrationSettingsWidget.svelte'
   import AccessSettingsWidget from './AccessSettingsWidget.svelte'
-  import AIAgentSection from './AIAgentSection.svelte'
+  import AIAgentSection from '../aiagent/AIAgentSection.svelte'
   import AccountProfilePanel from '../account/AccountProfilePanel.svelte'
   import AccountPrivacy from '../account/AccountPrivacy.svelte'
   import SCard from './SCard.svelte'
@@ -124,6 +124,25 @@
       const oy = getComputedStyle(el).overflowY
       if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight) { el.scrollTop = 0; break }
       el = el.parentElement
+    }
+  }
+
+  const isLinux = document.documentElement.getAttribute('data-platform') === 'linux'
+  let proxyTesting = $state(false)
+  let proxyTestMsg = $state('')
+  let proxyTestOk = $state(false)
+  async function testProxy() {
+    proxyTesting = true
+    proxyTestMsg = ''
+    try {
+      const err = await App.TestProxyConnection()
+      proxyTestOk = !err
+      proxyTestMsg = err ? t('st.k.proxyTest.fail', { message: err }) : t('st.k.proxyTest.ok')
+    } catch (e: any) {
+      proxyTestOk = false
+      proxyTestMsg = t('st.k.proxyTest.fail', { message: String(e?.message ?? e) })
+    } finally {
+      proxyTesting = false
     }
   }
 
@@ -525,6 +544,19 @@
           <SCard icon="ti-device-desktop-bolt" tone="violet" title={t('st.c.gpu')}>
             {@render row('useDedicatedGPU')}
           </SCard>
+          {#if isLinux}
+            <SCard icon="ti-brand-ubuntu" tone="orange" title={t('st.c.linux')}>
+              {@render row('useGameMode')}
+              {@render row('useMangoHud')}
+              {@render row('useZink')}
+              {@render row('useSystemGLFW')}
+              {@render row('useSystemOpenAL')}
+            </SCard>
+          {/if}
+          <SCard icon="ti-activity" tone="blue" title={t('st.c.profiling')}>
+            {@render row('visualVMPath')}
+            {@render row('jprofilerPath')}
+          </SCard>
           <SCard icon="ti-terminal" title={t('st.c.commands')} desc={t('st.c.commands.d')}>
             {@render row('preLaunchCommand')}
             {@render row('wrapperCommand')}
@@ -599,6 +631,24 @@
           </SCard>
           <SCard icon="ti-flame" tone="orange" title={t('st.c.curseforge')}>
             {@render row('curseForgeApiKey')}
+          </SCard>
+          <SCard icon="ti-world-share" tone="blue" title={t('st.c.proxy')}>
+            {@render row('proxyMode')}
+            {@render row('proxyHost', { sub: true })}
+            {@render row('proxyPort', { sub: true })}
+            {@render row('proxyUser', { sub: true })}
+            {@render row('proxyPassword', { sub: true })}
+            <div class="st-row">
+              <div class="st-row-text">
+                <div class="st-row-name">{t('st.k.proxyTest')}</div>
+                {#if proxyTestMsg}<div class="st-row-hint" style="color: {proxyTestOk ? 'var(--green)' : 'var(--red)'}">{proxyTestMsg}</div>{/if}
+              </div>
+              <div class="st-row-ctl">
+                <button type="button" class="btn btn-sm" onclick={testProxy} disabled={proxyTesting}>
+                  <i class="ti {proxyTesting ? 'ti-loader-2 spin' : 'ti-plug-connected'}"></i> {t('st.k.proxyTest.btn')}
+                </button>
+              </div>
+            </div>
           </SCard>
 
         {:else if settingsTab === 'aiagent'}

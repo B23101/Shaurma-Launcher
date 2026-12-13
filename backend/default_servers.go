@@ -35,11 +35,6 @@ func (a *App) ValidateVersionRange(expr string) string {
 	return ""
 }
 
-// VersionRangeMatches — чи підходить версія під діапазон (підказка «з'явиться у …» в налаштуваннях).
-func (a *App) VersionRangeMatches(expr, version string) bool {
-	return verrange.Match(expr, version)
-}
-
 // GetDefaultServers — сервери за замовчуванням для нових збірок.
 func (a *App) GetDefaultServers() []model.DefaultServer {
 	list := a.cfg.GetSettings().DefaultServers

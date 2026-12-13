@@ -625,6 +625,8 @@ func errorCode(err error) string {
 		return se.code
 	case errors.Is(err, ErrClockSkew):
 		return "clock_skew"
+	case errors.Is(err, ErrStorageUnavailable):
+		return "storage_unavailable"
 	case errors.Is(err, ErrDeviceRevoked):
 		return "device_revoked"
 	case errors.Is(err, ErrKeysPending):

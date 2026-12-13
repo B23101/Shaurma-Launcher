@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"shaurma-launcher-backend/internal/crashguard"
+	"shaurma-launcher-backend/internal/netproxy"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1376,7 +1377,7 @@ func downloadImportTasks(ctx context.Context, tasks []importTask, gameDir string
 		CheckRedirect: protectDownloadRedirect,
 		Timeout:       5 * time.Minute,
 		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
+			Proxy: netproxy.Func,
 			DialContext: (&net.Dialer{
 				Timeout:   20 * time.Second,
 				KeepAlive: 30 * time.Second,

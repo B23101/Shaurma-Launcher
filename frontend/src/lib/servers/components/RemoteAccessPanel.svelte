@@ -237,7 +237,7 @@
   .rap-ot code, .rap-a code { font-family: var(--font-mono); font-size: 11px; padding: 1px 5px; border-radius: 5px; background: var(--hover); color: var(--text); }
   .rap-opt .toggle { appearance: none; padding: 0; flex-shrink: 0; }
 
-  .rap-empty { display: flex; align-items: center; gap: 8px; padding: 18px; border-radius: 14px; border: 1px dashed var(--border-hi, var(--border)); color: var(--text-mute); font: 500 12.5px/1.4 var(--font-ui); justify-content: center; }
+  .rap-empty { display: flex; align-items: center; gap: 8px; padding: 18px; border-radius: 14px; border: 1px solid var(--border); color: var(--text-mute); font: 500 12.5px/1.4 var(--font-ui); justify-content: center; }
   .rap-empty i { font-size: 18px; color: var(--orange); }
   .rap-empty.sm { padding: 12px; border: 0; }
 

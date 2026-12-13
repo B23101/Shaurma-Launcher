@@ -160,7 +160,7 @@
 </div>
 
 <style>
-  .access-widget.dragging { outline: 2px dashed var(--accent, #ff8a00); outline-offset: -4px; }
+  .access-widget.dragging { outline: 2px solid var(--accent, #ff8a00); outline-offset: -4px; }
   .aw-body { display: flex; flex-direction: column; gap: 8px; padding: 0 16px 12px; align-items: flex-start; }
   .aw-hint { margin: 0; padding: 0 16px 8px; font-size: 12px; opacity: .8; }
   .aw-body .aw-hint { padding: 0; }

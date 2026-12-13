@@ -18,3 +18,7 @@ require (
 require shaurma-trust v0.0.0-00010101000000-000000000000
 
 replace shaurma-trust => ../updater-backend/trust
+
+require shaurma-gameprocess v0.0.0
+
+replace shaurma-gameprocess => ../backend/gameprocess

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"shaurma-launcher-backend/internal/crashguard"
 	"shaurma-launcher-backend/internal/creds"
+	"shaurma-launcher-backend/internal/netproxy"
 	"strings"
 	stdsync "sync"
 	"time"
@@ -98,7 +99,7 @@ func (c *ShaurmaClient) HTTPClientForSync() *http.Client {
 	return &http.Client{
 		Timeout: 0,
 		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
+			Proxy: netproxy.Func,
 			DialContext: (&net.Dialer{
 				Timeout:   20 * time.Second,
 				KeepAlive: 30 * time.Second,

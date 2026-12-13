@@ -28,7 +28,7 @@ func IsNetwork(err error) bool {
 	case errors.Is(err, context.DeadlineExceeded):
 		return true
 	}
-	return false
+	return Transient(err)
 }
 
 // Friendly перетворює err на людське повідомлення українською, якщо розпізнає мережеву проблему.
@@ -60,6 +60,10 @@ func Friendly(err error, what string) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return errors.New("Не вдалося " + what + ": запит зайняв надто багато часу і був перерваний. " +
 			"Перевір інтернет-з'єднання та спробуй ще раз.")
+
+	case Transient(err):
+		return errors.New("Не вдалося " + what + ": з'єднання з сервером перервалося. " +
+			"Це тимчасовий збій мережі — спробуй ще раз.")
 	}
 
 	return err

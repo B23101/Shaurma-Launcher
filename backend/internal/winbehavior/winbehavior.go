@@ -256,7 +256,6 @@ func PlanGameExit(s Settings, c ExitContext) WindowAction {
 // CloseContext — обставини закриття головного вікна.
 type CloseContext struct {
 	GameRunning bool
-	P2PActive   bool
 }
 
 // CloseOutcome — що робити з запитом на закриття вікна.
@@ -271,7 +270,6 @@ const (
 const (
 	TrayReasonNone        = ""
 	TrayReasonGame        = "game-running"
-	TrayReasonP2P         = "p2p-active"
 	TrayReasonCloseAction = "close-action-tray"
 )
 
@@ -281,18 +279,16 @@ func CloseTrayReason(s Settings, c CloseContext) string {
 	switch {
 	case c.GameRunning:
 		return TrayReasonGame
-	case c.P2PActive:
-		return TrayReasonP2P
 	case s.CloseAction == CloseTray:
 		return TrayReasonCloseAction
 	}
 	return TrayReasonNone
 }
 
-// CloseTrayForced — трей не за вибором користувача (гра/P2P при CloseAction=quit).
+// CloseTrayForced — трей не за вибором користувача (гра при CloseAction=quit).
 func CloseTrayForced(s Settings, c CloseContext) bool {
 	r := CloseTrayReason(s, c)
-	return r == TrayReasonGame || r == TrayReasonP2P
+	return r == TrayReasonGame
 }
 
 // PlanClose — рішення при ×.

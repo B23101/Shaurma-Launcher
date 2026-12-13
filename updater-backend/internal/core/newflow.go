@@ -13,6 +13,7 @@ import (
 	"shrm-updater-backend/internal/download"
 	"shrm-updater-backend/internal/install"
 	"shrm-updater-backend/internal/manifest"
+	"shrm-updater-backend/internal/neterr"
 	"shrm-updater-backend/internal/newupdate"
 )
 
@@ -41,7 +42,7 @@ func currentShellName(edition Channel) string {
 // runNew — нова система оновлень (§5А) з мостом на старий CDN, поки у збірці є токен каналу (R1).
 func runNew(ctx context.Context, installDir string, edition Channel, updateChannel string, installUpdates bool, local *manifest.Manifest, token string, start time.Time, cb Callbacks) error {
 	shellName := currentShellName(edition)
-	launcherInstalled := fileExists(filepath.Join(installDir, shellName))
+	launcherInstalled := launcherPresent(installDir, shellName)
 	launchCurrent := func(msg string) error {
 		if !launcherInstalled {
 			return errors.New(msg)
@@ -88,7 +89,7 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 
 	if best == nil {
 		if planErr != nil && !errors.Is(planErr, newupdate.ErrDeferred) {
-			return launchCurrent(cb.tr("Оновлення недоступне: ", "Update unavailable: ") + planErr.Error())
+			return launchCurrent(cb.checkFailMsg(planErr))
 		}
 		if errors.Is(planErr, newupdate.ErrDeferred) {
 			return launchCurrent(cb.tr("Оновлення буде трохи пізніше", "The update will arrive a bit later"))
@@ -121,6 +122,9 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 	}
 	inFlatpak := runningInFlatpak()
 	toDownload = filterFlatpakBundle(toDownload, inFlatpak)
+	if inFlatpak && len(toDownload) > 0 && flatpakRetryBlocked(installDir, best.remote.Version, time.Now()) {
+		return launchCurrent(cb.tr("Оновлення %s не встановилося — повторимо пізніше", "Update %s failed to install — will retry later", best.remote.Version))
+	}
 	if len(toDownload) == 0 {
 		notify(cb, StatusUpToDate, cb.tr("Лаунчер актуальний", "Launcher is up to date"))
 		cb.hold(start)
@@ -172,23 +176,12 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 
 	notify(cb, StatusInstalling, cb.meme(StatusInstalling, 0))
 	if inFlatpak {
-		for _, dc := range downloaded {
-			if !isFlatpakBundle(dc.Component) {
-				continue
-			}
-			info, err := installFlatpakBundle(ctx, dc.TempPath)
-			if err != nil {
-				return launchCurrent(cb.tr("Не вдалося встановити оновлення Flatpak: ", "Couldn't install the Flatpak update: ") + err.Error())
-			}
+		// Версію записуємо лише після того, як flatpak реально розгорнув і запустив нову збірку.
+		msg := applyFlatpakUpdate(ctx, installDir, downloaded, best.remote.Version, local.Version, cb, func() {
 			eng.RecordInstalled(best.remote.Version)
-			notify(cb, StatusLaunching, cb.tr("Оновлено до %s — перезапуск…", "Updated to %s — restarting…", best.remote.Version))
-			if err := relaunchFlatpak(info); err != nil {
-				return launchCurrent(cb.tr("Оновлення встановлено, перезапустіть лаунчер", "Update installed, please restart the launcher"))
-			}
 			eng.Close()
-			time.Sleep(launchPause)
-			os.Exit(0)
-		}
+		})
+		return launchCurrent(msg)
 	}
 	if best.plan != nil {
 		if err := eng.BeforeApply(best.plan); err != nil {
@@ -219,4 +212,17 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// checkFailMsg — коротке повідомлення для splash, коли перевірку оновлень не вдалося виконати.
+// Мережевий збій — це не помилка лаунчера: не показуємо сирий текст Go і підписані адреси GitHub.
+func (cb Callbacks) checkFailMsg(err error) string {
+	if neterr.Transient(err) {
+		return cb.tr("Немає зв'язку з сервером оновлень — запускаємо поточну версію", "Can't reach the update server — launching the current version")
+	}
+	msg := []rune(neterr.Friendly(err, cb.tr2).Error())
+	if len(msg) > 160 {
+		msg = append(msg[:160], '…')
+	}
+	return cb.tr("Оновлення недоступне: ", "Update unavailable: ") + string(msg)
 }

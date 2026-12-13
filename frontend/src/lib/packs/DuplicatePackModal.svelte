@@ -676,7 +676,7 @@
   .dup-cdot.sel { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg) inset; }
   .dup-ccustom {
     position: relative; width: 22px; height: 22px; border-radius: 50%; overflow: hidden;
-    border: 1.5px dashed var(--text-dim); cursor: pointer;
+    border: 1.5px solid var(--text-dim); cursor: pointer;
     display: flex; align-items: center; justify-content: center;
     color: var(--text-dim); font-size: var(--fs-min); transition: color .12s;
   }

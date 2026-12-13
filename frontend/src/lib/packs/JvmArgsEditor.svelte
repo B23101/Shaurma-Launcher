@@ -124,7 +124,7 @@
   .jvm-del:hover { color: var(--red, #ff6b6b); background: rgba(255,107,107,.1); }
   .jvm-add {
     flex: 1; justify-content: center;
-    border-style: dashed; font-size: 12px; gap: 6px; color: var(--text-mute);
+    border-style: solid; font-size: 12px; gap: 6px; color: var(--text-mute);
   }
   .jvm-add:hover { color: var(--text); }
   .jvm-textarea { width: 100%; font-size: 12px; resize: vertical; min-height: 80px; }

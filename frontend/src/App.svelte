@@ -27,8 +27,9 @@
   import { installRangeFx } from './lib/ui/rangeFx'
   import { sharedPackPicker } from './lib/packs/packPickerStore.svelte'
   import { App, on, Application, Window, withCallTimeout, type SignInResult, type DeviceChoice } from './lib/wails'
+  import { startUIPerfWatch } from './lib/perfwatch'
   import { flushAllPendingConfigs } from './lib/packs/pendingConfigFlush'
-  import { toast, confirmDialog } from './lib/ui/toast.svelte'
+  import { toast, confirmDialog, setToastAvatar } from './lib/ui/toast.svelte'
   import { resolveSettingRef, tp, settingPathText } from './lib/settings/nav'
   import type { Account, Settings, SyncProgress, BrowserEntry, BrowserVersionView, PackIndexEntry, SettingDef, UpdateInfo, FolderPaths, BuildView, BuildProgress, BuildStartEvent, LaunchProgress, PreLaunchModIssues, LaunchWarnings, PackFolder, BlockedCFMod, SystemInfo, AnalyticsSummary, SkinPreset, DBHealth, AutoPackView, ServerPlayerEvent } from './lib/types'
   import { autoPackIcons } from './lib/packs/autoPackIcons'
@@ -42,12 +43,13 @@
   const Wizard = lazyComponent(() => import('./lib/wizard/Wizard.svelte'))
   import BirthdayMode from './lib/layout/BirthdayMode.svelte'
   import Toasts from './lib/ui/Toasts.svelte'
-import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
-  import { aiBusyLabel, initAIEdit } from './lib/packs/aiAgentEdit.svelte'
+import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
+  import { aiBusyLabel, initAIEdit } from './lib/aiagent/aiAgentEdit.svelte'
   import NewScreenshotWidget from './lib/packs/NewScreenshotWidget.svelte'
   import { initShareStore, shareRecoverable, shareUi, showOffer } from './lib/friends/shareStore.svelte'
   import P2PJoinModal from './lib/servers/components/P2PJoinModal.svelte'
   import ConfirmModal from './lib/ui/ConfirmModal.svelte'
+  import QuitProgressModal from './lib/ui/QuitProgressModal.svelte'
   import ErrorPanel from './lib/ui/ErrorPanel.svelte'
   const PackInstancePage = lazyComponent(() => import('./lib/packs/PackInstancePage.svelte'))
   import LaunchIntro from './lib/layout/LaunchIntro.svelte'
@@ -79,6 +81,7 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
   import DeviceLimitModal from './lib/account/DeviceLimitModal.svelte'
   import SkinOfferModal from './lib/wardrobe/SkinOfferModal.svelte'
   import SkinReloginModal from './lib/wardrobe/SkinReloginModal.svelte'
+  import MsReloginModal from './lib/account/MsReloginModal.svelte'
   import RenameAccountModal from './lib/account/RenameAccountModal.svelte'
   import GlobalSearchModal from './lib/layout/GlobalSearchModal.svelte'
   const SettingsPage = lazyComponent(() => import('./lib/settings/SettingsPage.svelte'))
@@ -1752,6 +1755,18 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
     }
   })
 
+  // Інструменти профілювання (VisualVM / JProfiler), доступні для запущеної гри.
+  let profilerTools = $state<{ visualVM: boolean; jprofiler: boolean }>({ visualVM: false, jprofiler: false })
+  $effect(() => { if (ctxMenu) App.GetProfilerTools().then((v: any) => { profilerTools = v }).catch(() => {}) })
+  async function profileGame(id: string, tool: 'visualvm' | 'jprofiler') {
+    try {
+      await App.ProfileGame(id, tool)
+      toast(tool === 'jprofiler' ? t('pack.profileJProfilerStarted') : t('pack.profileStarted'), 'success')
+    } catch (e: any) {
+      toast(t('error.withMessage', { message: e }), 'error')
+    }
+  }
+
   function ctxAction(act: string, id: string) {
     ctxMenu = null
     const bv = builds.find(b => b.build.id === id)
@@ -1768,6 +1783,8 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
       case 'updateSource': openUpdateSource(id); break
       case 'shortcut': openShortcutDialog(id); break
       case 'shortcutRemove': removePackShortcut(id); break
+      case 'profileVisualVM': profileGame(id, 'visualvm'); break
+      case 'profileJProfiler': profileGame(id, 'jprofiler'); break
       case 'delete': deletePack(id); break
     }
   }
@@ -2585,7 +2602,7 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
       } else {
         await ramCheckOrLaunch(id, serverAddress)
       }
-    } catch (e: any) { toast(t('launchError', { message: e }), 'error') }
+    } catch (e: any) { launchFail(e) }
     finally {
       if (ownLock) clearLaunchStarting(id)
     }
@@ -2619,7 +2636,7 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
         return
       }
       endShortcutWindow(true)
-      toast(t('launchError', { message: e }), 'error')
+      launchFail(e)
     }
   }
 
@@ -2644,7 +2661,7 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
     }
     try { await ramCheckOrLaunch(pid) } catch (e: any) {
       endShortcutWindow(true)
-      toast(t('launchError', { message: e }), 'error')
+      launchFail(e)
     }
   }
 
@@ -3075,6 +3092,25 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
     { id: 'submit', icon: 'ti-check', title: t('tour.pack.submit'), text: t('tour.pack.submitD') },
   ])
 
+  // Сесія Microsoft закінчилась під час запуску: замість тосту з простирадлом тексту — вікно з кнопкою «Увійти знову».
+  let msRelogin = $state<null | { id: string; username: string }>(null)
+  function launchFail(e: any) {
+    const msg = String(e?.message ?? e ?? '')
+    const m = msg.match(/ms_relogin(?::([A-Za-z0-9_-]+))?/)
+    if (m) {
+      // Акаунт беремо з помилки: запуск міг іти не з активного акаунта (ярлик, вибір у списку).
+      const acc = (m[1] && accounts.find(a => a.id === m[1])) || activeAccount()
+      msRelogin = { id: acc?.id ?? m[1] ?? '', username: acc?.username ?? msg.match(/«([^»]+)»/)?.[1] ?? '' }
+      return
+    }
+    toast(t('launchError', { message: e }), 'error')
+  }
+  function msReloginCancel() {
+    App.CancelMSLogin()
+    if (msLoginTimer) { clearTimeout(msLoginTimer); msLoginTimer = null }
+    loginMsStep = 'idle'
+  }
+
   let msLoginTimer: ReturnType<typeof setTimeout> | null = null
 
   async function loginMsStart() {
@@ -3139,6 +3175,15 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
     }
     signInNick = null
     await refreshAccountsAfterSignIn()
+    if (msRelogin) {
+      // Користувач міг увійти іншим Microsoft-акаунтом: тоді потрібний усе ще не оновлено — не вдаємо, що все гаразд.
+      if (r.nickname && msRelogin.username && r.nickname.toLowerCase() !== msRelogin.username.toLowerCase()) {
+        toast(t('msRelogin.wrong', { need: msRelogin.username, got: r.nickname }), 'error')
+        return
+      }
+      msRelogin = null
+      toast(t('msRelogin.done'), 'success')
+    }
     modalLogin = false; loginGate = false
     if (!r.licensed && !r.existing && r.nickname && !showWizard) skinOfferNick = r.nickname
     else maybeShowPostLoginPrompts()
@@ -3458,6 +3503,7 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
   }
 
   onMount(async () => {
+    startUIPerfWatch()
     initAIEdit()
     installPressFx()
     installRangeFx()
@@ -3764,14 +3810,12 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
     on('sync:quit-warning', (packIDs: string[]) => { confirmQuitWhileSyncing(packIDs) })
     on('share:quit-warning', () => { confirmQuitWhileSharing() })
     offerShareRecovery()
-    on('server:quit-warning', async () => {
-      const ok = await confirmDialog('Сервери запущені', 'Закриття лаунчера зупинить усі запущені сервери. Продовжити?', {
-        confirmLabel: 'Закрити', cancelLabel: 'Скасувати', danger: true
+    on('app:quit-warning', async (w: { servers: boolean; p2p: boolean }) => {
+      const msg = [w.servers ? t('quit.serversMsg') : '', w.p2p ? t('quit.p2pMsg') : ''].filter(Boolean).join(' ')
+      const ok = await confirmDialog(t('quit.activeTitle'), msg, {
+        confirmLabel: t('quit.activeConfirm'), cancelLabel: t('cancel'), danger: true
       })
-      if (ok) {
-        await App.StopAllServers()
-        await App.QuitLauncher()
-      }
+      if (ok) await App.ConfirmQuitActive()
     })
     loadServerNames()
     on('shaurma-account:device-limit', (r: SignInResult) => {
@@ -3798,12 +3842,14 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
       if (!serverNamesCache[ev.serverId]) loadServerNames()
       const srvName = serverNamesCache[ev.serverId] || ''
       const where = srvName ? ` сервера «${srvName}»` : ' сервера'
+      let id: number
       if (ev.action === 'join') {
-        toast(`Гравець ${ev.name} приєднався до${where}`, 'success', 5000)
+        id = toast(`Гравець ${ev.name} приєднався до${where}`, 'success', 5000)
       } else {
         const reason = ev.reason ? ` (${ev.reason})` : ''
-        toast(`Гравець ${ev.name} вийшов із${where}${reason}`, 'info', 5000)
+        id = toast(`Гравець ${ev.name} вийшов із${where}${reason}`, 'info', 5000)
       }
+      playerHead(ev.name).then((h) => { if (h) setToastAvatar(id, h) })
     })
     const onStorageScan = (p: { done: number; total: number; label: string }) => { storage.storageScan = p }
     on('storage:usage-scan', onStorageScan)
@@ -3824,6 +3870,20 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
     loadPlaytimes()
     loadAnalytics()
   })
+
+  // Голова гравця для тостів входу/виходу (кеш за ніком; порожній рядок — не вдалося).
+  const playerHeads = new Map<string, Promise<string>>()
+  function playerHead(name: string): Promise<string> {
+    let p = playerHeads.get(name)
+    if (!p) {
+      p = App.GetAccountHead('', name, false)
+        .then((h: string) => (typeof h === 'string' && h.startsWith('data:image/') ? h : ''))
+        .catch(() => '')
+      p.then((h) => { if (!h) playerHeads.delete(name) })
+      playerHeads.set(name, p)
+    }
+    return p
+  }
 
   async function loadPlaytimes() {
     try { playtimes = (await App.GetPlaytime()) ?? {} } catch (e) { console.error(e) }
@@ -3882,7 +3942,7 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
         {:else if othersRunning.length}
           <span class="it-heads" use:launcherTip={othersRunning.map(o => o.username).join(', ')}>
             {#each othersRunning as o (o.id)}
-              <img src={headFor(o.uuid)} alt="" use:launcherTip={o.username} />
+              <img src={headFor(o.uuid)} alt="" />
             {/each}
           </span>
         {:else}
@@ -4358,6 +4418,7 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
           autoStart={openServerAutoStart}
           onBack={() => { openServerId = ''; openServerAutoStart = false }}
           onSearchOnline={openBrowserForServer}
+          onOpenModPage={openModPageFromPack}
           canShare={shaurmaFriendsVisible}
           onOpenServer={(id) => { openServerId = id; openServerAutoStart = false }}
         />{/if}
@@ -4490,6 +4551,15 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
   oncancel={skinNickCancel}
 />
 
+<MsReloginModal
+  open={!!msRelogin && !modalLogin && !showWizard && !showIntro}
+  waiting={loginMsStep === 'waiting'}
+  username={msRelogin?.username ?? ''}
+  onlogin={loginMsStart}
+  oncancel={msReloginCancel}
+  onlater={() => { msRelogin = null }}
+/>
+
 <SkinReloginModal
   open={skinReloginOpen && !modalLogin && !showWizard && !showIntro && skinLoginStep === 'idle'}
   waiting={skinReloginWaiting}
@@ -4612,6 +4682,19 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
           <button type="button" class="ctx-item" onclick={() => ctxAction('duplicate', ctxPack.build.id)}>
             <i class="ti ti-copy"></i> {t('pack.duplicate')}
           </button>
+        {/if}
+        {#if ctxPack.status === 'running' && (profilerTools.visualVM || profilerTools.jprofiler)}
+          <div class="ctx-sep"></div>
+          {#if profilerTools.visualVM}
+            <button type="button" class="ctx-item" onclick={() => ctxAction('profileVisualVM', ctxPack.build.id)}>
+              <i class="ti ti-activity"></i> {t('pack.profileVisualVM')}
+            </button>
+          {/if}
+          {#if profilerTools.jprofiler}
+            <button type="button" class="ctx-item" onclick={() => ctxAction('profileJProfiler', ctxPack.build.id)}>
+              <i class="ti ti-activity-heartbeat"></i> {t('pack.profileJProfiler')}
+            </button>
+          {/if}
         {/if}
         <div class="ctx-sep"></div>
         <button type="button" class="ctx-item" onclick={() => ctxAction('shortcut', ctxPack.build.id)}>
@@ -4866,6 +4949,7 @@ import AIAgentIndicator from './lib/packs/AIAgentIndicator.svelte'
   <Toasts />
   <AIAgentIndicator />
   <ConfirmModal />
+  <QuitProgressModal />
   {#if launchWarning}
     <UiModal open={true} onclose={() => launchWarning = null} icon="ti-wifi-off" title={t('offline.launchTitle')}>
       <div style="font-size:13px;color:var(--text-mute);line-height:1.6;white-space:pre-line">{launchWarning}</div>

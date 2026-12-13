@@ -64,7 +64,7 @@
   }
   .cc-chip.clickable .cc-body { cursor: pointer; }
   .cc-chip.clickable .cc-body:hover { border-color: var(--pcol, var(--orange)); background: var(--bg-input-hi); }
-  .cc-chip.empty .cc-body { border-style: dashed; }
+  .cc-chip.empty .cc-body { border-style: solid; }
 
   .cc-ic {
     width: 32px; height: 32px; min-width: 32px; border-radius: 8px; overflow: hidden;

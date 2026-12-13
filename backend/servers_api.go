@@ -198,7 +198,7 @@ func (a *App) DeleteWorldBackup(serverID, worldName, backupID string) error {
 // PickWorldZip — діалог вибору zip-архіву зі світом ("" = скасовано).
 func (a *App) PickWorldZip() (string, error) {
 	return bridgeDialogOpenFile("Оберіть zip зі світом", false, map[string][]string{
-		"Архів світу (*.zip)": {"*.zip"},
+		"Архів світу (*.zip)": {"zip"},
 	}), nil
 }
 

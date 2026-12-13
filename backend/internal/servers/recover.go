@@ -4,7 +4,6 @@ package servers
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -118,7 +117,7 @@ func (m *Manager) adoptRecord(id string, srv *Server, rec runtimeRecord, portOf 
 	}
 	started := time.UnixMilli(rec.StartedAt)
 	pi := &processInfo{
-		cmd:       &exec.Cmd{Process: proc},
+		process:   proc,
 		stdin:     recoveredStdin{},
 		startTime: started,
 		status:    ServerStatus{Status: "running", PID: rec.PID, Recovered: true},

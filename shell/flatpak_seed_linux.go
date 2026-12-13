@@ -29,9 +29,17 @@ func seedFromFlatpakIfNeeded() {
 	needCore := launcherIncomplete()
 	needManifest := !fileExists(filepath.Join(dir, "launcher-version.json"))
 	needUpdaterUI := !dirHasFiles(filepath.Join(dir, "updater-frontend"))
+	// Shell у /app і набір у теці даних мають бути з однієї збірки. Commit пакета змінюється при
+	// кожному оновленні й відкаті (flatpak update/install --reinstall/update --commit), тож розкладаємо
+	// набір заново щоразу, коли він інший, а не лише коли версія в маніфесті вища.
+	commit := flatpakAppCommit()
+	if commit != "" && commit != readTrimmed(filepath.Join(dir, flatpakSeedCommitFile)) {
+		needCore, needManifest, needUpdaterUI = true, true, true
+	}
 	if seedNewerThan(filepath.Join(flatpakSeedDir, "launcher-version.json"), filepath.Join(dir, "launcher-version.json")) {
 		needCore, needManifest, needUpdaterUI = true, true, true
 	}
+	cleanupFlatpakLeftovers(dir)
 	if !needCore && !needManifest && !needUpdaterUI {
 		return
 	}
@@ -73,7 +81,60 @@ func seedFromFlatpakIfNeeded() {
 		}
 	}
 
-	bootstrapLog(dir, "flatpak seed: скопійовано з %s у %s (core=%v manifest=%v updater-ui=%v)", flatpakSeedDir, dir, needCore, needManifest, needUpdaterUI)
+	if commit != "" {
+		_ = writeFileAtomic(filepath.Join(dir, flatpakSeedCommitFile), []byte(commit+"\n"))
+	}
+	bootstrapLog(dir, "flatpak seed: скопійовано з %s у %s (core=%v manifest=%v updater-ui=%v commit=%.12s)", flatpakSeedDir, dir, needCore, needManifest, needUpdaterUI, commit)
+}
+
+// flatpakSeedCommitFile — commit пакета, з якого розкладено поточний набір у теці даних.
+const flatpakSeedCommitFile = ".flatpak-seed-commit"
+
+// flatpakAppCommit — app-commit запущеного пакета з /.flatpak-info (його пише flatpak, не застосунок).
+func flatpakAppCommit() string {
+	raw, err := os.ReadFile("/.flatpak-info")
+	if err != nil {
+		return ""
+	}
+	inInstance := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			inInstance = line == "[Instance]"
+			continue
+		}
+		if v, ok := strings.CutPrefix(line, "app-commit="); ok && inInstance && len(v) == 64 {
+			return v
+		}
+	}
+	return ""
+}
+
+func readTrimmed(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+// cleanupFlatpakLeftovers прибирає те, що лишили старі версії оновлювача: пакет .flatpak, скачаний
+// у теку даних замість встановлення, і тимчасові теки обірваних оновлень.
+func cleanupFlatpakLeftovers(dir string) {
+	_ = os.Remove(filepath.Join(dir, "ShaurmaLauncher.flatpak"))
+	if matches, _ := filepath.Glob(filepath.Join(dir, ".update-tmp-*")); len(matches) > 0 {
+		for _, m := range matches {
+			_ = os.RemoveAll(m)
+		}
+	}
+}
+
+func writeFileAtomic(dst string, data []byte) error {
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
 
 // fileExists — чи існує шлях (файл або тека).
@@ -88,22 +149,34 @@ func dirHasFiles(path string) bool {
 	return err == nil && len(entries) > 0
 }
 
-// copyFile — просте побайтове копіювання одного файлу (з правами 0644).
+// copyFile копіює файл через тимчасовий і rename: обрив посередині (вимкнули ПК, закінчилось місце)
+// не лишає напівзаписаний backend.so, з яким лаунчер не стартує.
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	tmp := dst + ".seed-tmp"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
 	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(tmp)
 		return err
 	}
-	return out.Sync()
+	if err := out.Sync(); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
 
 // copyDirRecursive копіює всю теку (розпакований frontend/ з index.html та рештою статики) з src у dst.

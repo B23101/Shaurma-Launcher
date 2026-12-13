@@ -246,15 +246,10 @@ func consoleWindowURL() string {
 func (a *App) QuitLauncher() {
 	closeCtx := winbehavior.CloseContext{
 		GameRunning: a.sessionsM != nil && a.sessionsM.AnyRunning(),
-		P2PActive:   a.p2pAPI != nil && a.p2pAPI.HasActiveSessions(),
 	}
 	if reason := winbehavior.CloseTrayReason(a.windowSettings(), closeCtx); reason != winbehavior.TrayReasonNone {
 		a.hideToTray("quit-launcher:" + reason)
 		a.notifyTrayContinues(a.windowSettings(), closeCtx)
-		return
-	}
-	if a.srvAPI != nil && a.srvAPI.HasRunningServers() {
-		a.emit("server:quit-warning", nil)
 		return
 	}
 	if a.syncMgr != nil && a.syncMgr.HasActive() && !forceQuitConfirmed {
@@ -263,6 +258,9 @@ func (a *App) QuitLauncher() {
 	}
 	if a.shareBusy() && !forceQuitConfirmed {
 		a.emit("share:quit-warning")
+		return
+	}
+	if a.warnIfActive() {
 		return
 	}
 	consoleAppQuitting.Store(true)

@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-// Scan знаходить інші лаунчери (Prism Launcher, Modrinth App, CurseForge) у їхніх стандартних теках даних.
+// Scan знаходить інші лаунчери (Prism Launcher, Modrinth App, CurseForge, ATLauncher, FTB App, Technic) у їхніх стандартних теках даних.
 func Scan() ScanResult {
 	prism := scanPrism()
 	modrinth := scanModrinth()
-	launchers := []Launcher{prism, modrinth, scanCurseForge()}
+	launchers := []Launcher{prism, modrinth, scanCurseForge(), scanATLauncher(), scanFTB(), scanTechnic()}
 	found := 0
 	for _, l := range launchers {
 		if l.Found {

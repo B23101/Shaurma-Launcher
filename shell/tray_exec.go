@@ -34,6 +34,9 @@ func traySet(iconB64, tooltip, menuJSON string) {
 	tray = app.SystemTray.New()
 	tray.SetLabel(trayLabel(tooltip))
 	tray.SetIcon(icon)
+	// Wails створює трей одразу в New() і в темній темі бере власну іконку «W»;
+	// SetIcon її не замінює, тож ставимо нашу і для темної теми.
+	tray.SetDarkModeIcon(icon)
 	tray.SetTooltip(tooltip)
 
 	menu := application.NewMenu()

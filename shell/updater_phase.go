@@ -170,12 +170,13 @@ func currentChannel() string {
 
 func moduleConfigJSON() string {
 	cfg := map[string]any{
-		"installDir": exeDir(),
-		"lang":       "uk",
-		"channel":    currentChannel(),
-		"finalize":   updaterFinalize,
-		"background": startBackground,
-		"shortcut":   shortcutStart(),
+		"installDir":    exeDir(),
+		"lang":          "uk",
+		"channel":       currentChannel(),
+		"finalize":      updaterFinalize,
+		"background":    startBackground,
+		"runtimeHelper": runtime.GOOS == "windows",
+		"shortcut":      shortcutStart(),
 	}
 	b, _ := json.Marshal(cfg)
 	return string(b)
@@ -210,32 +211,9 @@ func loadBackendAndShowMain() {
 	}
 	current = backendModule
 
-	opts := winOptions{
-		Title:      "Shaurma Launcher",
-		Width:      1280,
-		Height:     820,
-		MinWidth:   winMinWidth,
-		MinHeight:  winMinHeight,
-		Frameless:  true,
-		URL:        "index.html",
-		Background: "transparent",
-		Hidden:     true,
-	}
 	mainAlreadyExisted := getWindow("main") != nil
 	shortcutHold := shortcutStart() && !mainAlreadyExisted
-	savedState, haveSaved := fetchSavedWindowState()
-	if haveSaved {
-		if w, h := sanitizeWindowSize(savedState.Width, savedState.Height); w > 0 {
-			opts.Width, opts.Height = w, h
-		}
-	}
-	b, _ := json.Marshal(opts)
-	windowCreate("main", string(b))
-	if haveSaved {
-		if win := getWindow("main"); win != nil {
-			applyWindowState(win, savedState, true)
-		}
-	}
+	createMainWindow()
 	if shortcutHold {
 		dispatchLaunchToBackend()
 		onMainShown()
@@ -250,6 +228,33 @@ func loadBackendAndShowMain() {
 	dispatchLaunchToBackend()
 	dispatchPackFileOpenToBackend()
 	dispatchFriendLinkToBackend()
+}
+
+func createMainWindow() {
+	opts := winOptions{
+		Title:      "Shaurma Launcher",
+		Width:      1280,
+		Height:     820,
+		MinWidth:   winMinWidth,
+		MinHeight:  winMinHeight,
+		Frameless:  true,
+		URL:        "index.html",
+		Background: "transparent",
+		Hidden:     true,
+	}
+	savedState, haveSaved := fetchSavedWindowState()
+	if haveSaved {
+		if w, h := sanitizeWindowSize(savedState.Width, savedState.Height); w > 0 {
+			opts.Width, opts.Height = w, h
+		}
+	}
+	b, _ := json.Marshal(opts)
+	windowCreate("main", string(b))
+	if haveSaved {
+		if win := getWindow("main"); win != nil {
+			applyWindowState(win, savedState, true)
+		}
+	}
 }
 
 const mainRevealFallback = 6 * time.Second
