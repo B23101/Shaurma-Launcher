@@ -65,6 +65,7 @@ func SettingsSchema() []model.SettingDef {
 		{Key: "sidebarAnimAlways", Type: "bool", Group: "appearance", Label: "settings.sidebarAnimAlways", Desc: "settings.sidebarAnimAlwaysDesc", Default: false},
 		{Key: "pinnedServersCompact", Type: "bool", Group: "appearance", Label: "settings.pinnedServersCompact", Desc: "settings.pinnedServersCompactDesc", Default: false},
 		{Key: "packBannerFull", Type: "bool", Group: "appearance", Label: "settings.packBannerFull", Desc: "settings.packBannerFullDesc", Default: false},
+		{Key: "winterMode", Type: "bool", Group: "appearance", Label: "settings.winterMode", Desc: "settings.winterModeDesc", Default: true},
 		{Key: "font", Type: "select", Group: "appearance", Label: "settings.font", Desc: "settings.fontDesc", Default: "inter",
 			Options: []model.SettingOption{
 				{Value: "inter", Label: "settings.font.inter"},

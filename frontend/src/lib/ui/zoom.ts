@@ -17,8 +17,13 @@ export function setCssUIZoom(z: number) {
   el.setAttribute('data-ui-zoom', 'css')
 }
 
+// Додатковий множник масштабу (режим для контролера збільшує інтерфейс для екрана з відстані).
+let zoomBoost = 1
+let lastScale: number | undefined
+
 export function applyUIScale(v: number | undefined) {
-  const pct = Math.max(70, Math.min(150, Math.round(Number(v) || 100)))
+  lastScale = v
+  const pct = Math.max(70, Math.min(200, Math.round((Math.max(70, Math.min(150, Math.round(Number(v) || 100)))) * zoomBoost)))
   const z = pct / 100
   if (z < 1) {
     Window.SetZoom(1).catch(() => {})
@@ -26,4 +31,10 @@ export function applyUIScale(v: number | undefined) {
     return
   }
   Window.SetZoom(z).then(() => setCssUIZoom(1)).catch(() => setCssUIZoom(z))
+}
+
+export function setUIZoomBoost(b: number) {
+  if (zoomBoost === b) return
+  zoomBoost = b
+  applyUIScale(lastScale)
 }

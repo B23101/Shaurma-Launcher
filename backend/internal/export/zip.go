@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 // writeZip створює .zip архів з усіма включеними файлами.
@@ -18,7 +17,7 @@ func writeZip(outPath, gameDir string, allFiles []string, progress ProgressFn) e
 	zw := zip.NewWriter(f)
 	for i, p := range allFiles {
 		entry := p
-		if err := zipAddFile(zw, entry, filepath.Join(gameDir, filepath.FromSlash(p))); err != nil {
+		if err := zipAddGameFile(zw, entry, gameDir, p); err != nil {
 			return fmt.Errorf("zip %s: %w", p, err)
 		}
 		if progress != nil {

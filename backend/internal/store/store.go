@@ -361,6 +361,39 @@ func (s *Store) saveInstanceConfig(cfg model.InstanceConfig) error {
 	return os.Rename(tmpPath, path)
 }
 
+// WriteInstanceOverlay записує поля cfg поверх наявного instance.json, не чіпаючи решти ключів.
+// Той самий файл зберігає і опис збірки (custompack.Pack: іконка, джерело, розташування тощо),
+// якого немає в InstanceConfig, тому переписувати файл самою лише структурою не можна.
+func WriteInstanceOverlay(path string, cfg model.InstanceConfig) error {
+	existing := make(map[string]json.RawMessage)
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &existing)
+	}
+	cfgBytes, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	cfgMap := make(map[string]json.RawMessage)
+	if err := json.Unmarshal(cfgBytes, &cfgMap); err != nil {
+		return err
+	}
+	for k, v := range cfgMap {
+		if k == "playtimeSessions" || k == "playtimeRollups" || string(v) == "null" {
+			continue
+		}
+		existing[k] = v
+	}
+	data, err := json.MarshalIndent(existing, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmpPath := path + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
+}
+
 // deleteInstanceConfig видаляє override-поля з instance.json теки збірки.
 func (s *Store) deleteInstanceConfig(id string) error {
 	baseDir := s.resolveInstanceDir(id)
@@ -549,12 +582,7 @@ func (s *Store) AddPlaytime(instanceID string, seconds int64) error {
 		cfg.ID = instanceID
 	}
 	cfg.PlaytimeSeconds += seconds
-	data, _ := json.MarshalIndent(cfg, "", "  ")
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
-		return err
-	}
-	return os.Rename(tmpPath, path)
+	return WriteInstanceOverlay(path, cfg)
 }
 
 func (s *Store) RenamePlaytime(oldID, newID string) error {
@@ -579,12 +607,8 @@ func (s *Store) RenamePlaytime(oldID, newID string) error {
 				newCfg.ID = newID
 			}
 			newCfg.PlaytimeSeconds += oldCfg.PlaytimeSeconds
-			data, _ := json.MarshalIndent(newCfg, "", "  ")
 			_ = os.MkdirAll(filepath.Dir(newPath), 0755)
-			tmpPath := newPath + ".tmp"
-			if err := os.WriteFile(tmpPath, data, 0644); err == nil {
-				_ = os.Rename(tmpPath, newPath)
-			}
+			_ = WriteInstanceOverlay(newPath, newCfg)
 		}
 	}
 	return nil
@@ -1234,10 +1258,7 @@ func (s *Store) migrateAssetPaths(db *sql.DB) {
 			}
 		}
 
-		data, _ := json.MarshalIndent(icfg, "", "  ")
-		tmpPath := instPath + ".tmp"
-		if err := os.WriteFile(tmpPath, data, 0644); err == nil {
-			_ = os.Rename(tmpPath, instPath)
+		if err := WriteInstanceOverlay(instPath, icfg); err == nil {
 		}
 	}
 }
@@ -1331,10 +1352,7 @@ func (s *Store) MigrateCustomPacksToInstance() {
 		}
 
 		_ = os.MkdirAll(instDir, 0755)
-		data, _ := json.MarshalIndent(icfg, "", "  ")
-		tmpPath := instPath + ".tmp"
-		if err := os.WriteFile(tmpPath, data, 0644); err == nil {
-			_ = os.Rename(tmpPath, instPath)
+		if err := WriteInstanceOverlay(instPath, icfg); err == nil {
 			migrated++
 		}
 	}
@@ -1359,12 +1377,8 @@ func (s *Store) migratePlaytimeToInstance(id string, seconds int64) {
 		cfg.ID = id
 	}
 	cfg.PlaytimeSeconds = seconds
-	data, _ := json.MarshalIndent(cfg, "", "  ")
 	_ = os.MkdirAll(filepath.Dir(instPath), 0755)
-	tmpPath := instPath + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0644); err == nil {
-		_ = os.Rename(tmpPath, instPath)
-	}
+	_ = WriteInstanceOverlay(instPath, cfg)
 }
 
 // MigratePlaytimeSessionsToInstances переносить старі сесії зі спільного shaurma.json.playtimeSessions у playtimeSessions кожного.
@@ -1597,8 +1611,7 @@ func (s *Store) normalizeInstanceFiles(paths []string) {
 					changed = true
 				}
 				if changed {
-					data, _ := json.MarshalIndent(cfg, "", "  ")
-					_ = os.WriteFile(cfgPath, data, 0644)
+					_ = WriteInstanceOverlay(cfgPath, cfg)
 				}
 			}
 		}

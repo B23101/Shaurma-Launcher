@@ -77,7 +77,7 @@ func InstallCore(srv *Server, javaPath string, onProgress ServerInstallProgressF
 		return fmt.Errorf("невідоме ядро: %s", srv.Core)
 	}
 
-	loaderVer, launchConfig, err := inst.install(context.Background(), srv, javaPath, onProgress)
+	loaderVer, launchConfig, err := installThroughCache(srv, inst, javaPath, onProgress)
 	if err != nil {
 		return err
 	}

@@ -299,7 +299,7 @@ function acquireRenderer(): THREE.WebGLRenderer {
     rendererIdleTimers.delete(pooled)
     return pooled
   }
-  return new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' })
+  return new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' })
 }
 
 function releaseRenderer(renderer: THREE.WebGLRenderer) {
@@ -913,11 +913,19 @@ export function createWardrobeViewer(container: HTMLElement): Promise<WardrobeVi
 
   const clock = new THREE.Clock()
   let rafId = 0
+  // Сцена поза екраном не малюється; без взаємодії — до 30 кадрів/с, щоб гардероб не гальмував увесь лаунчер.
+  let onScreen = true
+  const io = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((es) => { for (const e of es) onScreen = e.isIntersecting })
+    : null
+  io?.observe(container)
+  const IDLE_FRAME = 1 / 30
+  let acc = 0
 
   function tick() {
     if (disposed) return
     rafId = requestAnimationFrame(tick)
-    if (!windowVisibility.visible || (!windowActive.active && windowActive.freezeEnabled)) {
+    if (!windowVisibility.visible || !onScreen || (!windowActive.active && windowActive.freezeEnabled)) {
       clock.getDelta()
       return
     }
@@ -925,7 +933,10 @@ export function createWardrobeViewer(container: HTMLElement): Promise<WardrobeVi
       clock.getDelta()
       return
     }
-    const dt = clock.getDelta()
+    acc += clock.getDelta()
+    if (!dragging && hitT < 0 && acc < IDLE_FRAME) return
+    const dt = Math.min(acc, 0.1)
+    acc = 0
     mixer?.update(dt)
     updateGesture(dt)
     if (frameK !== frameTarget) {
@@ -1001,6 +1012,7 @@ export function createWardrobeViewer(container: HTMLElement): Promise<WardrobeVi
       hideLoading()
       cancelAnimationFrame(rafId)
       resizeObserver.disconnect()
+      io?.disconnect()
       container.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('mousemove', onPointerMove)
       window.removeEventListener('mouseup', onPointerUp)

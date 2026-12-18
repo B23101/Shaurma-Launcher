@@ -2,6 +2,10 @@
 package main
 
 import (
+	"context"
+	"strings"
+
+	"shaurma-launcher-backend/internal/ai"
 	"shaurma-launcher-backend/internal/console"
 	"shaurma-launcher-backend/internal/custompack"
 	"shaurma-launcher-backend/internal/model"
@@ -94,7 +98,15 @@ func (a *App) StopServer(id string, graceful bool) error {
 }
 
 func (a *App) SendServerCommand(id, cmd string) error {
-	return a.srvAPI.SendCommand(id, cmd)
+	if err := a.srvAPI.SendCommand(id, cmd); err != nil {
+		return err
+	}
+	// op/deop/ban/pardon з консолі змінюють склад гравців — панель «Гравці» і підказки перечитають його.
+	switch strings.ToLower(strings.TrimPrefix(strings.Fields(cmd + " x")[0], "/")) {
+	case "op", "deop", "ban", "pardon", "whitelist":
+		a.emit("server:roster", map[string]any{"serverId": id})
+	}
+	return nil
 }
 
 func (a *App) GetServerStatus(id string) servers.ServerStatus {
@@ -168,6 +180,20 @@ func (a *App) StopAllServers() {
 // GetServerPlayers — хто зараз онлайн (нік + час входу).
 func (a *App) GetServerPlayers(serverID string) []servers.PlayerPresence {
 	return a.srvAPI.OnlinePlayers(serverID)
+}
+
+// GetServerRoster — онлайн, оператори, бани й відомі гравці сервера.
+func (a *App) GetServerRoster(serverID string) (servers.Roster, error) {
+	return a.srvAPI.ServerRoster(serverID)
+}
+
+// ServerPlayerAction — op | deop | ban | pardon | kick для гравця сервера.
+func (a *App) ServerPlayerAction(serverID, action, name, reason string) error {
+	if err := a.srvAPI.ServerPlayerAction(serverID, action, name, reason); err != nil {
+		return err
+	}
+	a.emit("server:roster", map[string]any{"serverId": serverID})
+	return nil
 }
 
 // GetServerPlayerPlaytimes — скільки кожен гравець награв на сервері за весь час.
@@ -291,7 +317,40 @@ func (a *App) ListServerPlugins(serverID string) ([]servers.ServerPluginInfo, er
 }
 
 func (a *App) AnalyzeServerCrash(serverID string) (servers.CrashAnalysis, error) {
-	return a.srvAPI.AnalyzeServerCrash(serverID)
+	res, err := a.srvAPI.AnalyzeServerCrash(serverID)
+	if err != nil || !res.HasCrash || res.LogText == "" {
+		return res, err
+	}
+	// ШІ-пояснення поверх локального аналізу (якщо ШІ увімкнено в налаштуваннях консолі).
+	if s := a.cfg.GetSettings(); s.ConsoleAI {
+		core, mc, lv, mods := a.srvAPI.ServerAIContext(serverID)
+		cc := ai.CrashContext{
+			LogWindow:        res.LogText,
+			MCVersion:        mc,
+			Loader:           core,
+			LoaderVersion:    lv,
+			Mods:             mods,
+			AvailableActions: []string{"none"},
+			HasCrashReport:   strings.HasPrefix(res.FileName, "crash-"),
+			HasErrorLines:    true,
+			Private:          a.aiPrivateValues(),
+		}
+		if r, aiModel, aerr := a.analyzeCrashFirst(context.Background(), s.Language, cc); aerr == nil {
+			txt := strings.TrimSpace(r.Cause)
+			if r.Explanation != "" {
+				txt = strings.TrimSpace(txt + "\n" + r.Explanation)
+			}
+			for _, f := range r.Facts {
+				txt += "\n– " + f
+			}
+			if txt != "" {
+				res.Analysis = strings.TrimSpace(res.Analysis + "\n\nШІ (" + aiModel + "):\n" + txt)
+			}
+		} else if !res.Found {
+			res.Analysis += "\n\nШІ недоступний: " + aerr.Error()
+		}
+	}
+	return res, nil
 }
 func (a *App) HasCrashReport(serverID string) bool { return a.srvAPI.HasCrashReport(serverID) }
 

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,8 +22,11 @@ import (
 const (
 	sessionURL    = "https://sessionserver.mojang.com/session/minecraft/profile/%s"
 	nameLookupURL = "https://api.mojang.com/users/profiles/minecraft/%s"
-	cacheTTL      = 1 * time.Hour
+	cacheTTL      = 15 * time.Minute
+	shaurmaTTL    = 3 * time.Minute
 	nameTTL       = 30 * time.Minute
+	// memoTTL — скільки голова в пам'яті вважається свіжою; старішу віддаємо одразу й оновлюємо у фоні.
+	memoTTL = 2 * time.Minute
 
 	mhfSteve = "c06f89064c8a49119c29ea1dbd1aab82"
 )
@@ -37,6 +41,16 @@ type Service struct {
 	nameCache map[string]nameEntry
 
 	shaurmaSkinResolver func(username string) (png []byte, found bool, err error)
+
+	memo       map[string]memoEntry
+	refreshing map[string]bool
+	sem        chan struct{}
+	onChange   func(uuid, username, head string)
+}
+
+type memoEntry struct {
+	data string
+	at   time.Time
 }
 
 type nameEntry struct {
@@ -57,8 +71,108 @@ func NewService(cacheDir string) *Service {
 	return &Service{
 		cacheDir:  cacheDir,
 		client:    &http.Client{Timeout: 15 * time.Second},
-		nameCache: map[string]nameEntry{},
+		nameCache:  map[string]nameEntry{},
+		memo:       map[string]memoEntry{},
+		refreshing: map[string]bool{},
+		sem:        make(chan struct{}, 4),
 	}
+}
+
+// OnChange — колбек, коли фонове оновлення знайшло нову голову (гравець змінив скін).
+func (s *Service) OnChange(fn func(uuid, username, head string)) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
+
+func memoKey(uuid, username string, licensed bool) string {
+	return fmt.Sprintf("%s|%s|%v", uuid, username, licensed)
+}
+
+// Head повертає data URL 2D-голови: одразу з пам'яті/диска, а застарілу оновлює у фоні.
+func (s *Service) Head(uuid, username string, licensed bool) string {
+	if s.cacheDir == "" {
+		return ""
+	}
+	k := memoKey(uuid, username, licensed)
+	s.mu.Lock()
+	e, ok := s.memo[k]
+	s.mu.Unlock()
+	if ok {
+		if time.Since(e.at) > memoTTL {
+			s.refreshAsync(k, uuid, username, licensed, e.data)
+		}
+		return e.data
+	}
+	if stale := s.diskHead(uuid, username, licensed); stale != "" {
+		s.remember(k, stale, time.Time{})
+		s.refreshAsync(k, uuid, username, licensed, stale)
+		return stale
+	}
+	h := s.headSlow(uuid, username, licensed)
+	if h != "" {
+		s.remember(k, h, time.Now())
+	}
+	return h
+}
+
+func (s *Service) remember(k, data string, at time.Time) {
+	s.mu.Lock()
+	if len(s.memo) > 2048 {
+		s.memo = map[string]memoEntry{}
+	}
+	s.memo[k] = memoEntry{data: data, at: at}
+	s.mu.Unlock()
+}
+
+func (s *Service) refreshAsync(k, uuid, username string, licensed bool, old string) {
+	s.mu.Lock()
+	if s.refreshing[k] {
+		s.mu.Unlock()
+		return
+	}
+	s.refreshing[k] = true
+	s.mu.Unlock()
+	go func() {
+		s.sem <- struct{}{}
+		h := s.headSlow(uuid, username, licensed)
+		<-s.sem
+		s.mu.Lock()
+		delete(s.refreshing, k)
+		cb := s.onChange
+		s.mu.Unlock()
+		if h == "" {
+			s.remember(k, old, time.Now())
+			return
+		}
+		s.remember(k, h, time.Now())
+		if h != old && cb != nil {
+			cb(uuid, username, h)
+		}
+	}()
+}
+
+// diskHead — будь-яка (навіть застаріла) голова з дискового кешу.
+func (s *Service) diskHead(uuid, username string, licensed bool) string {
+	var keys []string
+	if !licensed || uuid == "" {
+		if username != "" {
+			keys = append(keys, "shaurma_"+username)
+		}
+		s.mu.Lock()
+		if e, ok := s.nameCache[username]; ok && e.uuid != "" {
+			keys = append(keys, e.uuid)
+		}
+		s.mu.Unlock()
+	} else {
+		keys = append(keys, uuid)
+	}
+	for _, k := range keys {
+		if data, err := os.ReadFile(filepath.Join(s.cacheDir, k+".png")); err == nil && len(data) > 0 {
+			return dataURL(data)
+		}
+	}
+	return ""
 }
 
 // SetShaurmaSkinResolver вмикає видачу скінів з сервера Shaurma для НЕліцензійних акаунтів.
@@ -68,11 +182,8 @@ func (s *Service) SetShaurmaSkinResolver(resolver func(username string) (png []b
 	s.mu.Unlock()
 }
 
-// Head повертає data URL 2D-голови (64x64 PNG) для акаунта.
-func (s *Service) Head(uuid, username string, licensed bool) string {
-	if s.cacheDir == "" {
-		return ""
-	}
+// headSlow — повний шлях отримання голови (мережа + дисковий кеш).
+func (s *Service) headSlow(uuid, username string, licensed bool) string {
 	os.MkdirAll(s.cacheDir, 0o755)
 
 	if !licensed || uuid == "" {
@@ -139,7 +250,7 @@ func (s *Service) headFromShaurmaSkin(uuid, username string, resolver func(strin
 	metaPath := filepath.Join(s.cacheDir, cacheKey+".json")
 
 	meta, _ := s.readMeta(metaPath)
-	if meta != nil && time.Since(meta.FetchedAt) < cacheTTL {
+	if meta != nil && time.Since(meta.FetchedAt) < shaurmaTTL {
 		if data, err := os.ReadFile(pngPath); err == nil {
 			return dataURL(data), true
 		}
@@ -240,6 +351,13 @@ func (s *Service) Invalidate(uuid, username string) {
 	if s.cacheDir == "" {
 		return
 	}
+	s.mu.Lock()
+	for k := range s.memo {
+		if (uuid != "" && strings.HasPrefix(k, uuid+"|")) || (username != "" && strings.Contains(k, "|"+username+"|")) {
+			delete(s.memo, k)
+		}
+	}
+	s.mu.Unlock()
 	if uuid != "" {
 		os.Remove(filepath.Join(s.cacheDir, uuid+".png"))
 		os.Remove(filepath.Join(s.cacheDir, uuid+".json"))

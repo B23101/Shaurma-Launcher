@@ -526,8 +526,8 @@
     position: sticky; top: var(--mt-top, 0px); z-index: 18;
     margin: -4px -4px 12px; padding: 6px 4px 8px;
     background: linear-gradient(180deg,
-      color-mix(in srgb, var(--bg-app) 94%, transparent) 0%,
-      color-mix(in srgb, var(--bg-app) 80%, transparent) 100%);
+      color-mix(in srgb, var(--bg-page) 94%, transparent) 0%,
+      color-mix(in srgb, var(--bg-page) 80%, transparent) 100%);
     backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
     border-radius: 0 0 var(--r-lg, 14px) var(--r-lg, 14px);
   }

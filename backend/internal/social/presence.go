@@ -745,7 +745,7 @@ func (p *PresenceClient) RequestOp(frameType, chatID string, messageID int64, ex
 			return nil
 		}
 		return opError(code)
-	case <-time.After(historyTimeout):
+	case <-time.After(opTimeout):
 		return ErrNotConnected
 	}
 }

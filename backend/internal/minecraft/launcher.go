@@ -206,6 +206,17 @@ func (l *Launcher) Launch(cfg LaunchConfig) error {
 		fmt.Sprintf("-Xms%dM", minRAM),
 		fmt.Sprintf("-Xmx%dM", ram),
 	}
+	// UTF-8 для консолі: інакше Java на Windows пише вивід у cp1251/cp866, і кирилиця в консолі лаунчера — «».
+	// Свої аргументи збірки йдуть далі, тож можуть перевизначити ці властивості.
+	args = append(args,
+		"-Dfile.encoding=UTF-8",
+		"-Dstdin.encoding=UTF-8",
+		"-Dsun.stdin.encoding=UTF-8",
+		"-Dstdout.encoding=UTF-8",
+		"-Dsun.stdout.encoding=UTF-8",
+		"-Dstderr.encoding=UTF-8",
+		"-Dsun.stderr.encoding=UTF-8",
+	)
 	if cfg.JavaArgs != "" {
 		args = append(args, strings.Fields(cfg.JavaArgs)...)
 	} else {

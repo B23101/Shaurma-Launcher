@@ -242,6 +242,10 @@ func (a *App) observeActivity(name string, payload any) {
 		} else if p.Warning == "" {
 			a.actRemove(id)
 		}
+	case "launch:cancelled":
+		if pid, ok := payload.(string); ok {
+			a.actRemove(actLaunchPrep + ":" + pid)
+		}
 	case "installer:progress":
 		m, ok := payload.(map[string]any)
 		if !ok {

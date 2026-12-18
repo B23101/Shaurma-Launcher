@@ -22,6 +22,7 @@ import { windowActive } from '../ui/windowActive.svelte'
   import TempInviteModal from './TempInviteModal.svelte'
   import P2PJoinModal from '../servers/components/P2PJoinModal.svelte'
   import { privateChatApi, type ChatApi, type GroupChatInfo } from './chatApi'
+  import { getChatPage, putChatPage } from './chatPageCache'
   import { useFriendsStore } from './FriendsStore.svelte'
   import GroupAvatar from '../groups/GroupAvatar.svelte'
   import GroupLinkCard from './GroupLinkCard.svelte'
@@ -240,7 +241,12 @@ import { windowActive } from '../ui/windowActive.svelte'
   }
   let settledUi = $state(false)
   let settledTimer: ReturnType<typeof setTimeout> | undefined
-  onDestroy(() => { clearTimeout(settledTimer) })
+  onDestroy(() => {
+    clearTimeout(settledTimer)
+    const real = messages.filter(m => m.id > 0)
+    if (real.length && !hasNewer) putChatPage(pageKey(), $state.snapshot(real), $state.snapshot(pinned), hasMore)
+  })
+  function pageKey(): string { return peer?.accountId ? `${me}|${group ? 'g' : 'p'}|${peer.accountId}` : '' }
   function flySend() {
     sendFly = true
     if (sendFlyTimer) clearTimeout(sendFlyTimer)
@@ -645,13 +651,24 @@ import { windowActive } from '../ui/windowActive.svelte'
   // Найновіша сторінка (відкриття чату або повернення «до нових»).
   async function loadLatest(openAtUnread = true) {
     if (!peer?.accountId) { loading = false; return }
-    loading = true
+    // Повторне відкриття: одразу показуємо збережену сторінку, свіжа підміняє її без «завантаження».
+    const cached = openAtUnread && !messages.length ? getChatPage<Msg>(pageKey()) : undefined
+    if (cached) {
+      messages = cached.messages
+      pinned = cached.pinned
+      hasMore = cached.hasMore
+      stickBottom = true
+      loading = false
+      await tick()
+      reapplyPosition()
+    } else {
+      loading = true
+    }
     try {
-      let unread = 0
-      if (openAtUnread) {
-        try { unread = await api.unread(peer.accountId) } catch {}
-      }
-      const page = await api.history(peer.accountId, 0, api.pageSize ?? 50)
+      const [unread, page] = await Promise.all([
+        openAtUnread ? api.unread(peer.accountId).catch(() => 0) : Promise.resolve(0),
+        api.history(peer.accountId, 0, api.pageSize ?? 50),
+      ])
       for (const r of page?.reads ?? []) {
         const counts = group ? (r?.by && r.by !== me && group.memberIds.includes(r.by)) : r?.by === peer.accountId
         if (counts && r.upTo > 0) peerReadUpTo = Math.max(peerReadUpTo, r.upTo)

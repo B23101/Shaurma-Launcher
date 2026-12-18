@@ -7,6 +7,7 @@
   import { App } from '../wails'
   import LauncherAppearance from './LauncherAppearance.svelte'
   import ThemeStudio from './ThemeStudio.svelte'
+  import WinterDates from './WinterDates.svelte'
   import MinecraftDefaultsTab from './MinecraftDefaultsTab.svelte'
   import MigrationSettingsWidget from './MigrationSettingsWidget.svelte'
   import AccessSettingsWidget from './AccessSettingsWidget.svelte'
@@ -364,6 +365,18 @@
                 </div>
               </div>
             </div>
+          </SCard>
+
+          <SCard icon="ti-snowflake" title={t('st.c.winter')}>
+            {@render row('winterMode')}
+            {#if settings.winterMode}
+              <div class="st-row" data-setting-key="x:winterDates">
+                <div class="st-row-text"><div class="st-row-name">{t('st.x.winterDates')}</div></div>
+                <div class="st-row-ctl">
+                  <WinterDates start={settings.winterStart ?? ''} end={settings.winterEnd ?? ''} onchange={(k, v) => updateSetting(k, v)} />
+                </div>
+              </div>
+            {/if}
           </SCard>
 
           {#if settings.theme === 'custom'}

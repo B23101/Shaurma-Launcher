@@ -487,13 +487,12 @@ func (e *repairExecutor) UpdateLoader(minimum string) (string, error) {
 	if old != "" && old != pick {
 		removeMinecraftVersionFiles(mcBase, minecraft.LoaderVersionID(cp.Loader, cp.MCVersion, old))
 	}
-	a.inst.ResetCancelInstall()
-	launchVersion, err := a.inst.EnsureLoader(cp.Loader, cp.MCVersion, pick)
-	if err != nil {
+	a.launchCancelReq.Delete(e.packID)
+	defer a.emit("installer:done", e.packID)
+	if _, _, err := a.inst.EnsureGame(cp.Loader, cp.MCVersion, pick, "", func(ip minecraft.InstallProgress) {
+		a.emit("installer:progress", map[string]any{"packId": e.packID, "message": ip.Message, "percent": ip.Percent})
+	}, a.launchCancelCheck(e.packID)); err != nil {
 		return "", fmt.Errorf("не вдалося встановити %s %s: %w", cp.Loader, pick, err)
-	}
-	if _, err := a.inst.EnsureVersion(launchVersion); err != nil {
-		return "", err
 	}
 	a.invalidatePackCache()
 	a.emit("builds:changed", e.packID)

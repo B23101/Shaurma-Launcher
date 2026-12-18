@@ -1,4 +1,4 @@
-import { App } from '../wails'
+import { App, on } from '../wails'
 
 const cache = new Map<string, { value: string; used: number }>()
 const IDLE_MS = 5 * 60_000
@@ -14,6 +14,12 @@ function scheduleCleanup() {
   }, IDLE_MS)
 }
 const pending = new Map<string, Promise<string>>()
+
+// Гравець змінив скін: бекенд оновив голову у фоні — замінюємо кеш.
+on('avatar:head', (e: { username?: string; head?: string }) => {
+  const key = String(e?.username ?? '').trim().toLowerCase()
+  if (key && typeof e.head === 'string' && cache.has(key)) cache.set(key, { value: e.head, used: Date.now() })
+})
 
 // Голова акаунта як data URL або '' (скіна немає / не вдалося).
 export function friendHead(nickname: string | undefined | null): Promise<string> {

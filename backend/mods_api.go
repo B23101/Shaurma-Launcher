@@ -150,11 +150,11 @@ func (a *App) GetModProjectRef(packID, fileName, mcVersion, loader string) ModPr
 		if m.ProjectID != "" && m.Source != "" && m.Source != "unknown" {
 			return ModProjectRef{Source: m.Source, ProjectID: m.ProjectID}
 		}
-		if projID, ok := a.findModOnModrinth(m, mcVersion, loader); ok {
-			return ModProjectRef{Source: "modrinth", ProjectID: projID}
-		}
-		if cf, err := a.findModOnCurseForge(m, mcVersion, loader); err == nil && cf != nil && cf.ID > 0 {
-			return ModProjectRef{Source: "curseforge", ProjectID: fmt.Sprintf("%d", cf.ID)}
+		// Лише точний збіг за хешем: пошук за назвою відкривав сторінки чужих або неіснуючих модів.
+		if m.Sha1 != "" {
+			if v, err := a.modrinth.GetVersionByHash(m.Sha1); err == nil && v != nil && v.ProjectID != "" {
+				return ModProjectRef{Source: "modrinth", ProjectID: v.ProjectID}
+			}
 		}
 		break
 	}
@@ -206,6 +206,13 @@ func (a *App) modsBusyErr(packID string) error {
 
 func (a *App) DeleteMod(packID, fileName string) error {
 	if err := a.modsBusyErr(packID); err != nil {
+		return err
+	}
+	// Видалення мода з файлового джерела = відкріплення джерела разом із копією.
+	if ok, err := a.packSourceStore(packID).UnlinkByFile(fileName, a.instanceModsDir(packID)); ok || err != nil {
+		if err == nil {
+			a.invalidateModUpdateCache(packID, fileName)
+		}
 		return err
 	}
 	if err := a.modsLockedErr(packID, fileName); err != nil {

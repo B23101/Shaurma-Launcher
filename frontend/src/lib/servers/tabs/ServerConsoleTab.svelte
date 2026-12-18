@@ -215,6 +215,7 @@
   {/if}
 
   <ConsoleInput
+    serverId={isRemote ? '' : serverId}
     bind:value={command}
     disabled={!running || !canSend}
     placeholder={isRemote && !remoteServer?.canExec ? t('servers.remote.readOnly')

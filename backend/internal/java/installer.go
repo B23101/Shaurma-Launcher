@@ -4,6 +4,7 @@ package java
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"shaurma-launcher-backend/internal/flight"
 )
 
 const bundledFeatureVersion = "21"
@@ -110,6 +113,8 @@ type Installer struct {
 	onProgress ProgressFunc
 
 	cancelRequested *atomic.Bool
+	// abort — спільне завдання, яке виконує цей інстанс, уже нікому не потрібне.
+	abort func() bool
 }
 
 func NewInstaller(javaDir string) *Installer {
@@ -132,7 +137,9 @@ func (j *Installer) RequestCancelInstall() { j.cancelRequested.Store(true) }
 func (j *Installer) ResetCancelInstall() { j.cancelRequested.Store(false) }
 
 // IsCancelRequested — чи було запитане скасування поточного встановлення.
-func (j *Installer) IsCancelRequested() bool { return j.cancelRequested.Load() }
+func (j *Installer) IsCancelRequested() bool {
+	return j.cancelRequested.Load() || (j.abort != nil && j.abort())
+}
 
 // ShareCancelFlagWith змушує цей інстанс слухати прапорець скасування іншого (основного) інстанса.
 func (j *Installer) ShareCancelFlagWith(other *Installer) {
@@ -204,6 +211,33 @@ func (j *Installer) EnsureMajor(major int) (string, error) {
 
 // EnsureMajorWithComponent встановлює Java.
 func (j *Installer) EnsureMajorWithComponent(major int, component string) (string, error) {
+	return j.EnsureShared(ProviderMojang, major, component, j.onProgress, j.IsCancelRequested)
+}
+
+var flights flight.Group[Progress, string]
+
+// EnsureShared ставить Java як спільне завдання: однаковий мажор у ту саму теку качається один раз,
+// усі, хто чекає, бачать той самий прогрес, а скасування відписує лише того, хто скасував.
+func (j *Installer) EnsureShared(provider string, major int, component string, onProgress ProgressFunc, cancelled func() bool) (string, error) {
+	if provider == "" {
+		provider = ProviderMojang
+	}
+	key := fmt.Sprintf("%s|%s|%d", filepath.Clean(j.dir), provider, major)
+	path, err := flights.Do(key, onProgress, cancelled, func(report func(Progress), aborted func() bool) (string, error) {
+		worker := &Installer{dir: j.dir, client: j.client, onStatus: j.onStatus, onProgress: report,
+			cancelRequested: &atomic.Bool{}, abort: aborted}
+		if provider == ProviderMojang {
+			return worker.ensureMojang(major, component)
+		}
+		return worker.ensureVendor(provider, major)
+	})
+	if errors.Is(err, flight.ErrCancelled) {
+		return "", ErrInstallCancelled
+	}
+	return path, err
+}
+
+func (j *Installer) ensureMojang(major int, component string) (string, error) {
 	var fallbackErr error
 	if component == "" {
 		component, fallbackErr = componentForMajor(major)
@@ -233,15 +267,22 @@ func (j *Installer) EnsureMajorWithComponent(major int, component string) (strin
 
 // EnsureInstalled перевіряє Java і, якщо її немає, завантажує та розкладає.
 func (j *Installer) EnsureInstalled() (string, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.IsInstalled() {
-		return j.ExePath(), nil
+	path, err := flights.Do(filepath.Clean(j.dir)+"|root", j.onProgress, j.IsCancelRequested,
+		func(report func(Progress), aborted func() bool) (string, error) {
+			worker := &Installer{dir: j.dir, client: j.client, onStatus: j.onStatus, onProgress: report,
+				cancelRequested: &atomic.Bool{}, abort: aborted}
+			if worker.IsInstalled() {
+				return worker.ExePath(), nil
+			}
+			return worker.ExePath(), worker.install()
+		})
+	if errors.Is(err, flight.ErrCancelled) {
+		return "", ErrInstallCancelled
 	}
-	if err := j.install(); err != nil {
+	if err != nil {
 		return "", err
 	}
-	return j.ExePath(), nil
+	return path, nil
 }
 
 func (j *Installer) install() error {

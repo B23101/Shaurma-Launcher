@@ -39,7 +39,16 @@ func (a *App) ensureTray() {
 		return
 	}
 	trayRunning = true
-	b64 := base64.StdEncoding.EncodeToString(imageconvert.ResizePNGToFit(iconPNG, trayIconSide))
+	a.setTray()
+}
+
+// setTray створює або перестворює трей із сезонною іконкою.
+func (a *App) setTray() {
+	png := iconPNG
+	if winterIcon() {
+		png = winterIconPNG
+	}
+	b64 := base64.StdEncoding.EncodeToString(imageconvert.ResizePNGToFit(png, trayIconSide))
 	bridgeTraySet(b64, launcherDisplayName(), trayMenuJSON())
 }
 

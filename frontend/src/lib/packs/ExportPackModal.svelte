@@ -1,4 +1,9 @@
 <script lang="ts">
+  import ExportRulesModal from './rules/ExportRulesModal.svelte'
+  import { countRules } from './rules/packRules'
+  let rulesOpen = $state(false)
+  let rulesCount = $state(0)
+  $effect(() => { if (packId) App.GetPackExportRules(packId).then((v) => { rulesCount = countRules(v?.rules) }).catch(() => {}) })
   import { formatBytes } from '../ui/format'
   import UiModal from '../ui/UiModal.svelte'
   import { onMount, onDestroy } from 'svelte'
@@ -320,6 +325,10 @@
   }
 </script>
 
+{#if rulesOpen}
+  <ExportRulesModal {packId} onclose={() => (rulesOpen = false)} onsaved={(n) => (rulesCount = n)} />
+{/if}
+
 {#if exporting}
   <ExportForge bind:this={forge} {packId} {packName} rounds={forgeRounds} onready={forgeReady} />
 {:else}
@@ -396,6 +405,14 @@
                   </label>
                 {/each}
               </div>
+            </div>
+
+            <div class="ep-field">
+              <span>{t('rules.forFriends')}</span>
+              <button class="btn btn-ghost btn-sm" style="align-self:flex-start" onclick={() => (rulesOpen = true)}>
+                <i class="ti ti-adjustments"></i> {t('rules.forFriendsBtn')}
+                {#if rulesCount > 0}<span class="badge">{rulesCount}</span>{/if}
+              </button>
             </div>
 
             <label class="ep-field">

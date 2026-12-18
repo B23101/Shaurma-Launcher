@@ -49,7 +49,7 @@ func writeMrpack(outPath, gameDir string, allFiles []string, resolved map[string
 	}
 	for i, p := range overrides {
 		entry := "overrides/" + p
-		if err := zipAddFile(zw, entry, filepath.Join(gameDir, filepath.FromSlash(p))); err != nil {
+		if err := zipAddGameFile(zw, entry, gameDir, p); err != nil {
 			return fmt.Errorf("overrides %s: %w", p, err)
 		}
 		if progress != nil {
@@ -118,6 +118,17 @@ type ResolvedFile struct {
 	ServerOnly bool
 	ModName    string
 	IconURL    string
+}
+
+// gen — згенеровані файли поточного експорту (див. ExportRequest.Generated); експорт іде по одному.
+var gen map[string][]byte
+
+// zipAddGameFile додає файл гри: згенерований вміст, якщо він є, інакше файл з диска.
+func zipAddGameFile(zw *zip.Writer, entry, gameDir, rel string) error {
+	if data, ok := gen[rel]; ok {
+		return zipAddBytes(zw, entry, data)
+	}
+	return zipAddFile(zw, entry, filepath.Join(gameDir, filepath.FromSlash(rel)))
 }
 
 // zipAddFile додає файл з диска в архів zip під entry (Unix-шлях), стрімом (io.Copy), а не os.ReadFile.

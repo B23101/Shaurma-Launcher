@@ -28,8 +28,8 @@ func (a *App) accessManager() *access.Manager {
 		}
 		accessMgr = access.New(a.cfg.InstallDir(), readLauncherVersion(a.cfg.InstallDir()), extra...)
 		accessMgr.OnChange(func(s access.Status) {
-			a.emit("access:changed", s)
 			a.invalidatePacksAfterAccessChange()
+			a.emit("access:changed", s)
 		})
 		creds.SetEntitlementProvider(accessMgr.Entitlement)
 	})
@@ -46,9 +46,7 @@ func (a *App) startAccess() {
 }
 
 func (a *App) invalidatePacksAfterAccessChange() {
-	if a.packs != nil {
-		a.packs.InvalidatePackCache()
-	}
+	a.resetPackIndexAfterAccessChange()
 }
 
 // GetAccessStatus — стан для розділу «Доступ».

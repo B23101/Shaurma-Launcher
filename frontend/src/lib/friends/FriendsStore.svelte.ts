@@ -264,6 +264,8 @@ export class FriendsStore {
     let packsTimer: ReturnType<typeof setTimeout> | undefined
 
     const tick = setInterval(() => { this.nowTick = Date.now() }, 30_000)
+    // Голови з кешу віддаються миттєво; періодичний перезапит дає бекенду оновити їх у фоні.
+    const headsTick = setInterval(() => { this.#headSeen.clear(); this.syncHeads() }, 5 * 60_000)
 
     const offs = [
       on('friends:update', (s: SocialState) => { this.st = normalize(s); lastState = structuredClone($state.snapshot(this.st)); this.#applyServerActivity(this.st); this.loading = false; this.#markReady() }),
@@ -284,9 +286,16 @@ export class FriendsStore {
       }),
       on('chat:message', (e: { from?: string; chatId?: string; ts?: number }) => { if (e?.from) this.typingNow[e.from] = false; this.#recordActivity(e) }),
       on('chat:ack', (e: { chatId?: string; ts?: number }) => this.#recordActivity(e)),
+      on('avatar:head', (e: { username?: string; head?: string }) => {
+        const n = e?.username
+        if (n && typeof e.head === 'string' && e.head.startsWith('data:image/') && (n in this.heads || this.#headSeen.has(n))) {
+          this.heads[n] = e.head; headsCache[n] = e.head
+        }
+      }),
     ]
     return () => {
       clearInterval(tick)
+      clearInterval(headsTick)
       clearTimeout(this.#readyTimer)
       clearTimeout(this.#activityReadyTimer)
       clearTimeout(packsTimer)

@@ -3,6 +3,9 @@ import App from './App.svelte'
 import { App as Backend } from './lib/wails'
 import { toast } from './lib/ui/toast.svelte'
 import { t } from './lib/i18n.svelte'
+import { initLinuxCorners } from './lib/ui/linuxCorners'
+
+initLinuxCorners()
 
 window.addEventListener('error', (e) => {
   if (!e?.message) return

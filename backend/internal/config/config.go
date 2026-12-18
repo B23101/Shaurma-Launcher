@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"shaurma-launcher-backend/internal/model"
+	"shaurma-launcher-backend/internal/season"
 	"shaurma-launcher-backend/internal/store"
 	"shaurma-launcher-backend/internal/winbehavior"
 )
@@ -27,6 +28,9 @@ var DefaultSettings = model.Settings{
 	AccentCustomMode:  "flat",
 	Theme:             "dark",
 	AnimationsEnabled: true,
+	WinterMode:        true,
+	WinterStart:       season.DefaultStart,
+	WinterEnd:         season.DefaultEnd,
 	Font:              "inter",
 	AutoUpdate:        true,
 	UpdateChannel:     "stable",
@@ -660,6 +664,12 @@ func WindowSettings(s model.Settings) winbehavior.Settings { return windowSettin
 // normalize доповнює налаштування дефолтними значеннями для полів.
 func (m *Manager) normalize() {
 	s := &m.settings
+	if !season.Valid(s.WinterStart) {
+		s.WinterStart = season.DefaultStart
+	}
+	if !season.Valid(s.WinterEnd) {
+		s.WinterEnd = season.DefaultEnd
+	}
 	if s.Language == "" {
 		s.Language = DefaultSettings.Language
 	}

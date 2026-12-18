@@ -68,5 +68,5 @@
 {/snippet}
 
 {#snippet foot()}
-  <div class="fm-hint"><i class="ti ti-hand-grab"></i> {footHint}</div>
+  <div class="fm-hint pad-hide"><i class="ti ti-hand-grab"></i> {footHint}</div>
 {/snippet}

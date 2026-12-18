@@ -180,6 +180,7 @@ func (a *App) ExportPack(req ExportPackRequest) (ExportPackResult, error) {
 			Dependencies: mrpackDependencies(build.Loader, build.MCVersion, build.LoaderVersion),
 			Author:       req.Author,
 			CFResolver:   cfExportAdapter{a.cfClient()},
+			Generated:    a.exportRulesFiles(req.PackID),
 		}, resolveFn, progress)
 		if err != nil {
 			a.emit("export:error", map[string]string{"packId": req.PackID, "message": err.Error()})

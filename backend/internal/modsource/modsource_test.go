@@ -69,12 +69,21 @@ func TestFileSourceCopyUpdateRestore(t *testing.T) {
 	}
 
 	_ = os.Rename(filepath.Join(mods, "mymod.jar"), filepath.Join(mods, "mymod.jar.disabled"))
+	write(t, jar, "v3")
 	res, _ = st.Sync(mods, nil)
-	if _, err := os.Stat(filepath.Join(mods, "mymod.jar.disabled")); err == nil {
-		t.Fatal(".disabled-копія мала зникнути")
+	if _, err := os.Stat(filepath.Join(mods, "mymod.jar")); err == nil {
+		t.Fatal("вимкнений гравцем мод не має вмикатися синхронізацією")
 	}
-	if res.Restored != 1 {
-		t.Fatalf("після вимкнення: %+v", res)
+	if read(t, filepath.Join(mods, "mymod.jar.disabled")) != "v3" {
+		t.Fatalf("вимкнена копія має оновлюватися: %+v", res)
+	}
+
+	ok, err := st.UnlinkByFile("mymod.jar.disabled", mods)
+	if err != nil || !ok {
+		t.Fatalf("відкріплення: %v %v", ok, err)
+	}
+	if _, err := os.Stat(filepath.Join(mods, "mymod.jar.disabled")); err == nil {
+		t.Fatal("копія мала зникнути після відкріплення")
 	}
 }
 
@@ -126,7 +135,7 @@ func TestFolderSourceMirrorAndExclusive(t *testing.T) {
 	}
 
 	res, _ := st.Sync(mods, nil)
-	if res.Restored != 2 || res.Moved != 1 {
+	if res.Restored != 1 || res.Moved != 1 {
 		t.Fatalf("перше дзеркалювання: %+v", res)
 	}
 	if _, err := os.Stat(filepath.Join(mods, "own.jar")); err == nil {
@@ -135,8 +144,8 @@ func TestFolderSourceMirrorAndExclusive(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(mods, "readme.txt")); err == nil {
 		t.Fatal("не-jar копіювати не треба")
 	}
-	if read(t, filepath.Join(mods, "b.jar.disabled")) != "B" {
-		t.Fatal("стан disabled має копіюватись як є")
+	if _, err := os.Stat(filepath.Join(mods, "b.jar.disabled")); err == nil {
+		t.Fatal("вимкнені моди теки-джерела не копіюються")
 	}
 	backups, _ := filepath.Glob(filepath.Join(st.preSourceDir(), "*", "own.jar"))
 	if len(backups) != 1 {

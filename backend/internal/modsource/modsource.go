@@ -285,8 +285,10 @@ func removeCopy(modsDir, fileName string) error {
 	if modsDir == "" || fileName == "" || name == "." || name == string(filepath.Separator) {
 		return nil
 	}
-	if err := os.Remove(filepath.Join(modsDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s: %w", name, err)
+	for _, n := range []string{name, name + disabledSuffix} {
+		if err := os.Remove(filepath.Join(modsDir, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s: %w", n, err)
+		}
 	}
 	return nil
 }
@@ -407,7 +409,8 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 				}
 				n := e.Name()
 				ln := strings.ToLower(n)
-				if strings.HasSuffix(ln, ".jar") || strings.HasSuffix(ln, ".jar.disabled") {
+				// Вимкнені моди теки-джерела не копіюються.
+				if strings.HasSuffix(ln, ".jar") {
 					items = append(items, item{name: n, src: filepath.Join(src.Path, n)})
 				}
 			}
@@ -418,6 +421,7 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 		want := map[string]bool{}
 		for _, it := range items {
 			want[strings.ToLower(it.name)] = true
+			want[strings.ToLower(it.name)+disabledSuffix] = true
 		}
 		st, had := s.loadState()
 		if !had {
@@ -468,8 +472,8 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 
 	for _, n := range removals {
 		report(n, "remove")
-		if err := os.Remove(filepath.Join(modsDir, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", n, err))
+		if err := removeCopy(modsDir, n); err != nil {
+			res.Errors = append(res.Errors, err.Error())
 		} else {
 			res.Removed++
 		}
@@ -525,10 +529,15 @@ const (
 )
 
 func syncOne(src, dst, modsDir, name string, report func(string, string)) (int, error) {
+	// Гравець тимчасово вимкнув мод із джерела: оновлюємо вимкнену копію і лишаємо її вимкненою.
 	disabled := dst + disabledSuffix
 	if !strings.HasSuffix(strings.ToLower(name), disabledSuffix) {
 		if _, err := os.Stat(disabled); err == nil {
-			_ = os.Remove(disabled)
+			if _, err := os.Stat(dst); err == nil {
+				_ = os.Remove(disabled)
+			} else {
+				dst = disabled
+			}
 		}
 	}
 
@@ -698,9 +707,23 @@ func (s Store) LockedErr(fileName string) error {
 		return nil
 	}
 	if src := cfg.FileSource(fileName); src != nil {
-		return fmt.Errorf("мод %s походить з джерела %s — його не можна вимкнути, видалити чи оновити; відкріпіть джерело", src.FileName, src.Path)
+		return fmt.Errorf("мод %s походить з джерела %s — його оновлює джерело; кнопка видалення відкріпить його", src.FileName, src.Path)
 	}
 	return nil
+}
+
+// UnlinkByFile відкріплює файлове джерело, чия копія в modsDir має ім'я fileName (і прибирає копію).
+// Повертає false, якщо такого джерела немає.
+func (s Store) UnlinkByFile(fileName, modsDir string) (bool, error) {
+	cfg, err := s.Load()
+	if err != nil {
+		return false, err
+	}
+	src := cfg.FileSource(fileName)
+	if src == nil {
+		return false, nil
+	}
+	return true, s.Remove(src.ID, modsDir)
 }
 
 // Annotation — позначка для рядка списку модів.

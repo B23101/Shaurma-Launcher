@@ -82,8 +82,11 @@ func neoforgeUsesForgeArtifact(mcVersion, loaderVersion string) bool {
 
 // EnsureLoader встановлює лоадер для збірки і повертає ID версії-профілю.
 func (inst *Installer) EnsureLoader(loader, mcVersion, loaderVersion string) (string, error) {
-	inst.runMu.Lock()
-	defer inst.runMu.Unlock()
+	unlock, err := inst.lockRun()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	inst.lastPctMu.Lock()
 	if !inst.holdPct {
 		inst.lastPct = 0
@@ -930,7 +933,7 @@ func (inst *Installer) runForgeProcessors(zr *zip.ReadCloser, installerPath stri
 			}
 			cp = append(cp, procJar)
 
-			if inst.cancelRequested.Load() {
+			if inst.IsCancelRequested() {
 				return ErrInstallCancelled
 			}
 			if err := runJavaProcessor(inst, procJar, mainClass, cp, args, 5*60); err != nil {
@@ -1239,7 +1242,7 @@ func runJavaProcessor(inst *Installer, procJar, mainClass string, cp, args []str
 			javaBin = inst.procJava
 		}
 	}
-	if inst.cancelRequested.Load() {
+	if inst.IsCancelRequested() {
 		return ErrInstallCancelled
 	}
 	cmd := exec.Command(javaBin, append([]string{"-cp", strings.Join(cp, string(os.PathListSeparator)), mainClass}, args...)...)
@@ -1273,7 +1276,7 @@ func runJavaProcessor(inst *Installer, procJar, mainClass string, cp, args []str
 			<-waited
 			return fmt.Errorf("processor timeout after %d s (output: %s)", timeoutSec, strings.TrimSpace(out.String()))
 		case <-tick.C:
-			if inst.cancelRequested.Load() {
+			if inst.IsCancelRequested() {
 				_ = cmd.Process.Kill()
 				<-waited
 				return ErrInstallCancelled

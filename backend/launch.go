@@ -204,17 +204,16 @@ func (a *App) ensureJavaFromProvider(instanceID, javaPath string, major int, com
 		inst = java.NewInstaller(javaPath)
 		inst.ShareCancelFlagWith(a.javaInst)
 	}
-	prevJava := inst.ProgressHandler()
-	inst.SetProgressHandler(func(p java.Progress) {
+	onProgress := func(p java.Progress) {
 		a.emit("java:progress", p)
 		a.emitLaunchProgressPct(instanceID, LaunchStageJava, p.Message, p.Percent)
-	})
-	installed, err := inst.EnsureProviderMajor(provider, major, component)
+	}
+	cancelled := a.launchCancelCheck(instanceID)
+	installed, err := inst.EnsureShared(provider, major, component, onProgress, cancelled)
 	if err != nil && provider != java.ProviderMojang && !errors.Is(err, java.ErrInstallCancelled) {
 		a.emitLaunchProgress(instanceID, LaunchStageJava, fmt.Sprintf("%s недоступний (%v) — ставимо Java від Mojang", java.ProviderTitle(provider), err))
-		installed, err = inst.EnsureMajorWithComponent(major, component)
+		installed, err = inst.EnsureShared(java.ProviderMojang, major, component, onProgress, cancelled)
 	}
-	inst.SetProgressHandler(prevJava)
 	if err != nil {
 		return "", err
 	}
@@ -430,25 +429,14 @@ func (a *App) LaunchInstance(instanceID string) error {
 	if a.launchAborted(instanceID) {
 		return ErrLaunchCancelled
 	}
-	a.inst.SetProcessorJava(javaPath)
 	a.emitLaunchProgress(instanceID, LaunchStageLoader, "Встановлення лоадера...")
-	prevInst := a.inst.InstallProgressHandler()
-	a.inst.SetInstallProgressHandler(func(p minecraft.InstallProgress) {
-		a.emit("installer:progress", p)
-		a.emitLaunchProgressPct(instanceID, LaunchStageLoader, p.Message, p.Percent)
-	})
-	a.inst.BeginInstallCycle()
-	launchVersion, err := a.inst.EnsureLoader(build.Loader, build.MCVersion, build.LoaderVersion)
+	launchVersion, vjson, err := a.inst.EnsureGame(build.Loader, build.MCVersion, build.LoaderVersion, javaPath,
+		func(p minecraft.InstallProgress) {
+			a.emit("installer:progress", p)
+			a.emitLaunchProgressPct(instanceID, LaunchStageLoader, p.Message, p.Percent)
+		}, a.launchCancelCheck(instanceID))
 	if err != nil {
-		a.inst.EndInstallCycle()
-		a.inst.SetInstallProgressHandler(prevInst)
-		return a.launchInstallErr(instanceID, err, "ensure loader")
-	}
-	vjson, err := a.inst.EnsureVersion(launchVersion)
-	a.inst.EndInstallCycle()
-	a.inst.SetInstallProgressHandler(prevInst)
-	if err != nil {
-		return a.launchInstallErr(instanceID, err, "ensure version")
+		return a.launchInstallErr(instanceID, err, "встановлення гри")
 	}
 
 	effective := minecraft.EffectiveJavaMajor(vjson, filepath.Join(a.cfg.Dir(), "minecraft"))
@@ -531,6 +519,7 @@ func (a *App) LaunchInstance(instanceID string) error {
 
 	launcher := minecraft.NewLauncher()
 	a.applyMinecraftDefaultsBeforeLaunch(build.ID)
+	a.applyPackRulesBeforeLaunch(build.ID, buf)
 	if err := a.applyBuildSkinBeforeLaunch(build.ID, account, icfg); err != nil {
 		buf.AppendLevel(console.LevelWarn, err.Error())
 	}
@@ -737,7 +726,14 @@ func (a *App) CancelGameInstall(instanceID string) {
 		return
 	}
 	a.inst.RequestCancelInstall()
-	a.javaInst.RequestCancelInstall()
+}
+
+// launchCancelCheck — чи скасовано запуск саме цієї збірки (спільні завдання відписують лише її).
+func (a *App) launchCancelCheck(instanceID string) func() bool {
+	return func() bool {
+		_, ok := a.launchCancelReq.Load(instanceID)
+		return ok
+	}
 }
 
 // launchAborted — чи гравець скасував запуск цієї збірки.
@@ -902,6 +898,8 @@ func (a *App) DismissPackWarning(packID, kind string) error {
 		icfg.RecommendedRamDismissed = true
 	case "lowram":
 		icfg.LowRamDismissed = true
+	case "controller":
+		icfg.ControllerPromptDismissed = true
 	default:
 		return fmt.Errorf("невідомий тип попередження: %s", kind)
 	}

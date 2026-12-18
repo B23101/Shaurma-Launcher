@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 )
 
@@ -103,7 +102,7 @@ func (a *App) RevealPackFile(packID, relPath string) error {
 	if _, err := os.Stat(abs); err != nil {
 		return fmt.Errorf("елемент не знайдено: %s", relPath)
 	}
-	return exec.Command("explorer.exe", "/select,"+abs).Start()
+	return revealInExplorer(abs)
 }
 
 // GetPackFileAsset повертає файл збірки як data URL (для перегляду зображень у провіднику).

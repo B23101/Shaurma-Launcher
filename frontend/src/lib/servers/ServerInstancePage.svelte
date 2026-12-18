@@ -24,7 +24,7 @@
   import RemoteAccessPanel from './components/RemoteAccessPanel.svelte'
   import ServerAppearanceTab from './tabs/ServerAppearanceTab.svelte'
   import ServerFilesTab from './tabs/ServerFilesTab.svelte'
-  import ServerPlayersStrip from './components/ServerPlayersStrip.svelte'
+  import ServerRosterPanel from './components/ServerRosterPanel.svelte'
   import ShareModal from '../packs/ShareModal.svelte'
   import { slideTabs, smoothTabsWheel } from '../ui/slideTabs'
   import { tabsFit } from '../ui/tabsFit'
@@ -490,7 +490,7 @@
         {/key}
       {:else if tab === 'players' && !isRemote}
         {#key `players:${serverId}`}
-          <div class="sv-panel"><ServerPlayersStrip page {serverId} running={isRunning} /></div>
+          <div class="sv-panel"><ServerRosterPanel {serverId} /></div>
         {/key}
       {:else if tab === 'proxy' && (isVelocity || isRemote)}
         <div class="sv-scroll"><ServerProxyTab {srv} {onOpenServer} remoteServer={rs} /></div>
@@ -567,7 +567,7 @@
 
   .sv-search.st-search { flex: 0 1 260px; min-width: 100px; max-width: 260px; margin: 0; }
   .sv-search.st-search input { height: 32px; padding-right: 12px; }
-  .sv-tab-header { position: sticky; top: var(--sv-toolbar-height); z-index: 20; flex: none; padding-bottom: 14px; background: var(--bg-app); }
+  .sv-tab-header { position: sticky; top: var(--sv-toolbar-height); z-index: 20; flex: none; padding-bottom: 14px; background: var(--bg-page); }
   .sv-tabs { --tb-acc: var(--pcol); margin-bottom: 0; }
   .sv-tab-out { font-size: 12px !important; opacity: .55; margin-left: -3px; }
   .sv-content { flex: 1 0 auto; min-height: calc(100% - var(--sv-toolbar-height) - var(--sv-tabs-height)); min-width: 0; }

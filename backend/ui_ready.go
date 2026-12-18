@@ -5,6 +5,7 @@ import "time"
 // ui_ready.go — сигнал «фронтенд змонтовано, можна показувати вікно».
 func (a *App) UIReady() {
 	a.notifyRestartedAfterCrash()
+	a.applyWinterLook()
 	if consumeBackgroundStart() {
 		a.ensureTray()
 		if shortcutColdStart.Load() {

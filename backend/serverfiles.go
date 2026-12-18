@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -139,7 +138,7 @@ func (a *App) RevealServerFile(serverID, relPath string) error {
 	if _, err := os.Stat(abs); err != nil {
 		return fmt.Errorf("елемент не знайдено: %s", relPath)
 	}
-	return exec.Command("explorer.exe", "/select,"+abs).Start()
+	return revealInExplorer(abs)
 }
 
 // GetServerFileAsset повертає файл сервера як data URL (для перегляду зображень у провіднику).

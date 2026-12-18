@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"shaurma-launcher-backend/internal/pathlink"
 	"strings"
@@ -210,7 +211,7 @@ func (s *Store) savePack(p Pack) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(p, "", "  ")
+	data, err := mergeInstanceJSON(s.packPath(p.ID), p)
 	if err != nil {
 		return err
 	}
@@ -219,6 +220,46 @@ func (s *Store) savePack(p Pack) error {
 		return err
 	}
 	return os.Rename(tmp, s.packPath(p.ID))
+}
+
+// packJSONKeys — ключі instance.json, якими володіє Pack (у нижньому регістрі, бо encoding/json не зважає на регістр).
+var packJSONKeys = func() map[string]bool {
+	keys := map[string]bool{}
+	t := reflect.TypeOf(Pack{})
+	for i := 0; i < t.NumField(); i++ {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+			keys[strings.ToLower(name)] = true
+		}
+	}
+	return keys
+}()
+
+// mergeInstanceJSON накладає Pack на наявний instance.json. Той самий файл зберігає налаштування
+// інстансу (Java, сервери, автоприєднання, сесії гри), яких Pack не знає і не має права стирати.
+func mergeInstanceJSON(path string, p Pack) ([]byte, error) {
+	out := map[string]json.RawMessage{}
+	if raw, err := os.ReadFile(path); err == nil {
+		var existing map[string]json.RawMessage
+		if json.Unmarshal(raw, &existing) == nil {
+			for k, v := range existing {
+				if !packJSONKeys[strings.ToLower(k)] {
+					out[k] = v
+				}
+			}
+		}
+	}
+	packBytes, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	var packMap map[string]json.RawMessage
+	if err := json.Unmarshal(packBytes, &packMap); err != nil {
+		return nil, err
+	}
+	for k, v := range packMap {
+		out[k] = v
+	}
+	return json.MarshalIndent(out, "", "  ")
 }
 
 // List повертає всі кастомні збірки.

@@ -7,10 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -594,10 +592,11 @@ func (a *App) RevealPath(path string) error {
 	if path == "" {
 		return nil
 	}
-	if runtime.GOOS == "windows" {
-		return exec.Command("explorer.exe", "/select,"+path).Start()
+	// Якщо файлу вже немає (напр. джерело видалили) — відкриваємо його теку, а не «Документи».
+	if _, err := os.Stat(path); err != nil {
+		return openDirInExplorer(filepath.Dir(path))
 	}
-	return xdgOpen(filepath.Dir(path))
+	return revealInExplorer(path)
 }
 
 // SetConsoleRAM змінює RAM збірки.

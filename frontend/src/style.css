@@ -33,6 +33,9 @@ img { -webkit-user-drag: none; user-drag: none; user-select: none; -webkit-user-
 }
 *::-webkit-scrollbar { width:8px; height:8px; }
 *::-webkit-scrollbar-track { background:transparent; }
+/* Відступ від країв, щоб повзунок не заїжджав на заокруглені кути. */
+*::-webkit-scrollbar-track:vertical { margin-block:10px; }
+*::-webkit-scrollbar-track:horizontal { margin-inline:10px; }
 *::-webkit-scrollbar-thumb { background:var(--hover-strong); border-radius:4px; border:2px solid transparent; background-clip:padding-box; transition:background-color .15s; }
 *::-webkit-scrollbar-thumb:hover { background:var(--border-hi); background-clip:padding-box; border:2px solid transparent; }
 *::-webkit-scrollbar-button { display:none; width:0; height:0; }
@@ -56,6 +59,8 @@ select option { background:var(--bg-panel); color:var(--text); }
 
 :root {
   --bg:          var(--bg-panel);
+  /* Колір поверхні, на якій лежать липкі панелі: вікно, а в модалці — сама модалка. */
+  --bg-page:     var(--bg-window);
   --bg-app:      #0f0f0f;
   --bg-window:   #161616;
   --bg-panel:    #1a1a1a;
@@ -1356,7 +1361,7 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   position: sticky; bottom: -30px; z-index: 45;
   display:flex; align-items:center; justify-content:flex-end; gap:8px;
   margin: auto -30px -30px; padding: 14px 30px;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  background: color-mix(in srgb, var(--bg-page) 88%, transparent);
   backdrop-filter: blur(10px);
   border-top: 1px solid var(--hover);
 }
@@ -2236,7 +2241,7 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .launch-prog .lp-cancel:disabled { cursor:default; opacity:.75; }
 .launch-prog .lp-stages {
   list-style:none; margin:12px 0 0; padding:0;
-  display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:0;
+  display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr); gap:0;
 }
 .launch-prog .lp-stage {
   position:relative; display:flex; flex-direction:column; align-items:center; gap:6px; min-width:0;
@@ -3296,7 +3301,7 @@ button.sw { appearance:none; -webkit-appearance:none; }
 .pack-toolbar {
   position:sticky; top:0; z-index:30;
   padding:10px 6px; margin:0 -6px 12px;
-  background:linear-gradient(180deg, var(--bg-app) 0%, color-mix(in srgb, var(--bg-app) 90%, transparent) 100%);
+  background:linear-gradient(180deg, var(--bg-page) 0%, color-mix(in srgb, var(--bg-page) 90%, transparent) 100%);
   backdrop-filter:blur(8px);
 }
 .tab-panel-host { position:relative; display:grid; }

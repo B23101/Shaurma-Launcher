@@ -73,6 +73,18 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   import NewsBanner from './lib/layout/NewsBanner.svelte'
   import PackHealthCheck from './lib/packs/PackHealthCheck.svelte'
   import RamWarningModal from './lib/launch/RamWarningModal.svelte'
+  import ControllerPromptModal from './lib/launch/ControllerPromptModal.svelte'
+  import { initControllerNav, setPadHandlers } from './lib/ui/controller'
+  import { pad, loadBigPicturePref, bigPictureOffered, markBigPictureOffered } from './lib/ui/controllerState.svelte'
+  import { applyBigPicture } from './lib/ui/controllerMode'
+  import ControllerHints from './lib/ui/ControllerHints.svelte'
+  import ControllerTransition from './lib/ui/ControllerTransition.svelte'
+  import ControllerLaunchFx from './lib/ui/ControllerLaunchFx.svelte'
+  import { playPadSound } from './lib/ui/controllerSound'
+  import ControllerHelp from './lib/ui/ControllerHelp.svelte'
+  import ControllerKeyboard from './lib/ui/ControllerKeyboard.svelte'
+  import ControllerNav from './lib/layout/ControllerNav.svelte'
+  import ControllerHome, { type BpItem } from './lib/launch/ControllerHome.svelte'
   import CrashModal from './lib/launch/CrashModal.svelte'
   import AutoRepairDialog from './lib/launch/AutoRepairDialog.svelte'
   import LoginModal from './lib/account/LoginModal.svelte'
@@ -95,6 +107,9 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   import AnimatedIcon from './lib/ui/AnimatedIcon.svelte'
   import FolderTile from './lib/packs/FolderTile.svelte'
   import { windowVisibility } from './lib/ui/visible.svelte'
+  import Snowfall from './lib/winter/Snowfall.svelte'
+  import { winterActive } from './lib/winter/season'
+  import './lib/winter/winter.css'
   import { windowActive as windowActiveState, initWindowActive, setInactiveFreeze } from './lib/ui/windowActive.svelte'
   import { launchStageLabel, launchStageColor, launchStagePct, downloadStageLabel, downloadStageColor } from './lib/launch/launchStages'
   import { getUIState, updateUIState, pushPackHistory, removePackState, resolveOpenPackId, readContentScroll, restoreContentScroll, setPackUI, initUIState, flushUIState } from './lib/layout/uiState'
@@ -359,6 +374,13 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     next.delete(id)
     launchStarting = next
   }
+  // Скасування до виклику бекенда: кожне «Скасувати» робить поточну спробу запуску застарілою.
+  const launchCancelGen = new Map<string, number>()
+  const launchInBackend = new Set<string>()
+  function launchAttempt(id: string) {
+    const gen = launchCancelGen.get(id) ?? 0
+    return () => (launchCancelGen.get(id) ?? 0) !== gen
+  }
   let consoleSignal = $state(0)
   let modsFocusSignal = $state(0)
   let gallerySignal = $state(0)
@@ -416,6 +438,18 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   }
   let folderModalId = $state<string | null>(null)
   const windowActive = $derived(windowActiveState.active)
+
+  // Зимове оформлення: дату перевіряємо й під час роботи, щоб сезон увімкнувся без перезапуску.
+  let winterClock = $state(0)
+  const winter = $derived.by(() => {
+    void winterClock
+    return winterActive(settings.winterMode === true, settings.winterStart ?? '', settings.winterEnd ?? '')
+  })
+  $effect(() => { document.documentElement.toggleAttribute('data-winter', winter) })
+  $effect(() => {
+    const id = setInterval(() => winterClock++, 15 * 60 * 1000)
+    return () => clearInterval(id)
+  })
   let sidebarAnimAlways = $state(false)
   let pinnedServersCompact = $state(false)
   let dragPackId = $state<string | null>(null)
@@ -858,6 +892,41 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     loadSearchPresets()
   }
   function closeGlobalSearch() { searchOpen = false }
+
+  // Керування геймпадом: розділи лаунчера (LT/RT), «назад» (B) і пошук (Y).
+  const navPages = $derived((wardrobeVisible ? ['instances', 'browser', 'wardrobe'] : ['instances', 'browser'])
+    .concat(shaurmaFriendsVisible ? ['friends'] : [], ['servers'], ['settings']))
+  function padSection(delta: 1 | -1) {
+    let i = navPages.indexOf(currentPage)
+    if (i < 0) i = 0
+    navigate(navPages[(i + delta + navPages.length) % navPages.length], true)
+  }
+  function padBack(): boolean {
+    if (searchOpen) { closeGlobalSearch(); return true }
+    if (showCreatePack) { closeCreatePack(); return true }
+    if (currentPage === 'instances' && openPackId) { navigate('instances'); return true }
+    if (currentPage === 'browser') {
+      if (browserAuthor) { browserAuthor = null; return true }
+      if (browserProject) { browserProject = null; return true }
+    }
+    if (currentPage === 'servers') {
+      if (showServerWizard) { showServerWizard = false; return true }
+      if (openRemote) { openRemote = null; return true }
+      if (openServerId) { openServerId = ''; openServerAutoStart = false; return true }
+    }
+    return false
+  }
+  async function toggleBigPicture(on: boolean) {
+    pad.helpOpen = false
+    await applyBigPicture(on)
+  }
+  // Перший раз, коли гравець узявся за геймпад: пропонуємо режим для контролера.
+  $effect(() => {
+    if (!pad.active || pad.bigPicture || bigPictureOffered()) return
+    markBigPictureOffered()
+    void confirmDialog(t('pad.bp.on'), t('pad.bp.offer'), { confirmLabel: t('pad.bp.offerYes'), cancelLabel: t('pad.bp.offerNo') })
+      .then(ok => { if (ok) void applyBigPicture(true) })
+  })
 
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1322,7 +1391,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   }
 
   let packsPollTimer = 0
-  onDestroy(() => window.clearInterval(packsPollTimer))
+  let stopControllerNav: () => void = () => {}
+  onDestroy(() => { window.clearInterval(packsPollTimer); stopControllerNav() })
 
   // Точкова зміна однієї збірки (події build:started/build:exit).
   function patchBuild(id: string, fn: (b: BuildView) => BuildView) {
@@ -2338,6 +2408,72 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     return [...pinned, ...customLayoutItems]
   })
 
+  // Полиця режиму для контролера: ті самі збірки й теки, що й у сітці.
+  const bpItems = $derived.by((): BpItem[] => {
+    const out: BpItem[] = []
+    for (const item of gridItems) {
+      if (item.kind === 'folder') {
+        const fv = folderViews.find(f => f.folder.id === item.id)
+        if (!fv) continue
+        out.push({
+          id: fv.folder.id, kind: 'folder', name: fv.folder.name, sub: `${fv.packs.length} ${t('packs.folderCount')}`,
+          color: fv.folder.color || 'var(--orange)', iconSrc: '', icon: fv.folder.icon || 'ti-folder', live: false,
+          actionLabel: t('pad.open'), actionIcon: 'ti-folder-open',
+        })
+        continue
+      }
+      const bv = builds.find(b => b.build.id === item.id)
+      if (!bv) continue
+      const lp = launchProgress[bv.build.id]
+      const busy = !!lp && !lp.done
+      out.push({
+        id: bv.build.id, kind: 'pack', name: bv.build.name,
+        sub: busy ? launchStageLabel(lp.stage) : packSubText(bv, lp),
+        color: bv.build.color || 'var(--orange)',
+        iconSrc: packIconSrc(packAsset(bv.build.iconUrl, 256)), icon: bv.build.icon || 'ti-puzzle',
+        live: bv.status === 'running' || busy || bv.status === 'downloading' || bv.status === 'updating',
+        actionLabel: tileBtnLabel(bv, lp),
+        actionIcon: bv.status === 'running' ? 'ti-player-stop' : bv.status === 'downloading' || bv.status === 'updating' ? 'ti-download' : 'ti-player-play',
+      })
+    }
+    return out
+  })
+  // Повноекранна анімація запуску: картка збірки розгортається від свого місця на весь екран.
+  function startLaunchFx(it: { id: string; name: string; color: string; iconSrc: string; icon: string }, rect?: { x: number; y: number; w: number; h: number }) {
+    const el = document.activeElement as HTMLElement | null
+    const r = rect ?? (el && el !== document.body ? (() => { const b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height } })() : { x: innerWidth / 2 - 80, y: innerHeight / 2 - 80, w: 160, h: 160 })
+    pad.launchFx = { id: it.id, name: it.name, color: it.color, iconSrc: it.iconSrc, icon: it.icon, rect: r }
+    playPadSound('launch')
+  }
+  // Анімація йде, доки збірка не запуститься; якщо запуск перервало вікно (RAM, мод) — одразу знімаємо.
+  $effect(() => {
+    const fx = pad.launchFx
+    if (!fx) return
+    if (controllerPrompt || ramWarnings) { pad.launchFx = null; return }
+    const bv = builds.find(b => b.build.id === fx.id)
+    if (bv?.status === 'running') {
+      const id = window.setTimeout(() => { if (pad.launchFx?.id === fx.id) pad.launchFx = null }, 1400)
+      return () => window.clearTimeout(id)
+    }
+  })
+
+  // Пропозиція мода для геймпада (Controlify) показується прямо на картці збірки.
+  let bpOffers = $state<Record<string, boolean>>({})
+  const bpOfferProject: Record<string, string> = {}
+  const bpOfferAsked = new Set<string>()
+  async function bpSelect(it: BpItem) {
+    if (it.kind !== 'pack' || bpOfferAsked.has(it.id)) return
+    bpOfferAsked.add(it.id)
+    const offer = await withCallTimeout(App.GetControllerOffer(it.id), 6000).catch(() => null)
+    if (offer?.offer) {
+      bpOfferProject[it.id] = offer.projectId || 'controlify'
+      bpOffers = { ...bpOffers, [it.id]: true }
+    }
+  }
+  function bpOffer(it: BpItem) {
+    controllerPrompt = { packId: it.id, projectId: bpOfferProject[it.id] || 'controlify', serverAddress: '', launch: false }
+  }
+
   // commitPackReorder — реальне переміщення (спільне для sidebar і сітки).
   function commitPackReorder(dragged: string | null, target: string | null, pos: 'before' | 'after' | null) {
     if (!dragged || !target || dragged === target || !pos) return
@@ -2524,10 +2660,50 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     if (proceed) doLaunch(w.packId, serverAddress)
   }
 
+  let controllerPrompt = $state<{ packId: string; projectId: string; serverAddress: string; launch?: boolean } | null>(null)
+  let controllerInstalling = $state(false)
+
+  // Відповідь на пропозицію Controlify: install — поставити мод, no — більше не питати для збірки, later — закрили вікно.
+  // У будь-якому разі запуск триває далі (RAM-перевірка вже без повторної пропозиції).
+  async function answerControllerPrompt(choice: 'install' | 'no' | 'later') {
+    const p = controllerPrompt
+    if (!p || controllerInstalling) return
+    if (choice === 'install') {
+      controllerInstalling = true
+      try {
+        await App.InstallBrowserContent(p.packId, 'modrinth', p.projectId, 'mods', false)
+        bpOffers = { ...bpOffers, [p.packId]: false }
+      } catch (e: any) {
+        toast(t('error.withMessage', { message: e }), 'error')
+      } finally {
+        controllerInstalling = false
+      }
+    } else if (choice === 'no') {
+      try { await App.DismissPackWarning(p.packId, 'controller') } catch { }
+    }
+    controllerPrompt = null
+    if (choice === 'no') bpOffers = { ...bpOffers, [p.packId]: false }
+    if (p.launch !== false) ramCheckOrLaunch(p.packId, p.serverAddress || undefined, true)
+  }
+
   // Перевірка RAM-попереджень + запуск.
-  async function ramCheckOrLaunch(id: string, serverAddress?: string) {
+  async function ramCheckOrLaunch(id: string, serverAddress?: string, skipControllerOffer = false) {
+    const aborted = launchAttempt(id)
     await flushPendingSettings()
+    if (!skipControllerOffer) {
+      const offer = await withCallTimeout(App.GetControllerOffer(id), 6000).catch(() => null)
+      if (aborted()) return
+      if (offer?.offer) {
+        endShortcutWindow(true)
+        const next = { ...launchProgress }
+        delete next[id]
+        launchProgress = next
+        controllerPrompt = { packId: id, projectId: offer.projectId || 'controlify', serverAddress: serverAddress ?? '' }
+        return
+      }
+    }
     const w = await App.GetLaunchWarnings(id).catch(() => null)
+    if (aborted()) return
     if (w && (w.showRecommended || w.showLowRam)) {
       endShortcutWindow(true)
       const next = { ...launchProgress }
@@ -2545,12 +2721,14 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   // Перехоплює запуск: якщо health check повертає warning/error — показує модалку Pack Doctor.
   async function launchWithHealthGuard(id: string, serverAddress?: string) {
     if (!markLaunchStarting(id)) return
+    const aborted = launchAttempt(id)
     launchProgress = { ...launchProgress, [id]: { instanceId: id, stage: 'checking', done: false, percent: -1 } }
     await flushAllPendingConfigs()
     await flushPendingSettings()
     let healthChecked = false
     try {
       const report = await App.RunPackHealthCheck(id).catch(() => null)
+      if (aborted()) return
       if (report) {
         healthChecked = true
         if (report.overall !== 'ok') {
@@ -2567,15 +2745,17 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
         }
       }
     } catch { }
+    if (aborted()) return
     try {
       await launchInstance(id, healthChecked, false, serverAddress)
     } finally {
-      clearLaunchStarting(id)
+      if (!aborted()) clearLaunchStarting(id)
     }
   }
 
   async function launchInstance(id: string, skipModCheck = false, skipRamCheck = false, serverAddress?: string) {
     const ownLock = markLaunchStarting(id)
+    const aborted = launchAttempt(id)
     try {
       App.SelectActivePack(id)
       launchProgress = { ...launchProgress, [id]: { instanceId: id, stage: 'checking', done: false, percent: -1 } }
@@ -2588,6 +2768,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
           issues = null
         }
       }
+      if (aborted()) return
       if (issues?.hasIssues) {
         pendingLaunchId = id
         preLaunchIssues = issues
@@ -2604,24 +2785,26 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       }
     } catch (e: any) { launchFail(e) }
     finally {
-      if (ownLock) clearLaunchStarting(id)
+      if (ownLock && !aborted()) clearLaunchStarting(id)
     }
   }
 
   // doLaunch — єдина точка виклику бекенд-запуску гри для будь-якої кнопки.
   async function doLaunch(id: string, serverAddress?: string) {
+    const aborted = launchAttempt(id)
     try {
       const so = shortcutLaunchOpts
       shortcutLaunchOpts = { accountId: '', autoJoinServer: '' }
+      const viaShortcut = !serverAddress && !!(so.accountId || so.autoJoinServer)
+      const acc = viaShortcut ? null : activeAccount()
+      if (acc) await App.SetLaunchClickAccount(id, acc.id)
+      if (aborted()) return
+      launchInBackend.add(id)
       if (serverAddress) {
-        const acc = activeAccount()
-        if (acc) await App.SetLaunchClickAccount(id, acc.id)
         await App.LaunchInstanceOnServer(id, serverAddress)
       } else if (so.accountId || so.autoJoinServer) {
         await App.LaunchInstanceShortcut(id, so.accountId, so.autoJoinServer)
       } else {
-        const acc = activeAccount()
-        if (acc) await App.SetLaunchClickAccount(id, acc.id)
         await App.LaunchInstance(id)
       }
       launchedPackId = id
@@ -2637,6 +2820,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       }
       endShortcutWindow(true)
       launchFail(e)
+    } finally {
+      launchInBackend.delete(id)
     }
   }
 
@@ -2724,6 +2909,15 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
 
   // Зупиняє конкретну збірку (packId) — завжди влучає в потрібну сесію, навіть коли на тому самому акаунті паралельно йде кілька інших збірок.
   async function cancelGameInstall(instanceId: string) {
+    launchCancelGen.set(instanceId, (launchCancelGen.get(instanceId) ?? 0) + 1)
+    if (launchStarting.has(instanceId) && !launchInBackend.has(instanceId)) {
+      clearLaunchStarting(instanceId)
+      const next = { ...launchProgress }
+      delete next[instanceId]
+      launchProgress = next
+      endShortcutWindow(true)
+      toast(t('launch.cancelled'), 'info')
+    }
     try { await App.CancelGameInstall(instanceId) }
     catch (e: any) { toast(t('error.withMessage', { message: e }), 'error') }
   }
@@ -3551,6 +3745,9 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       window.addEventListener('mouseup', trackWindowPos, { passive: true })
     }
     initWindowActive('window:active')
+    stopControllerNav = initControllerNav()
+    setPadHandlers({ section: padSection, search: openGlobalSearch, back: padBack, toggleMode: () => { void toggleBigPicture(!pad.bigPicture) } })
+    if (loadBigPicturePref()) void applyBigPicture(true, false)
     packsPollTimer = window.setInterval(() => {
       if (document.hidden) return
       refreshBuilds()
@@ -3588,6 +3785,11 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       refreshBuilds()
     })
     on('avatar:changed', () => refreshHeads())
+    on('avatar:head', (e: any) => {
+      const acc = accounts.find(a => (e?.uuid && a.uuid === e.uuid) || (e?.username && a.username === e.username))
+      const key = acc && (acc.uuid || acc.username)
+      if (key && typeof e.head === 'string') heads = { ...heads, [key]: e.head }
+    })
     on('p2p:disabled_join', async (p: any) => {
       if (p2pDisabledAsking) return
       p2pDisabledAsking = true
@@ -4120,6 +4322,16 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   />
 
   <div class="main">
+    {#if pad.bigPicture}
+      <ControllerNav
+        pages={navPages.map(id => ({ id, icon: pageIcons[id], label: t(pageTitles[id]) }))}
+        current={currentPage}
+        onselect={(id) => navigate(id, true)}
+        onsearch={openGlobalSearch}
+        onhelp={() => { pad.helpOpen = true }}
+        onexit={() => toggleBigPicture(false)}
+      />
+    {/if}
     <Topbar
       icon={topbarIcon}
       title={topbarTitle}
@@ -4161,7 +4373,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
             {modsFocusSignal}
             installError={installError}
             onBack={() => openPackId = null}
-            onLaunch={launchWithHealthGuard}
+            onLaunch={(id: string) => { const b = builds.find(x => x.build.id === id); if (pad.active && b) startLaunchFx({ id, name: b.build.name, color: b.build.color || 'var(--orange)', iconSrc: packIconSrc(packAsset(b.build.iconUrl, 256)), icon: b.build.icon || 'ti-puzzle' }); return launchWithHealthGuard(id) }}
             onLaunchOnServer={joinPinnedServer}
             onStop={() => stopInstance(stablePack.id)}
             {cancelGameInstall}
@@ -4178,6 +4390,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
           />{/if}
         {/key}
       {:else if currentPage === 'instances'}
+        {#if !pad.bigPicture}
         <div class="page-actions">
           <button class="btn btn-ghost" onclick={() => navigate('analytics')}><i class="ti ti-chart-bar"></i> {t('nav.analytics')}</button>
           <button class="btn btn-ghost" onclick={() => navigate('browser', true)}><i class="ti ti-world-search"></i> {t('search')}</button>
@@ -4189,9 +4402,10 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
           <button class="btn btn-primary" onclick={openCreatePack}><i class="ti ti-plus"></i> {t('instances.create')}</button>
         </div>
 
+        {/if}
         <NewsBanner />
 
-         {#if pinnedServers.list.length}
+         {#if pinnedServers.list.length && !pad.bigPicture}
           <PinnedServersSection
             servers={pinnedServers.list}
             pings={pinnedServers.pings}
@@ -4220,6 +4434,17 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
           </button>
         </div>
 
+        {#if pad.bigPicture}
+          <ControllerHome
+            items={bpItems}
+            onselect={bpSelect}
+            offers={bpOffers}
+            onoffer={bpOffer}
+            onopen={(it) => it.kind === 'folder' ? (folderModalId = it.id) : openPackPage(it.id)}
+            onmenu={(e, it) => it.kind === 'folder' ? openFolderCtxMenu(e, it.id) : openCtxMenu(e, it.id)}
+            oncreate={openCreatePack}
+          />
+        {:else}
         <div class="tile-grid">
           {#each gridItems as item, gi (item.kind === 'folder' ? 'fld:' + item.id : 'pk:' + item.id)}
             {#if item.kind === 'folder'}
@@ -4266,6 +4491,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
 
         {#if settings.showTotalGameTime}
           <div class="total-time-banner"><i class="ti ti-clock-hour-4"></i> {t('instances.totalTime')}: <b>{fmtPlaytime(Object.values(playtimes).reduce((a, b) => a + (b || 0), 0))}</b></div>
+        {/if}
         {/if}
       {/if}
       {/if}
@@ -4463,6 +4689,25 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     bind:dismiss={ramWarningDismiss}
     onproceed={() => answerRamWarning(true)}
     oncancel={() => answerRamWarning(false)}
+  />
+{/if}
+
+<ControllerHints />
+<ControllerTransition />
+{#if pad.launchFx}
+  <ControllerLaunchFx />
+{/if}
+<ControllerHelp ontoggle={toggleBigPicture} />
+{#if pad.oskTarget}
+  <ControllerKeyboard />
+{/if}
+
+{#if controllerPrompt}
+  <ControllerPromptModal
+    installing={controllerInstalling}
+    oninstall={() => answerControllerPrompt('install')}
+    onno={() => answerControllerPrompt('no')}
+    onlater={() => answerControllerPrompt('later')}
   />
 {/if}
 
@@ -4947,6 +5192,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   {/if}
 
   <Toasts />
+  {#if winter && settings.animationsEnabled !== false && !settings.performanceMode && !settings.lowMemoryMode}<Snowfall />{/if}
   <AIAgentIndicator />
   <ConfirmModal />
   <QuitProgressModal />

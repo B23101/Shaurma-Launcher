@@ -47,6 +47,7 @@ func (a *App) SaveSettings(s model.Settings) error {
 	a.syncAutostart()
 	a.writeUIFlagsFile(s)
 	a.applyMemoryProfile(s.LowMemoryMode)
+	a.applyWinterLook()
 	a.emit("settings:saved")
 	return nil
 }

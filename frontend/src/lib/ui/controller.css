@@ -1,0 +1,60 @@
+/* Видимий фокус лише коли керують геймпадом (data-input="pad" ставить controller.ts). */
+html[data-input="pad"] :focus {
+  outline: 3px solid var(--orange);
+  outline-offset: 2px;
+}
+html[data-input="pad"] [role="dialog"]:focus { outline: none; }
+html[data-input="pad"] input[type="range"]:focus {
+  outline-offset: 6px;
+}
+
+/* Внизу екрана — смуга підказок кнопок: лишаємо їй місце. */
+html { --pad-bar-h: 46px; }
+/* Вікно завжди на всю висоту; місце під смугу з'являється лише поки вона видима (її фарбує фон вікна). */
+html[data-pad-bar="on"] .launcher-window { box-sizing: border-box; padding-bottom: var(--pad-bar-h); }
+html[data-pad-bar="on"] .toast-stack { bottom: calc(var(--pad-bar-h) + 14px); }
+
+/* Лише для миші: у режимі геймпада прибираємо, щоб не плутали вибір. Редагування пресета — на X. */
+html[data-input="pad"] .sidebar-collapse-btn,
+html[data-input="pad"] .sb-resize,
+html[data-input="pad"] .wr2-card-actions,
+html[data-input="pad"] .pad-hide { display: none !important; }
+
+/* Вкладки-іконки без тексту: назву показуємо під вибраною. */
+html[data-input="pad"] .tab-btn[aria-label]:focus { position: relative; }
+html[data-input="pad"] .tab-btn[aria-label]:focus::after {
+  content: attr(aria-label); position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%);
+  padding: 6px 12px; border-radius: 10px; font-size: 13px; font-weight: 700; white-space: nowrap; z-index: 60;
+  color: var(--text); background: var(--bg-card, #161616); border: 1px solid var(--border, rgba(255,255,255,.12));
+  box-shadow: 0 6px 20px rgba(0,0,0,.45); pointer-events: none;
+}
+
+/* Крупніші цілі для стика. */
+html[data-input="pad"] .btn { min-height: 40px; }
+html[data-input="pad"] .st-nav-item { min-height: 42px; }
+html[data-input="pad"] .dd-item { min-height: 40px; }
+
+/* Плитки й картки помітно «підіймаються» під фокусом. */
+html[data-input="pad"] .inst-tile:focus,
+html[data-input="pad"] .inst-tile.folder-tile:focus {
+  transform: translateY(-3px) scale(1.03);
+}
+
+/* Режим для контролера: меню зверху, збірки полицею, зручні для пальців розміри. */
+html[data-bp="on"] .sidebar,
+html[data-bp="on"] .topbar { display: none; }
+html[data-bp="on"] .btn { min-height: 44px; }
+html[data-bp="on"] .page-actions { display: none; }
+html[data-bp="on"] .lib-tabs { margin: 0 6px 10px; }
+html[data-bp="on"] .tab-btn { min-height: 44px; font-size: 15px; }
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-input="pad"] .inst-tile:focus { transform: none; }
+}
+
+/* CSS-масштаб (запасний, коли рідний недоступний): 100vh у масштабованому html множиться вдруге — вікно виходило коротшим чи довшим за екран. */
+html[data-ui-zoom] .launcher-window { height: 100%; max-height: 100%; }
+
+/* Екранна клавіатура знизу: вміст піднімається над нею, щоб поле вводу (чат) було видно. */
+html[data-osk="on"] .launcher-window { box-sizing: border-box; padding-bottom: var(--osk-h, 0px); }
+html[data-osk="on"] .toast-stack { bottom: calc(var(--osk-h, 0px) + 14px); }

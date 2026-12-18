@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"shaurma-launcher-backend/internal/atomicfile"
 	"shaurma-launcher-backend/internal/fsutil"
 	"strings"
@@ -691,6 +692,8 @@ func bundleToShaurmaPack(bundlePath string, packID string, outPath string) error
 	return nil
 }
 
+var presetIconName = regexp.MustCompile(`^ti-[a-z0-9-]{1,60}$`)
+
 // Imported instance settings are data, never permission to execute commands or use local paths.
 func importInstanceMetadata(f *zip.File, packDir, id string) error {
 	rc, err := f.Open()
@@ -707,6 +710,11 @@ func importInstanceMetadata(f *zip.File, packDir, id string) error {
 		if value, ok := input[key]; ok {
 			output[key] = value
 		}
+	}
+	// Пресет-іконка — лише назва класу; приймаємо тільки такий вигляд.
+	var icon string
+	if json.Unmarshal(input["icon"], &icon) == nil && presetIconName.MatchString(icon) {
+		output["icon"], _ = json.Marshal(icon)
 	}
 	output["id"], _ = json.Marshal(id)
 	output["source"] = json.RawMessage(`"import"`)

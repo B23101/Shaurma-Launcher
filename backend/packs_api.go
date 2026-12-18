@@ -223,9 +223,7 @@ func (a *App) ToggleMod(instanceID, fileName string, enabled bool) error {
 	if err := a.shareLockErr("build", instanceID); err != nil {
 		return err
 	}
-	if err := a.modsLockedErr(instanceID, fileName); err != nil {
-		return err
-	}
+	// Моди з джерела можна тимчасово вимкнути: синхронізація лишає їх вимкненими.
 	return a.modMgr.ToggleMod(a.instanceModsDir(instanceID), fileName, enabled)
 }
 

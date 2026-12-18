@@ -161,36 +161,23 @@ func (a *App) prepareCustomPackComponents(p custompack.Pack, onSuccess func()) {
 		javInst := a.javaInst
 		if javaDir != "" && javaDir != a.cfg.JavaDir() {
 			javInst = java.NewInstaller(javaDir)
-			javInst.ShareCancelFlagWith(a.javaInst)
 		}
-		prevJava := javInst.ProgressHandler()
-		javInst.SetProgressHandler(func(jp java.Progress) {
+		a.launchCancelReq.Delete(id)
+		cancelled := a.launchCancelCheck(id)
+		javaExe, err := javInst.EnsureShared(java.ProviderMojang, recommended, "", func(jp java.Progress) {
 			progress(fmt.Sprintf("Завантаження Java %d... %d%%", recommended, jp.Percent), jp.Percent/5)
-		})
-		javaExe, err := javInst.EnsureMajorWithComponent(recommended, "")
-		javInst.SetProgressHandler(prevJava)
+		}, cancelled)
 		if err != nil {
 			fail(fmt.Errorf("Java %d: %w", recommended, err))
 			return
 		}
-		a.inst.SetProcessorJava(javaExe)
 
-		prevInst := a.inst.InstallProgressHandler()
-		a.inst.SetInstallProgressHandler(func(ip minecraft.InstallProgress) {
+		if _, _, err := a.inst.EnsureGame(p.Loader, p.MCVersion, p.LoaderVersion, javaExe, func(ip minecraft.InstallProgress) {
 			progress(ip.Message, 20+ip.Percent*40/100)
-		})
-		launchVersion, err := a.inst.EnsureLoader(p.Loader, p.MCVersion, p.LoaderVersion)
-		if err != nil {
-			a.inst.SetInstallProgressHandler(prevInst)
+		}, cancelled); err != nil {
 			fail(err)
 			return
 		}
-		if _, err := a.inst.EnsureVersion(launchVersion); err != nil {
-			a.inst.SetInstallProgressHandler(prevInst)
-			fail(err)
-			return
-		}
-		a.inst.SetInstallProgressHandler(prevInst)
 
 		progress("Компоненти готові", 100)
 		if onSuccess != nil {

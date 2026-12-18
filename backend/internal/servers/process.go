@@ -505,6 +505,18 @@ func (m *Manager) RunningIDs() []string {
 	return ids
 }
 
+// utf8JVMArgs змушує Java читати stdin і писати stdout/stderr у UTF-8. Без них на Windows консоль
+// сервера пише в системному кодуванні (cp1251/cp866), і кирилиця в лозі стає «».
+var utf8JVMArgs = []string{
+	"-Dfile.encoding=UTF-8",
+	"-Dstdin.encoding=UTF-8",
+	"-Dsun.stdin.encoding=UTF-8",
+	"-Dstdout.encoding=UTF-8",
+	"-Dsun.stdout.encoding=UTF-8",
+	"-Dstderr.encoding=UTF-8",
+	"-Dsun.stderr.encoding=UTF-8",
+}
+
 // Розділ 2.1.
 func buildCommand(srv *Server) []string {
 	jvmArgs := parseArgs(srv.JvmArgs)
@@ -515,6 +527,8 @@ func buildCommand(srv *Server) []string {
 			jvmArgs = parseArgs(DefaultJVMArgs(srv.JavaMajor, srv.RAMMB))
 		}
 	}
+	// Свої прапорці користувача йдуть після UTF-8, тож він може їх перевизначити.
+	jvmArgs = append(append([]string{}, utf8JVMArgs...), jvmArgs...)
 
 	jvmArgs = append(jvmArgs, GCLogArgs(srv.JavaMajor, jvmArgs)...)
 

@@ -2,10 +2,17 @@
 
 package main
 
+import "os"
+
 // linuxFallbackBackgroundHex — колір фолбека, коли вікно просило "transparent" без явного BackgroundHex.
 const linuxFallbackBackgroundHex = "#0f0f0f"
 
-func resolveWindowBackground(background, backgroundHex string) (string, string) {
+// resolveWindowBackground: безрамкові вікна завжди прозорі, інакше кути не заокруглити.
+// SHAURMA_SOLID_WINDOWS=1 повертає непрозорі вікна, якщо на якомусь драйвері прозорість глючить.
+func resolveWindowBackground(frameless bool, background, backgroundHex string) (string, string) {
+	if frameless && os.Getenv("SHAURMA_SOLID_WINDOWS") != "1" {
+		return "transparent", ""
+	}
 	if background == "solid" {
 		return background, backgroundHex
 	}

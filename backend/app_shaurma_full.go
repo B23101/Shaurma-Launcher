@@ -173,6 +173,7 @@ func (p *shaurmaProvider) DownloadPack(packID string, a *App) {
 
 		switch runner.Mode() {
 		case sync.ModeComplete:
+			a.storeManifestRules(packID, manifest, runner.State)
 			if isFirstInstall {
 				a.applyMinecraftDefaultsNow(packID)
 			}

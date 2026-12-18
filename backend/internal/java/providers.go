@@ -93,6 +93,10 @@ func (j *Installer) EnsureProviderMajor(provider string, major int, component st
 	if major <= 0 || major > 99 {
 		return "", fmt.Errorf("невірна версія Java: %d", major)
 	}
+	return j.EnsureShared(provider, major, component, j.onProgress, j.IsCancelRequested)
+}
+
+func (j *Installer) ensureVendor(provider string, major int) (string, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 

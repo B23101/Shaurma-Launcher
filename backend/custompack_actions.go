@@ -105,13 +105,12 @@ func (a *App) RepairPack(id string) error {
 			}
 		}
 
-		a.inst.ResetCancelInstall()
-		launchVersion, err := a.inst.EnsureLoader(string(cp.Loader), cp.MCVersion, cp.LoaderVersion)
-		if err != nil {
-			return fmt.Errorf("не вдалося перевстановити лоадер %s: %w", cp.Loader, err)
-		}
-		if _, err := a.inst.EnsureVersion(launchVersion); err != nil {
-			return fmt.Errorf("не вдалося перевстановити Minecraft %s: %w", cp.MCVersion, err)
+		a.launchCancelReq.Delete(id)
+		defer a.emit("installer:done", id)
+		if _, _, err := a.inst.EnsureGame(string(cp.Loader), cp.MCVersion, cp.LoaderVersion, "", func(ip minecraft.InstallProgress) {
+			a.emit("installer:progress", map[string]any{"packId": id, "message": ip.Message, "percent": ip.Percent})
+		}, a.launchCancelCheck(id)); err != nil {
+			return fmt.Errorf("не вдалося перевстановити %s %s: %w", cp.Loader, cp.MCVersion, err)
 		}
 		a.emit("installer:log", "Збірку полагоджено: Minecraft, лоадер та Java перевстановлені.")
 		return nil

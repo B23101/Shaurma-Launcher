@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"shaurma-launcher-backend/internal/creds"
 	"shaurma-launcher-backend/internal/imagemime"
+	"shaurma-launcher-backend/internal/packrules"
 	"strings"
 	"time"
 )
@@ -64,6 +65,8 @@ type PackManifest struct {
 	AccentColor        string            `json:"accentColor,omitempty"`
 	LaunchArgs         []string          `json:"launchArgs,omitempty"`
 	RecommendedRAMMB   int               `json:"recommendedRamMb,omitempty"`
+	// SettingsRules — правила налаштувань гравців (options.txt, параметри конфігів, чистка тек).
+	SettingsRules *packrules.Rules `json:"settingsRules,omitempty"`
 }
 
 // HashMod — мод із зовнішнім URL (Modrinth/CurseForge CDN), Черга А.

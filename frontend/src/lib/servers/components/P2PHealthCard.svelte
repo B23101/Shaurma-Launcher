@@ -244,7 +244,7 @@
   .phc-btn:disabled { opacity: .55; cursor: default; }
 
   .phc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .phc-item { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; border-radius: 11px; background: var(--bg-input); }
+  .phc-item { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; border-radius: 11px; border: 1px solid var(--border); }
   .phc-item > i { font-size: 16px; margin-top: 1px; flex-shrink: 0; }
   .lv-ok > i { color: #22c55e; } .lv-info > i { color: var(--text-mute); }
   .lv-warn { background: rgba(245, 158, 11, .07); } .lv-warn > i { color: #f59e0b; }
@@ -259,7 +259,7 @@
   .phc-players { display: flex; flex-direction: column; gap: 6px; }
   .phc-ptitle { font: 600 10.5px/1.2 var(--font-ui); color: var(--text-mute); text-transform: uppercase; letter-spacing: .04em; }
   .phc-plist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .phc-pitem { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-radius: 9px; background: var(--bg-input); font: 500 11.5px/1.2 var(--font-ui); }
+  .phc-pitem { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--border); font: 500 11.5px/1.2 var(--font-ui); }
   .phc-pip { color: var(--text); }
   .phc-pstate { font-weight: 600; white-space: nowrap; }
   .ps-ok { color: #22c55e; } .ps-silent { color: #f59e0b; } .ps-no-udp { color: #ef4444; }

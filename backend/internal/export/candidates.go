@@ -23,6 +23,7 @@ var defaultSelectedPrefixes = []string{
 }
 
 var neverExportablePrefixes = []string{
+	".shaurma",
 	"profile.json",
 	"modrinth_logs",
 	"mods/.connector",

@@ -29,6 +29,7 @@
 /shell/WHERE-TO-PUT.md
 /backend/build/*
 !/backend/build/appicon.png
+!/backend/build/appicon-winter.png
 
 
 *.key

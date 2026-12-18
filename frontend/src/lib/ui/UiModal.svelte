@@ -188,6 +188,7 @@
   @keyframes ui-overlay-out { from { opacity: 1 } to { opacity: 0 } }
 
   .ui-modal {
+    --bg-page: var(--bg-panel);
     background: var(--bg-panel); border: 1px solid var(--border-hi);
     border-radius: var(--r-lg); width: 100%; max-width: var(--ui-w);
     max-height: var(--ui-mh);

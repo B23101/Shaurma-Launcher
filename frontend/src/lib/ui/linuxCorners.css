@@ -1,0 +1,5 @@
+/* Фон переїжджає з body на #app: фон body розтягується на все вікно й не обрізається. */
+html.os-linux, html.os-linux body { background: transparent; }
+html.os-linux body { clip-path: inset(0 round 10px); }
+html.os-linux #app { background: var(--bg-app); }
+html.os-linux.win-max body { clip-path: none; }

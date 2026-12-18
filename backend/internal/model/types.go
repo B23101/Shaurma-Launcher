@@ -110,6 +110,9 @@ type Settings struct {
 	PinnedServersCompact    bool   `json:"pinnedServersCompact"`
 	AnimationsEnabled       bool   `json:"animationsEnabled"`
 	PackBannerFull          bool   `json:"packBannerFull"`
+	WinterMode              bool   `json:"winterMode"`
+	WinterStart             string `json:"winterStart"` // «ММ-ДД»
+	WinterEnd               string `json:"winterEnd"`
 	Font                    string `json:"font"`
 	FontPath                string `json:"fontPath"`
 	AutoUpdate              bool   `json:"autoUpdate"`
@@ -410,6 +413,12 @@ type LaunchWarnings struct {
 	ShowLowRam           bool   `json:"showLowRam"`
 }
 
+// ControllerOffer — чи пропонувати встановити Controlify перед запуском збірки.
+type ControllerOffer struct {
+	Offer     bool   `json:"offer"`
+	ProjectID string `json:"projectId,omitempty"`
+}
+
 // SystemInfo — зведення про систему для кроку "Продуктивність" майстра та сторінки налаштувань.
 type SystemInfo struct {
 	CPUCount   int    `json:"cpuCount"`
@@ -574,6 +583,7 @@ type InstanceConfig struct {
 
 	RecommendedRamDismissed bool `json:"recommendedRamDismissed,omitempty"`
 	LowRamDismissed         bool `json:"lowRamDismissed,omitempty"`
+	ControllerPromptDismissed bool `json:"controllerPromptDismissed,omitempty"`
 
 	MinecraftDefaultsApplied bool `json:"minecraftDefaultsApplied,omitempty"`
 

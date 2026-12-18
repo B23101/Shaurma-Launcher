@@ -167,7 +167,12 @@ func dispatch(method, argsJSON string) invokeResult {
 
 // GetPrefs — налаштування персоналізації лаунчера для splash.
 func (a *App) GetPrefs() map[string]string {
+	winter := "0"
+	if winterActive(a.installDir, time.Now()) {
+		winter = "1"
+	}
 	return map[string]string{
+		"winter":       winter,
 		"lang":         a.GetLanguage(),
 		"accent":       readPref(a.installDir, "accent", "orange"),
 		"accentCustom": readPref(a.installDir, "accentCustom", "#ff8a00"),
@@ -205,6 +210,7 @@ func (a *App) showSplash() {
 	}
 	if a.splashShown.CompareAndSwap(false, true) {
 		bridgeWindowOp(updaterSplashWindowID, "show")
+		a.emit("updater:shown", true)
 	}
 }
 

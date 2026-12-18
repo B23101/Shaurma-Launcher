@@ -43,6 +43,10 @@ export interface Settings {
   sidebarAnimAlways?: boolean
   pinnedServersCompact?: boolean
   packBannerFull?: boolean
+  lowMemoryMode?: boolean
+  winterMode?: boolean
+  winterStart?: string // «ММ-ДД»
+  winterEnd?: string
   font: string
   fontPath: string
   sidebarWidth: number
@@ -1206,6 +1210,12 @@ export interface LaunchWarnings {
   warningsEnabled: boolean
   showRecommended: boolean
   showLowRam: boolean
+}
+
+// Результат App.GetControllerOffer(packID): чи питати про Controlify перед запуском.
+export interface ControllerOffer {
+  offer: boolean
+  projectId?: string
 }
 
 export interface ServerPing {
@@ -2431,6 +2441,22 @@ export interface ServerPlayerPlaytime {
   lastSeen?: number
   online?: boolean
   sessionStart?: number
+}
+
+// RosterPlayer — гравець сервера з ops.json / banned-players.json / usercache.json (App.GetServerRoster).
+export interface RosterPlayer {
+  name: string
+  uuid?: string
+  online: boolean
+  op: boolean
+  banned: boolean
+  reason?: string
+  opLevel?: number
+}
+
+export interface ServerRoster {
+  players: RosterPlayer[]
+  running: boolean
 }
 
 // ServerPlayerEvent — подія "server:player" (вхід/вихід гравця).

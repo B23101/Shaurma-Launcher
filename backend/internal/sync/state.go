@@ -151,3 +151,27 @@ func (s *StateStore) CleanupOrphaned(activePackIDs func() map[string]bool) int {
 	}
 	return removed
 }
+
+// KnownPaths — усі файли, які поставила збірка (відносно теки гри, нижній регістр, прямі слеші),
+// і корені тек-архівів, у межах яких відомий повний вміст.
+func (s *InstallState) KnownPaths() (files map[string]bool, archiveRoots []string) {
+	files = map[string]bool{}
+	if s == nil {
+		return files, nil
+	}
+	for _, rec := range s.Files {
+		lp := strings.Trim(strings.ReplaceAll(rec.LocalPath, `\`, "/"), "/")
+		if lp == "" {
+			continue
+		}
+		if rec.Entries == nil {
+			files[strings.ToLower(lp)] = true
+			continue
+		}
+		archiveRoots = append(archiveRoots, lp)
+		for e := range rec.Entries {
+			files[strings.ToLower(lp+"/"+strings.Trim(e, "/"))] = true
+		}
+	}
+	return files, archiveRoots
+}

@@ -161,7 +161,7 @@
       const files = [...selected]
       for (const f of files) {
         const m = mods.find(x => x.fileName === f)
-        if (m && !m.sourceKind && m.enabled !== enable) await App.ToggleMod(packId, f, enable)
+        if (m && m.enabled !== enable) await App.ToggleMod(packId, f, enable)
       }
       clearSelection()
       await loadMods()
@@ -174,7 +174,7 @@
 
   async function bulkDelete() {
     if (bulkWorking || selected.size === 0) return
-    const names = [...selected].filter(f => !mods.find(x => x.fileName === f)?.sourceKind)
+    const names = [...selected].filter(f => mods.find(x => x.fileName === f)?.sourceKind !== 'folder')
     if (names.length === 0) { toast(t('modsrc.lockedHint'), 'info'); return }
     if (!guardNotRunning(mods.filter(m => names.includes(m.fileName)))) return
     const ok = await confirmDialog(t('mods.bulkDeleteConfirm', { n: names.length }), names.join(', '), {
@@ -204,6 +204,11 @@
   // Клік по іконці/назві мода → сторінка мода в Браузері контенту. Якщо фонова перевірка ще не знайшла проєкт — шукаємо його зараз (як «Отримати посилання»).
   let openingPage = $state('')
   async function openModPage(m: ModEntry) {
+    // Мод з файла-джерела: показуємо, звідки він копіюється.
+    if (m.sourceKind === 'file' && m.sourcePath) {
+      try { await App.RevealPath(m.sourcePath) } catch (e: any) { toast(t('error.withMessage', { message: e }), 'error') }
+      return
+    }
     if (!onOpenModPage || openingPage) return
     if (m.projectId && m.source && m.source !== 'unknown') {
       onOpenModPage(m.source, m.projectId)
@@ -213,7 +218,7 @@
     try {
       const ref = await App.GetModProjectRef(packId, m.fileName, mcVersion, loader)
       if (ref?.projectId && ref.source) onOpenModPage(ref.source, ref.projectId)
-      else toast(t('mods.copyLinkFailed'), 'info')
+      else toast(t('mods.pageNotFound'), 'info')
     } catch (e: any) {
       toast(t('error.withMessage', { message: e }), 'error')
     } finally {
@@ -221,6 +226,7 @@
     }
   }
   function isModPageClickable(m: ModEntry): boolean {
+    if (m.sourceKind === 'file') return !!m.sourcePath && !m.sourceMissing
     return !!onOpenModPage
   }
 
@@ -695,7 +701,6 @@
   const folderLocked = $derived(mods.length > 0 && mods.every(m => m.sourceKind === 'folder'))
 
   async function toggleMod(m: ModEntry) {
-    if (m.sourceKind) { toast(t('modsrc.lockedHint'), 'info'); return }
     try {
       await App.ToggleMod(packId, m.fileName, !m.enabled)
       await loadMods()
@@ -763,10 +768,12 @@
   }
 
   async function deleteMod(m: ModEntry) {
-    if (m.sourceKind) { toast(t('modsrc.lockedHint'), 'info'); return }
+    if (m.sourceKind === 'folder') { toast(t('modsrc.lockedHint'), 'info'); return }
     if (!guardNotRunning([m])) return
-    const ok = await confirmDialog(t('mods.deleteConfirm', { name: m.name }), m.fileName, {
-      confirmLabel: t('mods.delete'), cancelLabel: t('cancel'), danger: true
+    const unlink = m.sourceKind === 'file'
+    const ok = await confirmDialog(unlink ? t('modsrc.detachTitle') : t('mods.deleteConfirm', { name: m.name }),
+      unlink ? t('modsrc.detachBodyFile') : m.fileName, {
+      confirmLabel: unlink ? t('modsrc.detach') : t('mods.delete'), cancelLabel: t('cancel'), danger: true
     })
     if (!ok) return
     deleting = m.fileName
@@ -1193,7 +1200,7 @@
               <i class="ti ti-check"></i>
             </button>
             {#if isModPageClickable(m)}
-              <button type="button" class="mod-ic clickable" use:launcherTip={t('mods.openPage')}
+              <button type="button" class="mod-ic clickable" use:launcherTip={m.sourceKind === 'file' ? t('modsrc.openSourceFolder') : t('mods.openPage')}
                       onclick={(e: any) => { e.stopPropagation(); openModPage(m) }}>
                 {#if m.hasIcon}<img use:modIcon={{ packId, fileName: m.fileName, rev: m.fileSize }} alt="" />
                 {:else if m.iconUrl}<img src={m.iconUrl} alt="" loading="lazy" />
@@ -1220,7 +1227,7 @@
             <div class="mod-info">
               <div class="mod-name">
                 {#if isModPageClickable(m)}
-                  <button type="button" class="mod-name-btn" use:launcherTip={t('mods.openPage')}
+                  <button type="button" class="mod-name-btn" use:launcherTip={m.sourceKind === 'file' ? t('modsrc.openSourceFolder') : t('mods.openPage')}
                           onclick={(e: any) => { e.stopPropagation(); openModPage(m) }}>{m.name}</button>
                 {:else}
                   <span use:launcherTip={m.description || m.name}>{m.name}</span>
@@ -1284,14 +1291,14 @@
               {#if m.hasUpdate && !m.sourceKind}
                 <button aria-label={t('mods.updateOne')} class="icon-btn upd" onclick={() => updateOne(m)} use:launcherTip={t('mods.updateOne')}><i class="ti ti-refresh"></i></button>
               {/if}
-              <div class="toggle" class:on={m.enabled} class:locked={!!m.sourceKind} role="switch" aria-checked={m.enabled} tabindex="0"
+              <div class="toggle" class:on={m.enabled} role="switch" aria-checked={m.enabled} tabindex="0"
                    onclick={() => toggleMod(m)}
                    onkeydown={(e: any) => { if (e.key === 'Enter' || e.key === ' ') toggleMod(m) }}
                    use:launcherTip={m.enabled ? t('mods.disable') : t('mods.enable')}></div>
               <button aria-label={t('mods.changeVersion')} class="icon-btn" onclick={() => openVersion(m)} disabled={!!m.sourceKind} use:launcherTip={t('mods.changeVersion')}>
                 <i class="ti ti-versions"></i>
               </button>
-              <button class="icon-btn del" onclick={() => deleteMod(m)} disabled={deleting === m.fileName || !!m.sourceKind} use:launcherTip={t('mods.delete')}>
+              <button class="icon-btn del" onclick={() => deleteMod(m)} disabled={deleting === m.fileName || m.sourceKind === 'folder'} use:launcherTip={m.sourceKind === 'file' ? t('modsrc.detach') : t('mods.delete')}>
                 {#if deleting === m.fileName}<i class="ti ti-loader spin"></i>{:else}<i class="ti ti-trash"></i>{/if}
               </button>
                 <div class="row-menu-wrap">
@@ -1695,8 +1702,8 @@
     position: sticky; top: var(--mt-top, 0px); z-index: 18;
     margin: -4px -4px 8px; padding: 8px 4px 10px;
     background: linear-gradient(180deg,
-      color-mix(in srgb, var(--bg-app) 92%, transparent) 0%,
-      color-mix(in srgb, var(--bg-app) 78%, transparent) 100%);
+      color-mix(in srgb, var(--bg-page) 92%, transparent) 0%,
+      color-mix(in srgb, var(--bg-page) 78%, transparent) 100%);
     backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
     border-radius: 0 0 var(--r-lg) var(--r-lg);
   }

@@ -3,6 +3,9 @@ import './style.css'
 import GameConsole from './lib/launch/GameConsole.svelte'
 import ServerConsoleWindow from './lib/servers/ServerConsoleWindow.svelte'
 import { initWindowActive } from './lib/ui/windowActive.svelte'
+import { initLinuxCorners } from './lib/ui/linuxCorners'
+
+initLinuxCorners()
 
 const params = new URLSearchParams(window.location.search)
 const buildID = params.get('build') || ''

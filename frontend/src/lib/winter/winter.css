@@ -1,0 +1,16 @@
+/* Зимові дрібниці: логотип і капелюх на аватарці. Сніжинки малює Snowfall.svelte. */
+html[data-winter] .logo-icon-box img { content: url('../../assets/images/appicon-winter.png'); }
+
+/* Капелюх на аватарці акаунта. Розміри — частки самої аватарки: біле хутро (38% ширини
+   картинки — його центр) стоїть по центру голови й однаково виступає з обох боків. */
+.santa-hat { display: none; }
+html[data-winter] .sidebar-footer .santa-hat {
+  display: block; position: absolute; z-index: 7; pointer-events: none;
+  width: 162%; aspect-ratio: 192 / 130;
+  left: -11.6%; top: -60%;
+  transform-origin: 42% 62%; transform: rotate(-12deg);
+  background: url('../../assets/images/santa-hat.png') center / contain no-repeat;
+}
+
+/* Помпон виступає праворуч — трохи відсуваємо ім'я, щоб він його не накривав. */
+html[data-winter] .sidebar:not(.collapsed) .sidebar-footer .user-avatar { margin-right: 11px; }

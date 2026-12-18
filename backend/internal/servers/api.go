@@ -633,12 +633,9 @@ func (a *API) ChangeServerCore(id string, req ChangeCoreRequest) (ServerView, er
 	if a.javaInst != nil {
 		a.manager.NotifyInstallStatus(id, "installing")
 		a.manager.NotifyInstallProgress(id, ServerInstallProgress{Stage: "java", Percent: -1, Message: fmt.Sprintf("Перевірка Java %d...", srv.JavaMajor)})
-		prevHandler := a.javaInst.ProgressHandler()
-		a.javaInst.SetProgressHandler(func(p java.Progress) {
+		path, javaErr := a.javaInst.EnsureShared(java.ProviderMojang, srv.JavaMajor, "", func(p java.Progress) {
 			a.manager.NotifyInstallProgress(id, ServerInstallProgress{Stage: "java", Percent: p.Percent, Message: p.Message})
-		})
-		path, javaErr := a.javaInst.EnsureMajorWithComponent(srv.JavaMajor, "")
-		a.javaInst.SetProgressHandler(prevHandler)
+		}, nil)
 		InvalidateJavaPathCache()
 		if javaErr != nil {
 			a.manager.NotifyInstallStatus(id, "error")
@@ -737,16 +734,13 @@ func (a *API) prepareAndStart(srv *Server) error {
 	if a.javaInst != nil {
 		a.manager.NotifyInstallStatus(id, "installing")
 		a.manager.NotifyInstallProgress(id, ServerInstallProgress{Stage: "java", Percent: -1, Message: fmt.Sprintf("Перевірка Java %d...", srv.JavaMajor)})
-		prevHandler := a.javaInst.ProgressHandler()
-		a.javaInst.SetProgressHandler(func(p java.Progress) {
+		path, javaErr := a.javaInst.EnsureShared(java.ProviderMojang, srv.JavaMajor, "", func(p java.Progress) {
 			a.manager.NotifyInstallProgress(id, ServerInstallProgress{
 				Stage:   "java",
 				Percent: p.Percent,
 				Message: p.Message,
 			})
-		})
-		path, javaErr := a.javaInst.EnsureMajorWithComponent(srv.JavaMajor, "")
-		a.javaInst.SetProgressHandler(prevHandler)
+		}, nil)
 		InvalidateJavaPathCache()
 		if javaErr != nil {
 			a.manager.NotifyInstallStatus(id, "error")
@@ -1281,11 +1275,32 @@ func (a *API) withEditableContent(serverID, kind, fileName string, fn func(dir, 
 }
 
 func (a *API) ToggleServerMod(serverID, fileName string) error {
-	return a.withEditableContent(serverID, modsource.NameMods, fileName, ToggleServerMod)
+	return a.withToggleableContent(serverID, fileName, ToggleServerMod)
 }
 
 func (a *API) DeleteServerMod(serverID, fileName string) error {
-	return a.withEditableContent(serverID, modsource.NameMods, fileName, DeleteServerMod)
+	return a.withDeletableContent(serverID, modsource.NameMods, fileName, DeleteServerMod)
+}
+
+// withToggleableContent — вимикати можна й моди з джерела: синхронізація лишає їх вимкненими.
+func (a *API) withToggleableContent(serverID, fileName string, fn func(dir, fileName string) error) error {
+	srv, err := a.store.Get(serverID)
+	if err != nil {
+		return err
+	}
+	return fn(srv.Dir, fileName)
+}
+
+// withDeletableContent — видалення мода з файлового джерела відкріплює джерело разом із копією.
+func (a *API) withDeletableContent(serverID, kind, fileName string, fn func(dir, fileName string) error) error {
+	srv, err := a.store.Get(serverID)
+	if err != nil {
+		return err
+	}
+	if ok, err := sourceStoreFor(srv, kind).UnlinkByFile(fileName, contentDirOf(srv, kind)); ok || err != nil {
+		return err
+	}
+	return a.withEditableContent(serverID, kind, fileName, fn)
 }
 
 func (a *API) ListServerPlugins(serverID string) ([]ServerPluginInfo, error) {
@@ -1299,11 +1314,11 @@ func (a *API) ListServerPlugins(serverID string) ([]ServerPluginInfo, error) {
 }
 
 func (a *API) ToggleServerPlugin(serverID, fileName string) error {
-	return a.withEditableContent(serverID, modsource.NamePlugins, fileName, ToggleServerPlugin)
+	return a.withToggleableContent(serverID, fileName, ToggleServerPlugin)
 }
 
 func (a *API) DeleteServerPlugin(serverID, fileName string) error {
-	return a.withEditableContent(serverID, modsource.NamePlugins, fileName, DeleteServerPlugin)
+	return a.withDeletableContent(serverID, modsource.NamePlugins, fileName, DeleteServerPlugin)
 }
 
 func (a *API) AnalyzeServerCrash(serverID string) (CrashAnalysis, error) {
@@ -1311,7 +1326,26 @@ func (a *API) AnalyzeServerCrash(serverID string) (CrashAnalysis, error) {
 	if err != nil {
 		return CrashAnalysis{}, err
 	}
-	return AnalyzeServerCrash(srv.Dir), nil
+	var lines []string
+	for _, l := range a.manager.GetServerConsoleSnapshot(serverID) {
+		lines = append(lines, l.Text)
+	}
+	if len(lines) > 1500 {
+		lines = lines[len(lines)-1500:]
+	}
+	return AnalyzeServer(srv, lines), nil
+}
+
+// ServerAIContext — дані сервера для ШІ-пояснення збою.
+func (a *API) ServerAIContext(serverID string) (core, mcVersion, loaderVer string, mods []string) {
+	srv, err := a.store.Get(serverID)
+	if err != nil {
+		return "", "", "", nil
+	}
+	for _, m := range ListServerMods(srv.Dir) {
+		mods = append(mods, m.FileName)
+	}
+	return srv.Core, srv.MCVersion, srv.LoaderVer, mods
 }
 
 func (a *API) HasCrashReport(serverID string) bool {

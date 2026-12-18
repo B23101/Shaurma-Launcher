@@ -903,6 +903,7 @@
     {/if}
     <div class="user-avatar ua-v2">
       <span class="ua-face"><img src={headFor(activeAccount()?.uuid)} alt="" /></span>
+      <span class="santa-hat" aria-hidden="true"></span>
       <i class="ua-net {avDot}" aria-hidden="true"></i>
     </div>
     <div class="user-meta">

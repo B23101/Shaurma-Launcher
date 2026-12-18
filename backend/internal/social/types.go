@@ -74,7 +74,8 @@ const (
 	MaxFriends        = 1001
 	maxHTTPBody       = 1 << 20
 	maxWSFrame        = 256 << 10
-	historyTimeout    = 15 * time.Second
+	historyTimeout    = 6 * time.Second // далі — HTTP-запасний шлях
+	opTimeout         = 15 * time.Second
 	httpTimeout       = 15 * time.Second
 	wsDialTimeout     = 15 * time.Second
 	wsWriteTimeout    = 10 * time.Second

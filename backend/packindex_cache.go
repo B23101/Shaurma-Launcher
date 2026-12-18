@@ -34,6 +34,8 @@ var packIdx struct {
 	key      string
 	at       time.Time
 	inflight chan struct{}
+	// gen — покоління кешу: запит, запущений до скидання (напр. до активації сертифіката), не перезапише новий стан.
+	gen int
 }
 
 // packIndexKey — відбиток набору акаунтів (ID, відсортовані).
@@ -73,6 +75,22 @@ func (a *App) invalidatePackCache() {
 	if a.packs != nil {
 		a.packs.InvalidatePackCache()
 	}
+}
+
+// resetPackIndexAfterAccessChange — доступ змінився (активовано чи відв'язано сертифікат): старий каталог
+// і запит, що вже летить без нового доступу, недійсні. Одразу тягнемо свіжий; builds:changed прийде, коли він буде.
+func (a *App) resetPackIndexAfterAccessChange() {
+	if a.packs == nil {
+		return
+	}
+	a.packs.InvalidatePackCache()
+	packIdx.mu.Lock()
+	packIdx.gen++
+	packIdx.have, packIdx.entries, packIdx.at = false, nil, time.Time{}
+	packIdx.inflight = nil
+	packIdx.disk = true // дисковий кеш теж зроблений зі старим доступом
+	a.startPackIndexRefreshLocked(a.packIndexKey())
+	packIdx.mu.Unlock()
 }
 
 // packIndexForView — каталог для GetBuilds без блокування на мережі.
@@ -124,11 +142,18 @@ func (a *App) packIndexForView() []api.PackIndexEntry {
 func (a *App) startPackIndexRefreshLocked(key string) {
 	done := make(chan struct{})
 	packIdx.inflight = done
+	gen := packIdx.gen
 	go func() {
 		defer crashguard.Recover("startPackIndexRefreshLocked")
 		list, err := a.packs.GetPackIndex()
 
 		packIdx.mu.Lock()
+		if gen != packIdx.gen {
+			// Кеш скинули, поки цей запит летів: результат зі старим доступом відкидаємо.
+			packIdx.mu.Unlock()
+			close(done)
+			return
+		}
 		changed := false
 		if err == nil {
 			changed = !packIdx.have || packIdx.key != key || !reflect.DeepEqual(packIdx.entries, list)

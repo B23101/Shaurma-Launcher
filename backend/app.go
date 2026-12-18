@@ -425,6 +425,7 @@ func (a *App) rewireComponents() {
 	a.inst.SetForgeCacheDir(filepath.Join(a.cfg.CacheDir(), "forge"))
 	a.javaInst = java.NewInstaller(a.cfg.JavaDir())
 	servers.SetLauncherJavaDir(a.cfg.JavaDir())
+	servers.SetCoreCacheDir(filepath.Join(a.cfg.CacheDir(), "server-cores"))
 	a.srvAPI = servers.NewAPI(a.cfg.Dir(), a.javaInst, a.versionsProv)
 	safedel.SetResolver(func() []string {
 		return []string{
@@ -514,6 +515,9 @@ func (a *App) rewireComponents() {
 		log.Printf("recover: відновлено керування %d сервером(ами): %v", len(ids), ids)
 	}
 	a.avatars = avatar.NewService(filepath.Join(a.cfg.CacheDir(), "avatars"))
+	a.avatars.OnChange(func(uuid, username, head string) {
+		a.emit("avatar:head", map[string]any{"uuid": uuid, "username": username, "head": head})
+	})
 	a.modMgr.SetCacheDir(a.cfg.CacheDir())
 	a.wireShaurmaAvatarResolver()
 	a.buildsReg = a.newBuildsRegistry()

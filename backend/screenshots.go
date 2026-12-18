@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -172,10 +171,7 @@ func (a *App) RevealScreenshot(packID, fileName string) error {
 	if err != nil {
 		return err
 	}
-	if runtime.GOOS == "windows" {
-		return exec.Command("explorer.exe", "/select,"+abs).Start()
-	}
-	return xdgOpen(filepath.Dir(abs))
+	return revealInExplorer(abs)
 }
 
 // OpenScreenshotInDefaultApp відкриває скриншот у системному переглядачі.

@@ -277,6 +277,22 @@
   let presetTextures = $state<Record<string, string>>({})
   let presetCapeTextures = $state<Record<string, string>>({})
   const presetTextureSig: Record<string, string> = {}
+  // Текстури пресетів вантажимо по кілька за раз, а не всі одночасно: інакше відкриття гардероба блокує інтерфейс.
+  const texQueue: (() => void)[] = []
+  let texActive = 0
+  function loadTexLimited(path: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const run = () => {
+        texActive++
+        App.GetWardrobeTextureDataURL(path).then(resolve, reject).finally(() => {
+          texActive--
+          texQueue.shift()?.()
+        })
+      }
+      if (texActive < 3) run()
+      else texQueue.push(run)
+    })
+  }
 
   $effect(() => {
     const list = presets
@@ -287,11 +303,11 @@
       presetTextureSig[p.id] = sig
       delete presetTextures[p.id]
       delete presetCapeTextures[p.id]
-      App.GetWardrobeTextureDataURL(p.skinPath)
+      loadTexLimited(p.skinPath)
         .then((d) => { presetTextures[p.id] = d })
         .catch(() => { presetTextures[p.id] = '' })
       if (p.capePath) {
-        App.GetWardrobeTextureDataURL(p.capePath)
+        loadTexLimited(p.capePath)
           .then((d) => { presetCapeTextures[p.id] = d })
           .catch(() => { presetCapeTextures[p.id] = '' })
       }
@@ -990,6 +1006,9 @@
             <div
               class="wr2-card {selectedPresetId === p.id ? 'active' : ''} {activePresetId === p.id ? 'is-applied' : ''} {dragPresetId === p.id ? 'dragging' : ''} {dragOverPresetId === p.id && dragOverPos === 'before' ? 'drop-before' : ''} {dragOverPresetId === p.id && dragOverPos === 'after' ? 'drop-after' : ''}"
               data-preset-id={p.id}
+              data-pad-x=".wr2-icon-btn:not(.wr2-icon-danger)"
+              data-pad-x-label={t('wardrobe.editor.editShort')}
+              onfocus={() => { if (document.documentElement.dataset.input === 'pad') selectPreset(p.id) }}
               onclick={() => selectPreset(p.id)}
               role="button"
               tabindex="0"

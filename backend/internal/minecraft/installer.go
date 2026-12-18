@@ -137,6 +137,10 @@ type Installer struct {
 	holdPct   bool
 
 	runMu sync.Mutex
+	// gate — спільний замок із батьківським інсталятором (versions/, libraries/, assets/ одні на всіх).
+	gate *sync.Mutex
+	// abort — спільне завдання, яке виконує цей інстанс, уже нікому не потрібне.
+	abort func() bool
 
 	validator *LoaderValidator
 
@@ -165,7 +169,7 @@ func (inst *Installer) ResetCancelInstall() {
 
 // IsCancelRequested — чи було запитане скасування поточного встановлення.
 func (inst *Installer) IsCancelRequested() bool {
-	return inst.cancelRequested.Load()
+	return inst.cancelRequested.Load() || (inst.abort != nil && inst.abort())
 }
 
 // BaseDir повертає спільну базу Minecraft (versions/, libraries/, assets/).
@@ -232,8 +236,11 @@ func (inst *Installer) reportInstallProgress(stage string, pct int, msg string) 
 }
 
 func (inst *Installer) EnsureVersion(versionID string) (*VersionJSON, error) {
-	inst.runMu.Lock()
-	defer inst.runMu.Unlock()
+	unlock, err := inst.lockRun()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	return inst.ensureVersionStart(versionID)
 }
 
@@ -242,9 +249,10 @@ func (inst *Installer) ensureVersionStart(versionID string) (*VersionJSON, error
 	inst.lastPctMu.Lock()
 	if !inst.holdPct {
 		inst.lastPct = 0
+		// Усередині циклу запуску прапорець не чіпаємо: інакше губиться «Скасувати».
+		inst.cancelRequested.Store(false)
 	}
 	inst.lastPctMu.Unlock()
-	inst.cancelRequested.Store(false)
 	return inst.ensureVersionInner(versionID)
 }
 
@@ -297,7 +305,7 @@ func (inst *Installer) ensureVersionInner(versionID string) (*VersionJSON, error
 	}
 
 	if needClientDownload {
-		if inst.cancelRequested.Load() {
+		if inst.IsCancelRequested() {
 			return nil, ErrInstallCancelled
 		}
 		if vjson.Downloads.Client.URL != "" {
@@ -531,7 +539,7 @@ func (inst *Installer) ensureLibraries(vjson *VersionJSON) error {
 	}
 
 	for _, t := range tasks {
-		if inst.cancelRequested.Load() {
+		if inst.IsCancelRequested() {
 			return ErrInstallCancelled
 		}
 		lib := &vjson.Libraries[t.idx]
@@ -881,7 +889,7 @@ func (inst *Installer) downloadFile(url, dest string, opts ...interface{}) error
 	var done int64 = resumeFrom
 	buf := make([]byte, 64*1024)
 	for {
-		if inst.cancelRequested.Load() {
+		if inst.IsCancelRequested() {
 			out.Close()
 			keepPart = true
 			return ErrInstallCancelled

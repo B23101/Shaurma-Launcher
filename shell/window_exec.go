@@ -80,7 +80,8 @@ func windowCreate(id, optsJSON string) {
 	if app == nil {
 		return
 	}
-	o.Background, o.BackgroundHex = resolveWindowBackground(o.Background, o.BackgroundHex)
+	o.Background, o.BackgroundHex = resolveWindowBackground(o.Frameless, o.Background, o.BackgroundHex)
+	prepareRoundedCorners()
 	bgType := application.BackgroundTypeTransparent
 	if o.Background == "solid" {
 		bgType = application.BackgroundTypeSolid
@@ -120,7 +121,11 @@ func windowCreate(id, optsJSON string) {
 		},
 	})
 	win.RegisterHook(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
-		setLauncherWindowIcon(win)
+		if winterIconOn {
+			setLauncherWindowIconPNG(win, winterAppIconPNG)
+		} else {
+			setLauncherWindowIcon(win)
+		}
 		routeNewWindowsToBrowser(win)
 	})
 	if o.Background == "solid" && o.BackgroundHex != "" {
@@ -226,6 +231,8 @@ func windowOp(id, op string) {
 		if id == "main" {
 			setWebviewMemoryLevel(win, op == "memory-low")
 		}
+	case "icon:winter", "icon:default":
+		setWinterIcon(win, op == "icon:winter")
 	case "close":
 		win.Close()
 	case "destroy":

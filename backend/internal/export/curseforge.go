@@ -185,7 +185,7 @@ func writeCurseForgeZip(outPath, gameDir string, allFiles []string, resolved map
 	}
 	for i, p := range overrides {
 		entry := "overrides/" + p
-		if err := zipAddFile(zw, entry, filepath.Join(gameDir, filepath.FromSlash(p))); err != nil {
+		if err := zipAddGameFile(zw, entry, gameDir, p); err != nil {
 			return fmt.Errorf("overrides %s: %w", p, err)
 		}
 		if progress != nil {

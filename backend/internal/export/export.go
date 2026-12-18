@@ -42,6 +42,8 @@ type ExportRequest struct {
 	Author       string
 	Resolver     Resolver
 	CFResolver   CFResolver
+	// Generated — файли, які в архіві замінюють (або доповнюють) файли з диска: шлях у грі → вміст.
+	Generated map[string][]byte
 }
 
 // ExportResult — створені файли.
@@ -196,6 +198,21 @@ func exportCore(gameDir, outDir string, req ExportRequest, progress ProgressFn) 
 
 	if len(allFiles) == 0 {
 		return ExportResult{}, fmt.Errorf("немає файлів для експорту (нічого не вибрано)")
+	}
+	gen = req.Generated
+	defer func() { gen = nil }()
+	for p := range req.Generated {
+		found := false
+		for _, f := range allFiles {
+			if f == p {
+				found = true
+				break
+			}
+		}
+		// Нові файли додаємо лише службові (.shaurma/); решта лише підміняє те, що автор і так експортує.
+		if !found && strings.HasPrefix(p, ".shaurma/") {
+			allFiles = append(allFiles, p)
+		}
 	}
 
 	var resolved map[string]ResolvedFile

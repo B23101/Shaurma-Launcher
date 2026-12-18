@@ -118,6 +118,10 @@ export const searchItems: SearchItem[] = [
     ['pinnedServersCompact', 'сервери закріплені компактні'],
   ]),
   ...I('appearance', 'pages', [['packBannerFull', 'банер збірки на всю ширину'], ['x:contentView', 'вигляд карток каталог список сітка grid']]),
+  ...I('appearance', 'winter', [
+    ['winterMode', 'зима сніг сніжинки новий рік свято winter snow'],
+    ['x:winterDates', 'дати сезон сніг зима winter dates'],
+  ]),
   ...I('appearance', 'motion', [
     ['animationsEnabled', 'анімації animations ефекти'],
     ['performanceMode', 'слабкий пк продуктивність розмиття blur'],

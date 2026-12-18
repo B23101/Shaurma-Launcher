@@ -230,6 +230,11 @@ func (a *App) DuplicatePack(req DuplicatePackRequest) (DuplicatePackResult, erro
 	if req.CopySettings {
 		cfg := a.cfg.GetInstanceConfig(req.SourcePackID)
 		cfg.ID = newID
+		// Копіюються налаштування, а не особа збірки: назва, вигляд і наіграний час лишаються власними.
+		cfg.Name, cfg.Description, cfg.Color, cfg.Source = "", "", "", ""
+		cfg.IconPath, cfg.BackgroundPath = "", ""
+		cfg.MCVersion, cfg.Loader, cfg.LoaderVersion = "", "", ""
+		cfg.PlaytimeSeconds, cfg.PlaytimeSessions = 0, nil
 		if err := a.cfg.SaveInstanceConfig(cfg); err != nil {
 			_ = err
 		}

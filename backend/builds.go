@@ -15,6 +15,7 @@ import (
 	"shaurma-launcher-backend/internal/custompack"
 	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/safedel"
+	"shaurma-launcher-backend/internal/store"
 )
 
 // retryRemoveAll видаляє теку з кількома спробами.
@@ -138,11 +139,7 @@ func (a *App) addOrphanedBuild(views *[]builds.View, packID, accID string) {
 	}
 
 	if changed {
-		data, _ := json.MarshalIndent(icfg, "", "  ")
-		tmpPath := cfgPath + ".tmp"
-		if err := os.WriteFile(tmpPath, data, 0644); err == nil {
-			_ = os.Rename(tmpPath, cfgPath)
-		}
+		_ = store.WriteInstanceOverlay(cfgPath, icfg)
 	}
 
 	build := builds.Build{

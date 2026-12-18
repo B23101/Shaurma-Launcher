@@ -38,5 +38,7 @@ export const Window: {
   Close(): Promise<void>
   Fullscreen(): Promise<void>
   UnFullscreen(): Promise<void>
+  IsMaximised(): Promise<boolean>
+  IsFullscreen(): Promise<boolean>
   Get(name: string): Window
 }

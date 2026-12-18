@@ -737,7 +737,7 @@
 
 {#if bannerFull && installed}
     <div class="pack-toolbar pt-full" class:pt-stuck={heroStuck} bind:this={toolbarEl}>
-      <button class="btn btn-ghost btn-sm" onclick={onBack} use:launcherTip={t('pack.back')}><i class="ti ti-arrow-left"></i> {t('pack.back')}</button>
+      <button class="btn btn-ghost btn-sm pad-hide" onclick={onBack} use:launcherTip={t('pack.back')}><i class="ti ti-arrow-left"></i> {t('pack.back')}</button>
       <div class="pt-id" class:show={heroTitleGone} use:launcherTip={pack.name}>
         {#if bannerIcon}<span class="pt-id-ic"><img src={bannerIcon} alt="" use:smartImage /></span>{:else}<span class="pt-id-ic ti-fallback" style="--pcol:{pack.color || 'var(--orange)'}"><i class="ti {pack.icon || 'ti-puzzle'}"></i></span>{/if}
         <div class="pt-id-meta">
@@ -746,10 +746,10 @@
         </div>
       </div>
       <div class="pt-spacer"></div>
-      <button class="btn btn-ghost btn-sm" onclick={openFolder} use:launcherTip={t('pack.openFolder')}><i class="ti ti-folder-open"></i> {t('pack.openFolder')}</button>
-      <button class="btn btn-ghost btn-sm" onclick={() => App.OpenPackConsole(pack.id)} use:launcherTip={t('pack.openConsole')}><i class="ti ti-terminal-2"></i> {t('pack.openConsole')}</button>
+      <button class="btn btn-ghost btn-sm pad-hide" onclick={openFolder} use:launcherTip={t('pack.openFolder')}><i class="ti ti-folder-open"></i> {t('pack.openFolder')}</button>
+      <button class="btn btn-ghost btn-sm pad-hide" onclick={() => App.OpenPackConsole(pack.id)} use:launcherTip={t('pack.openConsole')}><i class="ti ti-terminal-2"></i> {t('pack.openConsole')}</button>
       {#if kind === 'custom'}
-        <button class="btn btn-ghost btn-sm" onclick={() => exportOpen = true} use:launcherTip={t('pack.export')}><i class="ti ti-package-export"></i> {t('pack.export')}</button>
+        <button class="btn btn-ghost btn-sm pad-hide" onclick={() => exportOpen = true} use:launcherTip={t('pack.export')}><i class="ti ti-package-export"></i> {t('pack.export')}</button>
         {#if canShare}<button class="btn btn-ghost btn-sm" onclick={() => shareOpen = true} use:launcherTip={t('shareFriends.tip')}><i class="ti ti-share-3"></i> {t('shareFriends.btn')}</button>{/if}
       {/if}
       <div class="menu-wrap">
@@ -904,7 +904,7 @@
   </div>
 {:else}
 <div class="pack-toolbar" bind:this={toolbarEl}>
-  <button class="btn btn-ghost btn-sm" onclick={onBack} use:launcherTip={t('pack.back')}><i class="ti ti-arrow-left"></i> {t('pack.back')}</button>
+  <button class="btn btn-ghost btn-sm pad-hide" onclick={onBack} use:launcherTip={t('pack.back')}><i class="ti ti-arrow-left"></i> {t('pack.back')}</button>
   <div class="pt-id" class:show={toolbarStuck} use:launcherTip={pack.name}>
     {#if bannerIcon}<span class="pt-id-ic"><img src={bannerIcon} alt="" use:smartImage /></span>{:else}<span class="pt-id-ic ti-fallback" style="--pcol:{pack.color || 'var(--orange)'}"><i class="ti {pack.icon || 'ti-puzzle'}"></i></span>{/if}
     <div class="pt-id-meta">
@@ -920,10 +920,10 @@
     </span>
   {/if}
   <div class="pt-spacer"></div>
-  <button class="btn btn-ghost btn-sm" onclick={openFolder} use:launcherTip={t('pack.openFolder')}><i class="ti ti-folder-open"></i> {t('pack.openFolder')}</button>
-  <button class="btn btn-ghost btn-sm" onclick={() => App.OpenPackConsole(pack.id)} use:launcherTip={t('pack.openConsole')}><i class="ti ti-terminal-2"></i> {t('pack.openConsole')}</button>
+  <button class="btn btn-ghost btn-sm pad-hide" onclick={openFolder} use:launcherTip={t('pack.openFolder')}><i class="ti ti-folder-open"></i> {t('pack.openFolder')}</button>
+  <button class="btn btn-ghost btn-sm pad-hide" onclick={() => App.OpenPackConsole(pack.id)} use:launcherTip={t('pack.openConsole')}><i class="ti ti-terminal-2"></i> {t('pack.openConsole')}</button>
   {#if installed && kind === 'custom'}
-    <button class="btn btn-ghost btn-sm" onclick={() => exportOpen = true} use:launcherTip={t('pack.export')}><i class="ti ti-package-export"></i> {t('pack.export')}</button>
+    <button class="btn btn-ghost btn-sm pad-hide" onclick={() => exportOpen = true} use:launcherTip={t('pack.export')}><i class="ti ti-package-export"></i> {t('pack.export')}</button>
     {#if canShare}<button class="btn btn-ghost btn-sm" onclick={() => shareOpen = true} use:launcherTip={t('shareFriends.tip')}><i class="ti ti-share-3"></i> {t('shareFriends.btn')}</button>{/if}
   {/if}
   {#if installed}
@@ -1143,7 +1143,7 @@
         {@const passed = launchStageIndex >= 0 && i < launchStageIndex}
         <li class="lp-stage" class:active class:passed style="--seg-color:{s.color}" aria-current={active ? 'step' : undefined}>
           <span class="lp-ico"><i class="ti {passed ? 'ti-check' : s.icon}"></i></span>
-          <span class="lp-name">{stageShort(s.key)}</span>
+          <span class="lp-name" title={stageShort(s.key)}>{stageShort(s.key)}</span>
         </li>
       {/each}
     </ol>
@@ -1461,7 +1461,7 @@
     transition: background-color .22s ease, border-color .22s ease, box-shadow .22s ease;
   }
   :global(.pack-toolbar.pt-full.pt-stuck) {
-    background: color-mix(in srgb, var(--bg-app) 82%, transparent);
+    background: color-mix(in srgb, var(--bg-page) 82%, transparent);
     backdrop-filter: blur(14px);
     border-bottom-color: var(--border);
     box-shadow: 0 6px 20px rgba(0,0,0,.22);
