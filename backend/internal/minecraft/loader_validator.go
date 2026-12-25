@@ -141,9 +141,9 @@ func (v *LoaderValidator) validateForgeVersion(mcVersion, loaderVersion string) 
 			}
 		}
 		if len(compatible) == 0 {
-			return fmt.Errorf("Forge не підтримує Minecraft %s (версія %s не знайдена у Prism-meta)", mcVersion, loaderVersion)
+			return fmt.Errorf("Forge не підтримує Minecraft %s (версія %s не знайдена на мета-сервері)", mcVersion, loaderVersion)
 		}
-		return v.buildPrismLoaderNotFoundError("Forge", mcVersion, loaderVersion, compatible)
+		return v.buildIndexLoaderNotFoundError("Forge", mcVersion, loaderVersion, compatible)
 	}
 
 	return v.validateForgeVersionMaven(mcVersion, loaderVersion)
@@ -205,7 +205,7 @@ func (v *LoaderValidator) validateForgeVersionMaven(mcVersion, loaderVersion str
 	return fmt.Errorf("не вдалося перевірити існування Forge %s для Minecraft %s (мережева помилка)", loaderVersion, mcVersion)
 }
 
-// validateNeoForgeVersion перевіряє існування версії NeoForge через мета-сервер Prism Launcher.
+// validateNeoForgeVersion перевіряє існування версії NeoForge через мета-сервер.
 func (v *LoaderValidator) validateNeoForgeVersion(mcVersion, loaderVersion string) error {
 	if loaderVersion == "" || loaderVersion == "recommended" || loaderVersion == "latest" {
 		return nil
@@ -220,15 +220,15 @@ func (v *LoaderValidator) validateNeoForgeVersion(mcVersion, loaderVersion strin
 			}
 		}
 		if len(compatible) == 0 {
-			return fmt.Errorf("NeoForge не підтримує Minecraft %s (версія %s не знайдена у Prism-meta)", mcVersion, loaderVersion)
+			return fmt.Errorf("NeoForge не підтримує Minecraft %s (версія %s не знайдена на мета-сервері)", mcVersion, loaderVersion)
 		}
-		return v.buildPrismLoaderNotFoundError("NeoForge", mcVersion, loaderVersion, compatible)
+		return v.buildIndexLoaderNotFoundError("NeoForge", mcVersion, loaderVersion, compatible)
 	}
 
 	return v.validateNeoForgeVersionMaven(mcVersion, loaderVersion)
 }
 
-// validateNeoForgeVersionMaven — колишній шлях валідації NeoForge через maven-metadata.xml.
+// validateNeoForgeVersionMaven — запасна перевірка версії NeoForge за maven-metadata.xml.
 func (v *LoaderValidator) validateNeoForgeVersionMaven(mcVersion, loaderVersion string) error {
 	if loaderVersion == "" || loaderVersion == "recommended" || loaderVersion == "latest" {
 		return nil
@@ -307,8 +307,8 @@ func (v *LoaderValidator) validateNeoForgeVersionMaven(mcVersion, loaderVersion 
 		loaderVersion, mcVersion, strings.Join(lastAvailable, ", "))
 }
 
-// buildPrismLoaderNotFoundError створює детальне повідомлення про помилку з переліком доступних версій.
-func (v *LoaderValidator) buildPrismLoaderNotFoundError(loaderName, mcVersion, requestedVersion string, compatible []prismmeta.IndexEntry) error {
+// buildIndexLoaderNotFoundError створює детальне повідомлення про помилку з переліком доступних версій.
+func (v *LoaderValidator) buildIndexLoaderNotFoundError(loaderName, mcVersion, requestedVersion string, compatible []prismmeta.IndexEntry) error {
 	n := len(compatible)
 	if n > 5 {
 		n = 5
@@ -321,7 +321,7 @@ func (v *LoaderValidator) buildPrismLoaderNotFoundError(loaderName, mcVersion, r
 		loaderName, requestedVersion, mcVersion, strings.Join(names, ", "))
 }
 
-// buildLoaderNotFoundError створює детальне повідомлення про помилку з переліком доступних версій (як у Prism).
+// buildLoaderNotFoundError створює детальне повідомлення про помилку з переліком доступних версій.
 func (v *LoaderValidator) buildLoaderNotFoundError(loaderName, mcVersion, requestedVersion string, entries interface{}) error {
 	var available []string
 

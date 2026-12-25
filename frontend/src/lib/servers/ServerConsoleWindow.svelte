@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { tip as launcherTip } from '../friends/tooltip'
-
-  import { App, on, Window } from '../wails'
+  import '../launch/consoleWindow.css'
+  import WindowButtons from '../ui/WindowButtons.svelte'
+  import { App, on } from '../wails'
   import { t } from '../i18n.svelte'
   import { syncAppearance } from '../ui/theme.svelte'
   import { setLanguage } from '../i18n.svelte'
@@ -49,41 +49,24 @@
     return () => { dead = true; off?.() }
   })
 
-  let maximized = $state(false)
-  function winMin() { Window.Minimise() }
-  function winMax() {
-    if (maximized) { Window.UnMaximise(); maximized = false }
-    else { Window.Maximise(); maximized = true }
-  }
-
   function hideWindow() {
     App.HideServerConsoleWindowFor(serverID).catch(() => {})
   }
 </script>
 
 <div class="scw" style="--pcol:{pcol}">
-  <div class="scw-head drag">
-    <span class="scw-ic">
-      {#if vis.src}
-        <img src={vis.src} alt="" />
-      {:else}
-        <i class="ti {vis.ti || 'ti-server-2'}" style="color:var(--pcol)"></i>
-      {/if}
-    </span>
-    <div class="scw-meta">
-      <div class="scw-name">{srv?.name ?? 'Консоль сервера'}</div>
-      <div class="scw-sub">
+  <div class="cw-head">
+    <span class="cw-ic" class:has-img={!!vis.src}>{#if vis.src}<img src={vis.src} alt="" />{:else}<i class="ti {vis.ti || 'ti-server-2'}"></i>{/if}</span>
+    <div class="cw-meta">
+      <div class="cw-name"><span>{srv?.name ?? t('scw.title')}</span></div>
+      <div class="cw-sub">
+        <span><i class="ti ti-terminal-2"></i> {t('console.tab.console')}</span>
         {#if srv?.mcVersion}<span><i class="ti ti-cube"></i> {srv.mcVersion}</span>{/if}
         {#if srv?.port}<span><i class="ti ti-world"></i> :{srv.port}</span>{/if}
-        <span><i class="ti ti-folder"></i> {srv?.dir ?? ''}</span>
       </div>
     </div>
     <ServerStatusBadge {status} size="sm" />
-    <div class="scw-win">
-      <button class="scw-b" onclick={winMin} use:launcherTip={t('win.minimize')} aria-label={t('win.minimize')}><i class="ti ti-minus"></i></button>
-      <button class="scw-b" onclick={winMax} use:launcherTip={t('win.maximize')} aria-label={t('win.maximize')}><i class="ti {maximized ? 'ti-copy' : 'ti-square'}"></i></button>
-      <button class="scw-b scw-x" onclick={hideWindow} use:launcherTip={"Закрити вікно (лог продовжить писатись)"} aria-label={t('win.close')}><i class="ti ti-x"></i></button>
-    </div>
+    <WindowButtons onclose={hideWindow} closeTip={t('scw.close')} />
   </div>
 
   <div class="scw-body">
@@ -98,40 +81,6 @@
 
 <style>
   .scw { display: flex; flex-direction: column; flex: 1; width: 100%; height: 100vh; overflow: hidden; background: var(--bg-app); }
-  .scw-head {
-    display: flex; align-items: center; gap: 10px; flex-shrink: 0;
-    padding: 9px 12px; border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg-window) 82%, transparent);
-    backdrop-filter: blur(10px);
-    --wails-draggable: drag;
-  }
-  .scw-head button { --wails-draggable: no-drag; }
-  .scw-head { position: relative; z-index: 10; }
-  .scw-head::after {
-    content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
-    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--pcol) 60%, transparent), transparent);
-  }
-  .scw-ic {
-    width: 28px; height: 28px; min-width: 28px; border-radius: 7px; flex-shrink: 0;
-    background: color-mix(in srgb, var(--pcol) 16%, var(--bg-input-hi));
-    display: flex; align-items: center; justify-content: center; overflow: hidden; font-size: 14px;
-  }
-  .scw-ic img { width: 100%; height: 100%; object-fit: contain; }
-  .scw-meta { flex: 1; min-width: 0; }
-  .scw-name { font: 700 12.5px/1.2 var(--font-ui); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .scw-sub { display: flex; gap: 8px; margin-top: 2px; flex-wrap: wrap; }
-  .scw-sub span { display: inline-flex; align-items: center; gap: 3px; font: 400 var(--fs-min)/1 var(--font-mono); color: var(--text-mute); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .scw-sub i { font-size: 11px; color: var(--pcol); }
-  .scw-win { display: flex; gap: 6px; flex-shrink: 0; }
-  .scw-b {
-    width: 30px; height: 30px; flex-shrink: 0; border-radius: var(--r-sm, 7px); cursor: pointer;
-    background: var(--bg-panel); border: 1px solid var(--border); color: var(--text-mute);
-    display: flex; align-items: center; justify-content: center; font-size: 14px;
-    transition: .15s;
-  }
-  .scw-b:hover { color: #fff; border-color: var(--border-hi); background: var(--bg-input-hi); }
-  .scw-b:active { transform: scale(.94); }
-  .scw-x:hover { background: rgba(239, 68, 68, .16); color: var(--red, #ef4444); border-color: rgba(239, 68, 68, .4); }
   .scw-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .scw-empty { display: flex; align-items: center; justify-content: center; gap: 8px; height: 100%; color: var(--text-mute); font-size: 13px; }
 </style>

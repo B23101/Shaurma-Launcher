@@ -69,7 +69,7 @@ type PackManifest struct {
 	SettingsRules *packrules.Rules `json:"settingsRules,omitempty"`
 }
 
-// HashMod — мод із зовнішнім URL (Modrinth/CurseForge CDN), Черга А.
+// HashMod — мод, який завантажується з каталогу (Modrinth/CurseForge) за хешем.
 type HashMod struct {
 	FileName    string `json:"fileName"`
 	DestPath    string `json:"destPath,omitempty"`
@@ -78,6 +78,53 @@ type HashMod struct {
 	FileSize    int64  `json:"fileSize"`
 	DownloadURL string `json:"downloadUrl"`
 	UpdatedAt   string `json:"updatedAt"`
+	Keep        string `json:"keep,omitempty"` // KeepMissing | KeepFirst; порожньо — завжди як у збірці
+}
+
+// Правила для окремих файлів поза mods/.
+const (
+	KeepMissing = "missing" // поставити, якщо файлу немає; наявний не чіпати
+	KeepFirst   = "first"   // поставити один раз за все життя збірки
+)
+
+// needed — чи треба завантажити файл.
+func (hm HashMod) needed(rec FileRecord, has, exists bool) bool {
+	switch hm.Keep {
+	case KeepMissing:
+		return !exists
+	case KeepFirst:
+		return !has && !exists
+	}
+	return !has || !exists || isNewer(hm.UpdatedAt, rec.UpdatedAt)
+}
+
+// FullRoots — теки, які збірка віддає лише окремими файлами і повністю знає їхній вміст.
+func (m *PackManifest) FullRoots() []string {
+	open := map[string]bool{}
+	for _, o := range m.OnMissingFolders {
+		open[strings.ToLower(strings.Trim(o.LocalPath, "/"))] = true
+	}
+	seen := map[string]bool{}
+	var roots []string
+	for _, hm := range m.HashMods {
+		top, _, deeper := strings.Cut(hm.DestPath, "/")
+		if deeper && hm.Keep == "" && !open[strings.ToLower(top)] && !seen[top] {
+			seen[top] = true
+			roots = append(roots, top)
+		}
+	}
+	return roots
+}
+
+// ListedPaths — шляхи файлів поза mods/, які збірка качає окремо (малими літерами).
+func (m *PackManifest) ListedPaths() map[string]bool {
+	out := map[string]bool{}
+	for _, hm := range m.HashMods {
+		if hm.DestPath != "" {
+			out[strings.ToLower(hm.DestPath)] = true
+		}
+	}
+	return out
 }
 
 // WorkerFileKind — тип файлу, що якається з Worker (Черга B).
@@ -121,6 +168,7 @@ type OnMissingFile struct {
 	LocalPath string `json:"localPath"`
 	Path      string `json:"path"`
 	SHA256    string `json:"sha256"`
+	First     bool   `json:"first,omitempty"` // лише раз: видалене гравцем не повертається
 }
 
 // OnMissingFolder — тека (наприклад "config/"), позначена правилом on_missing / first_install_only.
@@ -130,6 +178,7 @@ type OnMissingFolder struct {
 	SHA256    string `json:"sha256"`
 	FileSize  int64  `json:"fileSize"`
 	FileCount int    `json:"fileCount"`
+	First     bool   `json:"first,omitempty"` // лише раз: ані нове не додається, ані видалене не повертається
 }
 
 // Точна копія форми pack-manager/internal/model.Whitelist.

@@ -7,15 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 // networkVersion — версія формату network.json.
-const networkVersion = 2
+const networkVersion = 3
 
 // velocityConfigVersion — версія формату velocity.toml, який ми пишемо.
-const velocityConfigVersion = "2.7"
+const velocityConfigVersion = "2.8"
 
 // NetworkServer — сервер у мережі Velocity.
 type NetworkServer struct {
@@ -27,7 +28,14 @@ type NetworkServer struct {
 	AutoStart     bool   `json:"autoStart"`
 	StartsNetwork bool   `json:"startsNetwork"`
 	InTry         bool   `json:"inTry"`
-	ForcedHost    string `json:"forcedHost,omitempty"`
+	// ForcedHost — лише у форматі до версії 3; домени живуть у Network.Hosts.
+	ForcedHost string `json:"forcedHost,omitempty"`
+}
+
+// NetworkHost — домен, який веде на сервери мережі (перший доступний зі списку).
+type NetworkHost struct {
+	Host    string   `json:"host"`
+	Servers []string `json:"servers"`
 }
 
 // ProxySettings — налаштування самого проксі (velocity.toml).
@@ -53,6 +61,25 @@ type ProxySettings struct {
 	LogPlayerConnections           bool   `json:"logPlayerConnections"`
 	QueryEnabled                   bool   `json:"queryEnabled"`
 	QueryPort                      int    `json:"queryPort"`
+	QueryMap                       string `json:"queryMap"`
+	QueryShowPlugins               bool   `json:"queryShowPlugins"`
+
+	SamplePlayersInPing              bool `json:"samplePlayersInPing"`
+	LogPlayerAddresses               bool `json:"logPlayerAddresses"`
+	BungeePluginChannel              bool `json:"bungeePluginChannel"`
+	ShowPingRequests                 bool `json:"showPingRequests"`
+	AnnounceProxyCommands            bool `json:"announceProxyCommands"`
+	AcceptsTransfers                 bool `json:"acceptsTransfers"`
+	EnableReusePort                  bool `json:"enableReusePort"`
+	CommandRateLimit                 int  `json:"commandRateLimit"`
+	ForwardCommandsIfRateLimited     bool `json:"forwardCommandsIfRateLimited"`
+	KickAfterRateLimitedCommands     int  `json:"kickAfterRateLimitedCommands"`
+	TabCompleteRateLimit             int  `json:"tabCompleteRateLimit"`
+	KickAfterRateLimitedTabCompletes int  `json:"kickAfterRateLimitedTabCompletes"`
+	PacketLimitInterval              int  `json:"packetLimitInterval"`
+	PacketsPerSecond                 int  `json:"packetsPerSecond"`
+	BytesPerSecond                   int  `json:"bytesPerSecond"`
+	DecompressedBytesPerSecond       int  `json:"decompressedBytesPerSecond"`
 }
 
 // DefaultProxySettings — значення за замовчуванням Velocity 3.x.
@@ -72,6 +99,18 @@ func DefaultProxySettings() ProxySettings {
 		ReadTimeout:                    30000,
 		LogPlayerConnections:           true,
 		QueryPort:                      25577,
+		QueryMap:                       "Velocity",
+
+		LogPlayerAddresses:           true,
+		BungeePluginChannel:          true,
+		AnnounceProxyCommands:        true,
+		CommandRateLimit:             50,
+		ForwardCommandsIfRateLimited: true,
+		TabCompleteRateLimit:         10,
+		PacketLimitInterval:          7,
+		PacketsPerSecond:             -1,
+		BytesPerSecond:               -1,
+		DecompressedBytesPerSecond:   5242880,
 	}
 }
 
@@ -85,6 +124,9 @@ type Network struct {
 	StopMembersWithProxy bool             `json:"stopMembersWithProxy"`
 	LockBackends         bool             `json:"lockBackends"`
 	External             []ExternalServer `json:"external,omitempty"`
+	// TryOrder — порядок входу (імена в мережі); хто саме приймає вхід, каже InTry.
+	TryOrder []string      `json:"tryOrder,omitempty"`
+	Hosts    []NetworkHost `json:"hosts,omitempty"`
 }
 
 // ExternalServer — запис [servers] поза лаунчером.
@@ -128,6 +170,93 @@ func (n *Network) Member(serverID string) (NetworkServer, bool) {
 	return NetworkServer{}, false
 }
 
+// Try — сервери входу в порядку, у якому проксі їх пробує.
+func (n *Network) Try() []string {
+	var open []string
+	for _, m := range n.Members() {
+		if m.InTry {
+			open = append(open, m.Alias)
+		}
+	}
+	for _, ex := range n.External {
+		if ex.InTry {
+			open = append(open, ex.Alias)
+		}
+	}
+	out := make([]string, 0, len(open))
+	for _, a := range n.TryOrder {
+		if slices.Contains(open, a) && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	for _, a := range open {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// HostOf — домен, що веде насамперед на цей сервер.
+func (n *Network) HostOf(alias string) string {
+	for _, h := range n.Hosts {
+		if len(h.Servers) > 0 && h.Servers[0] == alias {
+			return h.Host
+		}
+	}
+	return ""
+}
+
+// setHostOf міняє домен, що веде насамперед на сервер ("" — прибрати).
+func (n *Network) setHostOf(alias, host string) {
+	old := n.HostOf(alias)
+	if old == host {
+		return
+	}
+	hosts := make([]NetworkHost, 0, len(n.Hosts)+1)
+	replaced := false
+	for _, h := range n.Hosts {
+		if h.Host == old && old != "" {
+			if host != "" {
+				h.Host, replaced = host, true
+				hosts = append(hosts, h)
+			}
+			continue
+		}
+		if h.Host != host {
+			hosts = append(hosts, h)
+		}
+	}
+	if host != "" && !replaced {
+		hosts = append(hosts, NetworkHost{Host: host, Servers: []string{alias}})
+	}
+	n.Hosts = hosts
+}
+
+// renameAliases переносить порядок входу й домени на нові імена; "" — сервера в мережі більше нема.
+func (n *Network) renameAliases(to map[string]string) {
+	remap := func(list []string) []string {
+		out := make([]string, 0, len(list))
+		for _, a := range list {
+			if next, ok := to[a]; ok {
+				a = next
+			}
+			if a != "" && !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+		return out
+	}
+	n.TryOrder = remap(n.TryOrder)
+	hosts := make([]NetworkHost, 0, len(n.Hosts))
+	for _, h := range n.Hosts {
+		if h.Servers = remap(h.Servers); len(h.Servers) > 0 {
+			hosts = append(hosts, h)
+		}
+	}
+	n.Hosts = hosts
+}
+
 // SaveNetwork зберігає конфіг мережі у теці проксі.
 func SaveNetwork(dir string, net *Network) error {
 	net.Version = networkVersion
@@ -147,9 +276,48 @@ func LoadNetwork(dir string) (*Network, error) {
 		}
 		net.Proxy = DefaultProxySettings()
 		net.StopMembersWithProxy = true
+	}
+	if net.Version < 3 {
+		// Ключі, яких немає в наших налаштуваннях, могли бути змінені в самому velocity.toml — беремо їх звідти.
+		data, _ := os.ReadFile(filepath.Join(dir, "velocity.toml"))
+		d := parseTOMLDoc(string(data))
+		net.Proxy = withNewProxyKeys(net.Proxy, readProxySettings(d))
+		// Є і ключ, і секція — файл дописав старий лаунчер, тоді правда в network.json.
+		if mode, ok := pingPassthroughSection(d); ok && d.keyIndex("", "ping-passthrough") < 0 {
+			net.Proxy.PingPassthrough = mode
+		}
+		for i := range net.Servers {
+			if s := &net.Servers[i]; s.ForcedHost != "" {
+				if !s.IsProxy {
+					net.setHostOf(s.Alias, s.ForcedHost)
+				}
+				s.ForcedHost = ""
+			}
+		}
+		for i := range net.External {
+			if ex := &net.External[i]; ex.ForcedHost != "" {
+				net.setHostOf(ex.Alias, ex.ForcedHost)
+				ex.ForcedHost = ""
+			}
+		}
 		net.Version = networkVersion
 	}
 	return &net, nil
+}
+
+// withNewProxyKeys бере з file лише ключі, які з'явились у форматі 3.
+func withNewProxyKeys(p, file ProxySettings) ProxySettings {
+	p.QueryMap, p.QueryShowPlugins = file.QueryMap, file.QueryShowPlugins
+	p.SamplePlayersInPing, p.LogPlayerAddresses = file.SamplePlayersInPing, file.LogPlayerAddresses
+	p.BungeePluginChannel, p.ShowPingRequests = file.BungeePluginChannel, file.ShowPingRequests
+	p.AnnounceProxyCommands, p.AcceptsTransfers = file.AnnounceProxyCommands, file.AcceptsTransfers
+	p.EnableReusePort = file.EnableReusePort
+	p.CommandRateLimit, p.ForwardCommandsIfRateLimited = file.CommandRateLimit, file.ForwardCommandsIfRateLimited
+	p.KickAfterRateLimitedCommands = file.KickAfterRateLimitedCommands
+	p.TabCompleteRateLimit, p.KickAfterRateLimitedTabCompletes = file.TabCompleteRateLimit, file.KickAfterRateLimitedTabCompletes
+	p.PacketLimitInterval, p.PacketsPerSecond = file.PacketLimitInterval, file.PacketsPerSecond
+	p.BytesPerSecond, p.DecompressedBytesPerSecond = file.BytesPerSecond, file.DecompressedBytesPerSecond
+	return p
 }
 
 var aliasTranslit = map[rune]string{
@@ -215,10 +383,8 @@ func uniqueAlias(base string, taken map[string]bool) string {
 
 // VelocityBackend — сервер у [servers] velocity.toml.
 type VelocityBackend struct {
-	Alias      string
-	Address    string
-	InTry      bool
-	ForcedHost string
+	Alias   string
+	Address string
 }
 
 func tomlString(s string) string { return strconv.Quote(s) }
@@ -229,7 +395,7 @@ var velocityDefaultExamples = map[string]string{
 }
 
 // ApplyVelocityConfig переносить мережу в velocity.toml.
-func ApplyVelocityConfig(existing string, port int, p ProxySettings, backends []VelocityBackend) string {
+func ApplyVelocityConfig(existing string, port int, p ProxySettings, backends []VelocityBackend, try []string, hosts []NetworkHost) string {
 	if port <= 0 {
 		port = 25577
 	}
@@ -241,7 +407,10 @@ func ApplyVelocityConfig(existing string, port int, p ProxySettings, backends []
 
 	d.RemoveSection("player-info-forwarding")
 
-	d.SetIfMissing("", "config-version", q(velocityConfigVersion))
+	// 2.8 відрізняється від 2.7 лише секцією packet-limiter, яку ми пишемо самі; інакше Velocity при старті скинула б її.
+	if v, ok := d.GetString("", "config-version"); !ok || v == "2.7" {
+		d.Set("", "config-version", q(velocityConfigVersion))
+	}
 	host := "0.0.0.0"
 	if cur, ok := d.GetString("", "bind"); ok {
 		if i := strings.LastIndex(cur, ":"); i > 0 {
@@ -258,25 +427,39 @@ func ApplyVelocityConfig(existing string, port int, p ProxySettings, backends []
 	d.Set("", "forwarding-secret-file", q("forwarding.secret"))
 	d.Set("", "announce-forge", b(p.AnnounceForge))
 	d.Set("", "kick-existing-players", b(p.KickExistingPlayers))
-	d.Set("", "ping-passthrough", q(p.PingPassthrough))
+	setPingPassthrough(d, p.PingPassthrough)
+	d.Set("", "sample-players-in-ping", b(p.SamplePlayersInPing))
+	d.Set("", "enable-player-address-logging", b(p.LogPlayerAddresses))
 
-	var body, try, hosts []string
+	known := map[string]bool{}
+	var body []string
 	for _, be := range backends {
+		known[be.Alias] = true
 		body = append(body, q(be.Alias)+" = "+q(be.Address))
-		if be.InTry {
-			try = append(try, q(be.Alias))
-		}
-		if h := strings.TrimSpace(be.ForcedHost); h != "" {
-			hosts = append(hosts, q(h)+" = ["+q(be.Alias)+"]")
-		}
 	}
-	if len(try) == 0 && len(backends) > 0 {
-		try = append(try, q(backends[0].Alias))
+	list := func(aliases []string) string {
+		var out []string
+		for _, a := range aliases {
+			if known[a] {
+				out = append(out, q(a))
+			}
+		}
+		return "[" + strings.Join(out, ", ") + "]"
 	}
-	body = append(body, "try = ["+strings.Join(try, ", ")+"]")
+	tryList := list(try)
+	if tryList == "[]" && len(backends) > 0 {
+		tryList = list([]string{backends[0].Alias})
+	}
+	body = append(body, "try = "+tryList)
 	d.ReplaceSectionBody("servers", body)
+	var forced []string
+	for _, h := range hosts {
+		if to := list(h.Servers); h.Host != "" && to != "[]" {
+			forced = append(forced, q(h.Host)+" = "+to)
+		}
+	}
 	d.RemoveSection("forced-hosts")
-	d.Set("", "forced-hosts", "{"+strings.Join(hosts, ", ")+"}")
+	d.Set("", "forced-hosts", "{"+strings.Join(forced, ", ")+"}")
 
 	d.Set("advanced", "compression-threshold", n(p.CompressionThreshold))
 	d.Set("advanced", "compression-level", n(p.CompressionLevel))
@@ -288,9 +471,71 @@ func ApplyVelocityConfig(existing string, port int, p ProxySettings, backends []
 	d.Set("advanced", "failover-on-unexpected-server-disconnect", b(p.FailoverOnUnexpectedDisconnect))
 	d.Set("advanced", "log-command-executions", b(p.LogCommandExecutions))
 	d.Set("advanced", "log-player-connections", b(p.LogPlayerConnections))
+	d.Set("advanced", "bungee-plugin-message-channel", b(p.BungeePluginChannel))
+	d.Set("advanced", "show-ping-requests", b(p.ShowPingRequests))
+	d.Set("advanced", "announce-proxy-commands", b(p.AnnounceProxyCommands))
+	d.Set("advanced", "accepts-transfers", b(p.AcceptsTransfers))
+	d.Set("advanced", "enable-reuse-port", b(p.EnableReusePort))
+	d.Set("advanced", "command-rate-limit", n(p.CommandRateLimit))
+	d.Set("advanced", "forward-commands-if-rate-limited", b(p.ForwardCommandsIfRateLimited))
+	d.Set("advanced", "kick-after-rate-limited-commands", n(p.KickAfterRateLimitedCommands))
+	d.Set("advanced", "tab-complete-rate-limit", n(p.TabCompleteRateLimit))
+	d.Set("advanced", "kick-after-rate-limited-tab-completes", n(p.KickAfterRateLimitedTabCompletes))
+	d.Set("packet-limiter", "interval", n(p.PacketLimitInterval))
+	d.Set("packet-limiter", "packets-per-second", n(p.PacketsPerSecond))
+	d.Set("packet-limiter", "bytes-per-second", n(p.BytesPerSecond))
+	d.Set("packet-limiter", "decompressed-bytes-per-second", n(p.DecompressedBytesPerSecond))
 	d.Set("query", "enabled", b(p.QueryEnabled))
 	d.Set("query", "port", n(p.QueryPort))
+	d.Set("query", "map", q(p.QueryMap))
+	d.Set("query", "show-plugins", b(p.QueryShowPlugins))
 	return d.String()
+}
+
+// pingPassthroughKeys — секція [ping-passthrough] Velocity 4 (config-version 2.9); у Velocity 3 це один ключ-режим.
+var pingPassthroughKeys = []string{"version", "players", "description", "favicon", "modinfo"}
+
+var pingPassthroughModes = map[string][]string{
+	"disabled": nil, "mods": {"modinfo"}, "description": {"description", "modinfo"}, "all": pingPassthroughKeys,
+}
+
+// pingPassthroughSection — режим із секції Velocity 4; поєднання, якого немає серед режимів, — "custom".
+func pingPassthroughSection(d *tomlDoc) (string, bool) {
+	if _, _, ok := d.sectionRange("ping-passthrough"); !ok {
+		return "", false
+	}
+	var on []string
+	for _, k := range pingPassthroughKeys {
+		if v, _ := d.Get("ping-passthrough", k); v == "true" {
+			on = append(on, k)
+		}
+	}
+	for mode, keys := range pingPassthroughModes {
+		if slices.Equal(on, keys) {
+			return mode, true
+		}
+	}
+	return "custom", true
+}
+
+func setPingPassthrough(d *tomlDoc, mode string) {
+	if _, _, ok := d.sectionRange("ping-passthrough"); !ok {
+		if mode == "custom" {
+			mode = "disabled"
+		}
+		d.Set("", "ping-passthrough", tomlString(mode))
+		return
+	}
+	// Ключ поруч із секцією робить файл недійсним.
+	if i := d.keyIndex("", "ping-passthrough"); i >= 0 {
+		d.lines = slices.Delete(d.lines, i, i+1)
+	}
+	if mode == "custom" {
+		return
+	}
+	for _, k := range pingPassthroughKeys {
+		d.Set("ping-passthrough", k, strconv.FormatBool(slices.Contains(pingPassthroughModes[mode], k)))
+	}
 }
 
 func readProxySettings(d *tomlDoc) ProxySettings {
@@ -321,6 +566,9 @@ func readProxySettings(d *tomlDoc) ProxySettings {
 	boolean("", "announce-forge", &p.AnnounceForge)
 	boolean("", "kick-existing-players", &p.KickExistingPlayers)
 	str("", "ping-passthrough", &p.PingPassthrough)
+	if mode, ok := pingPassthroughSection(d); ok {
+		p.PingPassthrough = mode
+	}
 	num("advanced", "compression-threshold", &p.CompressionThreshold)
 	num("advanced", "compression-level", &p.CompressionLevel)
 	num("advanced", "login-ratelimit", &p.LoginRatelimit)
@@ -333,25 +581,49 @@ func readProxySettings(d *tomlDoc) ProxySettings {
 	boolean("advanced", "log-player-connections", &p.LogPlayerConnections)
 	boolean("query", "enabled", &p.QueryEnabled)
 	num("query", "port", &p.QueryPort)
+	str("query", "map", &p.QueryMap)
+	boolean("query", "show-plugins", &p.QueryShowPlugins)
+	boolean("", "sample-players-in-ping", &p.SamplePlayersInPing)
+	boolean("", "enable-player-address-logging", &p.LogPlayerAddresses)
+	boolean("advanced", "bungee-plugin-message-channel", &p.BungeePluginChannel)
+	boolean("advanced", "show-ping-requests", &p.ShowPingRequests)
+	boolean("advanced", "announce-proxy-commands", &p.AnnounceProxyCommands)
+	boolean("advanced", "accepts-transfers", &p.AcceptsTransfers)
+	boolean("advanced", "enable-reuse-port", &p.EnableReusePort)
+	num("advanced", "command-rate-limit", &p.CommandRateLimit)
+	boolean("advanced", "forward-commands-if-rate-limited", &p.ForwardCommandsIfRateLimited)
+	num("advanced", "kick-after-rate-limited-commands", &p.KickAfterRateLimitedCommands)
+	num("advanced", "tab-complete-rate-limit", &p.TabCompleteRateLimit)
+	num("advanced", "kick-after-rate-limited-tab-completes", &p.KickAfterRateLimitedTabCompletes)
+	num("packet-limiter", "interval", &p.PacketLimitInterval)
+	num("packet-limiter", "packets-per-second", &p.PacketsPerSecond)
+	num("packet-limiter", "bytes-per-second", &p.BytesPerSecond)
+	num("packet-limiter", "decompressed-bytes-per-second", &p.DecompressedBytesPerSecond)
 	p.ForwardingMode = strings.ToLower(p.ForwardingMode)
 	p.PingPassthrough = strings.ToLower(p.PingPassthrough)
 	return p
 }
 
-var forcedHostRe = regexp.MustCompile(`"([^"]+)"\s*=\s*\[\s*"([^"]+)"`)
+var forcedHostRe = regexp.MustCompile(`"([^"]+)"\s*=\s*\[([^\]]*)\]`)
 
-// readForcedHosts — ім'я сервера → домен (інлайн-таблиця або секція).
-func readForcedHosts(d *tomlDoc) map[string]string {
-	out := map[string]string{}
+// readForcedHosts — домени та їхні сервери (інлайн-таблиця або секція).
+func readForcedHosts(d *tomlDoc) []NetworkHost {
+	var out []NetworkHost
 	src := ""
 	if v, ok := d.Get("", "forced-hosts"); ok {
 		src = v
 	}
 	if s, e, ok := d.sectionRange("forced-hosts"); ok {
-		src += "\n" + strings.Join(d.lines[s:e], "\n")
+		for _, l := range d.lines[s:e] {
+			if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+				src += "\n" + l
+			}
+		}
 	}
 	for _, m := range forcedHostRe.FindAllStringSubmatch(src, -1) {
-		out[m[2]] = m[1]
+		if to := parseTOMLStringArray(m[2]); len(to) > 0 {
+			out = append(out, NetworkHost{Host: strings.ToLower(m[1]), Servers: to})
+		}
 	}
 	return out
 }

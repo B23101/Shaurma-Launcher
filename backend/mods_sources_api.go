@@ -55,6 +55,7 @@ func (a *App) AddModSource(packID, kind, path string) (modsource.View, error) {
 	if _, err := st.Add(kind, path, a.instanceModsDir(packID)); err != nil {
 		return empty, err
 	}
+	_ = a.modTrust().AddSource(path)
 	res := a.syncPackSources(packID, func(p modsource.Progress) {
 		a.emit("mods:sources:progress", map[string]any{
 			"packId": packID, "done": p.Done, "total": p.Total,
@@ -177,6 +178,9 @@ func (a *App) syncSourcesForLaunch(instanceID string) {
 
 // syncSourcesForExport — крок пакування у модпак (будь-який формат).
 func (a *App) syncSourcesForExport(packID string) error {
+	if _, err := a.assembleVariant(packID, nil); err != nil {
+		return fmt.Errorf("збирання варіанта перед пакуванням: %w", err)
+	}
 	return a.syncSourceChain(packID, map[string]bool{}, func(id string) func(modsource.Progress) {
 		return func(p modsource.Progress) {
 			a.emit("export:progress", map[string]any{
@@ -291,11 +295,15 @@ func (a *App) checkFolderSourceNotMirror(packID, path string) error {
 
 // modsLockedErr — чи заборонена ручна зміна fileName у mods/ збірки джерелом.
 func (a *App) modsLockedErr(packID, fileName string) error {
+	if err := a.inheritedModErr(packID, fileName); err != nil {
+		return err
+	}
 	return a.packSourceStore(packID).LockedErr(fileName)
 }
 
 // annotatePackMods позначає у списку модів ті, що походять з джерела.
 func (a *App) annotatePackMods(packID string, mods []model.ModEntry) {
+	a.annotateInheritedMods(packID, mods)
 	st := a.packSourceStore(packID)
 	cfg, err := st.Load()
 	if err != nil || len(cfg.Sources) == 0 {

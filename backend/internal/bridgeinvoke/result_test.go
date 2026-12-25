@@ -18,7 +18,7 @@ func (tester) GetFail() (string, error) { return "", errors.New("boom") }
 func (tester) Void()                    {}
 func (tester) OnlyError() error         { return nil }
 
-// TestExtractResults — регресія на баг «(T, error) з nil error повертає null».
+// TestExtractResults — (T, error) з nil error повертає T.
 func TestExtractResults(t *testing.T) {
 	bt := tester{}
 	v := reflect.ValueOf(bt)

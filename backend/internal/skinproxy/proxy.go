@@ -253,6 +253,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.forwardMojang(w, r, "https://sessionserver.mojang.com/session/minecraft/hasJoined")
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/users/profiles/minecraft/"):
 		p.lookupNameMojang(w, r, strings.TrimPrefix(path, "/api/users/profiles/minecraft/"))
+	case r.Method == http.MethodGet && path == "/minecraftservices/privileges" && tokenless(r):
+		writeOfflinePrivileges(w)
 	case strings.HasPrefix(path, "/minecraftservices/"):
 		p.forwardMojang(w, r, mojangServicesAPI+strings.TrimPrefix(path, "/minecraftservices/"))
 	default:
@@ -293,6 +295,23 @@ func (p *Proxy) lookupNameMojang(w http.ResponseWriter, r *http.Request, name st
 	_, _ = io.Copy(w, io.LimitReader(resp.Body, 64<<10))
 }
 
+// tokenless — запит офлайн-акаунта: у нього порожній accessToken.
+func tokenless(r *http.Request) bool {
+	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer"))
+	return token == "" || token == "0"
+}
+
+// writeOfflinePrivileges — права для офлайн-акаунта. Mojang їх без токена не видає,
+// а 1.16.4/1.16.5 за відповіддю на цей запит вмикають кнопку «Гра в мережі».
+func writeOfflinePrivileges(w http.ResponseWriter) {
+	on := map[string]bool{"enabled": true}
+	writeYgJSON(w, http.StatusOK, map[string]any{"privileges": map[string]any{
+		"onlineChat":        on,
+		"multiplayerServer": on,
+		"multiplayerRealms": map[string]bool{"enabled": false},
+	}})
+}
+
 // forwardMojang — пересилка на справжній Mojang із передачею Authorization.
 func (p *Proxy) forwardMojang(w http.ResponseWriter, r *http.Request, target string) {
 	if r.URL.RawQuery != "" {
@@ -303,12 +322,21 @@ func (p *Proxy) forwardMojang(w http.ResponseWriter, r *http.Request, target str
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	auth, body, ok := unwrapGuard(r, body)
+	if !ok {
+		launchlog.Warn("SkinProxy", "запит із пісочниці відхилено: %s %s", r.Method, r.URL.Path)
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, bytes.NewReader(body))
 	if err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	for _, h := range []string{"Authorization", "Content-Type", "Accept"} {
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	for _, h := range []string{"Content-Type", "Accept"} {
 		if v := r.Header.Get(h); v != "" {
 			req.Header.Set(h, v)
 		}

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/packdir"
 	"shaurma-launcher-backend/internal/pathlink"
 	"strings"
 
@@ -40,7 +41,7 @@ type CreateParams struct {
 // PacksDir — тека, де живуть теки кастомних збірок.
 func PacksDir(instanceDir string) string { return instanceDir }
 
-// DefaultPackName — порт InstanceName::name() з Prism.
+// DefaultPackName — назва збірки за замовчуванням.
 func DefaultPackName(loader Loader, loaderVersion, mcVersion string) string {
 	name := ""
 	switch loader {
@@ -154,7 +155,7 @@ func Update(store *Store, instanceDir, id string, p CreateParams) (Pack, error) 
 	if _, ok := store.Get(id); !ok {
 		return Pack{}, fmt.Errorf("збірку не знайдено: %s", id)
 	}
-	packDir := filepath.Join(instanceDir, id)
+	packDir := packdir.Dir(instanceDir, id)
 	name := strings.TrimSpace(p.Name)
 
 	var newIconPath, newBgPath string
@@ -229,7 +230,7 @@ func Delete(store *Store, instanceDir, id string) error {
 	if err := store.Delete(id); err != nil {
 		return err
 	}
-	packDir := filepath.Join(instanceDir, id)
+	packDir := packdir.Dir(instanceDir, id)
 	if pathlink.IsLink(packDir) {
 		if real := pathlink.Resolve(packDir); real != packDir {
 			if err := safedel.RemoveAll(real); err != nil {

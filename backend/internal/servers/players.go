@@ -163,7 +163,7 @@ func parsePlayerNames(raw string) []string {
 	return out
 }
 
-// UpdatePlayersFromLog аналізує рядок логу сервера та.
+// UpdatePlayersFromLog знаходить у рядку логу вхід чи вихід гравця й оновлює список тих, хто онлайн.
 func UpdatePlayersFromLog(serverID, line string) (PlayerEvent, bool) {
 	if serverID == "" || line == "" {
 		return PlayerEvent{}, false

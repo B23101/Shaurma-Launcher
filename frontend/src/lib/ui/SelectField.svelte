@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { placeFixed } from './dropdown'
   import { tip as launcherTip } from '../friends/tooltip'
 
   // Замінює нативний <select> у сторінках збірок, щоб меню виглядало як решта UI лаунчера (без ванільних стрілок ОС).
@@ -73,20 +74,18 @@
     const el = menuEl
     const root = rootEl
     document.body.appendChild(el)
-    const pos = () => {
-      const r = root.getBoundingClientRect()
-      const mw = Math.min(Math.max(r.width, 200), window.innerWidth - 16)
-      el.style.position = 'fixed'
-      el.style.top = `${Math.min(r.bottom + 4, Math.max(8, window.innerHeight - 60))}px`
-      el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - mw - 8))}px`
-      el.style.minWidth = `${mw}px`
+    const pos = (e?: Event) => {
+      if (e?.target !== el) placeFixed(el, root, { minW: 200, maxH: size === 'lg' ? 228 : 260 })
     }
     pos()
+    const mo = new MutationObserver(() => pos())
+    mo.observe(el, { childList: true })
     window.addEventListener('resize', pos)
     window.addEventListener('scroll', pos, true)
     return () => {
       window.removeEventListener('resize', pos)
       window.removeEventListener('scroll', pos, true)
+      mo.disconnect()
       el.remove()
     }
   })

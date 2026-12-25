@@ -1,9 +1,9 @@
 import { mount } from 'svelte'
 import './style.css'
 import ShortcutLaunchWindow from './lib/launch/ShortcutLaunchWindow.svelte'
-import { initLinuxCorners } from './lib/ui/linuxCorners'
+import { initWindowCorners } from './lib/ui/windowCorners'
 
-initLinuxCorners()
+initWindowCorners()
 
 document.body.style.margin = '0'
 document.body.style.overflow = 'hidden'

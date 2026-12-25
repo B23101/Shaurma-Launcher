@@ -145,8 +145,6 @@ func (c *Checker) CurrentVersion() string {
 	return c.currentVer
 }
 
-func (c *Checker) SetVersion(v string) { c.currentVer = v }
-
 func GetLatestVersion() string {
 	return "2.0.0"
 }

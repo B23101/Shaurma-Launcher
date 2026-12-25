@@ -164,7 +164,7 @@ func TestPlatformSegmentAndLibraryNames(t *testing.T) {
 	}
 }
 
-// TestIsLockedComponentMatchesUpdaterLibraryName — IsLockedComponent мав баг до підтримки Linux.
+// TestIsLockedComponentMatchesUpdaterLibraryName — назва бібліотеки оновлювача впізнається на кожній ОС.
 func TestIsLockedComponentMatchesUpdaterLibraryName(t *testing.T) {
 	path := "some/dir/" + UpdaterLibraryName()
 	if !IsLockedComponent(path) {

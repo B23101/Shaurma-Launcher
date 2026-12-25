@@ -32,7 +32,7 @@ type LocalServer struct {
 
 var reLAN = regexp.MustCompile(`\[MOTD\](.{0,200}?)\[/MOTD\]\[AD\](\d{1,5})\[/AD\]`)
 
-// ScanLocalServers — ~4 с.
+// ScanLocalServers шукає відкриті світи й сервери на цьому ПК; триває близько 4 с.
 func ScanLocalServers(ctx context.Context) []LocalServer {
 	found := map[int]LocalServer{}
 	var mu sync.Mutex

@@ -20,6 +20,9 @@
   let showTime = $state(false)
   $effect(() => { if (page) showTime = true })
   let playtimes = $state<ServerPlayerPlaytime[]>([])
+  let showUnknown = $state(false)
+  const unknownCount = $derived(playtimes.filter((p) => p.unknown && !p.online).length)
+  const listed = $derived(playtimes.filter((p) => showUnknown || !p.unknown || p.online))
   let timeLoaded = $state(false)
   let timeSeq = 0
 
@@ -173,11 +176,11 @@
       <div class="sps-pop-body">
         {#if !timeLoaded}
           <span class="sps-hint"><i class="ti ti-loader spin"></i> {t('sps.reading')}</span>
-        {:else if playtimes.length === 0}
+        {:else if listed.length === 0 && unknownCount === 0}
           <span class="sps-hint">{t('sps.noStats')}</span>
         {:else}
           <div class="sps-grid">
-            {#each playtimes as p (p.uuid || p.name)}
+            {#each listed as p (p.uuid || p.name)}
               <div class="sps-card" class:online={p.online}>
                 <FriendAvatar nickname={p.name} status={p.online ? 'online' : 'offline'} size={34} />
                 <div class="sps-card-main">
@@ -198,6 +201,11 @@
                 </div>
               </div>
             {/each}
+              {#if unknownCount}
+                <button type="button" class="btn btn-ghost btn-sm" onclick={() => (showUnknown = !showUnknown)}>
+                  {showUnknown ? 'Сховати без ніка' : `Без ніка: ${unknownCount}`}
+                </button>
+              {/if}
           </div>
         {/if}
       </div>

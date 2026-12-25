@@ -5,6 +5,8 @@
   import { untrack, onDestroy } from 'svelte'
   import UiModal from '../ui/UiModal.svelte'
   import SCard from '../settings/SCard.svelte'
+  import PackSyncRow from './PackSyncRow.svelte'
+  import SandboxFolders from '../settings/SandboxFolders.svelte'
   import GlobalOverride from './GlobalOverride.svelte'
   import RichT from '../ui/RichT.svelte'
   import '../settings/settings.css'
@@ -173,7 +175,7 @@
     }
   })
 
-  // Той самий метод відображення, що в редакторі пресета Гардероба: голова — зона 8,8,8,8 у текстурі 64x64, збільшена до 52x52 без.
+  // Вирізає обличчя зі скіна (зона 8×8 у текстурі 64×64) і збільшує до 52×52 без згладжування.
   function cropSkinHead(dataUrl: string): Promise<string> {
     return new Promise((resolve, reject) => {
       const img = new Image()
@@ -849,6 +851,36 @@
 
   {#if packId}<PackServerLinkCard {packId} />{/if}
 
+  <SCard icon="ti-shield-lock" tone="green" title={t('pack.sandbox')}>
+    <div class="st-row">
+      <div class="st-row-text">
+        <div class="st-row-name">{t('st.k.sandboxMode')}</div>
+        <div class="st-row-hint">{t('st.k.sandboxMode.d')}</div>
+      </div>
+      <div class="st-row-ctl">
+        <StSelect value={cfg.sandboxModeOverride ?? ''} ariaLabel={t('st.k.sandboxMode')}
+          options={[
+            { value: '', label: t('java.provider.inherit') },
+            { value: 'never', label: t('st.o.sandboxMode.never') },
+            { value: 'unknown', label: t('st.o.sandboxMode.unknown') },
+            { value: 'always', label: t('st.o.sandboxMode.always') },
+          ]}
+          onchange={value => onUpdate('sandboxModeOverride', value as InstanceConfig['sandboxModeOverride'])} />
+      </div>
+    </div>
+    {#if (cfg.sandboxModeOverride || settings.sandboxMode || 'never') !== 'never'}
+      {@const net = cfg.sandboxNetworkOverride ?? settings.sandboxNetwork ?? true}
+      <div class="st-row sub">
+        <div class="st-row-text"><div class="st-row-name">{t('st.k.sandboxNetwork')}</div></div>
+        <div class="st-row-ctl">
+          <button type="button" class="st-switch" class:on={net} role="switch" aria-checked={net} aria-label={t('st.k.sandboxNetwork')}
+                  onclick={() => onUpdate('sandboxNetworkOverride', !net)}></button>
+        </div>
+      </div>
+      <SandboxFolders value={cfg.sandboxFoldersOverride ?? ''} onchange={(v) => onUpdate('sandboxFoldersOverride', v)} />
+    {/if}
+  </SCard>
+
   <SCard icon="ti-settings" tone="green" title={t('pack.game.options')} desc="">
     {#if optionsLoading && !optionsView}
       <div class="st-empty"><i class="ti ti-loader spin"></i></div>
@@ -884,6 +916,7 @@
         </div>
       </div>
     {/if}
+    {#if packId}<PackSyncRow {packId} />{/if}
   </SCard>
 
   {#if optionsView?.exists && Object.keys(opts).length > 0}

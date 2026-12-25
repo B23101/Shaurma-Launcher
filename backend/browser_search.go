@@ -197,7 +197,10 @@ func (a *App) BrowserSearchCurseForge(query, projectType, mcVersion, loader, cat
 	}
 
 	cfLoader := catalog.EffectiveLoader(projectType, loader)
-	extraLoaders := a.extraLoadersForPack(packID, loader)
+	var extraLoaders []string
+	if projectType != "plugin" { // у плагінів CurseForge немає позначок лоадера
+		extraLoaders = a.extraLoadersForPack(packID, loader)
+	}
 	entries, total, err := a.cfClient().SearchProjectsPage(smartQuery, projectType, mcVersion, cfLoader, sort, limit, offset, cfCategoryIDs)
 	if err != nil {
 		res.CFError = err.Error()

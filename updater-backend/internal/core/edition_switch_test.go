@@ -16,7 +16,7 @@ func TestOtherChannel(t *testing.T) {
 	}
 }
 
-// TestCleanupOtherEditionExe_RemovesOtherExe — сценарій із багу.
+// TestCleanupOtherEditionExe_RemovesOtherExe: exe іншої редакції видаляється.
 func TestCleanupOtherEditionExe_RemovesOtherExe(t *testing.T) {
 	dir := t.TempDir()
 

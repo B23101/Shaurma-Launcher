@@ -1,6 +1,7 @@
 package main
 
 import (
+	"shaurma-launcher-backend/internal/api"
 	"shaurma-launcher-backend/internal/export"
 	"shaurma-launcher-backend/internal/fsutil"
 	"shaurma-launcher-backend/internal/model"
@@ -12,6 +13,9 @@ import (
 // extraLoadersForPack повертає додаткові лоадери, які збірка packID приймає понад свій основний лоадер.
 func (a *App) extraLoadersForPack(packID, loader string) []string {
 	loader = strings.ToLower(loader)
+	if family := api.LoaderFamily(loader); packID != "" && len(family) > 1 {
+		return family[1:]
+	}
 	if packID == "" || (loader != "forge" && loader != "neoforge") {
 		return nil
 	}

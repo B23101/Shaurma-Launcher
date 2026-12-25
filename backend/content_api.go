@@ -1,6 +1,9 @@
 package main
 
 import (
+	"shaurma-launcher-backend/internal/custompack"
+	"shaurma-launcher-backend/internal/export"
+	"strconv"
 	"context"
 	"fmt"
 	"io"
@@ -13,6 +16,7 @@ import (
 	"shaurma-launcher-backend/internal/mods"
 	"shaurma-launcher-backend/internal/ttlcache"
 	"strings"
+	"sync"
 	"time"
 
 	"shaurma-launcher-backend/internal/fsutil"
@@ -60,6 +64,27 @@ func (a *App) instanceExists(packID string) bool {
 	dir := a.packDir(packID, "")
 	_, err := os.Stat(dir)
 	return err == nil
+}
+
+// CountContent — скільки файлів у теці контенту: список одразу займає своє місце, поки їхній вміст читається.
+func (a *App) CountContent(packID, contentDir string) int {
+	if !validContentDirs[contentDir] {
+		return 0
+	}
+	dir := a.instanceContentDir(packID, contentDir)
+	if contentDir == "mods" {
+		dir = a.instanceModsDir(packID)
+	}
+	entries, _ := os.ReadDir(dir)
+	n := 0
+	for _, e := range entries {
+		name := strings.TrimSuffix(strings.ToLower(e.Name()), ".disabled")
+		if strings.HasPrefix(name, ".") || contentDir == "mods" && !strings.HasSuffix(name, ".jar") {
+			continue
+		}
+		n++
+	}
+	return n
 }
 
 // ScanContentFiles повертає список встановленого контенту в теці .minecraft/<contentDir>/ збірки.
@@ -330,8 +355,7 @@ func (a *App) invalidateContentResolve(packID, contentDir, fileName string) {
 func (a *App) resolveContentEntry(packID, contentDir, fileName, mcVersion string) (contentResolveEntry, bool) {
 	res := contentResolveEntry{}
 	dir := a.instanceContentDir(packID, contentDir)
-	cleanName := strings.TrimSuffix(fileName, contentDisabledSuffix)
-	path := filepath.Join(dir, cleanName)
+	path := filepath.Join(dir, fileName)
 	if info, err := os.Stat(path); err != nil || info.IsDir() {
 		return res, false
 	}
@@ -345,8 +369,16 @@ func (a *App) resolveContentEntry(packID, contentDir, fileName, mcVersion string
 	}
 
 	v, err := a.modrinth.GetVersionByHash(sha1)
-	if err != nil || v == nil || v.ProjectID == "" {
+	if err != nil {
 		return res, false
+	}
+	if v == nil || v.ProjectID == "" {
+		if !a.resolveContentOnCurseForge(&res, path, mcVersion) {
+			return res, false
+		}
+		res.Sha1 = sha1
+		contentResolve.Set(key, res)
+		return res, true
 	}
 	res.Sha1 = sha1
 	res.ProjectID = v.ProjectID
@@ -356,7 +388,7 @@ func (a *App) resolveContentEntry(packID, contentDir, fileName, mcVersion string
 		normCur := modmatch.NormalizeDepName(res.Version)
 		normLat := modmatch.NormalizeDepName(latest.VersionNumber)
 		res.LatestVersion = latest.VersionNumber
-		res.HasUpdate = normLat != "" && normCur != "" && normLat != normCur
+		res.HasUpdate = normLat != "" && normCur != "" && normLat != normCur && latest.DatePublished > v.DatePublished
 	}
 	if p, perr := a.modrinth.GetProject(v.ProjectID); perr == nil && p != nil {
 		res.Author = p.Title
@@ -368,17 +400,50 @@ func (a *App) resolveContentEntry(packID, contentDir, fileName, mcVersion string
 	return res, true
 }
 
+// resolveContentOnCurseForge впізнає файл за відбитком CurseForge.
+func (a *App) resolveContentOnCurseForge(res *contentResolveEntry, path, mcVersion string) bool {
+	print, err := export.Murmur2Fingerprint(path)
+	if err != nil {
+		return false
+	}
+	client := a.cfClient()
+	found, err := client.ResolveFingerprints([]string{print})
+	m, ok := found[print]
+	if err != nil || !ok {
+		return false
+	}
+	res.Source, res.ProjectID, res.Version = "curseforge", strconv.Itoa(m.ProjectID), m.FileName
+	if projects, err := client.GetProjectsByIDs([]int{m.ProjectID}); err == nil {
+		if p, ok := projects[m.ProjectID]; ok {
+			res.Author, res.IconURL, res.Slug = p.Name, p.CFLogoURL(), p.Slug
+		}
+	}
+	if f, err := a.findCurseForgeFile(client, m.ProjectID, mcVersion, ""); err == nil && f != nil {
+		res.LatestVersion = f.FileName
+		res.HasUpdate = f.ID > m.FileID
+	}
+	return true
+}
+
 // RefreshContentUpdates сканує файли контенту в теці .minecraft/<contentDir>/ і підтягує для кожного з Modrinth версійні дані.
 func (a *App) RefreshContentUpdates(packID, contentDir, mcVersion string) ([]model.ContentFileEntry, error) {
 	files, err := a.ScanContentFiles(packID, contentDir)
 	if err != nil {
 		return nil, err
 	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
 	for i := range files {
 		if files[i].IsDir || contentDir == "mods" {
 			continue
 		}
-		if info, ok := a.resolveContentEntry(packID, contentDir, files[i].FileName, mcVersion); ok {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			info, ok := a.resolveContentEntry(packID, contentDir, files[i].FileName, mcVersion)
+			if !ok {
+				return
+			}
 			files[i].Sha1 = info.Sha1
 			files[i].ProjectID = info.ProjectID
 			files[i].Slug = info.Slug
@@ -388,8 +453,9 @@ func (a *App) RefreshContentUpdates(packID, contentDir, mcVersion string) ([]mod
 			files[i].HasUpdate = info.HasUpdate
 			files[i].Author = info.Author
 			files[i].IconURL = info.IconURL
-		}
+		})
 	}
+	wg.Wait()
 	return files, nil
 }
 
@@ -413,7 +479,12 @@ func (a *App) GetContentVersions(packID, contentDir, fileName, mcVersion string)
 	if !ok || res.ProjectID == "" {
 		return nil
 	}
-	opts, err := a.modrinth.AllVersionsFor(res.ProjectID, mcVersion, "")
+	var opts []model.ModVersionOption
+	if res.Source == "curseforge" {
+		opts, err = a.curseForgeVersionOptions(atoiOr0(res.ProjectID), mcVersion)
+	} else {
+		opts, err = a.modrinth.AllVersionsFor(res.ProjectID, mcVersion, "")
+	}
 	if err != nil {
 		return nil
 	}
@@ -428,6 +499,21 @@ func (a *App) GetContentVersions(packID, contentDir, fileName, mcVersion string)
 		}
 	}
 	return opts
+}
+
+func (a *App) curseForgeVersionOptions(projectID int, mcVersion string) ([]model.ModVersionOption, error) {
+	files, err := a.cfClient().GetModFiles(projectID, mcVersion, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.ModVersionOption, 0, len(files))
+	for _, f := range files {
+		out = append(out, model.ModVersionOption{
+			ID: strconv.Itoa(f.ID), Name: f.DisplayName, VersionNumber: f.FileName, VersionType: custompack.CFReleaseTypeName(f.ReleaseType),
+			URL: f.DownloadURL, Filename: f.FileName, DatePublished: f.FileDate, Sha1: f.SHA1(),
+		})
+	}
+	return out, nil
 }
 
 // InstallContentVersion завантажує обрану версію ресурсу і замінює нею поточний файл.
@@ -453,15 +539,11 @@ func (a *App) InstallContentVersion(packID, contentDir, fileName string, opt mod
 	if err := downloadModFile(opt.URL, tmp, opt.Sha1); err != nil {
 		return err
 	}
-	disabled := strings.HasSuffix(fileName, contentDisabledSuffix)
-	_ = os.Remove(filepath.Join(dir, fileName))
-	_ = os.Remove(filepath.Join(dir, strings.TrimSuffix(fileName, contentDisabledSuffix)))
 	newName := opt.Filename
-	if disabled {
-		newName = opt.Filename + contentDisabledSuffix
+	if strings.HasSuffix(fileName, contentDisabledSuffix) {
+		newName += contentDisabledSuffix
 	}
-	if err := os.Rename(tmp, filepath.Join(dir, newName)); err != nil {
-		os.Remove(tmp)
+	if err := swapContentFile(dir, tmp, fileName, newName); err != nil {
 		return err
 	}
 	a.invalidateContentResolve(packID, contentDir, newName)
@@ -472,6 +554,9 @@ func (a *App) InstallContentVersion(packID, contentDir, fileName string, opt mod
 // GetContentFileLink повертає URL сторінки ресурсу на Modrinth (для «Скопіювати посилання» у контекстному меню).
 func (a *App) GetContentFileLink(packID, contentDir, fileName, mcVersion string) string {
 	if info, ok := a.resolveContentEntry(packID, contentDir, fileName, mcVersion); ok {
+		if info.Source == "curseforge" {
+			return modmatch.PageURLWithType("curseforge", info.Slug, info.ProjectID, contentProjectType(contentDir))
+		}
 		if info.Source == "modrinth" && info.ProjectID != "" {
 			if info.Slug != "" {
 				return "https://modrinth.com/" + contentProjectType(contentDir) + "/" + info.Slug
@@ -484,11 +569,15 @@ func (a *App) GetContentFileLink(packID, contentDir, fileName, mcVersion string)
 
 // GetContentProjectRef finds the catalog project of an installed content file, so its name can open the project page
 // even before the background update check has resolved it.
-func (a *App) GetContentProjectRef(packID, contentDir, fileName, mcVersion string) ModProjectRef {
+func (a *App) GetContentProjectRef(packID, contentDir, fileName, mcVersion string) (ModProjectRef, error) {
 	if info, ok := a.resolveContentEntry(packID, contentDir, fileName, mcVersion); ok && info.ProjectID != "" {
-		return ModProjectRef{Source: info.Source, ProjectID: info.ProjectID}
+		return ModProjectRef{Source: info.Source, ProjectID: info.ProjectID}, nil
 	}
-	return ModProjectRef{}
+	path := filepath.Join(a.instanceContentDir(packID, contentDir), fileName)
+	if info, err := os.Stat(path); err != nil || info.IsDir() {
+		return ModProjectRef{}, nil
+	}
+	return a.exactModRef(path, "")
 }
 
 // contentProjectType — Modrinth-тип проєкту для теки контенту.

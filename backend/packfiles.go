@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 type PackFileEntry = FileEntry
@@ -16,7 +15,7 @@ func (a *App) packGameDir(packID string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("кастомну збірку не знайдено: %s", packID)
 	}
-	return filepath.Join(a.cfg.GetSettings().InstanceDir, cp.ID, ".minecraft"), nil
+	return a.gameDir(cp.ID), nil
 }
 
 // ListPackFiles повертає вміст теки .minecraft збірки (теки перші, потім файли за алфавітом).

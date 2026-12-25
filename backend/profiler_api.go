@@ -13,7 +13,7 @@ import (
 	"shaurma-launcher-backend/internal/crashguard"
 )
 
-// Профілювання запущеної гри зовнішніми інструментами (як «Зовнішні інструменти» в Prism):
+// Профілювання запущеної гри зовнішніми інструментами:
 // VisualVM (--openpid) і JProfiler (bin/jpenable під'єднує агента до процесу гри).
 
 const jprofilerPort = 8849

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 
 	"shaurma-launcher-backend/internal/auth"
 	"shaurma-launcher-backend/internal/model"
+	"shaurma-launcher-backend/internal/outage"
 	"shaurma-launcher-backend/internal/safedel"
 	"shaurma-launcher-backend/internal/shaurmaid"
 	"shaurma-launcher-backend/internal/social"
@@ -143,7 +145,7 @@ func (a *App) shaurmaRequest(launcherID, method, path string, body []byte) (*htt
 	}
 	resp, err := do(sess.AccessToken)
 	if err != nil {
-		return nil, errors.New("social:network")
+		return nil, social.OutageError(outage.OfRequest(err))
 	}
 	if resp.StatusCode != http.StatusUnauthorized {
 		return resp, nil
@@ -156,7 +158,7 @@ func (a *App) shaurmaRequest(launcherID, method, path string, body []byte) (*htt
 	}
 	resp, err = do(sess.AccessToken)
 	if err != nil {
-		return nil, errors.New("social:network")
+		return nil, social.OutageError(outage.OfRequest(err))
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		// Токен щойно виданий сервером, а він знову 401: це збій сервера (напр. немає доступу до БД), а не вихід з акаунта.
@@ -186,7 +188,23 @@ func shaurmaSessionErr(err error) error {
 	case errors.Is(err, shaurmaid.ErrWrongDevice):
 		return social.ErrWrongDevice
 	}
-	return errors.New("social:network")
+	var refusal *shaurmaid.APIError
+	if !errors.As(err, &refusal) {
+		return social.OutageError(outage.OfRequest(err))
+	}
+	if code, failed := serverOutage(refusal); failed {
+		return social.OutageError(code)
+	}
+	if refusal.Status == http.StatusTooManyRequests {
+		return &social.APIError{Status: refusal.Status, Code: "rate_limited"}
+	}
+	return &social.APIError{Status: refusal.Status, Code: "unknown"}
+}
+
+// serverOutage — чи відмовив сервер через власний збій, а не через запит гравця.
+func serverOutage(e *shaurmaid.APIError) (outage.Code, bool) {
+	body, _ := json.Marshal(map[string]string{"error": e.Code})
+	return outage.OfResponse(e.Status, body)
 }
 
 func (a *App) shaurmaToken(launcherID string) (string, error) {
@@ -261,7 +279,7 @@ func (a *App) shaurmaRegisterOpts(acc model.Account, nickname, provider string) 
 	return opts
 }
 
-// registerShaurma — спільна частина ручного.
+// registerShaurma створює акаунт Шаурми для акаунта лаунчера через вхід обраного провайдера.
 func (a *App) registerShaurma(acc model.Account, nickname, provider string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	oidcMu.Lock()
@@ -477,15 +495,16 @@ func (a *App) shaurmaUserError(err error) error {
 			return errors.New("годинник на комп'ютері йде неправильно — виправте дату й час")
 		case "replay":
 			return errors.New("повторний запит — спробуйте ще раз")
-		case "storage_error", "internal":
-			return fmt.Errorf("помилка бази даних на сервері Шаурми (%s)", ae.Code)
+		}
+		if code, failed := serverOutage(ae); failed {
+			return errors.New(code.Text())
 		}
 		if ae.Code == "" {
 			return fmt.Errorf("сервер відхилив запит (HTTP %d, без коду)", ae.Status)
 		}
 		return fmt.Errorf("сервер відхилив запит (HTTP %d, %s)", ae.Status, ae.Code)
 	}
-	return fmt.Errorf("немає зв'язку з сервером Шаурми: %v", err)
+	return errors.New(outage.OfRequest(err).Text())
 }
 
 // socialDirFor — тека даних комірки (ключі E2E чату).
@@ -714,7 +733,7 @@ func (a *App) GetShaurmaProfile() ShaurmaProfile {
 
 var legacyPurgeOnce sync.Once
 
-// purgeLegacyAccountData прибирає залишки старої системи (спільна Google-сесія, ms-сесії, спільні ключі E2E).
+// purgeLegacyAccountData прибирає файли акаунтів, які лаунчер не використовує.
 func (a *App) purgeLegacyAccountData() {
 	legacyPurgeOnce.Do(func() {
 		base := filepath.Join(a.cfg.Dir(), ".shaurma")

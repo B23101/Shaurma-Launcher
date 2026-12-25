@@ -230,8 +230,8 @@ func TestAIAgentPerCategoryGating(t *testing.T) {
 func TestAIAgentLegacyAllowWriteAndPresets(t *testing.T) {
 	legacy := aiAgentState{AllowWrite: true}
 	for _, c := range aiPermOrder {
-		if !legacy.allows(c) {
-			t.Fatalf("legacy allowWrite має відкривати %s", c)
+		if legacy.allows(c) != (c != "worlds") { // світи — лише окремим вибором
+			t.Fatalf("legacy allowWrite: неочікуваний дозвіл %s", c)
 		}
 	}
 	if (aiAgentState{}).allows("mods") || (aiAgentState{AllowWrite: true}).allows("") {

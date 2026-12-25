@@ -13,7 +13,7 @@ type AIPermCategory struct {
 }
 
 // aiPermOrder — порядок категорій у UI.
-var aiPermOrder = []string{"mods", "buildSettings", "create", "deleteOwn", "style", "launch", "snapshots", "servers", "launcherSettings", "gameControl"}
+var aiPermOrder = []string{"mods", "buildSettings", "create", "deleteOwn", "style", "launch", "snapshots", "worlds", "servers", "launcherSettings", "gameControl"}
 
 // aiPresets — готові набори прав.
 var aiPresets = map[string][]string{
@@ -37,10 +37,14 @@ var aiToolCat = map[string]string{
 	"set_build_style":         "style", "sort_builds": "style", "set_build_order": "style", "set_build_folder": "style", "dissolve_build_folder": "style",
 	"launch_build": "launch", "stop_build": "launch", "start_world_test": "launch",
 	"create_world_snapshot": "snapshots", "backup_server_world": "snapshots",
+	"make_world_copy": "snapshots", "restore_world_copy": "snapshots", "set_world_autobackup": "snapshots",
+	"set_world_settings": "worlds", "set_world_player": "worlds", "replace_world_blocks": "worlds", "undo_world_edit": "worlds",
+	"create_variant": "create", "sync_variant": "mods", "set_inherited_mod": "mods", "set_variant_rule": "mods",
+	"enable_build_sandbox": "buildSettings",
 	"start_server": "servers", "duplicate_server": "servers", "stop_server": "servers", "server_command": "servers", "create_server": "servers",
 	"set_server_config": "servers", "set_server_properties": "servers", "install_server_content": "servers",
 	"write_server_config_file": "servers", "update_server_content": "servers", "toggle_server_content": "servers", "create_server_for_build": "servers", "network_save_members": "servers", "network_save_settings": "servers",
-	"network_repair": "servers", "network_start": "servers", "network_stop": "servers",
+	"network_repair": "servers", "network_save_routing": "servers", "network_start": "servers", "network_stop": "servers",
 	"game_status": "gameControl", "game_screenshot": "gameControl", "game_key": "gameControl", "game_mouse_move": "gameControl",
 	"game_mouse_click": "gameControl", "game_scroll": "gameControl", "game_type": "gameControl", "game_chat": "gameControl", "update_game_agent": "gameControl",
 	"set_launcher_setting": "launcherSettings", "set_global_jvm_args": "launcherSettings", "ensure_java": "launcherSettings",
@@ -60,7 +64,7 @@ func (s aiAgentState) allows(cat string) bool {
 		return true
 	}
 	if s.Perms == nil {
-		return s.AllowWrite
+		return s.AllowWrite && cat != "worlds" // світи дозволяють лише окремим вибором
 	}
 	return s.Perms[cat]
 }
@@ -100,6 +104,8 @@ func aiPermLabel(cat string) string {
 		return "Запуск і тести"
 	case "snapshots":
 		return "Знімки світів і бекапи"
+	case "worlds":
+		return "Зміни у світах"
 	case "servers":
 		return "Сервери й проксі"
 	case "launcherSettings":

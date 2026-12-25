@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import { t } from '../i18n.svelte'
@@ -114,7 +115,7 @@
     }
   }
 
-  // Лоадер без версій для цієї MC зникає з сітки; якщо зник поточний — перемикаємось на вільний (Vanilla, як «None» у Prism CustomPage).
+  // Лоадер без версій для цієї MC зникає з сітки; якщо зник поточний — перемикаємось на вільний (Vanilla).
   async function loadLoaderAvailability() {
     if (!mcVersion) return
     try {
@@ -351,7 +352,7 @@
         </div>
 
         {#if loadingCfg}
-          <div class="row"><div class="rl-sub"><i class="ti ti-loader spin"></i> {t('pack.basic.loading')}</div></div>
+          <SkeletonRows count={4} height={56} icon={0} label={t('pack.basic.loading')} />
         {:else}
           <div class="row col">
             <div class="rl-name">{t('createPack.name')}</div>

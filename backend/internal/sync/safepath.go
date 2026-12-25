@@ -204,5 +204,3 @@ func vetZipEntries(files []*zip.File) error {
 	}
 	return nil
 }
-
-func IsBlockedExecutable(name string) bool { return isBlockedEntry(name) }

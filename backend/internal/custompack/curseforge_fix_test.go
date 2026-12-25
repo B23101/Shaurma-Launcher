@@ -44,7 +44,7 @@ func TestCurseForgeGetProjectDetailFallsBackToDescriptionEndpoint(t *testing.T) 
 	}
 }
 
-// баг 8: /mods/{id} віддає лише короткий анонс (2 речення) у description.
+// /mods/{id} віддає лише короткий анонс (2 речення) у description.
 func TestCurseForgeGetProjectDetailPrefersFullDescription(t *testing.T) {
 	var descHits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

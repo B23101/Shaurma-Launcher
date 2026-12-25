@@ -103,7 +103,7 @@ func (pf PackFile) HasWorkingSource() bool {
 	return workingModrinth(pf.Modrinth) || workingCurseForge(pf.CurseForge)
 }
 
-// planFiles — етапи 2-4.
+// planFiles вирішує для кожного файлу: посилання на каталог чи сам файл в архіві.
 func planFiles(ctx context.Context, cands []candidate, rs resolverSet, progress func(done int, name string)) []plannedFile {
 	if ctx == nil {
 		ctx = context.Background()

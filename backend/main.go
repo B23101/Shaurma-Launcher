@@ -67,6 +67,7 @@ func backend_init(configJSON *C.char, callbacks unsafe.Pointer) (result C.int) {
 
 	setBridgeCallbacks(callbacks)
 
+	leaveCoresForUI()
 	appInstance = NewApp()
 	appValue = reflect.ValueOf(appInstance)
 	if err := appInstance.serviceStartup(); err != nil {
@@ -220,6 +221,7 @@ func (a *App) handleShellEvent(event, dataJSON string) string {
 				p.PackID = pid
 			}
 		}
+		p.World = decodeWorldArg(p.World)
 		if p.PackID != "" {
 			p.Mode = a.decideShortcutMode()
 			if p.Mode == shortcutModeWindow {
@@ -245,6 +247,16 @@ func (a *App) handleShellEvent(event, dataJSON string) string {
 		if path != "" {
 			setPendingPackImportFile(path)
 			a.emit("packfile:open", path)
+		}
+		return ""
+	case event == "launch:link":
+		var ll struct {
+			URL string `json:"url"`
+		}
+		if err := json.Unmarshal([]byte(dataJSON), &ll); err == nil && ll.URL != "" {
+			setPendingLaunchLink(ll.URL)
+			a.emit("launch:link", nil)
+			a.FocusMainWindow()
 		}
 		return ""
 	case event == "friend:open":

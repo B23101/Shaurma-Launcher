@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"shaurma-launcher-backend/internal/launchlog"
+	"shaurma-launcher-backend/internal/outage"
 )
 
 const lobbyUserAgent = "ShaurmaLauncher/2.0 (+p2p)"
@@ -215,7 +216,10 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 
 	resp, err := c.doWithRetry(req)
 	if err != nil {
-		wrapped := fmt.Errorf("p2p: запит до lobby: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err() // скасували ми самі, зв'язок тут ні до чого
+		}
+		wrapped := &noAnswerError{code: outage.OfRequest(err), cause: err}
 		launchlog.Error(compLobby, "[%s] ✗ %s %s: ПОМИЛКА ЗАПИТУ за %s: %v | %s  ⇒ %s",
 			rid, method, path, sw, err, tm, explainLobbyErr(wrapped))
 		return wrapped
@@ -224,6 +228,9 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 	data, _ := io.ReadAll(resp.Body)
 	checkClockSkew(resp.Header, rid)
 
+	if code, failed := outage.OfResponse(resp.StatusCode, data); failed {
+		return lobbyOutage(resp, data, code, rid, c.baseURL)
+	}
 	if resp.StatusCode >= 300 {
 		var apiErr struct {
 			Error        string `json:"error"`
@@ -249,8 +256,6 @@ func (c *LobbyClient) doJSONH(ctx context.Context, method, path string, hdr map[
 			} else {
 				text = "p2p: забагато спроб, зачекайте кілька хвилин і спробуйте ще раз"
 			}
-		case apiErr.Error == "p2p_not_configured":
-			text = "p2p: «LAN через інтернет» не налаштований на сервері — " + msg
 		case msg != "":
 			text = fmt.Sprintf("p2p: %s (HTTP %d)", msg, resp.StatusCode)
 		default:

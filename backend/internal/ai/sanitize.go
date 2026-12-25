@@ -41,6 +41,10 @@ func SanitizeCrashContext(cc CrashContext) CrashContext {
 	for i, m := range cc.Mods {
 		out.Mods[i] = Sanitize(m, priv)
 	}
+	out.Findings = make([]string, len(cc.Findings))
+	for i, f := range cc.Findings {
+		out.Findings[i] = Sanitize(f, priv)
+	}
 	out.Private = nil
 	return out
 }

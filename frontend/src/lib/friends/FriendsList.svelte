@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fitMenu } from '../ui/dropdown'
   import { tip as launcherTip } from './tooltip'
 
   import { useFriendsStore } from './FriendsStore.svelte'
@@ -80,7 +81,7 @@
         <i class="ti ti-plus"></i>
       </button>
       {#if menuOpen}
-        <div class="fl-menu" role="menu">
+        <div use:fitMenu class="fl-menu" role="menu">
           <button class="fl-mi" role="menuitem" onclick={() => { menuOpen = false; onAdd() }}><i class="ti ti-user-plus"></i><span>{t('friends.addFriend')}</span></button>
           {#if gs.enabled}
             <button class="fl-mi" role="menuitem" onclick={() => { menuOpen = false; onCreateGroup() }}><i class="ti ti-users-plus"></i><span>{t('groups.new')}</span></button>

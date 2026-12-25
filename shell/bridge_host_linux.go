@@ -5,6 +5,7 @@ package main
 /*
 #cgo LDFLAGS: -ldl
 #include <dlfcn.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include "bridge.h"
 
@@ -53,6 +54,11 @@ static void call_backend_shutdown(void *fn) {
 static void call_backend_free(void *fn, char *s) {
     backend_free_fn f = (backend_free_fn)fn;
     f(s);
+}
+
+// Адреса C-пам'яті, що зберігалась у Go як число, перетворюється на вказівник тут.
+static void free_address(uintptr_t p) {
+    free((void *)p);
 }
 */
 import "C"
@@ -147,7 +153,7 @@ func allocCString(s string) uintptr {
 // freeCString звільняє пам'ять, виділену allocCString (free).
 func freeCString(p uintptr) {
 	if p != 0 {
-		C.free(unsafe.Pointer(p))
+		C.free_address(C.uintptr_t(p))
 	}
 }
 

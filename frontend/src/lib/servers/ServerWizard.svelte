@@ -15,6 +15,7 @@
   import MigrationPanel from '../packs/MigrationPanel.svelte'
   import ServerCard from './components/ServerCard.svelte'
   import ServerBanner from './components/ServerBanner.svelte'
+  import CloudPick from '../cloud/CloudPick.svelte'
   import { ModMigrationFlow } from '../packs/modMigrationFlow.svelte'
   import { serverModTarget } from '../packs/modTarget'
   import type { MCVersionEntry, NewServerRequest, CoreDetectResult, ServerView, ServerFolderCheck, NetworkFolderInfo } from '../types'
@@ -26,12 +27,14 @@
   import papermcIcon from '../../assets/images/papermc.svg'
   import purpurIcon from '../../assets/images/purpur.png'
 
-  let { onclose, onCreated } = $props<{
+  let { onclose, onCreated, initialTab = 'create' } = $props<{
+    initialTab?: 'create' | 'cloud'
     onclose: () => void
     onCreated: (id: string, launchNow: boolean) => void
   }>()
 
-  let tab = $state<'create' | 'folder'>('create')
+  // svelte-ignore state_referenced_locally
+  let tab = $state<'create' | 'folder' | 'cloud'>(initialTab)
   let submitting = $state(false)
 
   let serverType = $state<'mc' | 'proxy'>('mc')
@@ -676,11 +679,16 @@
     <button class="tab-btn" class:active={tab === 'folder'} onclick={() => tab = 'folder'}>
       <i class="ti ti-folder-open"></i> Додати з папки
     </button>
+    <button class="tab-btn" class:active={tab === 'cloud'} onclick={() => tab = 'cloud'}>
+      <i class="ti ti-cloud"></i> {t('cloud.fromCloud')}
+    </button>
   </div>
 
   {#key tab}
   <div class="create-form">
-  {#if tab === 'create'}
+  {#if tab === 'cloud'}
+    <CloudPick kind="server" />
+  {:else if tab === 'create'}
   <div class="create-grid">
     <div>
       <div class="card">
@@ -1115,6 +1123,7 @@
 
 <div class="create-footer">
   <button class="btn btn-ghost" onclick={onclose}><i class="ti ti-x"></i> {t('cancel')}</button>
+  {#if tab !== 'cloud'}
   <button
     class="btn btn-primary"
     disabled={submitting || (tab === 'folder' && !detected) || (tab === 'create' && (!validProperties || (!!folderCheck && !folderCheck.free)))}
@@ -1123,6 +1132,7 @@
     <i class="ti {submitting ? 'ti-loader spin' : 'ti-check'}"></i>
     {submitting ? 'Створення…' : tab === 'folder' ? 'Додати сервер' : serverType === 'proxy' ? 'Створити проксі' : 'Створити сервер'}
   </button>
+  {/if}
 </div>
 
 {#if eulaModal || folderEulaModal}

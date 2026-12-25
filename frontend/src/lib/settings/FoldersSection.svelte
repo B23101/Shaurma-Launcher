@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import { untrack } from 'svelte'
@@ -81,7 +82,7 @@
     </button>
   {/snippet}
   {#if loading && shortcuts === null}
-    <div class="st-empty"><i class="ti ti-loader-2 spin"></i><span>{t('loading')}</span></div>
+    <SkeletonRows count={4} height={56} />
   {:else if shortcuts === null}
     <div class="st-empty"><i class="ti ti-alert-circle"></i><span>{t('error.unknown')}</span></div>
   {:else if shortcuts.length === 0}

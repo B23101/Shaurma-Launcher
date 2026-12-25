@@ -11,6 +11,7 @@
   import ExportTreeNode, { type ExportTreeNodeData } from './ExportTreeNode.svelte'
   import PresetIconPicker from '../ui/PresetIconPicker.svelte'
   import { packAsset } from './packAssets.svelte'
+  import { cloudJob } from '../cloud/cloudStore.svelte'
   import type { ExportCandidate, DuplicatePackResult, DuplicateProgress } from '../types'
 
   let {
@@ -31,6 +32,7 @@
     onDone?: (newPackId: string) => void
   } = $props()
 
+  const cloudBusy = $derived(!!cloudJob(packId))
   const colorPresets = ['#ff8a00', '#7b4dff', '#10b981', '#3b82f6', '#ef4444']
 
   let candidates = $state<ExportCandidate[]>([])
@@ -521,8 +523,9 @@
       </div>
 
     {#snippet footer()}
+      {#if cloudBusy}<span class="dup-wait" role="status"><i class="ti ti-loader spin"></i> {t('cloud.packBusy')}</span>{/if}
       <button class="btn btn-ghost" onclick={() => onClose()}>{t('export.cancelBtn')}</button>
-      <button class="dup-cta" onclick={startDuplicate} disabled={!canDuplicate}>
+      <button class="dup-cta" onclick={startDuplicate} disabled={!canDuplicate || cloudBusy}>
         <i class="ti ti-copy"></i> {t('duplicate.duplicateBtn')}
       </button>
     {/snippet}
@@ -530,6 +533,7 @@
 {/if}
 
 <style>
+  .dup-wait { margin-right: auto; font-size: 12.5px; color: var(--yellow); }
   .dup-body {
     flex: 1; min-height: 0; display: grid;
     grid-template-columns: 1.2fr 1fr; grid-template-rows: minmax(0, 1fr);

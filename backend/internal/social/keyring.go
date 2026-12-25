@@ -176,7 +176,7 @@ func (r ringKey) entry() keyringEntry {
 		SecretKey: b64StdEncode(r.sec[:]), CreatedAt: r.created}
 }
 
-// orderKeys: [0] — поточний (ним шифруємо), далі server за спаданням версії, потім legacy.
+// orderKeys: [0] — поточний, далі server за спаданням версії, потім legacy.
 func orderKeys(keys []ringKey, current int) []ringKey {
 	out := append([]ringKey(nil), keys...)
 	sort.SliceStable(out, func(i, j int) bool {

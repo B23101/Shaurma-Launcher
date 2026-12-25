@@ -27,7 +27,7 @@
     onoffer = null,
   }: {
     items: BpItem[]
-    // A на картці: сторінка збірки (або тека). Запускають уже там, як у Steam.
+    // A на картці: сторінка збірки (або тека). Запускають уже там.
     onopen: (it: BpItem) => void
     onmenu: (e: MouseEvent, it: BpItem) => void
     oncreate: () => void

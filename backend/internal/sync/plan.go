@@ -23,6 +23,7 @@ type Task struct {
 	SizeBytes   int64
 	UpdatedAt   string
 	ManifestKey string
+	OnlyMissing bool // з архіву теки — лише файли, яких у гравця немає
 }
 
 type QueueKind string
@@ -69,7 +70,7 @@ func buildPlanWithModsAndWhitelist(manifest *PackManifest, state *InstallState, 
 		}
 		rec, hasRec := state.Files[hm.FileName]
 
-		needsCheck := !hasRec || isNewer(hm.UpdatedAt, rec.UpdatedAt) || !localExists(destRel)
+		needsCheck := hm.needed(rec, hasRec, localExists(destRel))
 		if !needsCheck {
 			continue
 		}
@@ -133,7 +134,7 @@ func buildPlanWithModsAndWhitelist(manifest *PackManifest, state *InstallState, 
 	}
 
 	for _, omf := range manifest.OnMissingFiles {
-		if localExists(omf.LocalPath) {
+		if localExists(omf.LocalPath) || omf.First && state.InstalledOnMissing[omf.LocalPath] {
 			continue
 		}
 		plan.OnMissingTasks = append(plan.OnMissingTasks, Task{
@@ -147,7 +148,10 @@ func buildPlanWithModsAndWhitelist(manifest *PackManifest, state *InstallState, 
 	}
 
 	for _, omf := range manifest.OnMissingFolders {
-		if localExists(omf.LocalPath) {
+		exists := localExists(omf.LocalPath)
+		rec := state.Files[omf.Path]
+		done := omf.First && (exists || state.InstalledOnMissing[omf.LocalPath])
+		if done || exists && strings.EqualFold(rec.SHA, omf.SHA256) { // та сама версія теки вже розкладена
 			plan.SkippedOnMissingFolders = append(plan.SkippedOnMissingFolders, omf.LocalPath)
 			continue
 		}
@@ -160,6 +164,7 @@ func buildPlanWithModsAndWhitelist(manifest *PackManifest, state *InstallState, 
 			SHA256:      omf.SHA256,
 			SizeBytes:   omf.FileSize,
 			ManifestKey: omf.Path,
+			OnlyMissing: true,
 		})
 		plan.TotalBytes += omf.FileSize
 	}

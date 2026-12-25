@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"shaurma-launcher-backend/internal/safedel"
 	shsync "shaurma-launcher-backend/internal/sync"
+	"shaurma-launcher-backend/internal/worldparts"
 	"strings"
 )
 
@@ -85,6 +86,42 @@ func uniqueWorldName(serverDir, base string) string {
 	}
 }
 
+// withoutParts прибирає теки world_nether і world_the_end, якщо поруч є сам world: це один світ Paper.
+func withoutParts(roots []string, end string) []string {
+	have := map[string]bool{}
+	for _, r := range roots {
+		have[r] = true
+	}
+	var out []string
+	for _, r := range roots {
+		part := false
+		for _, p := range worldparts.Parts {
+			if base, ok := strings.CutSuffix(strings.TrimSuffix(r, end), p.Suffix); ok && base != "" && have[base+end] {
+				part = true
+			}
+		}
+		if !part {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// zipWorldPath — куди у світі ляже запис архіву. Виміри Paper повертаються у звичайні теки DIM-1 і DIM1:
+// так світ відкриє і гра, і будь-який сервер (Paper сам розкладе їх назад).
+func zipWorldPath(prefix, name string) (string, bool) {
+	if rel, ok := strings.CutPrefix(name, prefix); ok {
+		return rel, true
+	}
+	base := strings.TrimSuffix(prefix, "/")
+	for _, p := range worldparts.Parts {
+		if rel, ok := strings.CutPrefix(name, base+p.Suffix+"/"); ok && base != "" && strings.HasPrefix(rel, p.Dim+"/") {
+			return rel, true
+		}
+	}
+	return "", false
+}
+
 // findWorldRootInZip повертає префікс кореня світу всередині архіву ("" або "dir/sub/").
 func findWorldRootInZip(files []*zip.File) (string, error) {
 	best, bestDepth := "", -1
@@ -114,6 +151,10 @@ func findWorldRootInZip(files []*zip.File) (string, error) {
 	if bestDepth == -1 {
 		return "", fmt.Errorf("в архіві не знайдено level.dat — це не світ Minecraft (Java)")
 	}
+	tied = withoutParts(tied, "/")
+	if len(tied) == 1 {
+		best = tied[0]
+	}
 	if len(tied) > 1 {
 		return "", fmt.Errorf("в архіві кілька світів (%s) — залиште один", strings.Join(tied, ", "))
 	}
@@ -142,6 +183,7 @@ func findWorldRootInDir(root string) (string, error) {
 				}
 			}
 		}
+		found = withoutParts(found, "")
 		if len(found) == 1 {
 			return found[0], nil
 		}
@@ -173,6 +215,13 @@ func PreviewWorldImport(serverDir, srcPath string) (WorldImportPreview, error) {
 		if err != nil {
 			return pv, err
 		}
+		for _, part := range worldparts.Companions(filepath.Dir(root), filepath.Base(root)) {
+			n, size, err := measureTree(filepath.Join(filepath.Dir(root), part))
+			if err != nil {
+				return pv, err
+			}
+			files, bytes = files+n, bytes+size
+		}
 		pv.Kind, pv.Files, pv.SizeMB = "folder", files, float64(bytes)/(1024*1024)
 		if rel != "." {
 			pv.LevelPath = filepath.ToSlash(rel)
@@ -195,7 +244,7 @@ func PreviewWorldImport(serverDir, srcPath string) (WorldImportPreview, error) {
 		var bytes uint64
 		for _, f := range r.File {
 			name := strings.ReplaceAll(f.Name, "\\", "/")
-			if f.FileInfo().IsDir() || !strings.HasPrefix(name, prefix) || strings.HasPrefix(name, "__MACOSX/") || path.Base(name) == "session.lock" {
+			if _, ok := zipWorldPath(prefix, name); !ok || f.FileInfo().IsDir() || strings.HasPrefix(name, "__MACOSX/") || path.Base(name) == "session.lock" {
 				continue
 			}
 			files++
@@ -250,7 +299,7 @@ func ImportWorld(serverDir, srcPath, name string, onProgress func(done, total in
 		return WorldInfo{}, err
 	}
 	if _, err := os.Lstat(dest); err == nil {
-		return WorldInfo{}, fmt.Errorf("світ або тека «%s» уже існує на сервері", name)
+		return WorldInfo{}, fmt.Errorf("світ або тека «%s» уже існує", name)
 	}
 	if _, err := PreviewWorldImport(serverDir, srcPath); err != nil {
 		return WorldInfo{}, err
@@ -273,9 +322,19 @@ func ImportWorld(serverDir, srcPath, name string, onProgress func(done, total in
 		if err != nil {
 			return WorldInfo{}, err
 		}
-		err = copyWorldTree(filepath.Join(srcPath, rel), stagedWorld, onProgress)
-		if err != nil {
+		src := filepath.Join(srcPath, rel)
+		if err := copyWorldTree(src, stagedWorld, onProgress); err != nil {
 			return WorldInfo{}, fmt.Errorf("копіювання: %w", err)
+		}
+		for _, part := range worldparts.Companions(filepath.Dir(src), filepath.Base(src)) {
+			p, _ := worldparts.Belongs(filepath.Base(src), part)
+			dst := filepath.Join(stagedWorld, p.Dim)
+			if _, err := os.Lstat(dst); err == nil {
+				continue
+			}
+			if err := copyWorldTree(filepath.Join(filepath.Dir(src), part, p.Dim), dst, onProgress); err != nil {
+				return WorldInfo{}, fmt.Errorf("копіювання: %w", err)
+			}
 		}
 	} else {
 		if err := extractWorldZip(srcPath, stagedWorld, onProgress); err != nil {
@@ -294,7 +353,7 @@ func ImportWorld(serverDir, srcPath, name string, onProgress func(done, total in
 		Name:     name,
 		Path:     dest,
 		SizeMB:   dirSizeMB(dest),
-		Modified: dirModTime(dest),
+		Modified: worldModTime(dest),
 	}, nil
 }
 
@@ -352,10 +411,10 @@ func extractWorldZip(zipPath, dstRoot string, onProgress func(done, total int)) 
 	var written uint64
 	for _, f := range r.File {
 		name := strings.ReplaceAll(f.Name, "\\", "/")
-		if !strings.HasPrefix(name, prefix) || strings.HasPrefix(name, "__MACOSX/") {
+		rel, ok := zipWorldPath(prefix, name)
+		if !ok || strings.HasPrefix(name, "__MACOSX/") {
 			continue
 		}
-		rel := strings.TrimPrefix(name, prefix)
 		if rel == "" || path.Base(rel) == "session.lock" {
 			continue
 		}
@@ -390,7 +449,8 @@ func extractWorldZip(zipPath, dstRoot string, onProgress func(done, total int)) 
 	}
 	for _, f := range entries {
 		name := strings.ReplaceAll(f.Name, "\\", "/")
-		rel := filepath.FromSlash(strings.TrimPrefix(name, prefix))
+		rel, _ := zipWorldPath(prefix, name)
+		rel = filepath.FromSlash(rel)
 		if f.FileInfo().IsDir() {
 			if err := root.MkdirAll(rel, 0755); err != nil {
 				return err
@@ -428,3 +488,6 @@ func extractWorldZip(zipPath, dstRoot string, onProgress func(done, total int)) 
 	}
 	return nil
 }
+
+// FreeWorldName — безпечна назва теки світу, якої в root ще немає.
+func FreeWorldName(root, title string) string { return uniqueWorldName(root, sanitizeWorldName(title)) }

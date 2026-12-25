@@ -12,7 +12,7 @@ import (
 	"shaurma-launcher-backend/internal/custompack"
 )
 
-// legacyCustomPack — запис custom-packs.json старого лаунчера (Java-формат CustomPackMetadata).
+// legacyCustomPack — запис custom-packs.json у форматі CustomPackMetadata.
 type legacyCustomPack struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
@@ -31,7 +31,7 @@ type legacyCustomPack struct {
 	CustomDir     string   `json:"custom_dir"`
 }
 
-// legacyCustomPacksFile знаходить custom-packs.json старого лаунчера.
+// legacyCustomPacksFile знаходить custom-packs.json у форматі CustomPackMetadata.
 func legacyCustomPacksFile(cfgDir string) string {
 	var paths []string
 	if appdata := os.Getenv("APPDATA"); appdata != "" {
@@ -51,7 +51,7 @@ func legacyCustomPacksFile(cfgDir string) string {
 	return ""
 }
 
-// importLegacyCustomPacks переносить кастомні збірки зі старого лаунчера у новий.
+// importLegacyCustomPacks переносить збірки з такого файлу.
 func (a *App) importLegacyCustomPacks() (int, error) {
 	if a.customPacks == nil || a.buildsReg == nil {
 		return 0, nil
@@ -144,7 +144,7 @@ func (a *App) importLegacyCustomPacks() (int, error) {
 	return imported, nil
 }
 
-// legacyMarkMigrated перейменовує старий custom-packs.json у custom-packs.json.migrated.
+// legacyMarkMigrated перейменовує перенесений файл на custom-packs.json.migrated.
 func legacyMarkMigrated(path string) bool {
 	if path == "" {
 		return false
@@ -155,7 +155,7 @@ func legacyMarkMigrated(path string) bool {
 	return os.Rename(path, path+".migrated") == nil
 }
 
-// parseLegacyTime розбирає ISO-час старого лаунчера (java.time.Instant).
+// parseLegacyTime розбирає ISO-час (java.time.Instant).
 func parseLegacyTime(s string) time.Time {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -167,7 +167,7 @@ func parseLegacyTime(s string) time.Time {
 	return time.Now()
 }
 
-// parseLegacyRAM перетворює рядок RAM старого лаунчера ("4G", "512M", "1536MB", "4096") у мегабайти.
+// parseLegacyRAM перетворює рядок RAM ("4G", "512M", "1536MB", "4096") у мегабайти.
 func parseLegacyRAM(s string, def int) (int, bool) {
 	up := strings.ToUpper(strings.TrimSpace(s))
 	if up == "" {
@@ -193,7 +193,7 @@ func parseLegacyRAM(s string, def int) (int, bool) {
 	return int(f * float64(mult)), true
 }
 
-// findLegacyAsset шукає файл асета збірки старого лаунчера.
+// findLegacyAsset шукає іконку чи фон збірки, яку переносимо.
 func findLegacyAsset(packDir, prefix string) string {
 	for _, ext := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp"} {
 		p := filepath.Join(packDir, prefix+ext)

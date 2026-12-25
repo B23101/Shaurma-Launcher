@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
+  import { fitMenu } from '../ui/dropdown'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import { untrack } from 'svelte'
@@ -7,6 +9,10 @@
   import { t } from '../i18n.svelte'
   import { smoothTabsWheel } from '../ui/slideTabs'
   import { tabsFit } from '../ui/tabsFit'
+  import CloudButtons from '../cloud/CloudButtons.svelte'
+  import CloudTag from '../cloud/CloudTag.svelte'
+  import SandboxTag from './SandboxTag.svelte'
+  import { originLabel } from '../cloud/groups'
   import { App, on } from '../wails'
   import { toast, confirmDialog } from '../ui/toast.svelte'
   import UiModal from '../ui/UiModal.svelte'
@@ -25,11 +31,20 @@
   import PackModsSection from './PackModsSection.svelte'
   import PackContentSection from './PackContentSection.svelte'
   import PackWikiSection from './PackWikiSection.svelte'
+  import WorldBackupsPanel from '../worlds/WorldBackupsPanel.svelte'
+  import { takeWorldReturn, worldNav } from '../worlds/worldStore.svelte'
+  import { cloudJob, cloudJobIcon, cloudJobText, openCloud } from '../cloud/cloudStore.svelte'
   import ScreenshotsPanel from './ScreenshotsPanel.svelte'
   import ErrorPanel from '../ui/ErrorPanel.svelte'
   import GameConsole from '../launch/GameConsole.svelte'
   import ExportPackModal from './ExportPackModal.svelte'
   import ShareModal from './ShareModal.svelte'
+  import VariantTag from '../multi/VariantTag.svelte'
+  import VariantSwitch from '../multi/VariantSwitch.svelte'
+  import { setStartTab, takeStartTab } from './startTab'
+  import PackLockedRules from './PackLockedRules.svelte'
+  import VariantTarget from '../multi/VariantTarget.svelte'
+  import VariantSection from '../multi/VariantSection.svelte'
   import BlockedModsWarning from './BlockedModsWarning.svelte'
   import type { PackIndexEntry, InstanceConfig, InstanceServer, Settings, BuildView, Account, BuildKind, LaunchProgress, BrowserVersionView, BlockedModInfo } from '../types'
   import type { PackRow, PackFolderRow, PackPickerItem } from './PackPicker.svelte'
@@ -55,6 +70,7 @@
     onBack,
     onLaunch,
     onLaunchOnServer,
+    onPlayWorld,
     onStop,
     cancelGameInstall = () => {},
     onDownload,
@@ -62,13 +78,16 @@
     onPackUpdated = () => {},
     onPackRenamed = (_oldId: string, _newId: string) => {},
     onSearchMods = null as null | (() => void),
-    onSearchContent = null as null | ((projectType: string) => void),
+    onSearchContent = null as null | ((projectType: string, text?: string) => void),
     onOpenModPage = null as null | ((source: string, projectId: string) => void),
     activeAccount = null as Account | null,
     fmtPlaytime,
     fmtSessionTime,
     migration = null,
-    canShare = false
+    canShare = false,
+    onOpenVariant = (_id: string) => {},
+    onCancelVariant = (_id: string) => {},
+    onCreateVariant = (_base: string) => {},
   } = $props<{
     pack: PackIndexEntry
     settings: Settings
@@ -93,8 +112,12 @@
     modsFocusSignal?: number
     installError?: string
     onBack: () => void
+    onOpenVariant?: (id: string) => void
+    onCancelVariant?: (id: string) => void
+    onCreateVariant?: (base: string) => void
     onLaunch: (id: string) => void
     onLaunchOnServer: (id: string, address: string) => void
+    onPlayWorld: (world: string) => void
     onStop: () => void
     cancelGameInstall?: (instanceId: string) => void
     onDownload: (id: string) => void
@@ -102,14 +125,17 @@
     onPackUpdated?: () => void
     onPackRenamed?: (oldId: string, newId: string) => void
     onSearchMods?: null | (() => void)
-    onSearchContent?: null | ((projectType: string) => void)
+    onSearchContent?: null | ((projectType: string, text?: string) => void)
     onOpenModPage?: null | ((source: string, projectId: string) => void)
     fmtPlaytime: (s: number) => string
     fmtSessionTime: (s: number) => string
     canShare?: boolean
   }>()
 
-  let tab = $state<'servers' | 'basic' | 'perf' | 'game' | 'files' | 'content' | 'console' | 'gallery' | 'health' | 'wiki'>('servers')
+  // Вкладка, з якої перейшли з іншого варіанта: вона важливіша за збережену для цієї збірки.
+  const fromVariant = takeStartTab(untrack(() => pack?.id ?? ''))
+  let tab = $state<'servers' | 'basic' | 'perf' | 'game' | 'files' | 'worlds' | 'content' | 'console' | 'gallery' | 'health' | 'wiki' | 'variants'>(takeWorldReturn(untrack(() => pack?.id ?? '')) ? 'worlds' : (fromVariant || 'servers') as 'servers')
+  let multiRev = $state(0)
   let healthModalPackId = $state('')
   let healthModalOpen   = $state(false)
   let pendingLaunchAfterHealth = $state('')
@@ -124,6 +150,30 @@
     error: string
   } | null>(null)
   let updatingVersion = $state(false)
+  // Світ під час запуску відкриває лише Minecraft 1.20 і новіші.
+  const worldJoinSupported = (v = '') => { const m = /^(\d+)\.(\d+)/.exec(v); return !m || Number(m[1]) > 1 || Number(m[2]) >= 20 }
+  let rollback = $state<{ versionId: string; mcVersion: string; at: string } | null>(null)
+  const rollbackName = $derived.by(() => {
+    const v = updateDialog?.versions.find((x) => x.id === rollback?.versionId)
+    return v ? (v.name || v.versionNumber) : rollback ? `Minecraft ${rollback.mcVersion}` : ''
+  })
+
+  async function doRollback() {
+    if (updatingVersion || !rollback) return
+    const ok = await confirmDialog(t('pack.rollbackTitle'), t('pack.rollbackText', { version: rollbackName }), { confirmLabel: t('pack.rollback') })
+    if (!ok) return
+    updatingVersion = true
+    try {
+      await App.RollbackPackUpdate(pack.id)
+      toast(t('pack.rollbackDone', { version: rollbackName }), 'success')
+      updateDialog = null
+      onPackUpdated()
+    } catch (e: any) {
+      toast(t('error.withMessage', { message: e }), 'error')
+    } finally {
+      updatingVersion = false
+    }
+  }
   let runningLocked = $state(false)
 
   // Загальний вхід для «Оновити»: Шаурма → одразу DownloadPack; Modrinth/CurseForge → діалог зі списком версій.
@@ -140,6 +190,7 @@
     const pid = buildView?.build.sourceProjectId
     if (!src || !pid) return
     updateDialog = { versions: [], loading: true, selectedId: '', error: '' }
+    App.GetPackRollback(pack.id).then((r) => (rollback = r)).catch(() => (rollback = null))
     try {
       const versions = (await App.GetBrowserProjectVersions(src, pid, 'modpack', '', '')) ?? []
       if (!updateDialog) return
@@ -288,14 +339,17 @@
     if (restoredFor === id) return
     restoredFor = id
     const saved = getPackUI(id)
-    if (saved?.tab) {
+    if (saved?.tab && !fromVariant) {
       const known = ['servers', 'basic', 'perf', 'game', 'health'].includes(saved.tab)
-        || ['content', 'files', 'console', 'gallery'].includes(saved.tab)
+        || ['content', 'files', 'worlds', 'console', 'gallery', 'variants'].includes(saved.tab)
       if (known) tab = saved.tab as typeof tab
     }
-    const restoredTarget = saved?.scrolls
+    // Прийшли подивитися конкретний світ: збережена вкладка й прокрутка не важать.
+    const toWorld = untrack(() => worldNav.focus?.id === id)
+    if (toWorld) tab = 'worlds'
+    const restoredTarget = !toWorld && !fromVariant && saved?.scrolls
       ? (saved.tab && saved.scrolls[saved.tab] !== undefined ? saved.scrolls[saved.tab] : 0)
-      : (saved?.scroll ?? 0)
+      : toWorld || fromVariant ? 0 : (saved?.scroll ?? 0)
     restoreContentScroll(restoredTarget)
     uiReady = true
 
@@ -372,7 +426,7 @@
   })
   let gameTabLoaded = $state(false)
 
-  // Світи і сервери з server.dat збірки перечитуються при кожному відкритті вкладки «Гра»: гра могла створити новий світ або.
+  // Перечитує світи й сервери під час відкриття вкладки «Гра»: гра могла їх змінити.
   async function refreshGameTab() {
     const id = pack?.id
     if (!id) return
@@ -472,11 +526,6 @@
     }, 350)
   }
 
-  // flushConfig — примусове негайне збереження (скасовує debounce).
-  async function flushConfig(): Promise<void> {
-    await commitPending()
-  }
-
   function update<K extends keyof InstanceConfig>(key: K, value: InstanceConfig[K]) {
     cfg = { ...cfg, [key]: value }
     registerPendingConfig(pack.id, cfg)
@@ -538,6 +587,8 @@
   )
   const canManage = $derived(kind === 'custom')
   const canMods = $derived(canManage && !!pack && (pack.loader_type || '').toLowerCase() !== 'vanilla')
+  // Варіант ще збирається з файлів основи: його не ставлять на паузу, лише скасовують.
+  const creatingVariant = $derived(buildProgress?.mode === 'variant')
   const paused = $derived(buildProgress?.mode === 'paused')
   const noInternet = $derived(buildProgress?.noInternet === true)
 
@@ -600,6 +651,7 @@
   function resumeDownload() { onDownload(pack.id) }
   // Скасування — з модалкою підтвердження: часткові файли буде видалено.
   async function cancelDownload() {
+    if (creatingVariant) { onCancelVariant(pack.id); return }
     const ok = await confirmDialog(t('pack.cancelConfirm'), t('pack.cancelConfirmHint'), {
       confirmLabel: t('pack.cancelDownload'), cancelLabel: t('cancel'), danger: true
     })
@@ -640,6 +692,7 @@
     if (!id) { hashedCount = 0; return }
     App.GetPackHashedCount(id).then((n: number) => { if (pack?.id === id) hashedCount = n || 0 }).catch(() => { hashedCount = 0 })
   })
+  const cloudWork = $derived(pack?.id ? cloudJob(pack.id) : undefined)
   const aiBusy = $derived(pack?.id ? aiBusyLabel(pack.id) : null)
   $effect(() => {
     const id = pack?.id
@@ -735,9 +788,33 @@
 
 {#if pack?.id}<AIEditWindow packId={pack.id} />{/if}
 
+{#snippet cloudButtons()}
+  <CloudButtons kind="pack" id={pack.id} name={pack.name} busy={!!cloudWork || isThisPackRunning || isLaunching} />
+{/snippet}
+{#snippet cloudWorkButton()}
+  {#if cloudWork}
+    <button class="btn btn-info" onclick={() => openCloud('pack', pack.id, pack.name)} use:launcherTip={t('cloud.job.locked')}>
+      <i class="ti {cloudJobIcon(cloudWork)}"></i> {cloudJobText(cloudWork)}
+    </button>
+  {/if}
+{/snippet}
+{#snippet variantSwitch()}
+  {#if pack?.id && buildView?.build.kind === 'custom'}
+    <VariantSwitch packId={pack.id} rev={multiRev} onopen={(id: string) => { setStartTab(id, tab); onOpenVariant(id) }} />
+  {/if}
+{/snippet}
+{#snippet variantTag()}
+  {#if pack?.id && buildView?.build.kind === 'custom'}
+    {#key pack.id}
+      <VariantTag packId={pack.id} variant={!!buildView.build.group && buildView.build.group !== pack.id} rev={multiRev} onopen={() => (tab = 'variants')} onsynced={() => { multiRev++; onPackUpdated() }} />
+    {/key}
+  {/if}
+{/snippet}
+
 {#if bannerFull && installed}
     <div class="pack-toolbar pt-full" class:pt-stuck={heroStuck} bind:this={toolbarEl}>
       <button class="btn btn-ghost btn-sm pad-hide" onclick={onBack} use:launcherTip={t('pack.back')}><i class="ti ti-arrow-left"></i> {t('pack.back')}</button>
+      {@render variantSwitch()}
       <div class="pt-id" class:show={heroTitleGone} use:launcherTip={pack.name}>
         {#if bannerIcon}<span class="pt-id-ic"><img src={bannerIcon} alt="" use:smartImage /></span>{:else}<span class="pt-id-ic ti-fallback" style="--pcol:{pack.color || 'var(--orange)'}"><i class="ti {pack.icon || 'ti-puzzle'}"></i></span>{/if}
         <div class="pt-id-meta">
@@ -749,6 +826,7 @@
       <button class="btn btn-ghost btn-sm pad-hide" onclick={openFolder} use:launcherTip={t('pack.openFolder')}><i class="ti ti-folder-open"></i> {t('pack.openFolder')}</button>
       <button class="btn btn-ghost btn-sm pad-hide" onclick={() => App.OpenPackConsole(pack.id)} use:launcherTip={t('pack.openConsole')}><i class="ti ti-terminal-2"></i> {t('pack.openConsole')}</button>
       {#if kind === 'custom'}
+        {@render cloudButtons()}
         <button class="btn btn-ghost btn-sm pad-hide" onclick={() => exportOpen = true} use:launcherTip={t('pack.export')}><i class="ti ti-package-export"></i> {t('pack.export')}</button>
         {#if canShare}<button class="btn btn-ghost btn-sm" onclick={() => shareOpen = true} use:launcherTip={t('shareFriends.tip')}><i class="ti ti-share-3"></i> {t('shareFriends.btn')}</button>{/if}
       {/if}
@@ -756,13 +834,16 @@
         <button class="btn btn-ghost btn-sm" onclick={(e: any) => { e.stopPropagation(); actionsOpen = !actionsOpen }} use:launcherTip={t('pack.moreActions')} aria-label={t('pack.moreActions')} aria-expanded={actionsOpen}><i class="ti ti-dots-vertical"></i></button>
         {#if actionsOpen}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="dropdown-menu" onclick={(e: any) => e.stopPropagation()}>
+          <div use:fitMenu class="dropdown-menu" onclick={(e: any) => e.stopPropagation()}>
             {#if kind === 'shaurma' || isSourcePack}
               <button type="button" class="dd-item" onclick={() => { actionsOpen = false; handleUpdate() }}>
                 <i class="ti ti-refresh"></i> {t('pack.update')}
               </button>
             {/if}
             {#if kind === 'custom'}
+              <button type="button" class="dd-item" onclick={() => { actionsOpen = false; openCloud('pack', pack.id, pack.name) }}>
+                <i class="ti ti-cloud-upload"></i> {t('cloud.menu')}
+              </button>
               <button type="button" class="dd-item" onclick={() => { actionsOpen = false; exportOpen = true }}>
                 <i class="ti ti-package-export"></i> {t('pack.export')}
               </button>
@@ -786,6 +867,8 @@
             <span class="btn-time">{fmtSessionTime(sessionNow)}</span>
           {/if}
         </button>
+      {:else if cloudWork}
+        {@render cloudWorkButton()}
       {:else if migration}
         <button class="btn btn-info" disabled use:launcherTip={t('mods.migratingTitle')}>
           <i class="ti ti-arrows-right-left"></i> {t('mods.migratingTitle')}
@@ -813,7 +896,7 @@
           {#if lstage && lstage !== 'checking'}<span class="lsb-stage">{launchStageLabel(lstage)}</span>{/if}
         </button>
       {:else}
-        <button class="btn btn-primary play-launch-btn" onclick={async () => { await flushConfig(); onLaunch(pack.id) }}>
+        <button class="btn btn-primary play-launch-btn" onclick={() => onLaunch(pack.id)}>
           <i class="ti ti-player-play"></i> {t('pack.play')}
         </button>
       {/if}
@@ -829,6 +912,9 @@
           <div class="ib-name">{pack.name}</div>
           <div class="ib-badges">
             <span class="badge-mc"><i class="ti ti-cube"></i> {pack.mc_version} · {pack.loader_type}</span>
+            <CloudTag kind="pack" id={pack.id} name={pack.name} />
+            <SandboxTag packId={pack.id} running={isThisPackRunning} onopen={() => (tab = 'game')} />
+            {#if buildView?.build.originName}<span class="ib-tag"><i class="ti ti-versions"></i> {originLabel(buildView.build.originName, buildView.build.originVariant)}</span>{/if}
             {#if hashedCount > 0}<span class="ib-tag ib-hashed" use:launcherTip={t('pack.hashedBadgeHint', { n: hashedCount })}><i class="ti ti-fingerprint"></i> {t('pack.hashedBadge')}</span>{/if}
             {#if aiAuthor}<span class="ib-tag ib-ai" use:launcherTip={t('pack.aiMade') + (aiAuthor === 'ai-agent' ? '' : ': ' + aiAuthor)}><i class="ti ti-robot"></i> {t('aiShort')}</span>{/if}
             {#if pack.tags?.length}
@@ -839,6 +925,7 @@
         </div>
       </div>
       <div class="phf-side">
+      {@render variantTag()}
       {#if kind === 'shaurma'}
       <div class="ib-lock" use:launcherTip={t('pack.locked.hint')}>
         <i class="ti ti-lock"></i> {t('pack.locked')}
@@ -881,6 +968,14 @@
           <i class="ti ti-files"></i><span class="tab-label">{t('pack.tab.files')}</span>
         </button>
       {/if}
+      <button class="tab-btn" data-section="worlds" class:active={tab === 'worlds'} onclick={() => tab = 'worlds'} aria-label={t('pack.tab.worlds')} use:launcherTip={t('pack.tab.worlds')}>
+        <i class="ti ti-world"></i><span class="tab-label">{t('pack.tab.worlds')}</span>
+      </button>
+      {#if buildView?.build.kind === 'custom'}
+        <button class="tab-btn" data-section="variants" class:active={tab === 'variants'} onclick={() => tab = 'variants'} aria-label={t('pack.tab.variants')} use:launcherTip={t('pack.tab.variants')}>
+          <i class="ti ti-versions"></i><span class="tab-label">{t('pack.tab.variants')}</span>
+        </button>
+      {/if}
       {#if !isAutoPack}
         <button class="tab-btn" data-section="basic" class:active={tab === 'basic'} onclick={() => tab = 'basic'} aria-label={t('pack.tab.basic')} use:launcherTip={t('pack.tab.basic')}>
           <i class="ti ti-info-circle"></i><span class="tab-label">{t('pack.tab.basic')}</span>
@@ -905,6 +1000,7 @@
 {:else}
 <div class="pack-toolbar" bind:this={toolbarEl}>
   <button class="btn btn-ghost btn-sm pad-hide" onclick={onBack} use:launcherTip={t('pack.back')}><i class="ti ti-arrow-left"></i> {t('pack.back')}</button>
+  {@render variantSwitch()}
   <div class="pt-id" class:show={toolbarStuck} use:launcherTip={pack.name}>
     {#if bannerIcon}<span class="pt-id-ic"><img src={bannerIcon} alt="" use:smartImage /></span>{:else}<span class="pt-id-ic ti-fallback" style="--pcol:{pack.color || 'var(--orange)'}"><i class="ti {pack.icon || 'ti-puzzle'}"></i></span>{/if}
     <div class="pt-id-meta">
@@ -923,6 +1019,7 @@
   <button class="btn btn-ghost btn-sm pad-hide" onclick={openFolder} use:launcherTip={t('pack.openFolder')}><i class="ti ti-folder-open"></i> {t('pack.openFolder')}</button>
   <button class="btn btn-ghost btn-sm pad-hide" onclick={() => App.OpenPackConsole(pack.id)} use:launcherTip={t('pack.openConsole')}><i class="ti ti-terminal-2"></i> {t('pack.openConsole')}</button>
   {#if installed && kind === 'custom'}
+    {@render cloudButtons()}
     <button class="btn btn-ghost btn-sm pad-hide" onclick={() => exportOpen = true} use:launcherTip={t('pack.export')}><i class="ti ti-package-export"></i> {t('pack.export')}</button>
     {#if canShare}<button class="btn btn-ghost btn-sm" onclick={() => shareOpen = true} use:launcherTip={t('shareFriends.tip')}><i class="ti ti-share-3"></i> {t('shareFriends.btn')}</button>{/if}
   {/if}
@@ -931,13 +1028,16 @@
       <button class="btn btn-ghost btn-sm" onclick={(e: any) => { e.stopPropagation(); actionsOpen = !actionsOpen }} use:launcherTip={t('pack.moreActions')} aria-label={t('pack.moreActions')} aria-expanded={actionsOpen}><i class="ti ti-dots-vertical"></i></button>
       {#if actionsOpen}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="dropdown-menu" onclick={(e: any) => e.stopPropagation()}>
+        <div use:fitMenu class="dropdown-menu" onclick={(e: any) => e.stopPropagation()}>
           {#if kind === 'shaurma' || isSourcePack}
             <button type="button" class="dd-item" onclick={() => { actionsOpen = false; handleUpdate() }}>
               <i class="ti ti-refresh"></i> {t('pack.update')}
             </button>
           {/if}
           {#if kind === 'custom'}
+            <button type="button" class="dd-item" onclick={() => { actionsOpen = false; openCloud('pack', pack.id, pack.name) }}>
+              <i class="ti ti-cloud-upload"></i> {t('cloud.menu')}
+            </button>
             <button type="button" class="dd-item" onclick={() => { actionsOpen = false; exportOpen = true }}>
               <i class="ti ti-package-export"></i> {t('pack.export')}
             </button>
@@ -961,6 +1061,8 @@
           <span class="btn-time">{fmtSessionTime(sessionNow)}</span>
         {/if}
       </button>
+    {:else if cloudWork}
+      {@render cloudWorkButton()}
     {:else if migration}
       <button class="btn btn-info" disabled use:launcherTip={t('mods.migratingTitle')}>
         <i class="ti ti-arrows-right-left"></i> {t('mods.migratingTitle')}
@@ -1015,23 +1117,25 @@
       {#if isDownloading && buildProgress}
         <div class="inst-progress pe-prog">
           <div class="ip-head">
-            <div class="ip-label"><i class="ti ti-loader spin"></i> {buildProgress.currentFile || downloadStageLabel(buildProgress.stage)}</div>
+            <div class="ip-label"><i class="ti ti-loader spin"></i> {creatingVariant ? t('multi.creatingTitle') : buildProgress.currentFile || downloadStageLabel(buildProgress.stage)}</div>
             <div class="ip-pct">{buildProgress.percent}%</div>
           </div>
           <div class="ip-track"><div class="ip-fill" style="width:{buildProgress.percent}%"></div></div>
           <div class="ip-sub">
+            {#if creatingVariant}<span>{t('multi.creatingHint')}</span>{:else}
             <span>{downloadStageLabel(buildProgress.stage)}</span>
             <span>{t('download.files', { done: buildProgress.filesDone, total: buildProgress.filesTotal })}</span>
             <span>{(buildProgress.speedBps / 1024 / 1024).toFixed(1)} {t('download.speedUnit')}</span>
+            {/if}
           </div>
           {#if noInternet}<div class="ip-nonet"><i class="ti ti-wifi-off"></i> {t('pack.noInternet')}</div>{/if}
           <div class="ip-actions">
-            {#if paused}
+            {#if !creatingVariant}{#if paused}
               <button class="btn btn-primary btn-sm" onclick={resumeDownload}><i class="ti ti-player-play"></i> {t('pack.resume')}</button>
             {:else}
               <button class="btn btn-ghost btn-sm" onclick={pauseDownload}><i class="ti ti-player-pause"></i> {t('pack.pause')}</button>
-            {/if}
-            <button class="btn btn-danger btn-sm" onclick={cancelDownload}><i class="ti ti-x"></i> {t('pack.cancelDownload')}</button>
+            {/if}{/if}
+            <button class="btn btn-danger btn-sm" onclick={cancelDownload}><i class="ti ti-x"></i> {t(creatingVariant ? 'multi.cancelCreate' : 'pack.cancelDownload')}</button>
           </div>
         </div>
       {:else if isDownloading}
@@ -1067,6 +1171,9 @@
         <div class="ib-name">{pack.name}</div>
         <div class="ib-badges">
           <span class="badge-mc"><i class="ti ti-cube"></i> {pack.mc_version} · {pack.loader_type}</span>
+            <CloudTag kind="pack" id={pack.id} name={pack.name} />
+            <SandboxTag packId={pack.id} running={isThisPackRunning} onopen={() => (tab = 'game')} />
+            {#if buildView?.build.originName}<span class="ib-tag"><i class="ti ti-versions"></i> {originLabel(buildView.build.originName, buildView.build.originVariant)}</span>{/if}
             {#if hashedCount > 0}<span class="ib-tag ib-hashed" use:launcherTip={t('pack.hashedBadgeHint', { n: hashedCount })}><i class="ti ti-fingerprint"></i> {t('pack.hashedBadge')}</span>{/if}
             {#if aiAuthor}<span class="ib-tag ib-ai" use:launcherTip={t('pack.aiMade') + (aiAuthor === 'ai-agent' ? '' : ': ' + aiAuthor)}><i class="ti ti-robot"></i> {t('aiShort')}</span>{/if}
           {#if pack.tags?.length}
@@ -1076,6 +1183,7 @@
         {#if pack.description}<div class="ib-desc" use:launcherTip={pack.description}>{pack.description}</div>{/if}
       </div>
     </div>
+    {@render variantTag()}
     {#if kind === 'shaurma'}
     <div class="ib-lock" use:launcherTip={t('pack.locked.hint')}>
       <i class="ti ti-lock"></i> {t('pack.locked')}
@@ -1153,7 +1261,16 @@
   </div>
 {/if}
 
-{#if isDownloading && buildProgress}
+{#if creatingVariant && buildProgress}
+  <div class="inst-progress">
+    <div class="ip-head">
+      <div class="ip-label"><i class="ti ti-loader spin"></i> {t('multi.syncTitle')}</div>
+      <div class="ip-pct">{buildProgress.percent}%</div>
+    </div>
+    <div class="ip-track"><div class="ip-fill" style="width:{buildProgress.percent}%"></div></div>
+    {#if buildProgress.currentFile}<div class="ip-sub"><span>{buildProgress.currentFile}</span></div>{/if}
+  </div>
+{:else if isDownloading && buildProgress}
   <div class="inst-progress">
     <div class="ip-head">
       <div class="ip-label"><i class="ti ti-loader spin"></i> {buildProgress.currentFile || downloadStageLabel(buildProgress.stage)}</div>
@@ -1208,6 +1325,14 @@
         <i class="ti ti-files"></i><span class="tab-label">{t('pack.tab.files')}</span>
       </button>
     {/if}
+    <button class="tab-btn" data-section="worlds" class:active={tab === 'worlds'} onclick={() => tab = 'worlds'} aria-label={t('pack.tab.worlds')} use:launcherTip={t('pack.tab.worlds')}>
+      <i class="ti ti-world"></i><span class="tab-label">{t('pack.tab.worlds')}</span>
+    </button>
+    {#if buildView?.build.kind === 'custom'}
+      <button class="tab-btn" data-section="variants" class:active={tab === 'variants'} onclick={() => tab = 'variants'} aria-label={t('pack.tab.variants')} use:launcherTip={t('pack.tab.variants')}>
+        <i class="ti ti-versions"></i><span class="tab-label">{t('pack.tab.variants')}</span>
+      </button>
+    {/if}
     {#if !isAutoPack}
       <button class="tab-btn" data-section="basic" class:active={tab === 'basic'} onclick={() => tab = 'basic'} aria-label={t('pack.tab.basic')} use:launcherTip={t('pack.tab.basic')}>
         <i class="ti ti-info-circle"></i><span class="tab-label">{t('pack.tab.basic')}</span>
@@ -1237,7 +1362,7 @@
 {#key tab}
 <div class="tab-panel-anim" in:panelIn out:panelOut>
 {#if !cfgLoaded}
-  <div class="card"><div style="padding:24px;text-align:center;color:var(--text-mute);font-size:12px">…</div></div>
+  <SkeletonRows count={5} height={64} />
 
 {:else if tab === 'servers'}
   <PackServersSection packId={pack.id} packName={pack.name} disabled={isThisPackRunning || isLaunching} {allBuilds} {packPicker} onServersChanged={refreshGameTab} activeAccountId={activeAccount?.id ?? ''} stickyTop={Math.max(40, tbH)} onPlay={onLaunchOnServer} />
@@ -1266,12 +1391,22 @@
   />
 
 {:else if tab === 'game'}
+  <PackLockedRules packId={pack.id} />
   <PackGameSection {cfg} {settings} accounts={accounts} activeAccount={activeAccount} worlds={worlds} packServers={packServers} packId={pack.id} mcVersion={pack.mc_version} onRefreshWorlds={refreshGameTab} onUpdate={update} />
 
 {:else if tab === 'files'}
   {#if canManage}
     <PackFilesPanel packId={pack.id} packName={pack.name} stickyTop={Math.max(40, tbH)} />
   {/if}
+
+{:else if tab === 'worlds'}
+  <WorldBackupsPanel kind="pack" id={pack.id} owner={pack.name} onPlay={worldJoinSupported(pack.mc_version) ? onPlayWorld : undefined} running={isThisPackRunning || (runningAccounts?.length ?? 0) > 0} />
+
+{:else if tab === 'variants'}
+  {#key pack.id}
+    <VariantSection packId={pack.id} busy={isThisPackRunning || isLaunching} rev={multiRev} onopen={onOpenVariant} oncreate={onCreateVariant}
+                    onchanged={() => { multiRev++; onPackUpdated() }} />
+  {/key}
 
 {:else if tab === 'content'}
   <PackContentSection
@@ -1300,10 +1435,14 @@
 {/if}
 
 {#if shareOpen}
-  <ShareModal kind="build" refId={pack.id} name={pack.name} onClose={() => shareOpen = false} />
+  <VariantTarget packId={pack.id} packName={pack.name} use="share">
+    {#snippet children(id, name, picker)}<ShareModal kind="build" refId={id} {name} {picker} onClose={() => shareOpen = false} />{/snippet}
+  </VariantTarget>
 {/if}
 {#if exportOpen}
-  <ExportPackModal packId={pack.id} packName={pack.name} onClose={() => exportOpen = false} />
+  <VariantTarget packId={pack.id} packName={pack.name} use="export">
+    {#snippet children(id, name, picker)}<ExportPackModal packId={id} packName={name} {picker} onClose={() => exportOpen = false} />{/snippet}
+  </VariantTarget>
 {/if}
 
 {#if updateDialog}
@@ -1350,6 +1489,9 @@
       </div>
     {/if}
     {#snippet footer()}
+      {#if rollback}
+        <button class="btn btn-ghost upd-back" onclick={doRollback} disabled={updatingVersion} use:launcherTip={rollbackName}><i class="ti ti-arrow-back-up"></i> {t('pack.rollback')}</button>
+      {/if}
       <button class="btn btn-ghost" onclick={() => updateDialog = null} disabled={updatingVersion}>{t('browser.alreadyInstalled.cancel')}</button>
       <button class="btn btn-primary" onclick={doUpdatePack} disabled={!dlg.selectedId || updatingVersion}>
         {#if updatingVersion}<i class="ti ti-loader spin"></i>{:else}<i class="ti ti-refresh"></i>{/if}
@@ -1560,4 +1702,5 @@
   :global(.ai-busy-btn .ti-robot) { animation: ai-busy-pulse 1.4s ease-in-out infinite; }
   @keyframes ai-busy-pulse { 50% { opacity: .35; } }
   @media (prefers-reduced-motion: reduce) { :global(.ai-busy-btn .ti-robot) { animation: none; } }
+  .upd-back { margin-right: auto; }
 </style>

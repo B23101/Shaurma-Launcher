@@ -20,7 +20,7 @@ type LaunchConfig struct {
 	MainClass string `json:"mainClass,omitempty"`
 }
 
-// vanillaLaunchConfig — LaunchConfig::vanilla() з оригіналу: усі поля порожні.
+// vanillaLaunchConfig — конфіг без особливого запуску: усі поля порожні.
 func vanillaLaunchConfig() LaunchConfig { return LaunchConfig{} }
 
 // namesSomethingToLaunch — LaunchConfig, у якого ArgsFile, JarPath чи MainClass непорожні.
@@ -55,7 +55,7 @@ func saveLaunchConfig(serverDir string, cfg LaunchConfig) error {
 	return atomicfile.WriteJSONAtomic(launchConfigPath(serverDir), cfg)
 }
 
-// resolveLaunchConfig читає збережений launch_config.json і.
+// resolveLaunchConfig читає launch_config.json, а якщо в ньому немає що запускати — визначає це за файлами сервера.
 func resolveLaunchConfig(serverDir, core, loaderVer string) (LaunchConfig, error) {
 	stored, err := getLaunchConfig(serverDir)
 	if err != nil {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import { t } from '../i18n.svelte'
@@ -28,7 +29,7 @@
 
 <SCard id="x:autopacks" icon="ti-rocket" tone="violet" title={t('st.c.autopacks')} desc={t('st.c.autopacks.d')}>
   {#if busy}
-    <div class="st-empty"><i class="ti ti-loader-2 spin"></i><span>{t('loading')}</span></div>
+    <SkeletonRows count={3} height={56} />
   {:else}
     {#each autoPacks as v (v.kind)}
       {@const icon = v.iconUrl ? packAsset(v.iconUrl) : ''}

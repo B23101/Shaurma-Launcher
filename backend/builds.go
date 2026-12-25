@@ -74,6 +74,7 @@ func (a *App) GetBuilds() []builds.View {
 			a.addOrphanedBuild(&views, id, accID)
 		}
 	}
+	countVariants(views)
 
 	return views
 }
@@ -315,7 +316,13 @@ func (a *App) DeletePack(packID string) error {
 	if packID == "" {
 		return nil
 	}
+	if cancelVariant(packID) { // ще створюється: скасування саме прибирає все за собою
+		return nil
+	}
 	if err := a.shareLockErr("build", packID); err != nil {
+		return err
+	}
+	if handled, err := a.deleteMultiMember(packID); handled {
 		return err
 	}
 	if a.syncMgr != nil {
@@ -347,6 +354,9 @@ func (a *App) DeletePack(packID string) error {
 	for instDir := range paths {
 		if instDir == "" {
 			continue
+		}
+		if err := a.saveLostVariants(packID, instDir); err != nil {
+			return err
 		}
 		if err := retryRemoveAll(instDir); err != nil {
 			log.Printf("DeletePack: не вдалось видалити теку %s після повторних спроб: %v", instDir, err)
@@ -460,6 +470,10 @@ func (a *App) customBuildView(cp custompack.Pack, accID string) builds.View {
 		Source:          cp.Source,
 		SourceProjectID: cp.SourceProjectID,
 		SourceVersionID: cp.SourceVersionID,
+	}
+	if cp.Multi != nil {
+		build.Group, build.VariantLabel = cp.Multi.Group, cp.Multi.Label
+		build.InSidebar = cp.Multi.Sidebar && !cp.Multi.Root
 	}
 	if cp.IconPath != "" {
 		build.IconURL = a.packAssetURL(cp, cp.IconPath)

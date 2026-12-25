@@ -252,8 +252,8 @@ func (a *App) QuitLauncher() {
 		a.notifyTrayContinues(a.windowSettings(), closeCtx)
 		return
 	}
-	if a.syncMgr != nil && a.syncMgr.HasActive() && !forceQuitConfirmed {
-		a.emit("sync:quit-warning", a.syncMgr.ActivePackIDs())
+	if ids := a.unfinishedPacks(); len(ids) > 0 && !forceQuitConfirmed {
+		a.emit("sync:quit-warning", ids)
 		return
 	}
 	if a.shareBusy() && !forceQuitConfirmed {

@@ -101,6 +101,15 @@ func (r *Registry) Update(a Activity) bool {
 	return changed
 }
 
+// Touch продовжує життя операції, яка довго не має нового прогресу.
+func (r *Registry) Touch(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cur, ok := r.items[id]; ok && !cur.Finished() {
+		cur.UpdatedAt = r.now().UnixMilli()
+	}
+}
+
 // Finish позначає операцію завершеною (errText != "" — помилкою).
 func (r *Registry) Finish(id, errText string) bool {
 	r.mu.Lock()

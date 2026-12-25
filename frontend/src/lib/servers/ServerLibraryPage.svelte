@@ -36,6 +36,8 @@
 </script>
 
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
+  import { recallCount, rememberCount } from '../ui/listMemory'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import { untrack, onDestroy } from 'svelte'
@@ -60,10 +62,12 @@
   let {
     onOpenServer = () => {},
     onCreateServer = () => {},
+    onFromCloud = () => {},
     onOpenRemote = () => {},
   }: {
     onOpenServer?: (id: string, autoStart?: boolean) => void
     onCreateServer?: () => void
+    onFromCloud?: () => void
     onOpenRemote?: (ownerId: string, serverId: string) => void
   } = $props()
 
@@ -88,6 +92,7 @@
       const next = (await App.ListServers()) ?? []
       if (disposed) return
       cachedServers = next
+      rememberCount('server-library', next.length)
       servers = mergeServers(servers, next)
     } catch (e) {
       console.error(e)
@@ -735,6 +740,7 @@
 <div class="sl">
   <div class="page-actions sl-actions">
     <button class="btn btn-ghost" onclick={() => loadServers()} use:launcherTip={t('servers.lib.refresh')} aria-label={t('servers.lib.refresh')}><i class="ti ti-refresh"></i></button>
+    <button class="btn btn-ghost" onclick={onFromCloud}><i class="ti ti-cloud"></i> {t('cloud.fromCloud')}</button>
     <button class="btn btn-ghost" onclick={() => openCreateFolder()}><i class="ti ti-folder-plus"></i> {t('folder.servers.create')}</button>
     <button class="btn btn-primary" onclick={onCreateServer}><i class="ti ti-plus"></i> {t('servers.lib.create')}</button>
   </div>
@@ -860,7 +866,7 @@
     </div>
 
     {#if loading}
-      <div class="sl-loading"><i class="ti ti-loader spin"></i> {t('servers.lib.loading')}</div>
+      <SkeletonRows count={recallCount('server-library', 4)} grid={290} height={120} gap={14} label={t('servers.lib.loading')} />
     {:else if filtered.length === 0 && remoteVisible.length === 0}
       <EmptyState icon="ti-server-2"
                   title={totalCount === 0 ? t('servers.lib.empty') : noneOnline ? t('servers.lib.noneOnline') : t('servers.lib.nothing')}
@@ -1153,7 +1159,6 @@
   .sl-newtile:hover { border-color: rgba(var(--orange-rgb), .55); background: rgba(var(--orange-rgb), .05); color: var(--text); }
   .sl-newtile-ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-size: 20px; color: var(--orange); background: rgba(var(--orange-rgb), .1); }
   .sl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; align-content: start; }
-  .sl-loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 60px 0; color: var(--text-mute); font-size: 13px; }
 
   .sl-cardwrap { min-width: 0; border-radius: 16px; }
   .sl-cardwrap.dragging { opacity: .35; }

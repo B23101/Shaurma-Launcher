@@ -1,10 +1,13 @@
 package main
 
 import (
+	"shaurma-launcher-backend/internal/store"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"shaurma-launcher-backend/internal/custompack"
+	"shaurma-launcher-backend/internal/packdir"
 	"slices"
 	"strings"
 	"time"
@@ -45,13 +48,40 @@ func (a *App) ChangeCustomPackID(oldID, newID string) (custompack.Pack, error) {
 		}
 		return p, nil
 	}
+	if err := cmp.Or(cloudLockErr("build", oldID), variantJobErr(oldID)); err != nil {
+		return custompack.Pack{}, err
+	}
+	old, _ := a.customPacks.Get(oldID)
+	var variants []string
+	if old.Multi != nil && old.Multi.Root {
+		for _, m := range a.multiMembers(oldID) {
+			if err := cmp.Or(cloudLockErr("build", m.ID), variantJobErr(m.ID)); err != nil {
+				return custompack.Pack{}, err
+			}
+			if a.multiBusy(m.ID) {
+				return custompack.Pack{}, fmt.Errorf("варіант «%s» зараз запущений — зупиніть його, щоб змінити ID", a.variantLabel(m.ID))
+			}
+			if m.ID != oldID {
+				variants = append(variants, m.ID)
+			}
+		}
+	} else if old.Multi != nil { // ID варіанта завжди починається з ID головної
+		slug, ok := packdir.Slug(old.Multi.Group, newID)
+		if !ok {
+			slug = newID
+		}
+		newID = packdir.VariantID(old.Multi.Group, custompack.SlugifyName(slug))
+		if newID == oldID {
+			return old, nil
+		}
+	}
 	if a.buildsReg.Exists(newID) {
 		return custompack.Pack{}, fmt.Errorf("ID %q вже використовується іншою збіркою", newID)
 	}
 	if a.customPackIsRunning(oldID) {
 		return custompack.Pack{}, fmt.Errorf("збірка «%s» зараз запущена — зупиніть її, щоб змінити ID", oldID)
 	}
-	instancesDir := a.cfg.GetSettings().InstanceDir
+	instancesDir := a.cfg.InstancesDir()
 	pack, err := a.renameCustomPackWithRetry(instancesDir, oldID, newID)
 	if err != nil {
 		return custompack.Pack{}, err
@@ -59,6 +89,9 @@ func (a *App) ChangeCustomPackID(oldID, newID string) (custompack.Pack, error) {
 	a.buildsReg.RenameID(oldID, newID)
 	a.cfg.RenameInstanceConfig(oldID, newID)
 	a.migratePackIDReferences(oldID, newID)
+	if err := a.multiRenamed(oldID, newID, variants); err != nil {
+		return pack, err
+	}
 	return pack, nil
 }
 
@@ -137,6 +170,10 @@ func (a *App) migratePackIDReferences(oldID, newID string) {
 	}
 
 	_ = a.renameShortcut(oldID, newID)
+	a.packSync().RenamePack(oldID, newID)
+	if hidden := a.GetHiddenPacks(); len(hidden) > 0 {
+		_ = a.updateBuildLayout(func(l *store.BuildLayout) { l.PackHidden = replaceIDInList(hidden, oldID, newID) })
+	}
 }
 
 // replaceIDInList повертає копію списку з усіма входженнями oldID, заміненими на newID (без зміни позицій).

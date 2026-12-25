@@ -312,6 +312,14 @@ func applyValues(dst, rel string, rules []ValueRule, once map[string]string, stC
 	for _, v := range rules {
 		id := "val:" + rel + "|" + v.Key
 		cur, has := doc.Get(v.Key)
+		hash := hashOf(v.Value)
+		if rel == OptionsFile && v.Key == packsKey && (v.Mode == ModeForce || v.Mode == ModeOnce && once[id] != hash) {
+			if was, _ := doc.Get(incompatibleKey); was != allowPacks(was, v.Value) {
+				doc.Set(incompatibleKey, allowPacks(was, v.Value))
+				changed = true
+			}
+			v.Value = enablePacks(cur, v.Value)
+		}
 		switch v.Mode {
 		case ModeForce:
 			if !has || cur != v.Value {
@@ -324,13 +332,12 @@ func applyValues(dst, rel string, rules []ValueRule, once map[string]string, stC
 				changed = true
 			}
 		case ModeOnce:
-			h := hashOf(v.Value)
-			if once[id] != h {
+			if once[id] != hash {
 				if !has || cur != v.Value {
 					doc.Set(v.Key, v.Value)
 					changed = true
 				}
-				once[id] = h
+				once[id] = hash
 				*stChanged = true
 			}
 		case ModeRemove:
@@ -362,12 +369,13 @@ func writeText(dst, text string) error {
 }
 
 // FolderFor — найглибше правило теки для відносного шляху файлу (nil — правила немає).
+// Регістр не важливий: для Windows Config/JEI і config/jei це одна тека.
 func (r Rules) FolderFor(rel string) *FolderRule {
-	rel = CleanRel(rel)
+	rel = strings.ToLower(CleanRel(rel))
 	var best *FolderRule
 	for i := range r.Folders {
 		d := &r.Folders[i]
-		if rel == d.Path || strings.HasPrefix(rel, d.Path+"/") {
+		if dir := strings.ToLower(d.Path); rel == dir || strings.HasPrefix(rel, dir+"/") {
 			if best == nil || len(d.Path) > len(best.Path) {
 				best = d
 			}

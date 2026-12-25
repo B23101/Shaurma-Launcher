@@ -69,6 +69,14 @@ type Build struct {
 	FolderColor     string   `json:"folderColor,omitempty"`
 	FolderOrder     int      `json:"folderOrder,omitempty"`
 	FolderPosition  int      `json:"folderPosition,omitempty"`
+	// Group — ID головної збірки для учасників мультизбірки.
+	Group        string `json:"group,omitempty"`
+	VariantLabel string `json:"variantLabel,omitempty"`
+	VariantCount int    `json:"variantCount,omitempty"` // лише в головної
+	// OriginName і OriginVariant — якою збіркою та яким її варіантом була самостійна збірка.
+	OriginName    string `json:"originName,omitempty"`
+	OriginVariant string `json:"originVariant,omitempty"`
+	InSidebar     bool   `json:"inSidebar,omitempty"` // варіант, який гравець показує в бічній панелі
 }
 
 // RunningAccount — акаунт, на якому збірка зараз запущена (для голів акаунтів у sidebar/картці/сторінці збірки).

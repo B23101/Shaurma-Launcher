@@ -40,7 +40,8 @@ const (
 
 	maxConcurrent = 4
 
-	downloadTimeout = 10 * time.Minute
+	// stallTimeout — скільки чекати на дані: повільне завантаження триває, скільки треба, а завмерле повторюється.
+	stallTimeout = 45 * time.Second
 )
 
 // DownloadedComponent — компонент, готовий до встановлення.
@@ -89,7 +90,6 @@ func DownloadWith(ctx context.Context, baseURL, token, tmpDir string, components
 	}
 
 	client := &http.Client{
-		Timeout: downloadTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if req.URL.Scheme != "https" {
 				return fmt.Errorf("редирект на небезпечну схему %q відхилено", req.URL.Scheme)
@@ -127,7 +127,15 @@ func DownloadWith(ctx context.Context, baseURL, token, tmpDir string, components
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			tempPath := filepath.Join(tmpDir, fmt.Sprintf("%d-%s", i, filepath.Base(c.Path)))
+			tempPath := filepath.Join(tmpDir, c.CacheName())
+			if VerifyFile(c, tempPath) == nil {
+				mu.Lock()
+				doneBytes += c.Size
+				results = append(results, DownloadedComponent{Component: c, TempPath: tempPath})
+				reportLocked(true)
+				mu.Unlock()
+				return
+			}
 
 			var lastErr error
 			ok := false
@@ -203,12 +211,44 @@ func DownloadWith(ctx context.Context, baseURL, token, tmpDir string, components
 	return results, nil
 }
 
-// downloadOne качає один файл.
+// downloadOne качає один файл. Недокачаний .part лишається, і наступна спроба продовжує з його кінця.
 func downloadOne(ctx context.Context, client *http.Client, baseURL, token string, c manifest.Component, tempPath string, index, total int, onProgress ProgressFunc) error {
 	url := baseURL + c.URL
 	if u, perr := neturl.Parse(url); perr != nil || u.Scheme != "https" {
 		return fmt.Errorf("відхилено небезпечну адресу завантаження (потрібен https)")
 	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stall := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
+	defer stall.Stop()
+
+	partPath := tempPath + ".part"
+	h := sha256.New()
+	out, err := os.OpenFile(partPath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	bytesDone, err := io.Copy(h, out)
+	if err != nil {
+		return err
+	}
+	restart := func() error {
+		h.Reset()
+		bytesDone = 0
+		if err := out.Truncate(0); err != nil {
+			return err
+		}
+		_, err := out.Seek(0, io.SeekStart)
+		return err
+	}
+	if c.Size > 0 && bytesDone >= c.Size {
+		if err := restart(); err != nil {
+			return err
+		}
+	}
+	resumed := bytesDone > 0
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -217,94 +257,79 @@ func downloadOne(ctx context.Context, client *http.Client, baseURL, token string
 	if token != "" {
 		req.Header.Set("X-Shaurma-Token", token)
 	}
-
+	if bytesDone > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", bytesDone))
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return neterr.FriendlyPlain(err)
+		return stallOr(ctx, neterr.FriendlyPlain(err))
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, url)
-	}
-
-	partPath := tempPath + ".part"
-	out, err := os.Create(partPath)
-	if err != nil {
-		return err
-	}
-	fail := func(e error) error {
-		out.Close()
-		os.Remove(partPath)
-		return e
-	}
-
-	var bytesDone int64
-	total64 := c.Size
-	if resp.ContentLength > 0 {
-		total64 = resp.ContentLength
-	}
-
-	h := sha256.New()
-	maxBytes := int64(-1)
-	if c.Size > 0 {
-		maxBytes = c.Size
+	switch {
+	case resp.StatusCode == http.StatusPartialContent && bytesDone > 0:
+	case resp.StatusCode == http.StatusOK:
+		resumed = false
+		if err := restart(); err != nil {
+			return err
+		}
+	case resp.StatusCode == http.StatusRequestedRangeNotSatisfiable:
+		_ = restart()
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, c.Path)
+	default:
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, c.Path)
 	}
 
 	buf := make([]byte, 256*1024)
 	for {
-		select {
-		case <-ctx.Done():
-			return fail(ctx.Err())
-		default:
-		}
-
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
-			if maxBytes >= 0 && bytesDone+int64(n) > maxBytes {
-				return fail(fmt.Errorf("%s: %w", c.Path, ErrIntegrity))
+			stall.Reset(stallTimeout)
+			if c.Size > 0 && bytesDone+int64(n) > c.Size {
+				_ = restart()
+				return fmt.Errorf("%s: %w", c.Path, ErrIntegrity)
 			}
 			if _, werr := out.Write(buf[:n]); werr != nil {
-				return fail(werr)
+				return werr
 			}
 			h.Write(buf[:n])
 			bytesDone += int64(n)
 			if onProgress != nil {
-				onProgress(Progress{
-					FileIndex:  index,
-					FileTotal:  total,
-					FileName:   c.Path,
-					BytesDone:  bytesDone,
-					BytesTotal: total64,
-				})
+				onProgress(Progress{FileIndex: index, FileTotal: total, FileName: c.Path, BytesDone: bytesDone, BytesTotal: c.Size})
 			}
 		}
 		if readErr == io.EOF {
 			break
 		}
 		if readErr != nil {
-			return fail(neterr.FriendlyPlain(readErr))
+			return stallOr(ctx, neterr.FriendlyPlain(readErr))
 		}
 	}
 	if err := out.Sync(); err != nil {
-		return fail(err)
+		return err
 	}
 	if err := out.Close(); err != nil {
-		os.Remove(partPath)
 		return err
 	}
-
 	if err := verifyIntegrity(c, bytesDone, hex.EncodeToString(h.Sum(nil))); err != nil {
+		os.Remove(partPath)
+		if resumed { // пошкодженою могла бути вже збережена частина: качаємо файл із початку
+			return fmt.Errorf("%s: докачаний файл пошкоджено", c.Path)
+		}
 		logSHAWarning(err.Error())
-		os.Remove(partPath)
 		return err
 	}
+	return renameWithRetry(ctx, partPath, tempPath)
+}
 
-	if err := renameWithRetry(ctx, partPath, tempPath); err != nil {
-		os.Remove(partPath)
-		return err
+var errStalled = errors.New("сервер перестав надсилати дані")
+
+// stallOr повертає причину зупинки, якщо запит скасував сторож бездіяльності.
+func stallOr(ctx context.Context, err error) error {
+	if errors.Is(context.Cause(ctx), errStalled) {
+		return errStalled
 	}
-	return nil
+	return err
 }
 
 // ErrIntegrity — файл не пройшов перевірку розміру/SHA-256 з маніфесту.

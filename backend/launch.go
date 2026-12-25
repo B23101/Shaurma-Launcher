@@ -17,6 +17,7 @@ import (
 	"shaurma-launcher-backend/internal/neterr"
 	"shaurma-launcher-backend/internal/netproxy"
 	"shaurma-launcher-backend/internal/sessions"
+	"shaurma-launcher-backend/internal/worldbackup"
 	"shaurma-launcher-backend/internal/sysinfo"
 	"strconv"
 	"strings"
@@ -268,7 +269,7 @@ func (a *App) LaunchInstance(instanceID string) error {
 			}
 		}
 	}
-	if preCfg := a.cfg.GetInstanceConfig(instanceID); preCfg.AccountIDOverride != "" {
+	if preCfg := a.launchConfig(instanceID, nil); preCfg.AccountIDOverride != "" {
 		for _, acc := range accounts {
 			if acc.ID == preCfg.AccountIDOverride {
 				account = acc
@@ -334,6 +335,10 @@ func (a *App) LaunchInstance(instanceID string) error {
 	}
 	if !build.IsShaurma {
 		a.syncSourcesForLaunch(instanceID)
+		if err := a.assembleForLaunch(instanceID); err != nil {
+			a.emitLaunchError(instanceID, err)
+			return err
+		}
 		if a.launchAborted(instanceID) {
 			return ErrLaunchCancelled
 		}
@@ -358,7 +363,7 @@ func (a *App) LaunchInstance(instanceID string) error {
 
 	settings := a.cfg.GetSettings()
 	gameDir := a.gameDir(build.ID)
-	icfg := a.cfg.GetInstanceConfig(build.ID)
+	icfg := a.launchConfig(build.ID, build)
 
 	a.launchServerOverrideMu.Lock()
 	overrideAddr, hasOverride := a.launchServerOverride[instanceID]
@@ -367,6 +372,9 @@ func (a *App) LaunchInstance(instanceID string) error {
 		icfg.AutoJoinEnabled = true
 		icfg.AutoJoinType = "server"
 		icfg.AutoJoinServer = overrideAddr
+	}
+	if w := launchWorldOverride(instanceID); w != "" {
+		icfg.AutoJoinEnabled, icfg.AutoJoinType, icfg.AutoJoinWorld = true, "world", w
 	}
 	a.startLinkedServers(build.ID, &icfg, hasOverride && overrideAddr != "")
 
@@ -434,7 +442,9 @@ func (a *App) LaunchInstance(instanceID string) error {
 		func(p minecraft.InstallProgress) {
 			a.emit("installer:progress", p)
 			a.emitLaunchProgressPct(instanceID, LaunchStageLoader, p.Message, p.Percent)
+			a.noteGameInstall(build, p)
 		}, a.launchCancelCheck(instanceID))
+	a.endGameInstall(build, err)
 	if err != nil {
 		return a.launchInstallErr(instanceID, err, "встановлення гри")
 	}
@@ -519,12 +529,15 @@ func (a *App) LaunchInstance(instanceID string) error {
 
 	launcher := minecraft.NewLauncher()
 	a.applyMinecraftDefaultsBeforeLaunch(build.ID)
+	a.syncPackBeforeLaunch(build.ID, buf)
 	a.applyPackRulesBeforeLaunch(build.ID, buf)
+	a.backupPackWorlds(build.ID, worldbackup.TriggerStart, buf)
 	if err := a.applyBuildSkinBeforeLaunch(build.ID, account, icfg); err != nil {
 		buf.AppendLevel(console.LevelWarn, err.Error())
 	}
 	extraJVMArgs := a.prepareOfflineAccount(account, build.ID, gameDir)
 	extraJVMArgs = append(extraJVMArgs, a.aiGameJVMArgs(build.ID, account)...)
+	extraJVMArgs = append(extraJVMArgs, offlineMultiplayerJVMArgs(account, build.MCVersion, extraJVMArgs)...)
 	legacyPort := 0
 	if minecraft.IsLegacyOnlineVersion(build.MCVersion) {
 		if port, err := legacyproxy.Ensure(); err == nil {
@@ -541,7 +554,14 @@ func (a *App) LaunchInstance(instanceID string) error {
 		}
 		extraJVMArgs = append(extraJVMArgs, a)
 	}
+	box, releaseBox, err := a.prepareSandbox(build, icfg, &account, gameDir, wrapper, extraJVMArgs, buf)
+	if err != nil {
+		buf.AppendLevel(console.LevelError, err.Error())
+		a.emitLaunchError(instanceID, err)
+		return err
+	}
 	a.wireSessionLauncher(launcher, account, build, buf, nil)
+	launcher.OnFinish(releaseBox)
 	if err := a.sessionsM.Start(&sessions.Session{
 		AccountID:   account.ID,
 		BuildID:     build.ID,
@@ -549,6 +569,7 @@ func (a *App) LaunchInstance(instanceID string) error {
 		BuildName:   build.Name,
 		Launcher:    launcher,
 	}); err != nil {
+		releaseBox()
 		a.emitLaunchError(instanceID, err)
 		return err
 	}
@@ -572,6 +593,7 @@ func (a *App) LaunchInstance(instanceID string) error {
 
 		DedicatedGPU:    settings.UseDedicatedGPU,
 		LegacyProxyPort: legacyPort,
+		Sandbox:         box,
 		LinuxPerf: minecraft.LinuxPerf{
 			GameMode:     settings.UseGameMode,
 			MangoHud:     settings.UseMangoHud,
@@ -590,6 +612,7 @@ func (a *App) LaunchInstance(instanceID string) error {
 		AutoJoinServer: icfg.AutoJoinServer,
 	})
 	if err != nil {
+		releaseBox()
 		a.sessionsM.Remove(account.ID, build.ID)
 		{
 			_f, _a0, _a1 := a.restoreBuildSkinAfterExit, build.ID, account.ID
@@ -685,6 +708,9 @@ func (a *App) wireSessionLauncher(l *minecraft.Launcher, account model.Account, 
 		}
 		a.socialGameExited(build.ID)
 		a.sessionsM.Remove(account.ID, build.ID)
+		a.backupPackWorldsAfterExit(build.ID)
+		a.multiAfterExit(build.ID)
+		a.syncPackAfterExit(build.ID)
 		a.stopLinkedServers(build.ID)
 		a.clearRunningGame(build.ID, account.ID)
 		{
@@ -831,7 +857,7 @@ func (a *App) SetLaunchClickAccount(instanceID, accountID string) {
 	a.launchClickAccountMu.Unlock()
 }
 
-// LaunchInstanceShortcut запускає збірку з ярлика з персональними опціями ярлика (як у Prism).
+// LaunchInstanceShortcut запускає збірку з ярлика з персональними опціями ярлика.
 func (a *App) LaunchInstanceShortcut(instanceID, accountID, autoJoinServer string) error {
 	if err := a.shareLockErr("build", instanceID); err != nil {
 		a.emitLaunchError(instanceID, err)
@@ -874,6 +900,10 @@ func (a *App) GetLaunchWarnings(packID string) model.LaunchWarnings {
 
 	build, _ := a.resolveLaunchBuild(packID)
 	icfg := a.cfg.GetInstanceConfig(packID)
+	if build != nil {
+		eff := a.launchConfig(packID, build)
+		icfg.MaxRAMOverride = eff.MaxRAMOverride
+	}
 	w.EffectiveRAMMB = launchMaxRAM(build, settings.MaxRAM, icfg.MaxRAMOverride)
 	if build != nil {
 		w.RecommendedRAMMB = build.RecommendedRAMMB

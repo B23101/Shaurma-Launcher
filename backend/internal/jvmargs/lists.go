@@ -1,6 +1,6 @@
 package jvmargs
 
-// blockedPrefixes — рівень A.
+// blockedPrefixes — аргументи, які завантажують сторонній код або пишуть файли поза збіркою.
 var blockedPrefixes = []string{
 	"-javaagent", "-agentlib", "-agentpath", "-xrun", "-xbootclasspath",
 	"-xx:onerror", "-xx:onoutofmemoryerror", "-xx:abortvmonexception",

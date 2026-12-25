@@ -11,7 +11,7 @@ function ensureStyle() {
   s.textContent = `
   .fr-tip {
     position: fixed; z-index: 2147483000; pointer-events: none; /* вище за будь-яку модалку (їхній z-index ~1000000) */
-    max-width: 240px; padding: 6px 10px; border-radius: 8px;
+    box-sizing: border-box; width: max-content; max-width: min(360px, calc(100vw - 16px)); overflow-wrap: anywhere; padding: 6px 10px; border-radius: 8px;
     background: var(--bg-input-hi, #282828); color: var(--text, #fff);
     border: 1px solid var(--border-hi, rgba(255,255,255,.12));
     box-shadow: 0 8px 22px rgba(0,0,0,.45);
@@ -101,12 +101,13 @@ export function tip(node: HTMLElement | SVGElement, arg: TipArg) {
   }
 
   const onLeave = () => hide()
+  const onFocus = () => { if (node.matches(':focus-visible')) show() }
   const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') hide(true) }
   window.addEventListener('keydown', onKey)
   window.addEventListener('resize', onLeave)
   node.addEventListener('mouseenter', show)
   node.addEventListener('mouseleave', onLeave)
-  node.addEventListener('focus', show)
+  node.addEventListener('focus', onFocus)
   node.addEventListener('blur', onLeave)
   node.addEventListener('mousedown', onLeave)
   window.addEventListener('scroll', onLeave, true)
@@ -125,7 +126,7 @@ export function tip(node: HTMLElement | SVGElement, arg: TipArg) {
       window.removeEventListener('resize', onLeave)
       node.removeEventListener('mouseenter', show)
       node.removeEventListener('mouseleave', onLeave)
-      node.removeEventListener('focus', show)
+      node.removeEventListener('focus', onFocus)
       node.removeEventListener('blur', onLeave)
       node.removeEventListener('mousedown', onLeave)
       window.removeEventListener('scroll', onLeave, true)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/api"
 	"shaurma-launcher-backend/internal/catalog"
 	"shaurma-launcher-backend/internal/crashguard"
 	"shaurma-launcher-backend/internal/custompack"
@@ -219,9 +220,6 @@ type BrowserCompatiblePack struct {
 // GetBrowserCompatiblePacks повертає кастомні збірки, у які можна встановити контент проєкту.
 func (a *App) GetBrowserCompatiblePacks(source, projectID, projectType, contentDir, versionID string) []BrowserCompatiblePack {
 	packs := a.customPacks.List()
-	if len(packs) == 0 {
-		return nil
-	}
 	var version *catalog.Version
 	if versionID != "" {
 		if all, err := a.GetBrowserProjectVersions(source, projectID, projectType, "", ""); err == nil {
@@ -239,12 +237,16 @@ func (a *App) GetBrowserCompatiblePacks(source, projectID, projectType, contentD
 
 	var whitelisted []BrowserCompatiblePack
 	var wlDone chan struct{}
-	if projectType == "mod" {
+	if projectType == "mod" || projectType == "resourcepack" || projectType == "shader" {
 		wlDone = make(chan struct{})
 		go func() {
 			defer crashguard.Recover("GetBrowserCompatiblePacks")
 			defer close(wlDone)
-			whitelisted = a.whitelistedShaurmaPacks(source, projectID, contentDir)
+			if projectType == "mod" {
+				whitelisted = a.whitelistedShaurmaPacks(source, projectID, contentDir)
+			} else {
+				whitelisted = a.shaurmaPacksForLooks(source, projectID, projectType, contentDir, version)
+			}
 		}()
 	}
 
@@ -271,7 +273,7 @@ func (a *App) GetBrowserCompatiblePacks(source, projectID, projectType, contentD
 				continue
 			}
 			if catalog.LoaderApplies(projectType) && p.Loader != "" && p.Loader != "vanilla" && p.Loader != "datapack" {
-				if !catalog.MatchesAny(version.Loaders, []string{p.Loader}) {
+				if !api.LoaderFits(version.Loaders, p.Loader) && !catalog.MatchesAny(version.Loaders, a.extraLoadersForPack(p.ID, p.Loader)) {
 					continue
 				}
 			}
@@ -290,6 +292,9 @@ func (a *App) GetBrowserCompatiblePacks(source, projectID, projectType, contentD
 	for _, c := range cands {
 		p := packs[c.pack]
 		r := results[c.key]
+		if r.err == nil && len(r.versions) == 0 {
+			r.versions, _, r.err = a.versionsForPack(p.ID, source, projectID, projectType, p.MCVersion, c.loader)
+		}
 		if r.err == nil && len(r.versions) == 0 {
 			continue
 		}
@@ -366,6 +371,43 @@ func versionsForTargets[T any](a *App, source, projectID, projectType string, ta
 		}(j)
 	}
 	wg.Wait()
+	return out
+}
+
+// shaurmaPacksForLooks — завантажені шаурма-збірки, куди підходить ресурспак чи шейдер. На гру вони не
+// впливають, тож білий список їм не потрібен, а перевірка файлів чужого в цих теках не чіпає.
+func (a *App) shaurmaPacksForLooks(source, projectID, projectType, contentDir string, version *catalog.Version) []BrowserCompatiblePack {
+	if a.packs == nil {
+		return nil
+	}
+	index, err := a.packs.GetPackIndex()
+	if err != nil {
+		return nil
+	}
+	var mine []api.PackIndexEntry
+	for _, p := range index {
+		if p.MCVersion != "" && a.shaurmaPackInstalled(p.ID) && (version == nil || slices.Contains(version.GameVersions, p.MCVersion)) {
+			mine = append(mine, p)
+		}
+	}
+	results := versionsForTargets(a, source, projectID, projectType, mine, func(p api.PackIndexEntry) (string, string, string) {
+		return p.MCVersion, p.MCVersion, ""
+	})
+	var out []BrowserCompatiblePack
+	for _, p := range mine {
+		r := results[p.MCVersion]
+		if r.err == nil && len(r.versions) == 0 {
+			continue
+		}
+		cp := BrowserCompatiblePack{PackID: p.ID, Name: p.Name, IconURL: p.IconURL, Color: p.Color, MCVersion: p.MCVersion, Loader: p.LoaderType,
+			Whitelisted: true, Unconfirmed: r.err != nil}
+		if len(r.versions) > 0 && r.versions[0].FileName != "" {
+			if st, err := os.Stat(filepath.Join(a.gameDir(p.ID), contentDir, r.versions[0].FileName)); err == nil && !st.IsDir() {
+				cp.AlreadyInstalled, cp.InstalledFileName = true, r.versions[0].FileName
+			}
+		}
+		out = append(out, cp)
+	}
 	return out
 }
 

@@ -232,7 +232,7 @@ func (c *ChatCrypto) setKeys(keys []ringKey, state string, managed, offline bool
 	c.mu.Unlock()
 }
 
-// syncLocked — головна логіка.
+// syncLocked узгоджує ключі чату на пристрої з сервером.
 func (c *ChatCrypto) syncLocked() error {
 	legacy, err := c.loadLegacy()
 	if err != nil {
@@ -283,7 +283,7 @@ func decodeRemote(rk *RemoteKeys) ([]ringKey, error) {
 	return out, nil
 }
 
-// adopt усиновлює ключі сервера, зберігаючи локальні (спадкові) для розшифрування старого.
+// adopt усиновлює ключі сервера, зберігаючи локальні (спадкові), щоб стара історія лишалася читабельною.
 func (c *ChatCrypto) adopt(rk *RemoteKeys, legacy *ringKey, ring *keyringFile, extra ...ringKey) error {
 	server, err := decodeRemote(rk)
 	if err != nil {
@@ -416,7 +416,7 @@ func (c *ChatCrypto) reupload(ctx context.Context, entries []keyringEntry, legac
 	return c.adopt(last, legacy, ring)
 }
 
-// offlineFallback — сервер недоступний.
+// offlineFallback бере ключі з диска, якщо сервер недоступний.
 func (c *ChatCrypto) offlineFallback(legacy *ringKey, ring *keyringFile) error {
 	var keys []ringKey
 	cur := 0
@@ -636,7 +636,6 @@ func (c *ChatCrypto) EncryptFor(accountID, text string) (ciphertextB64, nonceB64
 	return base64.StdEncoding.EncodeToString([]byte(clean)), plainNonce, nil
 }
 
-// encryptE2E — старий режим (NaCl box, ключі пристроїв).
 func (c *ChatCrypto) encryptE2E(accountID, text string) (ciphertextB64, nonceB64 string, err error) {
 	clean := CleanMessage(text, MaxPlaintextBytes)
 	if clean == "" {
@@ -658,7 +657,7 @@ func (c *ChatCrypto) encryptE2E(accountID, text string) (ciphertextB64, nonceB64
 	return Encrypt(sk, []byte(clean))
 }
 
-// DecryptFrom розшифровує отримане від/для співрозмовника.
+// DecryptFrom повертає текст отриманого повідомлення.
 func (c *ChatCrypto) DecryptFrom(accountID, ciphertextB64, nonceB64 string) (string, error) {
 	if nonceB64 == plainNonce {
 		if len(ciphertextB64) > maxCiphertextB64Len {

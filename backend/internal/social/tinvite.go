@@ -90,14 +90,6 @@ func (s *Service) TempInviteStates(addresses []string) ([]TempInviteState, error
 	return r.Items, err
 }
 
-func (s *Service) TempInviteMine() ([]TempInviteState, error) {
-	var r struct {
-		Items []TempInviteState `json:"items"`
-	}
-	err := s.client.call(http.MethodGet, "/friends/tinvite/mine", nil, &r)
-	return r.Items, err
-}
-
 func (s *Service) TempInviteAddGroupGuests(id, groupID string, accounts []string) error {
 	if !ValidGroupID(groupID) {
 		return ErrBadInput

@@ -4,14 +4,47 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// ShellExecuteEx retains a process handle so success means the helper finished.
+var (
+	errElevationDeclined = errors.New("elevation declined")
+	errElevationPending  = errors.New("elevation pending")
+	errElevationFailed   = errors.New("elevation failed")
+)
+
 func elevateP2PFirewall() error {
+	switch err := runElevatedSelf("--p2p-firewall-repair"); {
+	case errors.Is(err, errElevationDeclined):
+		return errors.New("p2p_repair_declined")
+	case errors.Is(err, errElevationPending):
+		return errors.New("p2p_repair_pending")
+	case errors.Is(err, errElevationFailed):
+		return errors.New("p2p_repair_failed")
+	default:
+		return err
+	}
+}
+
+// elevateSandboxSetup просить у Windows разовий дозвіл для пісочниці.
+func elevateSandboxSetup(dirs []string) error {
+	err := runElevatedSelf(windows.ComposeCommandLine(append([]string{"--sandbox-setup"}, dirs...)))
+	if errors.Is(err, errElevationDeclined) {
+		return errSandboxDeclined
+	}
+	if err != nil {
+		return fmt.Errorf("не вдалося налаштувати пісочницю: %w", err)
+	}
+	return nil
+}
+
+// runElevatedSelf запускає лаунчер від імені адміністратора з указаними аргументами й чекає на завершення.
+// ShellExecuteEx retains a process handle so success means the helper finished.
+func runElevatedSelf(params string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -21,7 +54,7 @@ func elevateP2PFirewall() error {
 	if err != nil {
 		return err
 	}
-	args, _ := windows.UTF16PtrFromString("--p2p-firewall-repair")
+	args, _ := windows.UTF16PtrFromString(params)
 	info := struct {
 		Size       uint32
 		Mask       uint32
@@ -44,21 +77,21 @@ func elevateP2PFirewall() error {
 	ok, _, callErr := proc.Call(uintptr(unsafe.Pointer(&info)))
 	if ok == 0 {
 		if errors.Is(callErr, windows.ERROR_CANCELLED) {
-			return errors.New("p2p_repair_declined")
+			return errElevationDeclined
 		}
-		return errors.New("p2p_repair_failed")
+		return errElevationFailed
 	}
 	if info.Process == 0 {
-		return errors.New("p2p_repair_failed")
+		return errElevationFailed
 	}
 	defer windows.CloseHandle(info.Process)
 	result, err := windows.WaitForSingleObject(info.Process, 120000)
 	if err != nil || result != windows.WAIT_OBJECT_0 {
-		return errors.New("p2p_repair_pending")
+		return errElevationPending
 	}
 	var code uint32
 	if err := windows.GetExitCodeProcess(info.Process, &code); err != nil || code != 0 {
-		return errors.New("p2p_repair_failed")
+		return errElevationFailed
 	}
 	return nil
 }

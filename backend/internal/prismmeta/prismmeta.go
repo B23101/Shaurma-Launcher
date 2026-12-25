@@ -1,4 +1,4 @@
-// Пакет prismmeta.
+// Клієнт сервера метаданих: версії лоадерів та компонентів гри.
 package prismmeta
 
 import (
@@ -21,7 +21,7 @@ const (
 	baseURL = "https://meta.prismlauncher.org/v1/"
 )
 
-// Require — один запис requires у індексі (Prism: uid + equals).
+// Require — один запис requires у індексі (uid + equals).
 type Require struct {
 	UID    string `json:"uid"`
 	Equals string `json:"equals"`
@@ -42,7 +42,7 @@ type index struct {
 	Versions      []IndexEntry `json:"versions"`
 }
 
-// Client — клієнт meta.prismlauncher.org з кешем індексів.
+// Client — клієнт сервера метаданих з кешем індексів.
 type Client struct {
 	httpClient *http.Client
 	base       string
@@ -66,7 +66,7 @@ func NewClient() *Client {
 	}
 }
 
-// Index повертає список версій компонента (uid) з meta.prismlauncher.org.
+// Index повертає список версій компонента (uid).
 func (c *Client) Index(uid string) ([]IndexEntry, error) {
 	c.mu.Lock()
 	if e, ok := c.cache[uid]; ok && time.Since(e.at) < cacheTTL {
@@ -120,7 +120,7 @@ func FilterByMinecraft(entries []IndexEntry, mcVersion string) []IndexEntry {
 	return out
 }
 
-// RecommendedVersion — порт VersionProxyModel::getRecommended().
+// RecommendedVersion — позначена рекомендованою версія, а без позначки перша у списку.
 func RecommendedVersion(entries []IndexEntry) string {
 	if len(entries) == 0 {
 		return ""

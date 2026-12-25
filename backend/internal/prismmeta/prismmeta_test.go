@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// sampleIndex — тестовий індекс у форматі meta.prismlauncher.org (тільки поля, які використовує пакет).
+// sampleIndex — тестовий індекс у форматі сервера метаданих (тільки поля, які використовує пакет).
 func sampleIndex() []IndexEntry {
 	return []IndexEntry{
 		{Version: "47.4.10", Recommended: true, ReleaseTime: "2025-08-01T00:00:00Z",

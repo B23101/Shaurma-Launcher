@@ -165,7 +165,7 @@ func closeWrite(c net.Conn) {
 	}
 }
 
-// pipeBothStats копіює трафік в обидва боки (так само, як і раніше pipeBoth), але повертає статистику.
+// pipeBothStats копіює трафік в обидва боки й повертає статистику.
 func pipeBothStats(a, b net.Conn) pipeStats {
 	start := time.Now()
 	ta := &tapWriter{w: b}

@@ -7,6 +7,7 @@ import (
 	"shaurma-launcher-backend/internal/crashguard"
 	"shaurma-launcher-backend/internal/custompack"
 	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,7 +60,7 @@ type BrowserCreator struct {
 	URL     string `json:"url"`
 }
 
-// modrinthCreators складає список авторів так само, як sortedMembers у ProjectSidebarCreators Modrinth app.
+// modrinthCreators складає список авторів проєкту в порядку показу.
 func modrinthCreators(org *api.ModrinthOrganization, members []api.ModrinthTeamMember) []BrowserCreator {
 	out := []BrowserCreator{}
 	if org != nil && org.ID != "" {
@@ -329,7 +330,7 @@ func (a *App) browserProjectVersions(source, projectID, projectType, mcVersion, 
 		if err != nil {
 			return nil, fmt.Errorf("CurseForge projectID має бути числом: %s", projectID)
 		}
-		files, err := a.cfClient().GetModFiles(id, mcVersion, loader)
+		files, err := a.curseForgeFiles(id, projectType, mcVersion, loader)
 		if err != nil {
 			return nil, err
 		}
@@ -356,6 +357,28 @@ func (a *App) browserProjectVersions(source, projectID, projectType, mcVersion, 
 	default:
 		return nil, fmt.Errorf("невідоме джерело: %s", source)
 	}
+}
+
+// curseForgeFiles — файли проєкту для лоадера цілі, разом із сумісними (Quilt запускає моди Fabric).
+func (a *App) curseForgeFiles(projectID int, projectType, mcVersion, loader string) ([]custompack.CFFileHit, error) {
+	files, err := a.cfClient().GetModFiles(projectID, mcVersion, loader)
+	family := api.LoaderFamily(loader)
+	if err != nil || projectType != "mod" || len(family) < 2 {
+		return files, err
+	}
+	for _, extra := range family[1:] {
+		more, err := a.cfClient().GetModFiles(projectID, mcVersion, extra)
+		if err != nil {
+			return files, nil
+		}
+		for _, f := range more {
+			if !slices.ContainsFunc(files, func(x custompack.CFFileHit) bool { return x.ID == f.ID }) {
+				files = append(files, f)
+			}
+		}
+	}
+	slices.SortStableFunc(files, func(x, y custompack.CFFileHit) int { return strings.Compare(y.FileDate, x.FileDate) })
+	return files, nil
 }
 
 // versionDownloadURLs — впорядкований список адрес файлу версії.
@@ -397,9 +420,15 @@ func (a *App) GetBrowserRecommendedVersion(source, projectID, projectType, mcVer
 	return best, nil
 }
 
+// GetBrowserPackVersions — версії проєкту, які справді стануть у цю збірку чи на цей сервер.
+func (a *App) GetBrowserPackVersions(packID, source, projectID, projectType, mcVersion, loader string) ([]catalog.Version, error) {
+	versions, _, err := a.versionsForPack(packID, source, projectID, projectType, mcVersion, loader)
+	return versions, err
+}
+
 // GetBrowserCatalogVersion resolves quick installs against both the target and the catalog filters.
 func (a *App) GetBrowserCatalogVersion(source, projectID, projectType, packID, mcVersion, loader string, gameFilters, loaderFilters, excludedLoaders []string) (*catalog.Version, error) {
-	versions, err := a.GetBrowserVersionSummaries(source, projectID, projectType, mcVersion, loader)
+	versions, _, err := a.versionsForPack(packID, source, projectID, projectType, mcVersion, loader)
 	if err != nil {
 		return nil, err
 	}

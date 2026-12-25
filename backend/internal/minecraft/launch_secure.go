@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// unsafeJavaEnv — змінні, через які JVM гри непомітно отримує чужі опції (напр. -javaagent).
-// Користувацькі змінні з налаштувань збірки додаються пізніше і можуть повернути їх свідомо.
+// unsafeJavaEnv — системні змінні, що додають JVM зайві опції; для гри вони прибираються.
+// Змінні з налаштувань збірки додаються після цього, тож задані гравцем діють.
 var unsafeJavaEnv = []string{
 	"JAVA_TOOL_OPTIONS",
 	"_JAVA_OPTIONS",
@@ -143,7 +143,7 @@ var argFileEncode = argFileNativeBytes
 // java читає @file у системному кодуванні (на Windows — ANSI, напр. cp1251), тому кожен рядок кодується
 // через argFileEncode. Якщо щось не вміщається в це кодування (емодзі в шляху чи нікові), @file не
 // використовується: аргументи йдуть напряму в командний рядок і Windows передає їх без перекодування в UTF-8.
-func prepareJavaCommandArgs(javaPath string, args []string) (cmdArgs []string, cleanup func() error) {
+func prepareJavaCommandArgs(javaPath string, args []string, dir string) (cmdArgs []string, cleanup func() error) {
 	noop := func() error { return nil }
 	if !argFileUsable(javaMajorFromRelease(javaPath), args) {
 		return args, noop
@@ -157,7 +157,10 @@ func prepareJavaCommandArgs(javaPath string, args []string) (cmdArgs []string, c
 		lines = append(lines, b)
 	}
 	sweepStaleArgFiles()
-	f, err := os.CreateTemp("", "shaurma-launch-*.args")
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	f, err := os.CreateTemp(dir, "shaurma-launch-*.args")
 	if err != nil {
 		return args, noop
 	}
@@ -179,7 +182,7 @@ func prepareJavaCommandArgs(javaPath string, args []string) (cmdArgs []string, c
 	return []string{"@" + path}, func() error { return os.Remove(path) }
 }
 
-// argFileTTL — скільки чекати перед видаленням @file: java читає його одразу при старті, запас на повільний диск/антивірус.
+// argFileTTL — скільки чекати перед видаленням @file: java читає його одразу при старті, решта — запас на повільний диск.
 const argFileTTL = 10 * time.Second
 
 // cleanupArgFileLater видаляє @file через argFileTTL, повторюючи спробу, якщо файл ще зайнятий.

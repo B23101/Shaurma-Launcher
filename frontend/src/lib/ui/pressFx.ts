@@ -1,5 +1,5 @@
 
-const CLICKABLE = [
+export const CLICKABLE = [
   'button', 'a[href]', 'summary', 'label[for]',
   '[role="button"]', '[role="tab"]', '[role="switch"]', '[role="checkbox"]',
   '[role="radio"]', '[role="menuitem"]', '[role="option"]',

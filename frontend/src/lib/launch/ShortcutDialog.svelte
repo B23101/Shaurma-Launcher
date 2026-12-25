@@ -8,13 +8,17 @@
   import SelectField from '../ui/SelectField.svelte'
   import type { DesktopShortcut, Account } from '../types'
 
-  let { packId, packName, open, accounts, onClose, onCreate } = $props<{
+  let { packId, packName, world = '', open, accounts, onClose, onCreate, onRemove } = $props<{
     packId: string
+    /** Назва для ярлика: збірки або світу. */
     packName: string
+    /** Тека світу, який ярлик відкриває одразу; порожньо — ярлик збірки. */
+    world?: string
     open: boolean
     accounts: Account[]
     onClose: () => void
     onCreate?: (sc: DesktopShortcut) => void
+    onRemove?: () => void
   }>()
 
   let name = $state('')
@@ -24,6 +28,7 @@
   let autoJoinServer = $state('')
   let busy = $state(false)
   let error = $state('')
+  let exists = $state(false)
 
   $effect(() => {
     if (open) {
@@ -34,9 +39,11 @@
       autoJoinServer = ''
       busy = false
       error = ''
-      App.GetDesktopShortcut(packId)
+      exists = false
+      ;(world ? App.GetWorldShortcut(packId, world) : App.GetDesktopShortcut(packId))
         .then(sc => {
           if (!sc?.exists || !sc.path) return
+          exists = true
           const base = sc.path.split(/[\\/]/).pop() ?? ''
           if (base.toLowerCase().endsWith('.lnk')) {
             name = base.slice(0, -4)
@@ -85,12 +92,13 @@
     error = ''
     try {
       const target = location === 'custom' ? customDir : location
-      const sc = await App.CreateShortcut(packId, {
+      const opts = {
         name: name.trim(),
         location: target,
         accountId: accountId || undefined,
         autoJoinServer: autoJoinServer.trim() || undefined,
-      })
+      }
+      const sc = await (world ? App.CreateWorldShortcut(packId, world, opts) : App.CreateShortcut(packId, opts))
       onCreate?.(sc)
       onClose()
     } catch (e: any) {
@@ -98,6 +106,13 @@
     } finally {
       busy = false
     }
+  }
+
+  async function remove() {
+    busy = true
+    try { await App.RemoveWorldShortcut(packId, world); onRemove?.(); onClose() }
+    catch (e: any) { error = String(e?.message ?? e) }
+    finally { busy = false }
   }
 
   async function browse() {
@@ -116,7 +131,7 @@
   <UiModal
     open={true}
     size="sm"
-    title={t('shortcut.title')}
+    title={t(world ? 'shortcut.titleWorld' : 'shortcut.title')}
     icon="ti-external-link"
     color="var(--orange)"
     locked={busy}
@@ -171,14 +186,16 @@
             ariaLabel={t('shortcut.account')}
           />
         </div>
-        <div class="sc-sec">
-          <div class="sc-sub">{t('shortcut.autoJoin')}</div>
-          <div class="sc-iconfield">
-            <i class="ti ti-server-2"></i>
-            <input class="input mono" bind:value={autoJoinServer} placeholder="play.example.com:25565" disabled={busy} />
+        {#if !world}
+          <div class="sc-sec">
+            <div class="sc-sub">{t('shortcut.autoJoin')}</div>
+            <div class="sc-iconfield">
+              <i class="ti ti-server-2"></i>
+              <input class="input mono" bind:value={autoJoinServer} placeholder="play.example.com:25565" disabled={busy} />
+            </div>
           </div>
-        </div>
-        <div class="sc-note"><i class="ti ti-info-circle"></i> {t('shortcut.optionsNote')}</div>
+        {/if}
+        <div class="sc-note"><i class="ti ti-info-circle"></i> {t(world ? 'shortcut.worldNote' : 'shortcut.optionsNote')}</div>
       </section>
 
       {#if error}
@@ -186,10 +203,11 @@
       {/if}
     </div>
     {#snippet footer()}
+      {#if world && exists}<button class="btn btn-ghost" onclick={remove} disabled={busy}><i class="ti ti-trash"></i> {t('pack.shortcutRemove')}</button>{/if}
       <button class="btn btn-ghost" onclick={onClose} disabled={busy}>{t('cancel')}</button>
       <button class="btn btn-primary" onclick={create} disabled={busy || !name.trim() || (location === 'custom' && !customDir.trim())}>
         {#if busy}<i class="ti ti-loader spin"></i>{:else}<i class="ti ti-external-link"></i>{/if}
-        {busy ? t('shortcut.creating') : t('shortcut.create')}
+        {busy ? t('shortcut.creating') : t(world && exists ? 'wm.save' : 'shortcut.create')}
       </button>
     {/snippet}
   </UiModal>

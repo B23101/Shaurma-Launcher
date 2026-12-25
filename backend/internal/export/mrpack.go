@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// mrpackIndex — modrinth.index.json (схема PackFormat з Modrinth App).
+// mrpackIndex — modrinth.index.json.
 type mrpackIndex struct {
 	FormatVersion int               `json:"formatVersion"`
 	Game          string            `json:"game"`

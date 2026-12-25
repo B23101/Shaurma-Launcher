@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   // Datapack target: pick worlds of a pack (saves/<world>/datapacks) and/or the pack-wide datapacks folder.
   import { t } from '../i18n.svelte'
   import { App } from '../wails'
@@ -63,7 +64,7 @@
 
 <UiModal open={true} {title} {subtitle} icon="ti-world" color="var(--tb-c, var(--orange))" width="480px" {onclose}>
   {#if loading}
-    <div class="wp-state"><i class="ti ti-loader spin"></i></div>
+    <SkeletonRows count={4} height={60} />
   {:else if worlds.length === 0}
     <div class="wp-state">
       <i class="ti ti-world-off"></i>

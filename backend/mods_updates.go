@@ -1,6 +1,10 @@
 package main
 
 import (
+	"archive/zip"
+	"net/url"
+	"regexp"
+	"shaurma-launcher-backend/internal/fsutil"
 	"context"
 	"fmt"
 	"net/http"
@@ -14,6 +18,7 @@ import (
 	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/modmatch"
 	"shaurma-launcher-backend/internal/mods"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +28,7 @@ const modUpdateConcurrency = 6
 
 // mergeCachedUpdateInfo підмішує в щойно відскановані моди.
 func (a *App) mergeCachedUpdateInfo(packID, mcVersion, loader string, mods []model.ModEntry) []model.ModEntry {
-	if mcVersion == "" || loader == "" {
+	if !canCheckUpdates(mcVersion, loader) {
 		return mods
 	}
 	entry, ok := a.caches().updates.Get(modUpdateCacheKey(packID, mcVersion, loader))
@@ -36,7 +41,7 @@ func (a *App) mergeCachedUpdateInfo(packID, mcVersion, loader string, mods []mod
 			continue
 		}
 		c := entry.mods[idx]
-		mods[i].HasUpdate = c.HasUpdate
+		mods[i].HasUpdate = c.HasUpdate && mods[i].InheritedFrom == ""
 		mods[i].LatestVersion = c.LatestVersion
 		mods[i].LatestURL = c.LatestURL
 		mods[i].Source = c.Source
@@ -60,6 +65,19 @@ func (a *App) ScanModsWithCachedUpdates(packID, mcVersion, loader string) []mode
 	return mods
 }
 
+// canCheckUpdates — чи відомо, під що шукати оновлення. Проксі Velocity не має версії гри, лише лоадер.
+func canCheckUpdates(mcVersion, loader string) bool {
+	return loader != "" && (mcVersion != "" || strings.EqualFold(loader, "velocity"))
+}
+
+// serverRunningErr — працюючий сервер тримає свої jar відкритими, замінити їх не можна.
+func (a *App) serverRunningErr(packID string) error {
+	if t, ok := a.serverForModTarget(packID); ok && a.srvAPI.Manager().IsRunning(t.srv.ID) {
+		return fmt.Errorf("зупиніть сервер «%s», щоб оновити його", t.srv.Name)
+	}
+	return nil
+}
+
 // RefreshModUpdates — примусова мережева перевірка оновлень (кнопка "Перевірити оновлення" в UI).
 func (a *App) RefreshModUpdates(packID, mcVersion, loader string) []model.ModEntry {
 	return a.CheckModUpdates(packID, mcVersion, loader)
@@ -67,9 +85,18 @@ func (a *App) RefreshModUpdates(packID, mcVersion, loader string) []model.ModEnt
 
 // CheckModUpdates — перевірка оновлень модів збірки.
 func (a *App) CheckModUpdates(packID, mcVersion, loader string) []model.ModEntry {
+	mods := a.checkModUpdates(packID, mcVersion, loader)
+	for i := range mods {
+		// Успадкований мод оновлюється в основі, а не тут.
+		mods[i].HasUpdate = mods[i].HasUpdate && mods[i].InheritedFrom == ""
+	}
+	return mods
+}
+
+func (a *App) checkModUpdates(packID, mcVersion, loader string) []model.ModEntry {
 	mods := a.ScanModsFull(packID)
 	modmatch.AttachLoaderCompat(mods, loader, modmatch.HasSinytraConnector(mods))
-	if mcVersion == "" || loader == "" {
+	if !canCheckUpdates(mcVersion, loader) {
 		for i := range mods {
 			mods[i].Status = "done"
 		}
@@ -92,12 +119,10 @@ func (a *App) CheckModUpdates(packID, mcVersion, loader string) []model.ModEntry
 	}
 	emitOne := func(m *model.ModEntry) {
 		cp := *m
+		cp.HasUpdate = cp.HasUpdate && cp.InheritedFrom == ""
 		a.emitModsUpdateOne(map[string]any{"packId": packID, "fileName": cp.FileName, "mod": &cp})
 	}
 
-	type pendingMod struct {
-		m *model.ModEntry
-	}
 	var pending []pendingMod
 	for i := range mods {
 		m := &mods[i]
@@ -118,7 +143,7 @@ func (a *App) CheckModUpdates(packID, mcVersion, loader string) []model.ModEntry
 			}
 		}
 		if m.Sha1 != "" {
-			if cached, ok := a.getModResolveCache(m.Sha1); ok {
+			if cached, ok := a.getModResolveCache(modResolveKey(m.Sha1, mcVersion, loaderLow)); ok {
 				applyModResolveEntry(m, cached)
 				m.Status = "done"
 				emit()
@@ -146,7 +171,7 @@ func (a *App) CheckModUpdates(packID, mcVersion, loader string) []model.ModEntry
 		if !a.cfg.GetSettings().AllowAlphaBetaModUpdates {
 			types = []string{"release"}
 		}
-		if res, err := a.modrinth.GetLatestVersionsByHashesFiltered(hashes, []string{loaderLow}, []string{mcVersion}, types); err == nil {
+		if res, err := a.modrinth.GetLatestVersionsByHashesFiltered(hashes, api.LoaderFamily(loaderLow), []string{mcVersion}, types); err == nil {
 			latestByHash = res
 		} else {
 			batchOK = false
@@ -173,6 +198,8 @@ func (a *App) CheckModUpdates(packID, mcVersion, loader string) []model.ModEntry
 		}
 	}
 	exactByHash := a.modrinthExactVersions(weak)
+	// Версія встановленого файлу: «остання» може бути старішою за нього (стоїть бета, а дозволені лише релізи).
+	currentByHash, _ := a.modrinth.GetVersionsByHashes(hashes)
 
 	resolved := make([]bool, len(pending))
 	for i, p := range pending {
@@ -204,14 +231,13 @@ func (a *App) CheckModUpdates(packID, mcVersion, loader string) []model.ModEntry
 		if pf := fv.PrimaryFile(); pf != nil {
 			latest = *pf
 		}
-		if m.Version != "" && fv.VersionNumber != "" &&
-			!modmatch.SameVersion(m.FileName, m.Version, latest.Filename, fv.VersionNumber) {
+		if newerThanInstalled(m, currentByHash[m.Sha1], fv, latest.Filename) {
 			m.HasUpdate = true
 			m.LatestVersion = fv.VersionNumber
 			m.LatestURL = latest.URL
 		}
 		if m.Sha1 != "" {
-			a.setModResolveCache(m.Sha1, m)
+			a.setModResolveCache(modResolveKey(m.Sha1, mcVersion, loaderLow), m)
 		}
 		m.Status = "done"
 		emit()
@@ -219,16 +245,14 @@ func (a *App) CheckModUpdates(packID, mcVersion, loader string) []model.ModEntry
 		resolved[i] = true
 	}
 
+	// Сумісної новішої версії немає (лише бета, інша версія гри) — але сам мод на Modrinth є, і це треба знати.
 	if batchOK {
-		for i, p := range pending {
-			if resolved[i] {
-				continue
-			}
-			p.m.Status = "done"
+		a.identifyOnModrinthByHash(pending, resolved, func(m *model.ModEntry) {
+			a.setModResolveCache(modResolveKey(m.Sha1, mcVersion, loaderLow), m)
+			m.Status = "done"
 			emit()
-			emitOne(p.m)
-			resolved[i] = true
-		}
+			emitOne(m)
+		})
 	}
 
 	{
@@ -248,12 +272,24 @@ func (a *App) CheckModUpdates(packID, mcVersion, loader string) []model.ModEntry
 				}
 				m := items[k]
 				if m.Sha1 != "" {
-					a.setModResolveCache(m.Sha1, m)
+					a.setModResolveCache(modResolveKey(m.Sha1, mcVersion, loaderLow), m)
 				}
 				m.Status = "done"
 				emit()
 				emitOne(m)
 				resolved[idx[k]] = true
+			}
+		}
+	}
+
+	// Обидва каталоги перевірили сам файл і не знають його: це власний або змінений мод, за назвою не вгадуємо.
+	if batchOK {
+		for i, p := range pending {
+			if !resolved[i] {
+				p.m.Status = "done"
+				emit()
+				emitOne(p.m)
+				resolved[i] = true
 			}
 		}
 	}
@@ -300,7 +336,7 @@ func (a *App) CheckModUpdates(packID, mcVersion, loader string) []model.ModEntry
 				}
 			}
 			if m.Sha1 != "" {
-				a.setModResolveCache(m.Sha1, m)
+				a.setModResolveCache(modResolveKey(m.Sha1, mcVersion, loaderLow), m)
 			}
 			m.Status = "done"
 			emit()
@@ -319,6 +355,59 @@ func (a *App) CheckModUpdates(packID, mcVersion, loader string) []model.ModEntry
 	a.caches().updates.Set(cacheKey, modUpdateCacheEntry{mods: cached, byFile: byFile})
 	maybeReleaseMemory()
 	return mods
+}
+
+// newerThanInstalled — чи знайдена на Modrinth версія справді новіша за встановлену.
+func newerThanInstalled(m *model.ModEntry, current, latest *api.FullVersion, latestFile string) bool {
+	installed := m.Version
+	if current != nil {
+		if current.ID == latest.ID || latest.DatePublished <= current.DatePublished {
+			return false
+		}
+		installed = current.VersionNumber
+	}
+	return installed != "" && latest.VersionNumber != "" && !modmatch.SameVersion(m.FileName, installed, latestFile, latest.VersionNumber)
+}
+
+type pendingMod struct {
+	m *model.ModEntry
+}
+
+// identifyOnModrinthByHash знаходить проєкти модів, для яких немає сумісного оновлення.
+func (a *App) identifyOnModrinthByHash(pending []pendingMod, resolved []bool, done func(*model.ModEntry)) {
+	var hashes []string
+	for i, p := range pending {
+		if !resolved[i] && p.m.Sha1 != "" {
+			hashes = append(hashes, p.m.Sha1)
+		}
+	}
+	found, err := a.modrinth.GetVersionsByHashes(hashes)
+	if err != nil || len(found) == 0 {
+		return
+	}
+	var ids []string
+	for _, v := range found {
+		if !slices.Contains(ids, v.ProjectID) {
+			ids = append(ids, v.ProjectID)
+		}
+	}
+	projects, _ := a.modrinth.GetProjectsBatch(ids)
+	for i, p := range pending {
+		v := found[p.m.Sha1]
+		if resolved[i] || v == nil || v.ProjectID == "" {
+			continue
+		}
+		p.m.Source, p.m.ProjectID = "modrinth", v.ProjectID
+		title := ""
+		if pr := projects[v.ProjectID]; pr != nil {
+			p.m.IconURL, p.m.ProjectSlug, title = pr.IconURL, pr.Slug, pr.Title
+		}
+		if modMetaWeak(p.m) {
+			applyRemoteMeta(p.m, title, "", v.VersionNumber)
+		}
+		resolved[i] = true
+		done(p.m)
+	}
 }
 
 // identifyOnCurseForgeByFingerprint розпізнає моди на CurseForge за Murmur2 fingerprint.
@@ -458,9 +547,12 @@ func (a *App) findModOnModrinth(m *model.ModEntry, mcVersion, loader string) (st
 		if err != nil || len(hits) == 0 {
 			continue
 		}
-		best := api.BestModrinthMatch(hits, q)
-		if best != nil && best.ProjectID != "" {
-			return best.ProjectID, true
+		// Збіг лише повний: «Create» не має перетворитися на «Create Deco».
+		want := modmatch.NormalizeDepName(q)
+		for _, hit := range hits {
+			if want != "" && hit.ProjectID != "" && (modmatch.NormalizeDepName(hit.Title) == want || modmatch.NormalizeDepName(hit.Slug) == want) {
+				return hit.ProjectID, true
+			}
 		}
 	}
 	return "", false
@@ -565,15 +657,26 @@ func (a *App) getModVersionsEx(packID, fileName, mcVersion, loader string) (opts
 		return nil, false
 	}
 	loader = strings.ToLower(loader)
-	if projID, ok := a.findModOnModrinth(mod, mcVersion, loader); ok {
-		if opts, err := a.modrinth.AllVersionsFor(projID, mcVersion, loader); err == nil && len(opts) > 0 {
-			modmatch.MarkCurrentVersion(opts, mod)
+	modrinthVersions := func(projID string) bool {
+		found, err := a.modrinth.AllVersionsFor(projID, mcVersion, loader)
+		if err != nil || len(found) == 0 {
+			return false
+		}
+		modmatch.MarkCurrentVersion(found, mod)
+		opts = found
+		return true
+	}
+	// Спершу точний збіг файлу в обох каталогах, і лише потім — за назвою.
+	if mod.Sha1 != "" {
+		if v, err := a.modrinth.GetVersionByHash(mod.Sha1); err == nil && v != nil && v.ProjectID != "" && modrinthVersions(v.ProjectID) {
 			return opts, true
 		}
 	}
 	var cfHit *custompack.CFSearchHit
 	if id := a.cfProjectIDByFingerprint(packID, fileName); id > 0 {
 		cfHit = &custompack.CFSearchHit{ID: id, Name: mod.Name}
+	} else if projID, ok := a.findModOnModrinth(mod, mcVersion, loader); ok && modrinthVersions(projID) {
+		return opts, true
 	} else if h, err := a.findCurseForgeProject(mod, mcVersion, loader); err == nil {
 		cfHit = h
 	}
@@ -604,6 +707,9 @@ func (a *App) InstallModVersion(packID, fileName string, opt model.ModVersionOpt
 	if err := a.modsBusyErr(packID); err != nil {
 		return err
 	}
+	if err := a.serverRunningErr(packID); err != nil {
+		return err
+	}
 	if err := a.modsLockedErr(packID, fileName); err != nil {
 		return err
 	}
@@ -616,17 +722,14 @@ func (a *App) InstallModVersion(packID, fileName string, opt model.ModVersionOpt
 	if err := downloadModFile(opt.URL, tmp, opt.Sha1); err != nil {
 		return err
 	}
-	disabled := strings.HasSuffix(fileName, ".jar.disabled")
-	_ = os.Remove(filepath.Join(modsDir, fileName))
-	_ = os.Remove(strings.TrimSuffix(fileName, ".disabled"))
 	newName := opt.Filename
-	if disabled {
-		newName = opt.Filename + ".disabled"
+	if strings.HasSuffix(fileName, ".jar.disabled") {
+		newName += ".disabled"
 	}
-	if err := os.Rename(tmp, filepath.Join(modsDir, newName)); err != nil {
-		os.Remove(tmp)
+	if err := swapContentFile(modsDir, tmp, fileName, newName); err != nil {
 		return err
 	}
+	a.removeReplaced(modsDir, newName, nil)
 	a.invalidateModUpdateCache(packID, fileName, newName)
 	return nil
 }
@@ -637,10 +740,14 @@ func (a *App) UpdateAllMods(packID, mcVersion, loader string, backup bool) model
 		res.Failed = append(res.Failed, err.Error())
 		return res
 	}
+	if err := a.serverRunningErr(packID); err != nil {
+		res.Failed = append(res.Failed, err.Error())
+		return res
+	}
 	mods := a.ScanModsWithCachedUpdates(packID, mcVersion, loader)
 	var toUpdate []model.ModEntry
 	for _, m := range mods {
-		if m.SourceKind != "" {
+		if m.SourceKind != "" || m.InheritedFrom != "" {
 			continue
 		}
 		if m.Enabled && m.HasUpdate && m.LatestURL != "" {
@@ -653,34 +760,37 @@ func (a *App) UpdateAllMods(packID, mcVersion, loader string, backup bool) model
 	backupsDir := a.modsBackupsDir(packID)
 	if backup {
 		stamp := time.Now().Format("20060102-150405")
-		if err := os.MkdirAll(filepath.Join(backupsDir, stamp), 0755); err == nil {
-			for _, m := range toUpdate {
-				if data, err := os.ReadFile(filepath.Join(a.instanceModsDir(packID), m.FileName)); err == nil {
-					bak := filepath.Join(stamp, m.FileName)
-					if os.WriteFile(filepath.Join(backupsDir, bak), data, 0644) == nil {
-						a.appendBackupEntry(packID, m, bak)
-					}
-				}
+		err := os.MkdirAll(filepath.Join(backupsDir, stamp), 0755)
+		for _, m := range toUpdate {
+			if err != nil {
+				break
 			}
-			res.BackedUp = true
-		}
-	}
-	for _, m := range toUpdate {
-		if m.ID == "" {
-			continue
-		}
-		for _, other := range mods {
-			if other.ID == m.ID && other.FileName != m.FileName {
-				removeModFileName(a.instanceModsDir(packID), other.FileName)
+			var data []byte
+			if data, err = os.ReadFile(filepath.Join(a.instanceModsDir(packID), m.FileName)); err != nil {
+				break
+			}
+			bak := filepath.Join(stamp, m.FileName)
+			if err = os.WriteFile(filepath.Join(backupsDir, bak), data, 0644); err == nil {
+				a.appendBackupEntry(packID, m, bak)
 			}
 		}
+		if err != nil {
+			// Копію просили саме на випадок невдалого оновлення: без неї не починаємо.
+			res.Failed = append(res.Failed, fmt.Sprintf("резервна копія не створилась: %v", err))
+			return res
+		}
+		res.BackedUp = true
 	}
+	var newVersions []string
 	for i, m := range toUpdate {
 		a.emitModsUpdateProgress(map[string]any{
 			"packId": packID, "phase": "update", "current": i + 1, "total": len(toUpdate), "fileName": m.FileName,
 		})
+		if _, err := os.Stat(filepath.Join(a.instanceModsDir(packID), m.FileName)); os.IsNotExist(err) {
+			continue // другу копію цього ж мода щойно замінила перша
+		}
 		cur := i + 1
-		err := a.installModUpdate(packID, m, func(done, size int64) {
+		versionID, err := a.installModUpdate(packID, m, func(done, size int64) {
 			a.emitModsUpdateProgress(map[string]any{
 				"packId": packID, "phase": "update", "current": cur, "total": len(toUpdate), "fileName": m.FileName,
 				"bytes": done, "size": size,
@@ -690,7 +800,13 @@ func (a *App) UpdateAllMods(packID, mcVersion, loader string, backup bool) model
 			res.Failed = append(res.Failed, fmt.Sprintf("%s: %v", m.Name, err))
 		} else {
 			res.Updated = append(res.Updated, m.Name)
+			if versionID != "" {
+				newVersions = append(newVersions, versionID)
+			}
 		}
+	}
+	if err := a.installUpdateDeps(packID, mcVersion, loader, newVersions); err != nil {
+		res.Failed = append(res.Failed, fmt.Sprintf("потрібні бібліотеки: %v", err))
 	}
 	updatedFiles := make([]string, 0, len(toUpdate))
 	for _, m := range toUpdate {
@@ -700,26 +816,119 @@ func (a *App) UpdateAllMods(packID, mcVersion, loader string, backup bool) model
 	return res
 }
 
-// installModUpdate замінює мод на нову версію (нова назва файлу з URL).
-// progress (може бути nil) отримує завантажені байти й розмір файлу (-1, якщо невідомий).
-func (a *App) installModUpdate(packID string, m model.ModEntry, progress func(done, size int64)) error {
+// installModUpdate замінює мод на нову версію. Старий файл лишається на місці, доки новий не завантажено й не перевірено.
+// Повертає ID версії Modrinth (якщо звідти). progress (може бути nil) отримує завантажені байти й розмір файлу.
+func (a *App) installModUpdate(packID string, m model.ModEntry, progress func(done, size int64)) (string, error) {
 	modsDir := a.instanceModsDir(packID)
 	if m.LatestURL == "" || m.LatestVersion == "" {
-		return fmt.Errorf("немає даних оновлення")
+		return "", fmt.Errorf("немає даних оновлення")
 	}
 	newName := urlLastSegment(m.LatestURL)
+	if decoded, err := url.PathUnescape(newName); err == nil {
+		newName = decoded
+	}
 	if newName == "" || !strings.HasSuffix(strings.ToLower(newName), ".jar") {
 		newName = fileSlug(m.ProjectSlug) + "-" + fileSlug(m.LatestVersion) + ".jar"
 	}
-	if newName == "" {
-		newName = fileSlug(m.Name) + ".jar"
-	}
-	removeModFileName(modsDir, m.FileName)
+	newName = mods.SafeFileName(newName)
 	tmp := filepath.Join(modsDir, "."+newName+".part")
-	if err := downloadModFileProgress(m.LatestURL, tmp, "", progress); err != nil {
-		return err
+	urls := []string{m.LatestURL}
+	if m.Source == "curseforge" {
+		urls = custompack.CurseForgeFileURLs(m.LatestURL, curseForgeFileID(m.LatestURL), newName)
 	}
-	return os.Rename(tmp, filepath.Join(modsDir, newName))
+	var err error
+	for _, u := range urls {
+		if err = downloadModFileProgress(u, tmp, "", progress); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	versionID, err := a.checkDownloadedMod(tmp, m)
+	if err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	if strings.HasSuffix(m.FileName, ".disabled") {
+		newName += ".disabled"
+	}
+	if err := swapContentFile(modsDir, tmp, m.FileName, newName); err != nil {
+		return "", err
+	}
+	a.removeReplaced(modsDir, newName, nil)
+	return versionID, nil
+}
+
+var curseForgeFilePath = regexp.MustCompile(`/files/(\d+)/(\d+)/`)
+
+// curseForgeFileID — номер файлу з адреси CDN CurseForge (…/files/1234/567/… → 1234567).
+func curseForgeFileID(rawURL string) int {
+	m := curseForgeFilePath.FindStringSubmatch(rawURL)
+	if m == nil {
+		return 0
+	}
+	return atoiOr0(m[1])*1000 + atoiOr0(m[2])
+}
+
+// checkDownloadedMod: файл має бути цілим архівом, а для Modrinth — ще й відомою версією того самого проєкту.
+func (a *App) checkDownloadedMod(path string, m model.ModEntry) (string, error) {
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		return "", fmt.Errorf("завантажений файл пошкоджено: %w", err)
+	}
+	z.Close()
+	if m.Source != "modrinth" {
+		return "", nil
+	}
+	sha1, err := fsutil.SHA1File(path)
+	if err != nil {
+		return "", err
+	}
+	v, err := a.modrinth.GetVersionByHash(sha1)
+	if err != nil {
+		return "", nil // каталог не відповів: архів цілий, цього досить
+	}
+	if v == nil || v.ProjectID != m.ProjectID {
+		return "", fmt.Errorf("завантажений файл не збігається з каталогом")
+	}
+	return v.ID, nil
+}
+
+// swapContentFile ставить завантажений tmp під ім'ям newName і лише потім прибирає oldName.
+func swapContentFile(dir, tmp, oldName, newName string) error {
+	dst, old := filepath.Join(dir, newName), filepath.Join(dir, oldName)
+	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("не вдалося замінити %s: %w", oldName, err)
+	}
+	was, err := os.Stat(old)
+	if err != nil {
+		return nil
+	}
+	if now, err := os.Stat(dst); err == nil && os.SameFile(was, now) {
+		return nil
+	}
+	if err := os.Remove(old); err != nil {
+		os.Remove(dst) // дві версії поруч гірші за стару
+		return fmt.Errorf("не вдалося замінити %s: %w", oldName, err)
+	}
+	return nil
+}
+
+// installUpdateDeps ставить бібліотеки, які стали потрібні новим версіям модів.
+func (a *App) installUpdateDeps(packID, mcVersion, loader string, versionIDs []string) error {
+	if len(versionIDs) == 0 {
+		return nil
+	}
+	var target depTarget
+	if t, ok := a.serverForModTarget(packID); ok {
+		target = depTarget{id: packID, base: t.srv.Dir, mcVersion: mcVersion, loader: loader, jarDir: t.contentDir, pluginOrServer: true}
+	} else {
+		target = a.packDepTarget(packID, mcVersion, loader, nil)
+	}
+	_, err := a.installModrinthDeps(target, "", versionIDs...)
+	return err
 }
 
 // UpdateOneMod оновлює один мод до LatestVersion/LatestURL (вже відомих зі сканування/перевірки оновлень).
@@ -728,6 +937,9 @@ func (a *App) UpdateOneMod(packID string, m model.ModEntry, backup bool) error {
 		return err
 	}
 	if err := a.modsLockedErr(packID, m.FileName); err != nil {
+		return err
+	}
+	if err := a.serverRunningErr(packID); err != nil {
 		return err
 	}
 	step := func(phase string, done, size int64) {
@@ -742,11 +954,17 @@ func (a *App) UpdateOneMod(packID string, m model.ModEntry, backup bool) error {
 		}
 	}
 	step("download", 0, -1)
-	a.removeModFilesByID(a.instanceModsDir(packID), m.ID, m.FileName)
-	if err := a.installModUpdate(packID, m, func(done, size int64) { step("download", done, size) }); err != nil {
+	versionID, err := a.installModUpdate(packID, m, func(done, size int64) { step("download", done, size) })
+	if err != nil {
 		return err
 	}
 	step("finish", 0, -1)
+	if versionID != "" {
+		mc, loader := a.modTargetEnv(packID)
+		if err := a.installUpdateDeps(packID, mc, loader, []string{versionID}); err != nil {
+			a.logBrowserDepsErr(packID, m.ProjectID, m.LatestVersion, err)
+		}
+	}
 	a.invalidateModUpdateCache(packID, m.FileName)
 	return nil
 }

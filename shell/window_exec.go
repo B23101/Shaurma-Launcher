@@ -109,12 +109,13 @@ func windowCreate(id, optsJSON string) {
 		BackgroundType:  bgType,
 		Hidden:          o.Hidden,
 		AlwaysOnTop:     o.AlwaysOnTop,
+		EnableFileDrop:  id == "main",
 		InitialPosition: explicitPosition(haveExplicitXY),
 		X:               posX,
 		Y:               posY,
 		Windows: application.WindowsWindow{
 			HiddenOnTaskbar:                   o.HiddenOnTaskbar,
-			DisableFramelessWindowDecorations: o.DisableFramelessDecorations,
+			DisableFramelessWindowDecorations: o.DisableFramelessDecorations || o.Frameless && o.Background != "solid" && pageRoundsCorners(),
 		},
 		Linux: application.LinuxWindow{
 			WebviewGpuPolicy: launcherWebviewGpuPolicy(),
@@ -160,6 +161,16 @@ func windowCreate(id, optsJSON string) {
 	})
 
 	if id == "main" {
+		win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+			target := e.Context().DropTargetDetails()
+			if target == nil {
+				return
+			}
+			app.Event.Emit("files:dropped", map[string]any{
+				"target": target.Attributes["data-file-drop-target"],
+				"paths":  e.Context().DroppedFiles(),
+			})
+		})
 		win.RegisterHook(events.Common.WindowDidResize, func(*application.WindowEvent) { sendWindowState(win) })
 		win.RegisterHook(events.Common.WindowDidMove, func(*application.WindowEvent) { sendWindowState(win) })
 		win.RegisterHook(events.Common.WindowMaximise, func(*application.WindowEvent) { sendWindowState(win) })

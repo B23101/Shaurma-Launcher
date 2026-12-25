@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
+  import { fitMenu } from '../ui/dropdown'
   import { contentDirFor } from './contentDirs'
   import { formatBytesOrEmpty, formatCount, formatDate } from '../ui/format'
   import { tip as launcherTip } from '../friends/tooltip'
@@ -20,7 +22,7 @@
   import type { BrowserProjectDetail, BrowserProjectDisclosure, BrowserVersionView, BrowserVersionDetail, BrowserCompatiblePack, BrowserInstalledItem, BrowserInstalledInPack, BrowserProgress, BrowserTranslation, BrowserReview, BrowserEntry } from '../types'
   import PackPicker from '../packs/PackPicker.svelte'
   import ServerTargetList from '../servers/ServerTargetList.svelte'
-  import { kindForTab, serversForTab, serverVisual, coreName, effectiveServerTab, type BrowserServer } from '../servers/serverTargets'
+  import { kindForTab, serverVisual, coreName, effectiveServerTab, serversForProject, type BrowserServer } from '../servers/serverTargets'
   import type { PackRow, PackFolderRow, PackPickerItem } from '../packs/PackPicker.svelte'
   import fabricIcon from '../../assets/images/fabric_icon.png'
   import forgeIcon from '../../assets/images/forge_icon.png'
@@ -265,7 +267,7 @@
     packSwitcherOpen = true
     packSwitcherFilter = ''
     packSwitcherAllowed = null
-    switcherTab = packContext?.isServer && canPickServer ? 'servers' : 'packs'
+    switcherTab = canPickServer && (packContext?.isServer || projectServerTab === 'plugin') ? 'servers' : 'packs'
     if (!detail || detail.projectType === 'modpack') return
     const dialogPack = packDialog
     void (async () => {
@@ -286,7 +288,7 @@
   })
   const projectServerTab = $derived(effectiveServerTab(detail?.projectType ?? '', detail?.loaders))
   const projectServerKind = $derived(kindForTab(projectServerTab))
-  const projectServers = $derived(serversForTab(servers, projectServerTab))
+  const projectServers = $derived(serversForProject(servers, detail?.projectType ?? '', detail?.loaders))
   let switcherTab = $state<'packs' | 'servers'>('packs')
   const canPickServer = $derived(!!onPickServerContext && !!projectServerKind && projectServers.length > 0)
   async function pickServerContext(s: BrowserServer) {
@@ -363,7 +365,7 @@
     return t('browser.install')
   }
 
-  // Чи є у проєкта хоч одна стабільна (release) версія Minecraft — як isReleaseGameVersion у Modrinth app.
+  // Чи є у проєкта хоч одна стабільна (release) версія Minecraft.
   function isReleaseGameVersion(gv: string): boolean {
     return /^\d+\.\d+(\.\d+)?$/.test(gv)
   }
@@ -371,12 +373,9 @@
   const filteredVersions = $derived.by(() => {
     const packActive = packContext && detail?.projectType !== 'modpack'
     if (packActive) {
-      const mc = packContext!.mcVersion
-      const ld = (packContext!.loader ?? '').toLowerCase()
-      const loaderRelevant = detail?.projectType === 'mod' || detail?.projectType === 'plugin'
+      const mc = packContext!.mcVersion // лоадер уже врахував бекенд, разом із сумісними
       return versions.filter(v =>
-        (!mc || !(v.gameVersions ?? []).length || (v.gameVersions ?? []).includes(mc)) &&
-        (!ld || !loaderRelevant || !(v.loaders ?? []).length || (v.loaders ?? []).some(l => l.toLowerCase() === ld)),
+        !mc || !(v.gameVersions ?? []).length || (v.gameVersions ?? []).includes(mc),
       )
     }
     return versions.filter(v =>
@@ -479,7 +478,7 @@
       try {
         const isModpack = detail.projectType === 'modpack'
         if (packContext && !isModpack) {
-          const list = await withCallTimeout(App.GetBrowserVersionSummaries(source, detail.projectId, detail.projectType, packContext.mcVersion, packContext.loader), DETAIL_TIMEOUT_MS, t('browser.timeout'))
+          const list = await withCallTimeout(App.GetBrowserPackVersions(packContext.id, source, detail.projectId, detail.projectType, packContext.mcVersion, packContext.loader), DETAIL_TIMEOUT_MS, t('browser.timeout'))
           if (loadId !== loadSeq) return
           versions = list ?? []
           if (versions.length > 0) {
@@ -785,7 +784,7 @@
     }
   }
 
-  // Модпак: «Завантажити» — два кроки, як Modrinth app: 1) CreateBrowserModpack — картка «не завантажено» з'являється в.
+  // Створює збірку, запускає її завантаження і відкриває сторінку збірки.
   async function downloadPack(v: BrowserVersionView, force = false) {
     if (!force) {
       try {
@@ -877,7 +876,7 @@
   async function openPackDialog(initialVersion: BrowserVersionView | null) {
     if (!detail) return
     packDialogFilter = ''
-    dialogTab = 'packs'
+    dialogTab = canPickServer && projectServerTab === 'plugin' ? 'servers' : 'packs'
     packDialog = { packs: [], versions: [], loading: true, selectedVersionId: '', serverCompat: null, serverChecking: false }
     const dialog = packDialog
     if (canPickServer) {
@@ -965,7 +964,7 @@
     }
   }
 
-  // Клік по кнопці встановлення в рядку вкладки «Версії»: для модпака — завантажити саме цю версію; для решти контенту — у.
+  // Встановлення з рядка версії: модпак завантажується, датапак питає світ, решта ставиться у вибрану збірку.
   async function onVersionRowInstall(v: BrowserVersionView) {
     if (!detail || installing || !versionFitsTarget(v) || isVersionInstalled(v)) return
     if (detail.projectType === 'modpack') {
@@ -1010,7 +1009,7 @@
     }
   }
 
-  // Чи саме ця версія встановлена у збірці-фільтрі (Modrinth app-аналіз).
+  // Чи саме ця версія встановлена у збірці-фільтрі.
   function isVersionInstalled(v: BrowserVersionView): boolean {
     if (!installedItem) return false
     return !!(installedItem.versionId && v.id === installedItem.versionId)
@@ -1173,7 +1172,7 @@
 
 {#snippet versionChangelog(baseUrl: string)}
   {#if changelogLoading}
-    <div class="mp-empty sm"><i class="ti ti-loader spin"></i> {t('loading')}</div>
+    <SkeletonRows count={5} height={52} gap={6} icon={0} />
   {:else if changelogError}
     <div class="mp-empty sm">
       <div>{t('browser.version.changelogFailed')}</div>
@@ -1245,7 +1244,7 @@
 
 <div class="mp-wrap" class:mp-narrow={narrowProject} class:mp-compact={projectWidth < 560} bind:clientWidth={projectWidth}>
   {#if loading}
-    <div class="mp-loading"><i class="ti ti-loader spin"></i> {t('browser.project.loading')}</div>
+    <SkeletonRows count={6} height={104} gap={12} icon={64} label={t('browser.project.loading')} />
   {:else if !detail}
     <EmptyState icon="ti-alert-triangle" color="var(--red)" title={loadError || t('browser.project.notFound')}>
       {#snippet actions()}
@@ -1290,7 +1289,7 @@
           </button>
           {#if collectionsMenuOpen}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-            <div class="ctx-menu mp-col-menu" onclick={(e) => e.stopPropagation()}>
+            <div use:fitMenu class="ctx-menu mp-col-menu" onclick={(e) => e.stopPropagation()}>
               {#if collectionsMenuLoading}
                 <div class="ctx-hint"><i class="ti ti-loader spin"></i> {t('loading')}</div>
               {:else if collectionsForMenu.length === 0}
@@ -1483,7 +1482,7 @@
                   <button class="btn btn-ghost btn-sm" onclick={() => retryVersion++}>{t('browser.retry')}</button>
                 </div>
               {:else}
-                <div class="mp-empty sm"><i class="ti ti-loader spin"></i> {t('loading')}</div>
+                <SkeletonRows count={5} height={52} gap={6} icon={0} />
               {/if}
             </div>
           {:else if tab === 'description'}
@@ -1607,7 +1606,7 @@
           {:else}
             <div class="mp-versions">
               {#if loadingVersions}
-                <div class="mp-empty sm"><i class="ti ti-loader spin"></i> {t('loading')}</div>
+                <SkeletonRows count={5} height={52} gap={6} icon={0} />
               {:else if versionsError}
                 <div class="mp-empty sm">
                   <div>{t('browser.version.loadFailed')}</div>
@@ -2055,8 +2054,8 @@
           <div class="mp-side-note bad"><i class="ti ti-device-desktop"></i> {t('browser.target.clientOnlyMod')}</div>
         {/if}
         <ServerTargetList
-          servers={servers}
-          tab={detail?.projectType ?? 'mod'}
+          servers={projectServers}
+          allKinds
           selectedId=""
           onpick={installToPickedServer}
           variant="row"
@@ -2126,8 +2125,8 @@
 
     {#if switcherTab === 'servers' && canPickServer}
       <ServerTargetList
-        servers={servers}
-        tab={detail?.projectType ?? 'mod'}
+        servers={projectServers}
+        allKinds
         selectedId={packContext?.isServer ? packContext.id : ''}
         onpick={pickServerContext}
         variant="row"
@@ -2356,7 +2355,6 @@
     padding: 80px 0;
     color: var(--text-mute); font-size: 13px;
   }
-  .mp-loading i { font-size: 32px; color: var(--orange); }
   .mp-empty i {
     font-size: 40px; color: var(--text-dim);
     filter: drop-shadow(0 8px 20px rgba(0, 0, 0, .35));

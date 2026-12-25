@@ -122,6 +122,12 @@ export interface Settings {
   gameExitAction: 'restore' | 'stay' | 'quit'
   restoreOnCrash: boolean
   confirmOnStop: boolean
+  warnUnknownFiles?: boolean
+  sandboxMode?: 'never' | 'unknown' | 'always'
+  sandboxNetwork?: boolean
+  sandboxDownloads?: boolean
+  sandboxDocuments?: boolean
+  sandboxFolders?: string
 
   showRamWarnings: boolean
   showServerWarnings: boolean
@@ -208,7 +214,7 @@ export interface JavaMajorInfo {
   used: boolean
 }
 
-// Результат аналізу невикористовуваної Java (вкладка «Пам'ять і кеш»): які мажори встановлені в теці лаунчера (з розмірами) і які з.
+// Java, встановлена лаунчером, і версії, яких не потребує жодна збірка.
 export interface UnusedJavaInfo {
   installed: JavaMajorInfo[]
   unused: number[]
@@ -387,12 +393,23 @@ export interface BrowserEntry {
   compatibilityChecking?: boolean
 }
 
-// BrowserCompatEvent — подія "browser:compat", яку шле бекенд по кожному хіту пошуку окремо, коли фонова перевірка сумісності з.
+// Подія browser:compat: результат фонової перевірки сумісності одного проєкту з каталогу.
 export interface BrowserCompatEvent {
   source: string
   projectId: string
   compatible: boolean
   unconfirmed: boolean
+}
+
+// Стан оновлення лаунчера (App.GetLauncherUpdate, подія launcher:update).
+export interface LauncherUpdateView {
+  state: '' | 'available' | 'downloading' | 'ready' | 'failed'
+  version?: string
+  current: string
+  size?: number
+  percent: number
+  error?: string
+  updatedFrom?: string
 }
 
 export interface UpdateInfo {
@@ -554,6 +571,7 @@ export interface BrowserAdvancedFilters {
   excludedTypes: string[]
   excludedProjects: string[]
   closedSource: boolean
+  serverTarget: boolean
 }
 
 // BrowserSearchResult — результати пошуку, згруповані по джерелах (Modrinth і CurseForge показуються окремими секціями).
@@ -609,7 +627,7 @@ export interface BrowserInstallResult {
   message: string
 }
 
-// DesktopShortcut — стан ярлика збірки на робочому столі (як у Modrinth App: пкм по збірці → «Створити ярлик на робочому столі»).
+// DesktopShortcut — стан ярлика збірки на робочому столі (пкм по збірці → «Створити ярлик на робочому столі»).
 export interface DesktopShortcut {
   packId: string
   name: string
@@ -624,6 +642,7 @@ export interface PendingShortcutLaunch {
   packId: string
   accountId?: string
   autoJoinServer?: string
+  world?: string
   mode?: 'window' | 'plain'
 }
 
@@ -645,7 +664,7 @@ export interface BrowserCategory {
   cfId: number
 }
 
-// BrowserInstalledItem — встановлений файл контенту у збірці, зіставлений з проєктом (аналіз «вже встановлено» за sha1, як у Modrinth app).
+// BrowserInstalledItem — встановлений файл контенту у збірці, зіставлений з проєктом (аналіз «вже встановлено» за sha1).
 export interface BrowserInstalledItem {
   projectId: string
   projectSlug: string
@@ -732,6 +751,7 @@ export interface AIResult {
   kind: string
   cause: string
   explanation: string
+  steps?: string[]
   facts: string[]
   actionable: boolean
   recommendedAction: AIRecommendedAction
@@ -758,7 +778,7 @@ export interface AIFixResult {
   installedTo: string
 }
 
-// Опції експорту списку модів (Prism ExportToModList): формат + поля.
+// Опції експорту списку модів: формат + поля.
 export interface ModListExportOptions {
   format: 'html' | 'markdown' | 'plain' | 'json' | 'csv'
   authors: boolean
@@ -845,6 +865,7 @@ export interface ModSourcesProgress {
 }
 
 export interface ModEntry {
+  inheritedFrom?: string
   id: string
   fileName: string
   name: string
@@ -973,7 +994,7 @@ export interface ShortcutOptions {
 }
 
 
-// MigrationPackItem — одна збірка іншого лаунчера, знайдена при скануванні.
+// MigrationPackItem — одна збірка, знайдена при скануванні.
 export interface MigrationPackItem {
   kind: string
   id: string
@@ -992,7 +1013,7 @@ export interface MigrationPackItem {
   hasConfig: boolean
 }
 
-// MigrationLauncher — знайдений інший лаунчер зі списком його збірок.
+// MigrationLauncher — джерело зі списком знайдених збірок.
 export interface MigrationLauncher {
   kind: string
   name: string
@@ -1052,7 +1073,7 @@ export interface DBHealth {
   fallbackMemory: boolean
 }
 
-// Той самий сценарій, що ModMigrationScreen у старому лаунчері: вибір «Звідки/Куди», аналіз (Modrinth + CurseForge) зі звітом, міграція.
+// Міграція модів між збірками: вибір «Звідки/Куди», аналіз зі звітом, перенесення.
 
 export interface MigrationPack {
   packId: string
@@ -1369,6 +1390,13 @@ export interface Build {
   folderColor?: string
   folderOrder?: number
   folderPosition?: number
+  group?: string
+  variantLabel?: string
+  variantCount?: number
+  /** Якою збіркою та яким її варіантом була самостійна збірка. */
+  originName?: string
+  originVariant?: string
+  inSidebar?: boolean
 }
 
 export interface BuildView {
@@ -1475,6 +1503,9 @@ export interface InstanceConfig {
   skinRestoreOnExit: boolean | null
   skinSystemOverride?: '' | 'shaurma' | 'mojang'
   contentInstallChannel?: '' | 'release' | 'beta' | 'alpha'
+  sandboxModeOverride?: '' | 'never' | 'unknown' | 'always'
+  sandboxNetworkOverride?: boolean | null
+  sandboxFoldersOverride?: string
   pinnedServerIps?: string[]
   servers?: InstanceServer[]
 }
@@ -2001,7 +2032,7 @@ export interface AutoPackView {
 }
 
 
-// BrowserCollection — груповий набір контенту («тег-архів»): гравець складає пачку модів/ресурспаків/шейдерів/датапаків один раз і.
+// Колекція контенту: гравець збирає моди, ресурспаки й шейдери, щоб ставити їх разом.
 export interface BrowserCollection {
   id: string
   name: string
@@ -2409,7 +2440,248 @@ export interface BackupInfo {
   world: string
   files?: number
   auto?: boolean
+  kind?: 'manual' | 'auto' | 'pre-restore' | 'imported'
+  device?: string
+  path?: string
   createdBy?: string
+}
+
+export type CloudKind = 'pack' | 'server'
+
+export interface WorldBackupConfig {
+  enabled: boolean
+  onExit: boolean
+  onStart: boolean
+  intervalMin: number
+  keepCount: number
+  keepDays: number
+  maxPerDay: number
+  dir: string
+  cloud: boolean
+  cloudOnly?: boolean
+  usedDirs?: string[]
+}
+
+export interface WorldBackupWorld {
+  name: string
+  sizeMB: number
+  /** Розмір ще рахується: прийде подією world:measured. */
+  measuring?: boolean
+  modified: string
+  active: boolean
+  icon?: string
+  config: WorldBackupConfig
+  dir: string
+  count: number
+  last?: string
+  movable: number
+  sameDisk: boolean
+  offline: boolean
+  pending: boolean
+  cloudAt?: string
+  cloudAccount?: string
+  info?: import('./worlds/types').WorldInfoDat
+  /** Сусідні теки того ж світу (Paper). */
+  parts?: string[]
+}
+
+export interface WorldBackupsView {
+  worlds: WorldBackupWorld[]
+  running: boolean
+  defaultDir: string
+}
+
+export interface WorldCopyPreview {
+  levelName?: string
+  lastPlayed?: number
+  icon?: string
+  files: number
+  bytes: number
+}
+
+export interface CloudAccount {
+  id: string
+  email: string
+}
+
+export interface CloudStatusView {
+  configured: boolean
+  accounts: CloudAccount[]
+  active: string
+  limitKBs: number
+}
+
+export interface CloudUpdate {
+  snapshot: string
+  deviceName: string
+  at: string
+}
+
+/** Стан хмари для плитки й банера: at — остання синхронізація, from і since — звідки й коли новіша копія. */
+export interface CloudBadge { state: 'linked' | 'update'; at: string; from?: string; since?: string }
+
+export interface CloudState {
+  linked: boolean
+  /** Копія є варіантом хмарної мультизбірки. */
+  grouped?: boolean
+  account?: string
+  email?: string
+  cloudId?: string
+  /** Версія, на якій стоїть збірка. */
+  base?: string
+  sentAt?: string
+  syncedAt?: string
+  unsent: boolean
+  update?: CloudUpdate | null
+  /** Копію прибрали з Диска з іншого ПК. */
+  gone?: boolean
+  /** Акаунт, з яким пов'язана збірка, від'єднано. */
+  lostEmail?: string
+  included: string[] | null
+  excluded: string[] | null
+  look: boolean
+  settings: boolean
+  error?: string
+  undo?: { id: string; at: string; files: number } | null
+  parts: { path: string; files: number; bytes: number }[] | null
+  changes: { path: string; action: 'add' | 'update' | 'delete'; size: number }[] | null
+  more?: number
+}
+
+export interface CloudPushRequest {
+  kind: CloudKind
+  id: string
+  account?: string
+  included: string[]
+  excluded: string[]
+  look: boolean
+  settings: boolean
+  force: boolean
+  /** Варіант іде разом із головною збіркою. */
+  together?: boolean
+}
+
+export interface CloudPushResult {
+  needsUpdate: boolean
+  deviceName?: string
+  files: number
+  bytes: number
+  newBytes: number
+}
+
+export interface CloudChange {
+  path: string
+  action: 'add' | 'update' | 'delete'
+  conflict: boolean
+  size: number
+  /** Файл того самого мода, який поступиться місцем. */
+  replaces?: string
+  /** Мод прибрали на цьому ПК, а в хмарі він оновився. */
+  removed?: boolean
+  /** Можна взяти хмарне й лишити власні параметри. */
+  mergeable?: boolean
+}
+
+export interface CloudReviewView {
+  snapshot: string
+  deviceName: string
+  at: string
+  build?: string
+  restore: boolean
+  /** Гілки розійшлися: результат треба буде відправити. */
+  merge?: boolean
+  changes: CloudChange[] | null
+}
+
+export interface CloudUsage {
+  limit: number
+  used: number
+  ours: number
+  items: { id: string; name: string; kind: 'build' | 'server' | 'world'; bytes: number }[]
+}
+
+export interface CloudVersion {
+  id: string
+  at: string
+  branch?: string
+  deviceName?: string
+  build?: string
+  parent?: string
+  merged?: string[]
+  size?: number
+  files?: number
+  added?: number
+  updated?: number
+  deleted?: number
+  /** На цій версії стоїть збірка цього ПК. */
+  here?: boolean
+}
+
+/** Гілка — збірка на певному ПК. state: як вона співвідноситься зі збіркою цього ПК. */
+export interface CloudBranch {
+  id: string
+  deviceName: string
+  build?: string
+  snapshot: string
+  at: string
+  mine?: boolean
+  latest?: boolean
+  state: 'same' | 'ahead' | 'behind' | 'diverged'
+}
+
+export interface CloudVersionsView { versions: CloudVersion[]; branches: CloudBranch[] }
+
+export interface CloudFileChange {
+  path: string
+  action: 'add' | 'update' | 'delete'
+  size: number
+  oldSize?: number
+  from?: string
+}
+
+export interface CloudDiffView { against?: string; at?: string; changes: CloudFileChange[] }
+
+export interface CloudFileDiffView { binary?: boolean; lines: { op: ' ' | '+' | '-' | '@'; text?: string; skip?: number }[] }
+
+export interface PackSandboxState { on: boolean; running: boolean; reason?: string; network: boolean }
+
+/** Підсумок одного фонового відправлення (подія cloud:push-done). */
+export interface CloudPushDone {
+  kind: CloudKind; id: string; name: string
+  status: 'sent' | 'same' | 'newer' | 'cancelled' | 'error'
+  files: number; bytes: number; newBytes: number; deviceName?: string; error?: string; left: number
+}
+
+export interface CloudEntry {
+  id: string
+  kind: 'build' | 'server'
+  name: string
+  meta?: Record<string, string>
+  head: string
+  at: string
+  deviceName?: string
+  size: number
+  localId?: string
+  /** Скільки збірок цього ПК уже прив'язано до копії. */
+  locals: number
+  /** ПК, який зараз відправляє копію: брати її ще не можна. */
+  busy?: string
+}
+
+export interface CloudWorldCopy {
+  cloudId: string
+  snapshot: string
+  deviceName: string
+  at: string
+  copyIds?: string[]
+}
+
+export interface CloudProgress {
+  kind: string
+  id: string
+  stage: 'scan' | 'upload' | 'download' | 'world' | 'done'
+  done: number
+  total: number
 }
 
 // ServerBackupProgress — дзеркало backend/internal/servers/worlds.go BackupProgress.
@@ -2441,6 +2713,7 @@ export interface ServerPlayerPlaytime {
   lastSeen?: number
   online?: boolean
   sessionStart?: number
+  unknown?: boolean
 }
 
 // RosterPlayer — гравець сервера з ops.json / banned-players.json / usercache.json (App.GetServerRoster).
@@ -2468,14 +2741,6 @@ export interface ServerPlayerEvent {
   count: number
   reason?: string
   list: string[]
-}
-
-export interface CrashAnalysis {
-  hasCrash: boolean
-  fileName: string
-  error: string
-  analysis: string
-  cacheHit: boolean
 }
 
 // Дзеркалює структуру LaunchProgress для клієнтського запуску.
@@ -2515,6 +2780,17 @@ export interface NetworkMemberView {
   forcedHost: string
   otherNetwork?: string
   forwarding: '' | 'paper' | 'fabric-proxy' | 'pcf'
+  players: string[]
+}
+
+export interface NetworkHost {
+  host: string
+  servers: string[]
+}
+
+export interface NetworkRouting {
+  try: string[]
+  hosts: NetworkHost[]
 }
 
 export interface ProxySettings {
@@ -2526,7 +2802,7 @@ export interface ProxySettings {
   forwardingMode: 'modern' | 'legacy' | 'bungeeguard' | 'none'
   announceForge: boolean
   kickExistingPlayers: boolean
-  pingPassthrough: 'disabled' | 'mods' | 'description' | 'all'
+  pingPassthrough: 'disabled' | 'mods' | 'description' | 'all' | 'custom'
   failoverOnUnexpectedDisconnect: boolean
   compressionThreshold: number
   compressionLevel: number
@@ -2539,6 +2815,24 @@ export interface ProxySettings {
   logPlayerConnections: boolean
   queryEnabled: boolean
   queryPort: number
+  queryMap: string
+  queryShowPlugins: boolean
+  samplePlayersInPing: boolean
+  logPlayerAddresses: boolean
+  bungeePluginChannel: boolean
+  showPingRequests: boolean
+  announceProxyCommands: boolean
+  acceptsTransfers: boolean
+  enableReusePort: boolean
+  commandRateLimit: number
+  forwardCommandsIfRateLimited: boolean
+  kickAfterRateLimitedCommands: number
+  tabCompleteRateLimit: number
+  kickAfterRateLimitedTabCompletes: number
+  packetLimitInterval: number
+  packetsPerSecond: number
+  bytesPerSecond: number
+  decompressedBytesPerSecond: number
 }
 
 export interface NetworkSettings {
@@ -2557,6 +2851,9 @@ export interface NetworkView {
   networkSaved: boolean
   members: NetworkMemberView[]
   external: ExternalServer[]
+  try: string[]
+  players: string[]
+  hosts: NetworkHost[]
   settings: NetworkSettings
 }
 
@@ -2730,7 +3027,7 @@ export interface SocialPresenceEvent {
   presence: SocialPresence
 }
 
-// Сервер бачить лише ciphertext+nonce; plaintext приходить уже розшифрованим локально (internal/social).
+// Текст повідомлення приходить готовим до показу з internal/social.
 export interface SocialChatInvite {
   id: string
   serverAddr: string
@@ -2771,7 +3068,7 @@ export interface SocialDeletedEvent {
   messageId: number
   by: string
 }
-// chat:edited — автор змінив текст повідомлення (plaintext уже розшифровано локально).
+// chat:edited — автор змінив текст повідомлення (plaintext приходить готовим з internal/social).
 export interface SocialEditedEvent {
   chatId: string
   messageId: number
@@ -2869,7 +3166,7 @@ export interface TempInvite { id: string; address: string; subdomain: string; me
 export interface TempVoiceInfo { detected: boolean; source: '' | 'server' | 'game'; name: string; autoPort: number; sameAsWorld: boolean; configPath?: string; issues: { code: string; severity: 'info' | 'warn' | 'error'; message: string }[] }
 export interface TempInviteState { address: string; id: string; active: boolean; host: boolean; kind: string; motd: string; version: string; players: number; max: number; guests?: string[]; permanent?: boolean; status?: 'online' | 'offline' | 'deleted' }
 
-// Авто-починка / дерево залежностей / метрика ресурсів (порт з Nivora).
+// Авто-починка / дерево залежностей / метрика ресурсів.
 
 export interface RepairFix {
   id: string
@@ -3091,4 +3388,84 @@ export interface DefaultServer {
   /** Діапазон версій: "" — усі, "1.21.1+", "1.20-1.20.6", "<1.19", "1.21.x", "!1.21.4" (через кому). */
   versions?: string
   enabled: boolean
+}
+
+// ── Мультизбірка ──
+export type InheritMode = 'sync' | 'once' | 'off'
+export interface InheritRule { mode: InheritMode; edit?: 'keep-mine' | 'parent-wins' | 'merge' }
+export interface InheritLaunch {
+  ram: boolean; java: boolean; jvmArgs: boolean; window: boolean; commands: boolean; account: boolean; autoJoin: boolean
+}
+export interface InheritRules {
+  schema?: number
+  parent: string
+  storage: 'shared' | 'full-folder'
+  categories: Record<string, InheritRule>
+  paths?: { path: string; mode: InheritMode; edit?: string }[]
+  mods?: { modId: string; mode: InheritMode }[]
+  launch: InheritLaunch
+}
+export interface VariantInfo {
+  id: string; name: string; label: string; root: boolean; parent?: string; copiedFrom?: string
+  mcVersion: string; loader: string; loaderVersion?: string; running: boolean
+  modes?: Record<string, InheritMode>; launchInherit: boolean
+  conflicts?: string[]; missing?: string[]; canRollback: boolean; sidebar?: boolean
+}
+export interface SharedFileInfo { path: string; level: string; members: string[]; conflicts: number; canUndo: boolean }
+export interface MultiView { root: string; name: string; variants: VariantInfo[]; shared: SharedFileInfo[]; exportId?: string; shareId?: string }
+export interface VariantReport {
+  added: number; updated: number; removed: number
+  conflicts?: string[]; missing?: string[]; skipped?: string[]; copied?: boolean; paths?: string[]
+}
+export interface VariantFile { path: string; size: number; modId?: string }
+export interface VariantPreview {
+  categories: { id: string; files: number; bytes: number }[]
+  files: VariantFile[]; worlds: string[]; sharedStorage: boolean
+}
+export interface CreateVariantRequest {
+  parent: string; label: string; empty: boolean
+  mcVersion: string; loader: string; loaderVersion: string
+  rules?: InheritRules; worlds: string[]; copyExport: boolean
+  form?: CustomPackFormParams
+}
+export interface ConflictRow { key: string; values: Record<string, string> }
+export interface TrashedVariant { key: string; id: string; name: string; deletedAt: string; worlds: number; until: string }
+
+// Посилання shaurma://launch/… (App.TakeLaunchLink).
+export interface LaunchLink { packId: string; packName: string; world?: string; server?: string; error?: string }
+
+// Група збірок зі спільними налаштуваннями (App.GetSyncGroups).
+export interface SyncGroup { id: string; name: string; kinds: string[]; packs: string[]; configs?: string[] }
+export interface SyncEntry {
+  rev: number; at: number; packId?: string; packName?: string; undo?: boolean; total: number
+  changes: { kind: string; item: string; action: 'add' | 'change' | 'remove' }[]
+}
+
+// Група модів збірки (App.GetModGroups).
+export interface ModGroup { id: string; name: string; color?: string; mods: string[] }
+
+// Файли модів, яких немає серед відомих (App.CheckModFiles / CheckModpackFiles).
+export interface UnknownFile { name: string; sha1: string; size: number }
+export interface UnknownResult { unknown: UnknownFile[]; complete: boolean }
+export interface ModTrustView { folders: string[]; files: { sha1: string; name: string; at: number }[] }
+
+// Запис журналу встановлень (App.ListInstalls).
+export interface InstallJob {
+  id: string
+  kind: 'pack' | 'update' | 'minecraft' | 'migrate' | 'server'
+  target: string
+  title: string
+  state: 'running' | 'paused' | 'done' | 'failed' | 'cancelled' | 'interrupted'
+  startedAt: number
+  endedAt?: number
+  stages: { name: string; at: number }[]
+  percent: number
+  file?: string
+  files?: number
+  filesTotal?: number
+  bytes?: number
+  bytesTotal?: number
+  error?: string
+  rolledBack?: boolean
+  canRetry: boolean
 }

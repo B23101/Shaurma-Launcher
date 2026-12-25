@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Регресійний тест причини «невідомий вузол»: кожна сесія мусить отримати нову теку стану.
+// Кожна сесія отримує нову теку стану.
 func TestFreshNodeStateDirIsUniquePerSession(t *testing.T) {
 	base := t.TempDir()
 

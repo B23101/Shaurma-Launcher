@@ -8,13 +8,13 @@ import (
 	"path/filepath"
 	"shaurma-launcher-backend/internal/catalog"
 	"shaurma-launcher-backend/internal/fetch"
-	"shaurma-launcher-backend/internal/fsutil"
 	"shaurma-launcher-backend/internal/mods"
+	syncengine "shaurma-launcher-backend/internal/sync"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"shaurma-launcher-backend/internal/api"
 )
 
 // BrowserInstallResult — результат встановлення контенту у збірку.
@@ -23,58 +23,6 @@ type BrowserInstallResult struct {
 	FileName    string `json:"fileName,omitempty"`
 	InstalledTo string `json:"installedTo,omitempty"`
 	Message     string `json:"message"`
-}
-
-// removeOldProjectFiles видаляє з теки destDir старі файли того самого проєкту.
-func (a *App) removeOldProjectFiles(destDir, projectID, newFileName string) {
-	entries, err := os.ReadDir(destDir)
-	if err != nil || len(entries) == 0 {
-		return
-	}
-	newSlug := slugFromFileName(newFileName)
-
-	type cand struct {
-		full string
-		sha1 string
-	}
-	var cands []cand
-	for _, e := range entries {
-		if e.IsDir() || e.Name() == newFileName {
-			continue
-		}
-		full := filepath.Join(destDir, e.Name())
-		st, err := e.Info()
-		if err != nil || st.Size() > 256*1024*1024 {
-			continue
-		}
-		h, err := fsutil.SHA1File(full)
-		if err != nil {
-			continue
-		}
-		cands = append(cands, cand{full: full, sha1: h})
-	}
-	if len(cands) == 0 {
-		return
-	}
-	hashes := make([]string, 0, len(cands))
-	for _, c := range cands {
-		hashes = append(hashes, c.sha1)
-	}
-	byHash, hashErr := a.modrinth.GetVersionsByHashes(hashes)
-
-	for _, c := range cands {
-		if hashErr == nil {
-			if v, ok := byHash[c.sha1]; ok && v.ProjectID != "" && v.ProjectID == projectID {
-				_ = os.Remove(c.full)
-				continue
-			}
-		}
-		if newSlug != "" {
-			if slug := slugFromFileName(filepath.Base(c.full)); slug != "" && slug == newSlug {
-				_ = os.Remove(c.full)
-			}
-		}
-	}
 }
 
 // InstallBrowserContent встановлює контент (мод/ресурспак/шейдер) у вибрану збірку.
@@ -86,6 +34,7 @@ func (a *App) InstallBrowserContent(packID, source, projectID, contentDir string
 func (a *App) InstallBrowserContentVersion(packID, source, projectID, versionID, contentDir string, replace bool) (BrowserInstallResult, error) {
 	pack, ok := a.customPacks.Get(packID)
 	var mcVersion, loaderType, packName string
+	var whitelist []syncengine.WhitelistEntry
 	if catalog.ProjectTypeForDir(contentDir) == "mod" {
 		if err := a.modsLockedErr(packID, ""); err != nil {
 			return BrowserInstallResult{}, err
@@ -98,22 +47,17 @@ func (a *App) InstallBrowserContentVersion(packID, source, projectID, versionID,
 		if err != nil {
 			return BrowserInstallResult{}, fmt.Errorf("збірку не знайдено: %s", packID)
 		}
-		if catalog.ProjectTypeForDir(contentDir) != "mod" {
-			return BrowserInstallResult{}, fmt.Errorf("у шаурма-збірку можна встановлювати лише дозволені моди")
-		}
-		entries, err := a.packs.GetPackWhitelist(packID)
-		if err != nil {
-			return BrowserInstallResult{}, fmt.Errorf("не вдалось перевірити білий список збірки: %w", err)
-		}
-		allowed := false
-		for i := range entries {
-			if entries[i].Platform == source && entries[i].ProjectID == projectID {
-				allowed = true
-				break
+		if catalog.ProjectTypeForDir(contentDir) == "mod" {
+			if whitelist, err = a.packs.GetPackWhitelist(packID); err != nil {
+				return BrowserInstallResult{}, fmt.Errorf("не вдалось перевірити білий список збірки: %w", err)
 			}
-		}
-		if !allowed {
-			return BrowserInstallResult{}, fmt.Errorf("цей мод не дозволений білим списком збірки «%s»", sp.Name)
+			if !allowedByWhitelist(whitelist, source, projectID) {
+				return BrowserInstallResult{}, fmt.Errorf("цей мод не дозволений білим списком збірки «%s»", sp.Name)
+			}
+		} else if contentDir != "resourcepacks" && contentDir != "shaderpacks" {
+			return BrowserInstallResult{}, fmt.Errorf("у шаурма-збірку можна встановлювати ресурспаки, шейдери й дозволені моди")
+		} else if !a.shaurmaPackInstalled(packID) {
+			return BrowserInstallResult{}, fmt.Errorf("спершу завантаж збірку «%s»", sp.Name)
 		}
 		mcVersion, loaderType, packName = sp.MCVersion, sp.LoaderType, sp.Name
 	}
@@ -122,7 +66,11 @@ func (a *App) InstallBrowserContentVersion(packID, source, projectID, versionID,
 			return BrowserInstallResult{}, err
 		}
 	}
-	versions, err := a.GetBrowserProjectVersions(source, projectID, catalog.ProjectTypeForDir(contentDir), mcVersion, loaderType)
+	projectType := catalog.ProjectTypeForDir(contentDir)
+	if projectType == "mod" && catalog.EffectiveLoader("mod", loaderType) == "" {
+		return BrowserInstallResult{}, fmt.Errorf("збірка «%s» без лоадера: моди в ній не запускаються", packName)
+	}
+	versions, fileLoader, err := a.versionsForPack(packID, source, projectID, projectType, mcVersion, loaderType)
 	if err != nil {
 		return BrowserInstallResult{}, err
 	}
@@ -150,6 +98,12 @@ func (a *App) InstallBrowserContentVersion(packID, source, projectID, versionID,
 		return BrowserInstallResult{}, fmt.Errorf("версія %s не має посилання на завантаження", v.VersionNumber)
 	}
 
+	if whitelist != nil && source == "modrinth" {
+		if err := a.checkShaurmaDependencies(packID, v.ID, whitelist); err != nil {
+			return BrowserInstallResult{}, err
+		}
+	}
+
 	destDir := filepath.Join(a.gameDir(packID), contentDir)
 	if err := os.MkdirAll(destDir, 0755); err != nil {
 		return BrowserInstallResult{}, err
@@ -158,22 +112,33 @@ func (a *App) InstallBrowserContentVersion(packID, source, projectID, versionID,
 	if contentDir == "datapacks" || contentDir == "resourcepacks" {
 		fallbackExt = ".zip"
 	}
-	destFile := filepath.Join(destDir, mods.SafeFileNameOr(v.FileName, v.VersionNumber+fallbackExt))
+	fileName := mods.SafeFileNameOr(v.FileName, v.ID+fallbackExt)
+	destFile := filepath.Join(destDir, fileName)
 	if !replace {
 		if _, err := os.Stat(destFile); err == nil {
-			return BrowserInstallResult{}, fmt.Errorf("файл %s уже існує у збірці — оберіть «Замінити»", v.FileName)
+			return BrowserInstallResult{}, fmt.Errorf("«%s» уже встановлено у збірці", fileName)
+		}
+	}
+	old := a.oldProjectFiles(destDir, source, projectID, fileName)
+	if len(old) > 0 {
+		if err := a.errPackRunning(packID); err != nil {
+			return BrowserInstallResult{}, err
 		}
 	}
 	if err := a.downloadContentFileAny(fileURLs, destFile, v.SHA1, projectID, packID, v.FileName); err != nil {
 		return BrowserInstallResult{}, fmt.Errorf("не вдалося завантажити: %w", err)
 	}
-	a.removeOldProjectFiles(destDir, projectID, filepath.Base(destFile))
+	a.removeReplaced(destDir, fileName, old)
 	var depsInstalled []string
 	var depsErr error
+	target := a.packDepTarget(packID, mcVersion, loaderType, whitelist)
+	if fileLoader != loaderType {
+		target.extraLoader = fileLoader
+	}
 	if source == "curseforge" {
-		depsInstalled, depsErr = a.installCurseForgeBrowserDependencies(packID, destDir, projectID, v.ID, catalog.ProjectTypeForDir(contentDir), mcVersion, loaderType)
+		depsInstalled, depsErr = a.installCurseForgeBrowserDependencies(packID, destDir, projectID, v.ID, projectType, mcVersion, fileLoader)
 	} else {
-		depsInstalled, depsErr = a.installBrowserVersionDeps(packID, source, v.ID, catalog.ProjectTypeForDir(contentDir), mcVersion, loaderType, contentDir)
+		depsInstalled, depsErr = a.installModrinthDeps(target, projectID, v.ID)
 	}
 	if depsErr != nil {
 		a.logBrowserDepsErr(packID, projectID, v.VersionNumber, depsErr)
@@ -185,113 +150,91 @@ func (a *App) InstallBrowserContentVersion(packID, source, projectID, versionID,
 	if len(depsInstalled) > 0 {
 		msg += " + " + strings.Join(depsInstalled, ", ")
 	}
+	if depsErr != nil {
+		msg += ". Не все потрібне встановилось: перевір залежності"
+	}
 	return BrowserInstallResult{
 		PackID:      packID,
-		FileName:    v.FileName,
-		InstalledTo: contentDir + "/" + v.FileName,
+		FileName:    fileName,
+		InstalledTo: contentDir + "/" + fileName,
 		Message:     msg,
 	}, nil
 }
 
-// installBrowserVersionDeps встановлює разом з головним файлом версії:.
-func (a *App) installBrowserVersionDeps(packID, source, versionID, projectType, mcVersion, loader, contentDir string) ([]string, error) {
+// versionsForPack — версії проєкту для збірки й лоадер, під який вони знайшлися: зі Sinytra Connector
+// у Forge/NeoForge працюють і моди Fabric.
+func (a *App) versionsForPack(packID, source, projectID, projectType, mcVersion, loader string) ([]catalog.Version, string, error) {
+	versions, err := a.GetBrowserVersionSummaries(source, projectID, projectType, mcVersion, loader)
+	if err != nil || len(versions) > 0 || projectType != "mod" {
+		return versions, loader, err
+	}
+	for _, extra := range a.extraLoadersForPack(packID, loader) {
+		if more, err := a.GetBrowserVersionSummaries(source, projectID, projectType, mcVersion, extra); err == nil && len(more) > 0 {
+			return more, extra, nil
+		}
+	}
+	return versions, loader, nil
+}
+
+// packDepTarget — куди у збірці ставити залежності. У шаурма-збірку моди потрапляють лише за білим списком,
+// тож разом із ресурспаком чи шейдером чужих модів не додаємо.
+func (a *App) packDepTarget(packID, mcVersion, loader string, whitelist []syncengine.WhitelistEntry) depTarget {
+	t := depTarget{id: packID, base: a.gameDir(packID), mcVersion: mcVersion, loader: loader, jarDir: "mods"}
+	_, own := a.customPacks.Get(packID)
+	if catalog.EffectiveLoader("mod", loader) == "" || (!own && whitelist == nil) || a.modsLockedErr(packID, "") != nil {
+		t.jarDir = ""
+	}
+	return t
+}
+
+func (a *App) installDatapackDeps(packID, source, projectID, versionID, mcVersion, loader string) ([]string, error) {
 	if source != "modrinth" {
 		return nil, nil
 	}
-	full, err := a.modrinth.GetVersionFull(versionID)
-	if err != nil {
-		return nil, fmt.Errorf("не вдалося отримати залежності версії %s: %w", versionID, err)
-	}
-	base := a.gameDir(packID)
-	var installed []string
-	seen := map[string]bool{versionID: true}
-
-	var walk func(fv *api.FullVersion) error
-	walk = func(fv *api.FullVersion) error {
-		for _, f := range fv.Files {
-			if f.FileType != "required-resource-pack" {
-				continue
-			}
-			destDir := filepath.Join(base, "resourcepacks")
-			if err := os.MkdirAll(destDir, 0755); err != nil {
-				return err
-			}
-			dest := filepath.Join(destDir, mods.SafeFileNameOr(f.Filename, "resourcepack.zip"))
-			if _, err := os.Stat(dest); err == nil {
-				continue
-			}
-			if err := a.downloadContentFile(f.URL, dest, f.Sha1, fv.ProjectID, packID, f.Filename); err != nil {
-				a.logBrowserDepsErr(packID, fv.ProjectID, fv.VersionNumber, fmt.Errorf("companion-ресурспак %s: %w", f.Filename, err))
-				continue
-			}
-			installed = append(installed, "resourcepacks/"+f.Filename)
-		}
-		for _, dep := range fv.Dependencies {
-			if dep.Type != "required" {
-				continue
-			}
-			depFull, depVersion, err := a.resolveBrowserDependency(packID, projectType, mcVersion, loader, dep)
-			if err != nil {
-				a.logBrowserDepsErr(packID, fv.ProjectID, fv.VersionNumber, err)
-				continue
-			}
-			if depFull == nil || seen[depVersion] {
-				continue
-			}
-			seen[depVersion] = true
-			file := depFull.PrimaryFile()
-			if file == nil || file.URL == "" {
-				continue
-			}
-			destDir := filepath.Join(base, "mods")
-			if err := os.MkdirAll(destDir, 0755); err != nil {
-				return err
-			}
-			dest := filepath.Join(destDir, mods.SafeFileNameOr(file.Filename, depVersion+".jar"))
-			if _, err := os.Stat(dest); err != nil {
-				if err := a.downloadContentFile(file.URL, dest, file.Sha1, depFull.ProjectID, packID, file.Filename); err != nil {
-					a.logBrowserDepsErr(packID, depFull.ProjectID, depFull.VersionNumber, err)
-					continue
-				}
-				installed = append(installed, file.Filename)
-			}
-			if err := walk(depFull); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := walk(full); err != nil {
-		return installed, err
-	}
-	return installed, nil
+	return a.installModrinthDeps(a.packDepTarget(packID, mcVersion, loader, nil), projectID, versionID)
 }
 
-// resolveBrowserDependency знаходить повну версію required-залежності.
-func (a *App) resolveBrowserDependency(packID, projectType, mcVersion, loader string, dep api.FullVersionDependency) (*api.FullVersion, string, error) {
-	if dep.VersionID != "" {
-		v, err := a.modrinth.GetVersionFull(dep.VersionID)
-		if err != nil {
-			return nil, dep.VersionID, fmt.Errorf("залежність %s: %w", dep.VersionID, err)
-		}
-		return v, dep.VersionID, nil
-	}
-	if dep.ProjectID == "" {
-		return nil, "", nil
-	}
-	versions, err := a.GetBrowserProjectVersions("modrinth", dep.ProjectID, projectType, mcVersion, loader)
-	if err != nil || len(versions) == 0 {
-		return nil, "", fmt.Errorf("залежність %s: немає версій під Minecraft %s / %s збірки «%s»", dep.ProjectID, mcVersion, loader, packID)
-	}
-	best := catalog.PickBest(versions)
-	if best == nil {
-		best = &versions[0]
-	}
-	v, err := a.modrinth.GetVersionFull(best.ID)
+func allowedByWhitelist(entries []syncengine.WhitelistEntry, source, projectID string) bool {
+	return slices.ContainsFunc(entries, func(e syncengine.WhitelistEntry) bool { return e.Platform == source && e.ProjectID == projectID })
+}
+
+// shaurmaPackInstalled — чи завантажено збірку. До того тек немає, і створена заздалегідь тека завадила б
+// отримати ресурспаки самої збірки.
+func (a *App) shaurmaPackInstalled(packID string) bool {
+	return a.syncStateStore().Load(packID).Stage != syncengine.StageNone
+}
+
+// checkShaurmaDependencies: бібліотеку, якої немає ні у збірці, ні в білому списку, перевірка файлів
+// видалила б перед запуском, і гра впала б. Краще сказати про це до встановлення.
+func (a *App) checkShaurmaDependencies(packID, versionID string, whitelist []syncengine.WhitelistEntry) error {
+	full, err := a.modrinth.GetVersionFull(versionID)
 	if err != nil {
-		return nil, best.ID, fmt.Errorf("залежність %s: %w", dep.ProjectID, err)
+		return fmt.Errorf("не вдалося перевірити, чого потребує мод: %w", err)
 	}
-	return v, best.ID, nil
+	installed := a.GetBrowserInstalledMap(packID)
+	var missing []string
+	for _, dep := range full.Dependencies {
+		if dep.Type != "required" {
+			continue
+		}
+		id, name := dep.ProjectID, dep.ProjectID
+		if id == "" && dep.VersionID != "" {
+			if v, err := a.modrinth.GetVersionFull(dep.VersionID); err == nil {
+				id, name = v.ProjectID, v.ProjectID
+			}
+		}
+		if id == "" || installed[id].ProjectID != "" || allowedByWhitelist(whitelist, "modrinth", id) {
+			continue
+		}
+		if p, err := a.modrinth.GetProject(id); err == nil && p.Title != "" {
+			name = p.Title
+		}
+		missing = append(missing, name)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("цьому моду потрібні %s, а білий список збірки їх не дозволяє", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // InstallDatapackToWorlds встановлює датапак в один або кілька світів збірки одразу.
@@ -397,7 +340,7 @@ func (a *App) InstallDatapackToWorlds(packID string, worlds []string, source, pr
 		installedTo = append(installedTo, "saves/"+w+"/datapacks/"+fileName)
 	}
 
-	depsInstalled, depsErr := a.installBrowserVersionDeps(packID, source, v.ID, "datapack", pack.MCVersion, "", "datapacks")
+	depsInstalled, depsErr := a.installDatapackDeps(packID, source, projectID, v.ID, pack.MCVersion, pack.Loader)
 	if depsErr != nil {
 		a.logBrowserDepsErr(packID, projectID, v.VersionNumber, depsErr)
 	}

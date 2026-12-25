@@ -39,7 +39,7 @@ func TestStripWaitPIDArg(t *testing.T) {
 	}
 }
 
-// TestRelaunchArgs — головний контракт фіксу «після оновлення відкриває у фон, а не вікно».
+// TestRelaunchArgs — після оновлення лаунчер відкриває вікно, а не лишається у фоні.
 func TestRelaunchArgs(t *testing.T) {
 	const pid = 4242
 	tail := []string{"--wait-pid", "4242"}
@@ -102,7 +102,7 @@ func TestProcessAliveSelfAndBogus(t *testing.T) {
 	}
 }
 
-// TestProcessAliveAfterExit — ключова властивість, на якій тримається фікс.
+// TestProcessAliveAfterExit — завершений процес не вважається живим.
 func TestProcessAliveAfterExit(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=TestProcessAliveHelperProcess")
 	cmd.Env = append(os.Environ(), "RELAUNCH_WAIT_HELPER=1")

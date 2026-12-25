@@ -2,16 +2,14 @@ package minecraft
 
 import (
 	"archive/zip"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
-	"shaurma-launcher-backend/internal/crashguard"
 	"shaurma-launcher-backend/internal/fsutil"
 	"sort"
 	"strings"
@@ -132,9 +130,12 @@ type Installer struct {
 	installProgress InstallProgressFunc
 	procJava        string
 
-	lastPct   int
-	lastPctMu sync.Mutex
-	holdPct   bool
+	lastPct int
+	// lastStage і lastReport — останній надісланий прогрес.
+	lastStage  string
+	lastReport time.Time
+	lastPctMu  sync.Mutex
+	holdPct    bool
 
 	runMu sync.Mutex
 	// gate — спільний замок із батьківським інсталятором (versions/, libraries/, assets/ одні на всіх).
@@ -229,6 +230,12 @@ func (inst *Installer) reportInstallProgress(stage string, pct int, msg string) 
 	} else {
 		inst.lastPct = pct
 	}
+	// Дрібні файли завершуються сотнями на секунду: той самий етап повторюється не частіше, ніж раз на 100 мс.
+	if inst.lastStage == stage && pct < 100 && time.Since(inst.lastReport) < 100*time.Millisecond {
+		inst.lastPctMu.Unlock()
+		return
+	}
+	inst.lastStage, inst.lastReport = stage, time.Now()
 	inst.lastPctMu.Unlock()
 	if inst.installProgress != nil {
 		inst.installProgress(InstallProgress{Stage: stage, Percent: pct, Message: msg})
@@ -328,7 +335,11 @@ func (inst *Installer) ensureVersionInner(versionID string) (*VersionJSON, error
 	}
 
 	if err := inst.ensureAssets(vjson); err != nil {
-		inst.log(fmt.Sprintf("Попередження: assets: %v", err))
+		var ae *AssetsError
+		if !errors.As(err, &ae) || !ae.Tolerable() {
+			return nil, err
+		}
+		inst.log(fmt.Sprintf("Попередження: %v. Решта докачається під час наступного запуску.", err))
 	}
 
 	inst.reportInstallProgress("natives", 92, "Розпаковка нативок...")
@@ -494,84 +505,50 @@ func (inst *Installer) fetchVersionFromManifest(versionID string) (*VersionJSON,
 }
 
 func (inst *Installer) ensureLibraries(vjson *VersionJSON) error {
-	type libTask struct {
-		idx     int
-		libPath string
+	var tasks []fileTask
+	queued := map[string]bool{}
+	add := func(name, kind string, art Artifact) {
+		dest := filepath.Join(inst.baseDir, "libraries", art.Path)
+		if queued[dest] {
+			return
+		}
+		if _, err := os.Stat(dest); err == nil {
+			if !inst.verifyExisting.Load() || art.Sha1 == "" {
+				return
+			}
+			if actual, err := fsutil.SHA1File(dest); err == nil && strings.EqualFold(actual, art.Sha1) {
+				return
+			}
+			inst.log(fmt.Sprintf("Бібліотека %s пошкоджена — перекачую...", name))
+		}
+		queued[dest] = true
+		tasks = append(tasks, fileTask{label: kind + " " + name, url: art.URL, dest: dest, sha1: art.Sha1})
 	}
-	tasks := []libTask{}
+	nativesKey := inst.getNativesKey()
 	for i := range vjson.Libraries {
 		lib := &vjson.Libraries[i]
 		if !inst.shouldInclude(*lib) {
 			continue
 		}
-		if lib.Downloads.Artifact.Path == "" && lib.Downloads.Classifiers != nil {
-			continue
+		onlyNatives := lib.Downloads.Artifact.Path == "" && lib.Downloads.Classifiers != nil
+		if !onlyNatives && !isProcessorOutputLibrary(lib.Name) && resolveLibraryArtifact(lib) && lib.Downloads.Artifact.Path != "" {
+			add(lib.Name, "library", lib.Downloads.Artifact)
 		}
-		if isProcessorOutputLibrary(lib.Name) {
-			continue
-		}
-		if !resolveLibraryArtifact(lib) || lib.Downloads.Artifact.Path == "" {
-			continue
-		}
-		libPath := filepath.Join(inst.baseDir, "libraries", lib.Downloads.Artifact.Path)
-		if _, err := os.Stat(libPath); err == nil {
-			if inst.verifyExisting.Load() && lib.Downloads.Artifact.Sha1 != "" {
-				actual, err := fsutil.SHA1File(libPath)
-				if err != nil || !strings.EqualFold(actual, lib.Downloads.Artifact.Sha1) {
-					inst.log(fmt.Sprintf("Бібліотека %s пошкоджена — перекачую...", lib.Name))
-					tasks = append(tasks, libTask{idx: i, libPath: libPath})
-				}
-			}
-			continue
-		}
-		tasks = append(tasks, libTask{idx: i, libPath: libPath})
-	}
-
-	total := len(tasks)
-	done := 0
-	report := func(name string) {
-		done++
-		pct := 40
-		if total > 0 {
-			pct = 40 + done*50/total
-		}
-		inst.reportInstallProgress("libraries", pct, fmt.Sprintf("Бібліотеки: %d/%d", done, total))
-	}
-
-	for _, t := range tasks {
-		if inst.IsCancelRequested() {
-			return ErrInstallCancelled
-		}
-		lib := &vjson.Libraries[t.idx]
-		os.MkdirAll(filepath.Dir(t.libPath), 0755)
-		if err := inst.downloadFile(lib.Downloads.Artifact.URL, t.libPath, lib.Downloads.Artifact.Sha1); err != nil {
-			return fmt.Errorf("library %s: %w", lib.Name, err)
-		}
-		report(lib.Name)
-	}
-
-	for i := range vjson.Libraries {
-		lib := &vjson.Libraries[i]
-		if !inst.shouldInclude(*lib) || lib.Downloads.Classifiers == nil {
-			continue
-		}
-		nativesKey := inst.getNativesKey()
 		if nativesKey == "" {
 			continue
 		}
-		classifier, ok := lib.Downloads.Classifiers[nativesKey]
-		if !ok {
-			continue
+		if classifier, ok := lib.Downloads.Classifiers[nativesKey]; ok {
+			add(lib.Name, "natives", classifier)
 		}
-		natPath := filepath.Join(inst.baseDir, "libraries", classifier.Path)
-		if _, err := os.Stat(natPath); err == nil {
-			continue
-		}
-		os.MkdirAll(filepath.Dir(natPath), 0755)
-		if err := inst.downloadFile(classifier.URL, natPath, classifier.Sha1); err != nil {
-			return fmt.Errorf("natives %s: %w", lib.Name, err)
-		}
-		report(lib.Name)
+	}
+	failed, err := inst.downloadAll(tasks, true, func(done, total int) {
+		inst.reportInstallProgress("libraries", 40+done*50/total, fmt.Sprintf("Бібліотеки: %d/%d", done, total))
+	})
+	if err != nil {
+		return err
+	}
+	if len(failed) > 0 {
+		return failed[0]
 	}
 	return nil
 }
@@ -589,17 +566,39 @@ func (inst *Installer) ensureAssets(vjson *VersionJSON) error {
 	}
 
 	indexPath := filepath.Join(indexesDir, indexID+".json")
-	if _, err := os.Stat(indexPath); os.IsNotExist(err) {
+	if !validAssetIndex(indexPath) {
 		if vjson.AssetIndex.URL == "" {
 			return nil
 		}
-		if err := inst.downloadFile(vjson.AssetIndex.URL, indexPath); err != nil {
-			return err
+		_ = os.Remove(indexPath)
+		if err := inst.downloadFile(vjson.AssetIndex.URL, indexPath, vjson.AssetIndex.Sha1); err != nil {
+			return fmt.Errorf("список асетів: %w", err)
 		}
 	}
 
 	return inst.ensureAssetObjects(indexPath, objectsDir)
 }
+
+// validAssetIndex — чи індекс є на диску й читається (обірваний запис лишав би гру без звуків назавжди).
+func validAssetIndex(path string) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && json.Valid(data)
+}
+
+// AssetsError — частину асетів завантажити не вдалося навіть після повторів.
+type AssetsError struct {
+	Missing, Total int
+	First          error
+}
+
+func (e *AssetsError) Error() string {
+	return fmt.Sprintf("не завантажено асетів: %d з %d (%v)", e.Missing, e.Total, e.First)
+}
+
+func (e *AssetsError) Unwrap() error { return e.First }
+
+// Tolerable — бракує лише кількох звуків чи мов: гра запуститься, а решта докачається наступного разу.
+func (e *AssetsError) Tolerable() bool { return e.Missing*20 <= e.Total }
 
 // ensureAssetObjects завантажує всі об'єкти асетів (objects/<2>/<hash>) з індексу, яких ще немає на диску.
 func (inst *Installer) ensureAssetObjects(indexPath, objectsDir string) error {
@@ -616,69 +615,37 @@ func (inst *Installer) ensureAssetObjects(indexPath, objectsDir string) error {
 	if err := json.Unmarshal(data, &index); err != nil {
 		return fmt.Errorf("парсинг asset index: %w", err)
 	}
-	if len(index.Objects) == 0 {
-		return nil
-	}
 
-	type assetEntry struct {
-		dest string
-		url  string
-	}
-	var toDownload []assetEntry
-	for _, obj := range index.Objects {
-		if obj.Hash == "" {
+	var tasks []fileTask
+	queued := map[string]bool{}
+	for name, obj := range index.Objects {
+		if len(obj.Hash) < 2 || queued[obj.Hash] {
 			continue
 		}
 		dest := filepath.Join(objectsDir, obj.Hash[:2], obj.Hash)
 		if fi, err := os.Stat(dest); err == nil && fi.Size() == obj.Size {
 			continue
 		}
-		toDownload = append(toDownload, assetEntry{
-			dest: dest,
-			url:  "https://resources.download.minecraft.net/" + obj.Hash[:2] + "/" + obj.Hash,
+		queued[obj.Hash] = true
+		tasks = append(tasks, fileTask{
+			label: "asset " + name, dest: dest, sha1: obj.Hash,
+			url: "https://resources.download.minecraft.net/" + obj.Hash[:2] + "/" + obj.Hash,
 		})
 	}
-	if len(toDownload) == 0 {
+	if len(tasks) == 0 {
 		return nil
 	}
 
-	inst.log(fmt.Sprintf("Завантаження асетів: %d нових...", len(toDownload)))
-	inst.reportInstallProgress("assets", 90, fmt.Sprintf("Асети: 0/%d", len(toDownload)))
-	sem := make(chan struct{}, 8)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var doneAssets int
-	var firstErr error
-	assetTotal := len(toDownload)
-	for _, ae := range toDownload {
-		wg.Add(1)
-		go func(ae assetEntry) {
-			defer crashguard.Recover("ensureAssetObjects")
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			if err := inst.downloadFile(ae.url, ae.dest); err != nil {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = fmt.Errorf("asset %s: %w", ae.url, err)
-				}
-				mu.Unlock()
-			}
-			mu.Lock()
-			doneAssets++
-			d := doneAssets
-			mu.Unlock()
-			pct := 90
-			if assetTotal > 0 {
-				pct = 90 + d*9/assetTotal
-			}
-			inst.reportInstallProgress("assets", pct, fmt.Sprintf("Асети: %d/%d", d, assetTotal))
-		}(ae)
+	inst.log(fmt.Sprintf("Завантаження асетів: %d нових...", len(tasks)))
+	inst.reportInstallProgress("assets", 90, fmt.Sprintf("Асети: 0/%d", len(tasks)))
+	failed, err := inst.downloadAll(tasks, false, func(done, total int) {
+		inst.reportInstallProgress("assets", 90+done*9/total, fmt.Sprintf("Асети: %d/%d", done, total))
+	})
+	if err != nil {
+		return err
 	}
-	wg.Wait()
-
-	if firstErr != nil {
-		inst.log(fmt.Sprintf("Попередження: деякі асети не завантажились: %v", firstErr))
+	if len(failed) > 0 {
+		return &AssetsError{Missing: len(failed), Total: len(index.Objects), First: failed[0]}
 	}
 	return nil
 }
@@ -806,127 +773,6 @@ func (inst *Installer) getNativesKey() string {
 }
 
 // downloadFile качає файл у dest.
-func (inst *Installer) downloadFile(url, dest string, opts ...interface{}) error {
-	var report func(done, total int64)
-	var expectedSha1 string
-	for _, o := range opts {
-		switch v := o.(type) {
-		case func(done, total int64):
-			report = v
-		case string:
-			expectedSha1 = strings.ToLower(strings.TrimSpace(v))
-		}
-	}
-
-	tmpPath := dest + ".part"
-	var resumeFrom int64
-	if fi, err := os.Stat(tmpPath); err == nil {
-		resumeFrom = fi.Size()
-	}
-
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	if resumeFrom > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", resumeFrom))
-	}
-	resp, err := inst.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != 200 && resp.StatusCode != 206 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	if resp.StatusCode == 200 {
-		resumeFrom = 0
-	}
-
-	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-		return err
-	}
-
-	flags := os.O_CREATE | os.O_WRONLY
-	if resumeFrom == 0 {
-		flags |= os.O_TRUNC
-	}
-	out, err := os.OpenFile(tmpPath, flags, 0644)
-	if err != nil {
-		return err
-	}
-	if resumeFrom > 0 {
-		if _, err := out.Seek(resumeFrom, io.SeekStart); err != nil {
-			out.Close()
-			return err
-		}
-	}
-
-	keepPart := false
-	defer func() {
-		if !keepPart {
-			os.Remove(tmpPath)
-		}
-	}()
-
-	h := sha1.New()
-	var w io.Writer = out
-	if expectedSha1 != "" {
-		w = io.MultiWriter(out, h)
-		if resumeFrom > 0 {
-			if pf, err := os.Open(tmpPath); err == nil {
-				io.Copy(h, io.LimitReader(pf, resumeFrom))
-				pf.Close()
-			}
-		}
-	}
-
-	total := resp.ContentLength
-	if total > 0 && resumeFrom > 0 {
-		total += resumeFrom
-	}
-	var done int64 = resumeFrom
-	buf := make([]byte, 64*1024)
-	for {
-		if inst.IsCancelRequested() {
-			out.Close()
-			keepPart = true
-			return ErrInstallCancelled
-		}
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				out.Close()
-				return werr
-			}
-			done += int64(n)
-			if report != nil {
-				report(done, total)
-			}
-		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			out.Close()
-			return rerr
-		}
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-
-	if expectedSha1 != "" {
-		actual := hex.EncodeToString(h.Sum(nil))
-		if actual != expectedSha1 {
-			return fmt.Errorf("sha1 mismatch: очікував %s, отримав %s", expectedSha1, actual)
-		}
-	}
-
-	return os.Rename(tmpPath, dest)
-}
-
 // compareVersions порівнює дві maven-версії сегмент за сегментом.
 func compareVersions(a, b string) int {
 	if a == b {
@@ -1248,8 +1094,4 @@ func EffectiveJavaComponent(vjson *VersionJSON, baseDir string) string {
 		}
 	}
 	return ""
-}
-
-func GetAssetIndexPath(baseDir, versionID string) string {
-	return filepath.Join(baseDir, "assets", "indexes", versionID+".json")
 }

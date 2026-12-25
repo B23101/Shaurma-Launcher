@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"shaurma-launcher-backend/internal/installlog"
 	"context"
 	"fmt"
 	"os"
@@ -349,6 +351,23 @@ func (a *App) GetPackSourceVersions(packID string) ([]catalog.Version, error) {
 
 // UpdatePackFromSource оновлює «інтернет-збірку» до вказаної версії.
 func (a *App) UpdatePackFromSource(packID, versionID string) (custompack.Pack, error) {
+	if cur, ok := a.customPacks.Get(packID); ok && cur.SourceVersionID != versionID {
+		a.installs().Begin(installlog.Event{Kind: installlog.KindUpdate, Target: packID, Title: cur.Name, Retry: &installlog.Retry{VersionID: versionID}})
+	}
+	p, err := a.updatePackFromSource(packID, versionID)
+	ev := installlog.Event{Kind: installlog.KindUpdate, Target: packID, State: installlog.Done}
+	if err != nil {
+		ev.State, ev.Err = installlog.Failed, err.Error()
+	}
+	a.installs().Observe(ev)
+	var rb *custompack.RolledBackError
+	if errors.As(err, &rb) {
+		a.installs().MarkRolledBack(packID)
+	}
+	return p, err
+}
+
+func (a *App) updatePackFromSource(packID, versionID string) (custompack.Pack, error) {
 	pack, ok := a.customPacks.Get(packID)
 	if !ok {
 		return custompack.Pack{}, fmt.Errorf("збірку не знайдено: %s", packID)

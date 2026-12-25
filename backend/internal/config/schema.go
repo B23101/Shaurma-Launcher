@@ -184,6 +184,17 @@ func SettingsSchema() []model.SettingDef {
 		{Key: "windowHeight", Type: "int", Group: "game", Label: "settings.windowHeight", Desc: "settings.windowHeightDesc", Default: 480, Min: intPtr(360), Max: intPtr(4320), Step: intPtr(10)},
 
 		{Key: "showRamWarnings", Type: "bool", Group: "warnings", Label: "settings.showRamWarnings", Desc: "settings.showRamWarningsDesc", Default: true},
+		{Key: "warnUnknownFiles", Type: "bool", Group: "warnings", Label: "st.k.warnUnknownFiles", Desc: "st.k.warnUnknownFiles.d", Default: true},
+		{Key: "sandboxMode", Type: "select", Group: "sandbox", Label: "st.k.sandboxMode", Desc: "st.k.sandboxMode.d", Default: "never",
+			Options: []model.SettingOption{
+				{Value: "never", Label: "st.o.sandboxMode.never"},
+				{Value: "unknown", Label: "st.o.sandboxMode.unknown"},
+				{Value: "always", Label: "st.o.sandboxMode.always"},
+			}},
+		{Key: "sandboxNetwork", Type: "bool", Group: "sandbox", Label: "st.k.sandboxNetwork", Desc: "st.k.sandboxNetwork.d", Default: true},
+		{Key: "sandboxDownloads", Type: "bool", Group: "sandbox", Label: "st.k.sandboxDownloads", Desc: "st.k.sandboxDownloads.d", Default: false},
+		{Key: "sandboxDocuments", Type: "bool", Group: "sandbox", Label: "st.k.sandboxDocuments", Desc: "st.k.sandboxDocuments.d", Default: false},
+		{Key: "sandboxFolders", Type: "string", Group: "sandbox", Label: "st.k.sandboxFolders", Desc: "st.k.sandboxFolders.d", Default: "", Multiline: true},
 		{Key: "showServerWarnings", Type: "bool", Group: "warnings", Label: "settings.showServerWarnings", Desc: "settings.showServerWarningsDesc", Default: true},
 		{Key: "serverWarnIgnoreRam", Type: "bool", Group: "warnings", Label: "settings.serverWarnRam", Desc: "settings.serverWarnRamDesc", Default: false},
 		{Key: "serverWarnIgnoreJava", Type: "bool", Group: "warnings", Label: "settings.serverWarnJava", Desc: "settings.serverWarnJavaDesc", Default: false},

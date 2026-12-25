@@ -430,10 +430,6 @@
           <i class="ti ti-arrow-left"></i>
         </button>
       {/if}
-      {#each [0, 1, 2, 3, 4, 5, 6] as n}
-        <i class="am-spark" style="--n:{n}" aria-hidden="true"></i>
-      {/each}
-
       <div class="am-stage-wrap">
         {#if show3D && !viewerFailed}
           <div class="am-stage" class:ready={viewerReady} bind:this={stage}></div>
@@ -737,8 +733,6 @@
   .am-back i { font-size: 17px; }
   .am-aura { position: absolute; inset: -30% -20% 20% -20%; z-index: -1; background: radial-gradient(closest-side, color-mix(in srgb, var(--aura) 45%, transparent), transparent 75%); filter: blur(14px); animation: am-breathe 5s ease-in-out infinite; }
   @keyframes am-breathe { 0%, 100% { opacity: .65; transform: scale(1); } 50% { opacity: 1; transform: scale(1.08); } }
-  .am-spark { position: absolute; z-index: -1; width: 4px; height: 4px; border-radius: 50%; background: var(--aura); opacity: 0; left: calc(10% + var(--n) * 12%); bottom: 22%; animation: am-float calc(4s + var(--n) * .6s) ease-in infinite; animation-delay: calc(var(--n) * -.9s); }
-  @keyframes am-float { 0% { opacity: 0; transform: translateY(0) scale(.6); } 20% { opacity: .9; } 100% { opacity: 0; transform: translateY(-190px) scale(1.2) translateX(calc((var(--n) - 3) * 6px)); } }
 
   .am-stage-wrap { position: relative; width: 100%; flex: 1 1 0; min-height: 120px; }
   .am-stage { position: absolute; inset: 0; opacity: 0; transition: opacity .5s; cursor: grab; }

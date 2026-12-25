@@ -292,7 +292,7 @@ func (a *App) markShaurmaSkinAccounts(accounts []model.Account) {
 	}
 }
 
-// renameSkinNicknameIfMatches — з App.RenameOfflineAccount.
+// renameSkinNicknameIfMatches переносить скін на новий нік офлайн-акаунта.
 func (a *App) renameSkinNicknameIfMatches(oldUsername, newUsername string) error {
 	for _, acc := range a.cfg.GetAccounts() {
 		if acc.IsLicensed || !strings.EqualFold(acc.Username, oldUsername) && !strings.EqualFold(acc.Username, newUsername) {

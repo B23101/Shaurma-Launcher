@@ -94,7 +94,7 @@ func copyTree(src, dst string) error {
 	return nil
 }
 
-// syncWebViewProfile — маркер-перевірка WebView2-профілю.
+// syncWebViewProfile очищає кеш WebView2, якщо вміст інтерфейсу змінився.
 func syncWebViewProfile() {
 	profile := webviewUserDataPath()
 	markerPath := filepath.Join(filepath.Dir(profile), contentMarkerFileName)
@@ -123,7 +123,7 @@ func syncWebViewProfile() {
 	_ = os.WriteFile(markerPath, []byte(want), 0o644)
 }
 
-// cleanupLegacyProfiles видаляє webview2\v<...> теки (колишня версіонована схема профілю), лишаючи лише current.
+// cleanupLegacyProfiles видаляє теки webview2\v<...>, лишаючи лише current.
 func cleanupLegacyProfiles(webviewRoot string) {
 	entries, err := os.ReadDir(webviewRoot)
 	if err != nil {

@@ -6,7 +6,7 @@
   $effect(() => { if (packId) App.GetPackExportRules(packId).then((v) => { rulesCount = countRules(v?.rules) }).catch(() => {}) })
   import { formatBytes } from '../ui/format'
   import UiModal from '../ui/UiModal.svelte'
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
   import { App, on } from '../wails'
   import { toast, confirmDialog } from '../ui/toast.svelte'
@@ -21,10 +21,13 @@
   let {
     packId = '',
     packName = '',
+    picker,
     onClose = () => {}
   }: {
     packId?: string
     packName?: string
+    /** Рядок вибору варіанта, якщо збірка їх має. */
+    picker?: Snippet
     onClose?: () => void
   } = $props()
 
@@ -67,7 +70,7 @@
 
   type SavedSelection = { included?: string[]; excluded?: string[]; formats?: string[]; outDir?: string; name?: string; version?: string; summary?: string }
 
-  // restoreSelection — джерело правди тепер БД (export_settings, SQLite, Частина «зберігати вибір» задачі): переживає.
+  // restoreSelection — відновлює збережений вибір із БД (export_settings).
   async function restoreSelection() {
     let saved: SavedSelection | null = null
     try {
@@ -176,7 +179,7 @@
   }
 
 
-  // toggleNode ставить одне правило на сам вузол і прибирає правила його нащадків: папка покриває весь свій вміст, зокрема файли, які.
+  // toggleNode ставить правило на вузол і прибирає правила нащадків: папка покриває весь свій вміст.
   function toggleNode(n: ExportTreeNodeData) {
     const nowChecked = n.state !== 'checked'
     const outsideNode = (path: string) => path !== n.path && !path.startsWith(n.path + '/')
@@ -341,6 +344,7 @@
     color="var(--orange)"
     onclose={onClose}
   >
+        {@render picker?.()}
         <div class="ep-grid">
           <div class="ep-tree-col">
             <div class="ep-tree-head">

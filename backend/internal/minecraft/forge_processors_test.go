@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestResolveProcValueDataFileNotSharedAcrossVersions -- регресійний тест на баг, зафіксований користувачем.
+// TestResolveProcValueDataFileNotSharedAcrossVersions -- файли data різних версій не змішуються.
 func TestResolveProcValueDataFileNotSharedAcrossVersions(t *testing.T) {
 	baseDir := t.TempDir()
 	inst := NewInstaller(baseDir)
@@ -70,7 +70,7 @@ func TestResolveProcValueDataFileNotSharedAcrossVersions(t *testing.T) {
 	}
 }
 
-// TestForgeProcessorVarsUseCorrectVersions -- регресійний тест на плутанину vanilla vs MCP версії у runForgeProcessors.
+// TestForgeProcessorVarsUseCorrectVersions -- процесори Forge отримують правильні версії гри й MCP.
 func TestForgeProcessorVarsUseCorrectVersions(t *testing.T) {
 	baseDir := t.TempDir()
 	mcVersion := "1.20.1"

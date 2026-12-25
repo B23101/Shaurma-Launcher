@@ -20,8 +20,16 @@ let started = false
 export function initActivity(): void {
   if (started) return
   started = true
-  on('activity:changed', (list: ActivityItem[] | null) => (activityState.items = list ?? []))
-  App.ListActivities().then(list => (activityState.items = list ?? [])).catch(() => {})
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const show = (list: ActivityItem[] | null) => {
+    activityState.items = list ?? []
+    clearTimeout(timer)
+    // Поки щось триває, список звіряється й без подій: операція не зависне на екрані після завершення.
+    if (activityState.items.length) timer = setTimeout(reload, 5000)
+  }
+  const reload = () => { App.ListActivities().then(show).catch(() => {}) }
+  on('activity:changed', show)
+  reload()
 }
 
 const ICONS: Record<string, string> = {
@@ -36,9 +44,12 @@ const ICONS: Record<string, string> = {
   'migrate': 'ti-transfer-in',
   'data-migration': 'ti-folder-symlink',
   'duplicate': 'ti-copy',
+  'variant': 'ti-versions',
   'export': 'ti-file-export',
   'repair': 'ti-first-aid-kit',
   'mod-sources': 'ti-folder-cog',
   'bundle-export': 'ti-file-export',
+  'cloud-up': 'ti-cloud-upload',
+  'cloud-down': 'ti-cloud-download',
 }
 export const activityIcon = (kind: string) => ICONS[kind] ?? 'ti-loader-2'

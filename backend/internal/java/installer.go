@@ -356,7 +356,7 @@ func (j *Installer) installFromEntry(component string, major int, targetDir stri
 	return nil
 }
 
-// installMajorTo — застаріла функція, викликає installComponent з fallback маппінгом.
+// installMajorTo встановлює Java за номером версії, підбираючи компонент середовища.
 func (j *Installer) installMajorTo(major int, targetDir string) error {
 	component, err := componentForMajor(major)
 	if err != nil {

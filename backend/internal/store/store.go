@@ -16,6 +16,7 @@ import (
 
 	"shaurma-launcher-backend/internal/atomicfile"
 	"shaurma-launcher-backend/internal/model"
+	"shaurma-launcher-backend/internal/packdir"
 	"shaurma-launcher-backend/internal/shaurmaid"
 )
 
@@ -72,6 +73,7 @@ type globalData struct {
 type BuildLayout struct {
 	PackOrder     []string             `json:"packOrder,omitempty"`
 	PackPinned    []string             `json:"packPinned,omitempty"`
+	PackHidden    []string             `json:"packHidden,omitempty"`
 	PackFolders   []model.PackFolder   `json:"packFolders,omitempty"`
 	ServerFolders []model.ServerFolder `json:"serverFolders,omitempty"`
 	OpenFolders   []string             `json:"openFolders,omitempty"`
@@ -208,6 +210,15 @@ func (s *Store) resolveInstanceDir(id string) string {
 	return s.instancesDir
 }
 
+// instanceDir — повна тека збірки (варіанти лежать усередині головної); "" — сховища немає.
+func (s *Store) instanceDir(id string) string {
+	base := s.resolveInstanceDir(id)
+	if base == "" {
+		return ""
+	}
+	return packdir.Dir(base, id)
+}
+
 // Open відкриває JSON-сховище.
 func Open(dir, instancesDir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -233,7 +244,6 @@ func (s *Store) Close() error                { return nil }
 func (s *Store) Path() string                { return s.globalPath }
 func (s *Store) Health() DBHealth            { return s.health }
 func (s *Store) SchemaVersion() (int, error) { return 1, nil }
-func (s *Store) SetInstancesDir(dir string)  { s.instancesDir = dir }
 
 func (s *Store) loadFromDisk() {
 	raw, err := os.ReadFile(s.globalPath)
@@ -309,15 +319,14 @@ func (s *Store) saveGlobal() error {
 	return nil
 }
 
-var clearableInstanceKeys = []string{"skinPresetId", "skinRestoreOnExit", "fullscreenOverride", "skinSystemOverride", "contentInstallChannel"}
+var clearableInstanceKeys = []string{"skinPresetId", "skinRestoreOnExit", "fullscreenOverride", "skinSystemOverride", "contentInstallChannel", "sandboxModeOverride", "sandboxNetworkOverride", "sandboxFoldersOverride"}
 
 // saveInstanceConfig атомарно записує instance.json у теці збірки.
 func (s *Store) saveInstanceConfig(cfg model.InstanceConfig) error {
-	baseDir := s.resolveInstanceDir(cfg.ID)
-	if baseDir == "" {
+	dir := s.instanceDir(cfg.ID)
+	if dir == "" {
 		return nil
 	}
-	dir := filepath.Join(baseDir, cfg.ID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("store: mkdir %s: %w", dir, err)
 	}
@@ -396,12 +405,11 @@ func WriteInstanceOverlay(path string, cfg model.InstanceConfig) error {
 
 // deleteInstanceConfig видаляє override-поля з instance.json теки збірки.
 func (s *Store) deleteInstanceConfig(id string) error {
-	baseDir := s.resolveInstanceDir(id)
-	if baseDir == "" {
+	dir := s.instanceDir(id)
+	if dir == "" {
 		return nil
 	}
-	path := filepath.Join(baseDir, id, InstanceFileName)
-	return os.Remove(path)
+	return os.Remove(filepath.Join(dir, InstanceFileName))
 }
 
 // loadInstanceConfigs сканує обидві теки збірок (custom + shaurma, якщо SetShaurmaInstancesDir викликано).
@@ -411,17 +419,9 @@ func (s *Store) loadInstanceConfigs() (map[string]model.InstanceConfig, error) {
 		if dir == "" {
 			return
 		}
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return
-		}
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			id := e.Name()
-			path := filepath.Join(dir, id, InstanceFileName)
-			raw, err := os.ReadFile(path)
+		for _, e := range packdir.List(dir) {
+			id := e.ID
+			raw, err := os.ReadFile(filepath.Join(e.Dir, InstanceFileName))
 			if err != nil {
 				continue
 			}
@@ -429,7 +429,7 @@ func (s *Store) loadInstanceConfigs() (map[string]model.InstanceConfig, error) {
 			if err := json.Unmarshal(raw, &cfg); err != nil {
 				continue
 			}
-			if cfg.ID == "" {
+			if cfg.ID == "" || e.Variant {
 				cfg.ID = id
 			}
 			out[id] = cfg
@@ -530,21 +530,20 @@ func (s *Store) LoadPlaytime() (map[string]int64, error) {
 	defer s.mu.Unlock()
 	out := make(map[string]int64)
 	if s.instancesDir != "" {
-		entries, err := os.ReadDir(s.instancesDir)
-		if err == nil {
-			for _, e := range entries {
-				if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-					continue
+		for _, e := range packdir.List(s.instancesDir) {
+			if strings.HasPrefix(e.ID, ".") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(e.Dir, InstanceFileName))
+			if err != nil {
+				continue
+			}
+			var cfg model.InstanceConfig
+			if json.Unmarshal(raw, &cfg) == nil && cfg.PlaytimeSeconds > 0 {
+				if cfg.ID == "" || e.Variant {
+					cfg.ID = e.ID
 				}
-				path := filepath.Join(s.instancesDir, e.Name(), InstanceFileName)
-				raw, err := os.ReadFile(path)
-				if err != nil {
-					continue
-				}
-				var cfg model.InstanceConfig
-				if json.Unmarshal(raw, &cfg) == nil && cfg.PlaytimeSeconds > 0 {
-					out[cfg.ID] = cfg.PlaytimeSeconds
-				}
+				out[cfg.ID] = cfg.PlaytimeSeconds
 			}
 		}
 	}
@@ -569,7 +568,7 @@ func (s *Store) AddPlaytime(instanceID string, seconds int64) error {
 		s.data.Playtime[instanceID] += seconds
 		return s.saveGlobal()
 	}
-	dir := filepath.Join(s.instancesDir, instanceID)
+	dir := packdir.Dir(s.instancesDir, instanceID)
 	path := filepath.Join(dir, InstanceFileName)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("store: mkdir %s: %w", dir, err)
@@ -592,13 +591,13 @@ func (s *Store) RenamePlaytime(oldID, newID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.instancesDir != "" {
-		oldPath := filepath.Join(s.instancesDir, oldID, InstanceFileName)
+		oldPath := filepath.Join(packdir.Dir(s.instancesDir, oldID), InstanceFileName)
 		var oldCfg model.InstanceConfig
 		if raw, err := os.ReadFile(oldPath); err == nil {
 			_ = json.Unmarshal(raw, &oldCfg)
 		}
 		if oldCfg.PlaytimeSeconds > 0 {
-			newPath := filepath.Join(s.instancesDir, newID, InstanceFileName)
+			newPath := filepath.Join(packdir.Dir(s.instancesDir, newID), InstanceFileName)
 			var newCfg model.InstanceConfig
 			if raw, err := os.ReadFile(newPath); err == nil {
 				_ = json.Unmarshal(raw, &newCfg)
@@ -629,11 +628,10 @@ func (s *Store) AddPlaytimeSession(instanceID, accountID, accountName string, se
 
 // appendPlaytimeSessionToInstance читає instance.json збірки, дописує сесію в playtimeSessions і пише назад.
 func (s *Store) appendPlaytimeSessionToInstance(instanceID string, entry PlaytimeSessionEntry) error {
-	baseDir := s.resolveInstanceDir(instanceID)
-	if baseDir == "" {
+	dir := s.instanceDir(instanceID)
+	if dir == "" {
 		return nil
 	}
-	dir := filepath.Join(baseDir, instanceID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("store: mkdir %s: %w", dir, err)
 	}
@@ -677,17 +675,9 @@ func (s *Store) LoadPlaytimeSessions(accountName string) ([]PlaytimeSession, err
 		if dir == "" {
 			return
 		}
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return
-		}
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			instanceID := e.Name()
-			path := filepath.Join(dir, instanceID, InstanceFileName)
-			raw, err := os.ReadFile(path)
+		for _, e := range packdir.List(dir) {
+			instanceID := e.ID
+			raw, err := os.ReadFile(filepath.Join(e.Dir, InstanceFileName))
 			if err != nil {
 				continue
 			}
@@ -767,15 +757,11 @@ func (s *Store) CompactPlaytimeSessions(olderThan time.Time) (int, error) {
 		if dir == "" {
 			continue
 		}
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		for _, e := range packdir.List(dir) {
+			if strings.HasPrefix(e.ID, ".") {
 				continue
 			}
-			n, err := compactInstancePlaytime(filepath.Join(dir, e.Name(), InstanceFileName), olderThan)
+			n, err := compactInstancePlaytime(filepath.Join(e.Dir, InstanceFileName), olderThan)
 			total += n
 			if err != nil && firstErr == nil {
 				firstErr = err
@@ -1364,11 +1350,11 @@ func (s *Store) MigrateCustomPacksToInstance() {
 
 // migratePlaytimeToInstance переносить playtime секунди в per-instance JSON.
 func (s *Store) migratePlaytimeToInstance(id string, seconds int64) {
-	baseDir := s.resolveInstanceDir(id)
-	if baseDir == "" || id == "" {
+	dir := s.instanceDir(id)
+	if dir == "" || id == "" {
 		return
 	}
-	instPath := filepath.Join(baseDir, id, InstanceFileName)
+	instPath := filepath.Join(dir, InstanceFileName)
 	var cfg model.InstanceConfig
 	if raw, err := os.ReadFile(instPath); err == nil {
 		_ = json.Unmarshal(raw, &cfg)
@@ -1381,7 +1367,7 @@ func (s *Store) migratePlaytimeToInstance(id string, seconds int64) {
 	_ = WriteInstanceOverlay(instPath, cfg)
 }
 
-// MigratePlaytimeSessionsToInstances переносить старі сесії зі спільного shaurma.json.playtimeSessions у playtimeSessions кожного.
+// MigratePlaytimeSessionsToInstances переносить сесії гри зі спільного shaurma.json у дані кожної збірки.
 func (s *Store) MigratePlaytimeSessionsToInstances() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1402,11 +1388,10 @@ func (s *Store) MigratePlaytimeSessionsToInstances() {
 
 	migrated := 0
 	for instanceID, recs := range byInstance {
-		baseDir := s.resolveInstanceDir(instanceID)
-		if baseDir == "" {
+		dir := s.instanceDir(instanceID)
+		if dir == "" {
 			continue
 		}
-		dir := filepath.Join(baseDir, instanceID)
 		path := filepath.Join(dir, InstanceFileName)
 
 		existing := make(map[string]json.RawMessage)
@@ -1499,17 +1484,8 @@ func (s *Store) ScanAndRegisterInstances() int {
 	}
 
 	for _, scanDir := range dirs {
-		entries, err := os.ReadDir(scanDir)
-		if err != nil {
-			continue
-		}
-
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			id := e.Name()
-			instDir := filepath.Join(scanDir, id)
+		for _, e := range packdir.List(scanDir) {
+			id, instDir := e.ID, e.Dir
 
 			if strings.HasPrefix(id, ".") {
 				continue

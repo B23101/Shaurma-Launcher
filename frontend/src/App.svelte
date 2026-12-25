@@ -13,7 +13,7 @@
   import P2PNetworkDialog from './lib/servers/P2PNetworkDialog.svelte'
   import './lib/settings/settings.css'
   import './style.css'
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy, untrack } from 'svelte'
   import { fade, fly, slide } from 'svelte/transition'
   import { flip } from 'svelte/animate'
   import { cubicOut, quintOut } from 'svelte/easing'
@@ -29,7 +29,7 @@
   import { App, on, Application, Window, withCallTimeout, type SignInResult, type DeviceChoice } from './lib/wails'
   import { startUIPerfWatch } from './lib/perfwatch'
   import { flushAllPendingConfigs } from './lib/packs/pendingConfigFlush'
-  import { toast, confirmDialog, setToastAvatar } from './lib/ui/toast.svelte'
+  import { toast, confirmDialog, confirmChoice, setToastAvatar } from './lib/ui/toast.svelte'
   import { resolveSettingRef, tp, settingPathText } from './lib/settings/nav'
   import type { Account, Settings, SyncProgress, BrowserEntry, BrowserVersionView, PackIndexEntry, SettingDef, UpdateInfo, FolderPaths, BuildView, BuildProgress, BuildStartEvent, LaunchProgress, PreLaunchModIssues, LaunchWarnings, PackFolder, BlockedCFMod, SystemInfo, AnalyticsSummary, SkinPreset, DBHealth, AutoPackView, ServerPlayerEvent } from './lib/types'
   import { autoPackIcons } from './lib/packs/autoPackIcons'
@@ -43,19 +43,32 @@
   const Wizard = lazyComponent(() => import('./lib/wizard/Wizard.svelte'))
   import BirthdayMode from './lib/layout/BirthdayMode.svelte'
   import Toasts from './lib/ui/Toasts.svelte'
+  import CloudHost from './lib/cloud/CloudHost.svelte'
+  import { worldNav } from './lib/worlds/worldStore.svelte'
+  import { cloud, cloudJob, cloudJobIcon, cloudJobText, openCloud, syncCloud } from './lib/cloud/cloudStore.svelte'
+  import { originLabel } from './lib/cloud/groups'
 import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   import { aiBusyLabel, initAIEdit } from './lib/aiagent/aiAgentEdit.svelte'
   import NewScreenshotWidget from './lib/packs/NewScreenshotWidget.svelte'
   import { initShareStore, shareRecoverable, shareUi, showOffer } from './lib/friends/shareStore.svelte'
   import P2PJoinModal from './lib/servers/components/P2PJoinModal.svelte'
   import ConfirmModal from './lib/ui/ConfirmModal.svelte'
+  import HiddenPacks from './lib/packs/HiddenPacks.svelte'
+  import UnknownFilesModal from './lib/packs/UnknownFilesModal.svelte'
+  import { askUnknown, bindUnknownSetting, confirmPack } from './lib/packs/unknownFiles.svelte'
   import QuitProgressModal from './lib/ui/QuitProgressModal.svelte'
   import ErrorPanel from './lib/ui/ErrorPanel.svelte'
+  const MascotSettings = lazyComponent(() => import('./lib/mascot/MascotSettings.svelte'))
   const PackInstancePage = lazyComponent(() => import('./lib/packs/PackInstancePage.svelte'))
   import LaunchIntro from './lib/layout/LaunchIntro.svelte'
   const CreatePackPage = lazyComponent(() => import('./lib/packs/CreatePackPage.svelte'))
+  const CreateVariantPage = lazyComponent(() => import('./lib/multi/CreateVariantPage.svelte'))
+  import { variantDone, type VariantCreated } from './lib/multi/variantJobs'
+  import DeleteMultiModal from './lib/multi/DeleteMultiModal.svelte'
   import CoachTour from './lib/layout/CoachTour.svelte'
   const AnalyticsPanel = lazyComponent(() => import('./lib/settings/AnalyticsPanel.svelte'))
+  const WorldPage = lazyComponent(() => import('./lib/worlds/WorldPage.svelte'))
+  const CloudBuildPage = lazyComponent(() => import('./lib/cloud/CloudBuildPage.svelte'))
   const FriendsPage = lazyComponent(() => import('./lib/friends/FriendsPage.svelte'))
   import AddFriendModal from './lib/friends/AddFriendModal.svelte'
   import { parseFriendLink, type FriendLink } from './lib/friends/friendLink'
@@ -70,7 +83,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   import Sidebar from './lib/layout/Sidebar.svelte'
   import BlockedModsDialog from './lib/packs/BlockedModsDialog.svelte'
   import PreLaunchModsWarning from './lib/packs/PreLaunchModsWarning.svelte'
-  import NewsBanner from './lib/layout/NewsBanner.svelte'
+  import MascotLayer from './lib/mascot/MascotLayer.svelte'
+  import { theft } from './lib/mascot/theft.svelte'
   import PackHealthCheck from './lib/packs/PackHealthCheck.svelte'
   import RamWarningModal from './lib/launch/RamWarningModal.svelte'
   import ControllerPromptModal from './lib/launch/ControllerPromptModal.svelte'
@@ -120,6 +134,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   let openRemote = $state<{ ownerId: string; serverId: string } | null>(null)
   let openServerAutoStart = $state(false)
   let showServerWizard = $state(false)
+  let serverWizardTab = $state<'create' | 'cloud'>('create')
   let sbResizing = $state(false)
   let accDropdownOpen = $state(false)
   let settingsTab = $state('general')
@@ -144,6 +159,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     preLaunchCommand: '', wrapperCommand: '', postExitCommand: '', envVars: '',
     fullscreen: false, windowWidth: 854, windowHeight: 480, confirmOnStop: true,
     showRamWarnings: true,
+    warnUnknownFiles: true,
     showServerWarnings: true,
     serverWarnIgnoreRam: false, serverWarnIgnoreJava: false, serverWarnIgnoreDisk: false, serverWarnIgnoreCrash: false,
     showGameTime: false, recordGameTime: true, showTotalGameTime: false, gameTimeInHours: false,
@@ -212,9 +228,19 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     projectId: string
     versionId?: string
     parent?: BrowserProjectRoute
+    /** Збірка чи сервер, звідки відкрили сторінку: «Назад» повертає туди. */
+    from?: { kind: 'pack' | 'server'; id: string }
   }
   let browserProject = $state.raw<BrowserProjectRoute | null>(null)
   let browserCategoryNavigation = $state.raw<{ source: string; projectType: string; name: string } | null>(null)
+  let browserQueryNavigation = $state.raw<{ text: string } | null>(null)
+  function browserProjectBack() {
+    const { parent, from } = browserProject ?? {}
+    browserProject = parent ?? null
+    if (parent || !from) return
+    browserPackContext = null
+    openOwner(from.kind, from.id)
+  }
   let browserAuthor = $state<{ source: string; authorId: string; authorName: string } | null>(null)
 
   let browserVisited = $state(false)
@@ -261,7 +287,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     } else pk = browserState?.pack ?? null
     if (pk) {
       const id = pk.id
-      items.push({ key: 'pack:' + id, label: pk.name, img: pk.img || undefined, icon: pk.icon, color: pk.color || undefined, onclick: pk.isServer ? null : () => openPackPage(id) })
+      items.push({ key: 'pack:' + id, label: pk.name, img: pk.img || undefined, icon: pk.icon, color: pk.color || undefined, onclick: () => openOwner(pk!.isServer ? 'server' : 'pack', id) })
     }
     items.push({ key: 'browser', label: t('nav.browser'), icon: 'ti-package', onclick: inProject || browserAuthor ? () => { browserProject = null; browserAuthor = null } : null })
     const meta = inProject && browserProjectMeta && browserProjectMeta.projectId === browserProject!.projectId ? browserProjectMeta : null
@@ -304,11 +330,18 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
         return [
           root(true, closeCreatePack),
           { key: 'create', label: t('createPack.title'), icon: 'ti-plus', onclick: null },
-          { key: 'create:' + createPackTab, label: createPackTab === 'import' ? t('createPack.tab.import') : t('createPack.tab.manual'), icon: createPackTab === 'import' ? 'ti-file-import' : 'ti-hammer', onclick: null },
+          { key: 'create:' + createPackTab, label: t(createPackTab === 'cloud' ? 'cloud.fromCloud' : 'createPack.tab.' + createPackTab), icon: createPackTab === 'import' ? 'ti-file-import' : createPackTab === 'cloud' ? 'ti-cloud' : 'ti-hammer', onclick: null },
         ]
       }
       if (openPackId) {
         const pk = openPack
+        if (variantBase) {
+          return [
+            root(true, () => navigate('instances')),
+            { key: 'pack:' + openPackId, label: pk?.name ?? '…', img: packAsset(builds.find(b => b.build.id === openPackId)?.build.iconUrl) || undefined, icon: pk?.icon || 'ti-box', color: pk?.color || undefined, onclick: closeCreateVariant },
+            { key: 'variant:new', label: t('multi.newVariant'), icon: 'ti-plus', onclick: null },
+          ]
+        }
         return [
           root(true, () => navigate('instances')),
           { key: 'pack:' + openPackId, label: pk?.name ?? '…', img: packAsset(builds.find(b => b.build.id === openPackId)?.build.iconUrl) || undefined, icon: pk?.icon || 'ti-box', color: pk?.color || undefined, onclick: null },
@@ -318,6 +351,22 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     }
     if (page === 'analytics') {
       return [{ key: 'inst', label: t('nav.instances'), icon: pageIcons.instances, onclick: () => navigate('instances') }, { key: 'an', label: t('nav.analytics'), icon: pageIcons.analytics, onclick: null }]
+    }
+    if (page === 'world' && worldNav.route) {
+      const r = worldNav.route
+      const list = r.kind === 'server' ? 'servers' : 'instances'
+      return [
+        { key: 'root:' + list, label: t(pageTitles[list]), icon: pageIcons[list], onclick: () => navigate(list) },
+        { key: 'own:' + r.id, label: r.owner || '…', img: r.kind === 'pack' ? packAsset(builds.find(b => b.build.id === r.id)?.build.iconUrl) || undefined : undefined, icon: r.kind === 'server' ? 'ti-server-2' : 'ti-box', onclick: () => openOwner(r.kind, r.id) },
+        { key: 'worlds', label: t('wm.worlds'), icon: 'ti-world', onclick: closeWorld },
+        { key: 'world:' + r.world, label: r.title, img: r.icon, icon: 'ti-map-2', onclick: null },
+      ]
+    }
+    if (page === 'cloudpack' && cloud.target) {
+      const c = cloud.target
+      const own: TrailEntry = { key: 'cloud:' + c.id + (c.item?.cloudId ?? ''), label: c.name, img: c.kind === 'pack' ? packAsset(builds.find(b => b.build.id === c.id)?.build.iconUrl) || undefined : undefined,
+        icon: c.kind === 'server' ? 'ti-server-2' : 'ti-box', onclick: c.id ? () => openOwner(c.kind, c.id) : null }
+      return [{ key: 'root:cloud', label: t('cloud.btn'), icon: 'ti-cloud', onclick: () => navigate('cloud') }, own]
     }
     if (page === 'servers') {
       if (showServerWizard) return [root(true, () => { showServerWizard = false }), { key: 'new', label: t('servers.lib.create'), icon: 'ti-plus', onclick: null }]
@@ -363,6 +412,12 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   let launchedPackId = $state<string | null>(null)
   let launchStarting = $state<Set<string>>(new Set())
   function isLaunchStarting(id: string) { return launchStarting.has(id) }
+  // Поки файли збірки читає чи пише хмара, гра їх зіпсувала б.
+  function cloudBlocksLaunch(id: string): boolean {
+    if (!cloudJob(id)) return false
+    toast(t('cloud.job.locked'), 'info')
+    return true
+  }
   function markLaunchStarting(id: string) {
     if (launchStarting.has(id)) return false
     launchStarting = new Set(launchStarting).add(id)
@@ -422,6 +477,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   let builds = $state<BuildView[]>([])
 
   let packLayout = $state<{ order: string[]; pinned: string[] }>({ order: [], pinned: [] })
+  let layoutLoaded = $state(false)
+  let foldersLoaded = $state(false)
   let packFolders = $state<PackFolder[]>([])
   let packRenamePending = $state(false)
   let openFolderIds = $state<string[]>(loadOpenFolderIds())
@@ -479,6 +536,24 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   const autoPackIds = $derived(new Set(autoPacksInfo.filter(v => v.created && v.id).map(v => v.id)))
   let migrateByPack = $state<Record<string, { done: number; total: number; currentFile: string; name: string; iconUrl: string; status: string }>>({})
   const packIndex = $derived(builds.map(bv => buildToPack(bv.build)))
+  // Варіанти живуть на сторінці головної збірки: у списках, панелі й пошуку їх немає.
+  let hiddenPacks = $state<string[]>([])
+  App.GetHiddenPacks().then((ids) => (hiddenPacks = ids ?? [])).catch(() => {})
+  const shownBuilds = $derived(builds.filter(b => !b.build.group || b.build.group === b.build.id || b.build.inSidebar))
+  const listBuilds = $derived(hiddenPacks.length ? shownBuilds.filter(b => !hiddenPacks.includes(b.build.id)) : shownBuilds)
+  const hiddenBuilds = $derived(shownBuilds.filter(b => hiddenPacks.includes(b.build.id) && (instanceTab === 'shaurma') === (b.build.kind === 'shaurma')))
+  async function setPackHidden(id: string, hidden: boolean) {
+    const before = hiddenPacks
+    hiddenPacks = hidden ? [...before.filter(x => x !== id), id] : before.filter(x => x !== id)
+    try {
+      await App.SetPackHidden(id, hidden)
+      if (hidden) toast(t('hidden.done'), 'info', 5000, { label: t('hidden.show'), onClick: () => void setPackHidden(id, false) })
+    } catch (e: any) {
+      hiddenPacks = before
+      toast(t('error.withMessage', { message: e }), 'error')
+    }
+  }
+  let multiDelete = $state<string | null>(null)
   const foundOpenPack = $derived(packIndex.find(p => p.id === openPackId) ?? null)
   let lastOpenPack = $state<PackIndexEntry | null>(null)
   $effect(() => { if (foundOpenPack) lastOpenPack = foundOpenPack })
@@ -492,8 +567,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     if (_stableCache && (!openPackId || _stableCache.id === openPackId)) return _stableCache
     return (_stableCache ?? ({ id: openPackId ?? '' } as PackIndexEntry))
   })
-  const customBuildsCount = $derived(builds.filter(b => b.build.kind === 'custom').length)
-  const shaurmaBuildsCount = $derived(builds.filter(b => b.build.kind === 'shaurma').length)
+  const customBuildsCount = $derived(listBuilds.filter(b => b.build.kind === 'custom').length)
+  const shaurmaBuildsCount = $derived(listBuilds.filter(b => b.build.kind === 'shaurma').length)
   let installError = $state('')
   let toastMsg = $state<{ kind: 'error' | 'done'; title: string; text: string } | null>(null)
   let toastTimer: ReturnType<typeof setTimeout> | null = null
@@ -506,7 +581,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   let launchWarning = $state<string | null>(null)
   let launchCancelled = $state<Set<string>>(new Set())
   let launchOverlay = $state<{ packId: string; name: string; iconUrl: string; presetIcon: string; color: string } | null>(null)
-  let shortcutLaunchOpts = $state<{ accountId: string; autoJoinServer: string }>({ accountId: '', autoJoinServer: '' })
+  let shortcutLaunchOpts = $state<{ accountId: string; autoJoinServer: string; world?: string }>({ accountId: '', autoJoinServer: '' })
   let loaded = $state(false)
   let uiRestored = $state(false)
   let isMaximized = $state(false)
@@ -525,15 +600,39 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   const pageTitles: Record<string, string> = {
     instances: 'nav.instances', browser: 'nav.browser',
     analytics: 'nav.analytics', wardrobe: 'nav.wardrobe', settings: 'nav.settings', servers: 'nav.servers',
-    friends: 'nav.friends'
+    friends: 'nav.friends', world: 'wm.world', cloudpack: 'cloud.btn'
   }
   const pageIcons: Record<string, string> = {
     instances: 'ti-layout-grid', browser: 'ti-package',
     analytics: 'ti-chart-bar', wardrobe: 'ti-shirt', settings: 'ti-settings', servers: 'ti-server',
-    friends: 'ti-users'
+    friends: 'ti-users', world: 'ti-world', cloudpack: 'ti-cloud'
   }
 
   let showCreatePack = $state(false)
+  // Створення варіанта відкривається поверх сторінки збірки й повертає на неї ж.
+  let variantDraft = $state<{ pack: string; base: string } | null>(null)
+  const variantBase = $derived(currentPage === 'instances' && !showCreatePack && variantDraft && variantDraft.pack === openPackId ? variantDraft.base : '')
+  function openCreateVariant(base: string) { if (openPackId) pageTransition(() => { variantDraft = { pack: openPackId!, base } }) }
+  function closeCreateVariant() { pageTransition(() => { variantDraft = null }) }
+  async function onVariantCreated(id: string) {
+    await refreshBuilds()
+    openPackPage(id)
+  }
+  // Варіант створюється у фоні: підсумок приходить, навіть якщо гравець уже на іншій сторінці.
+  async function onVariantDone(d: VariantCreated) {
+    await refreshBuilds()
+    variantDone(d)
+    if (d.cancelled || d.error) {
+      if (openPackId === d.id) navigate('instances')
+      if (d.error) toast(t('multi.createFailed', { name: d.label, error: d.error }), 'error', 10000)
+      return
+    }
+    toast(t('multi.created', { name: d.label }), 'success', 8000, openPackId === d.id ? undefined : { label: t('multi.open'), onClick: () => openPackPage(d.id) })
+  }
+  async function cancelVariant(id: string) {
+    const ok = await confirmDialog(t('multi.cancelTitle'), t('multi.cancelMsg'), { confirmLabel: t('multi.cancelCreate'), cancelLabel: t('multi.keepCreating'), danger: true })
+    if (ok) await App.DeletePack(id).catch((e: any) => toast(t('error.withMessage', { message: e }), 'error', 6000))
+  }
   const topbarIcon = $derived(
     showCreatePack ? 'ti-plus' : pageIcons[currentPage]
   )
@@ -543,7 +642,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   const topbarCrumb = $derived.by(() => {
     if (!showCreatePack && !openPackId && currentPage !== 'analytics') return null
     if (showCreatePack) {
-      return { text: createPackTab === 'import' ? t('createPack.tab.import') : t('createPack.tab.manual'), back: false, onback: null }
+      return { text: t(createPackTab === 'cloud' ? 'cloud.fromCloud' : 'createPack.tab.' + createPackTab), back: false, onback: null }
     }
     if (currentPage === 'analytics') {
       return { text: t('nav.instances'), back: true, onback: () => navigate('instances') }
@@ -591,7 +690,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   }
 
   $effect(() => { if (currentPage !== 'friends') socialChatTarget = '' })
-  // Раніше відкривала шухляду; тепер «Друзі» — окремий розділ sidebar.
+  // Відкриває розділ «Друзі».
   function toggleMinecraftDrawer() {
     accDropdownOpen = false
     navigate('friends')
@@ -774,6 +873,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
 
   // resetBrowser — «почати заново»: скидає відкриту сторінку проєкту/ автора і фільтр збірки в Браузері.
   function navigate(page: string, resetBrowser = false) {
+    // Хмара — розділ налаштувань, а не окрема сторінка.
+    if (page === 'cloud') { navigate('settings'); settingsTab = 'cloud'; return }
     if (page === currentPage && openPackId === null) {
       if (resetBrowser && page === 'browser') { browserProject = null; browserAuthor = null; browserPackContext = null; browserServerContext = null }
       return
@@ -781,10 +882,54 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     pageTransition(() => {
       if (currentPage === 'instances' && openPackId) flashDeactivate(null, openPackId)
       else flashDeactivate(currentPage, null)
-      currentPage = page; openPackId = null; showCreatePack = false
+      currentPage = page; openPackId = null; showCreatePack = false; variantDraft = null
       if (page === 'browser' && resetBrowser) { browserProject = null; browserAuthor = null; browserPackContext = null; browserServerContext = null }
     })
   }
+
+  // Сторінка світу відкривається зі збірки чи сервера й повертає туди ж, на вкладку «Світи».
+  function openOwner(kind: string, id: string, worlds = false, world = '') {
+    if (worlds) worldNav.returnTo = id
+    worldNav.focus = world ? { id, world } : null
+    if (kind === 'pack') { openPackPage(id); return }
+    pageTransition(() => { currentPage = 'servers'; openPackId = null; openRemote = null; showServerWizard = false; openServerAutoStart = false; openServerId = id })
+  }
+  function closeWorld() {
+    const r = worldNav.route
+    worldNav.route = null
+    if (r) openOwner(r.kind, r.id, true)
+    else navigate('instances')
+  }
+  $effect(() => {
+    if (worldNav.route) untrack(() => { if (currentPage !== 'world') pageTransition(() => { currentPage = 'world'; openPackId = null; showCreatePack = false }) })
+  })
+  $effect(() => { if (currentPage !== 'world') untrack(() => { worldNav.route = null }) })
+  // Сторінка хмари відкривається звідусіль і повертає туди, звідки її відкрили.
+  let cloudFrom: { page: string; pack: string | null; server: string } = { page: 'cloud', pack: null, server: '' }
+  $effect(() => {
+    if (cloud.target) untrack(() => {
+      if (currentPage === 'cloudpack') return
+      cloudFrom = { page: currentPage === 'settings' ? 'cloud' : currentPage, pack: openPackId, server: currentPage === 'servers' ? openServerId : '' }
+      pageTransition(() => { currentPage = 'cloudpack'; openPackId = null; showCreatePack = false })
+    })
+  })
+  $effect(() => { if (currentPage !== 'cloudpack' || openPackId || showCreatePack) untrack(() => { cloud.target = null }) })
+  function closeCloudPage() {
+    const f = cloudFrom
+    if (f.pack) openOwner('pack', f.pack)
+    else if (f.server) openOwner('server', f.server)
+    else navigate(f.page)
+  }
+  $effect(() => { if (cloud.library) untrack(() => { cloud.library = false; navigate('cloud') }) })
+  $effect(() => {
+    const made = cloud.created
+    if (made) untrack(() => { cloud.created = null; void refreshBuilds().then(() => openOwner(made.kind, made.id)) })
+  })
+  const cloudOwners = $derived([
+    ...builds.map((b) => ({ kind: 'pack' as const, id: b.build.id, name: b.build.name })),
+    ...browserServers.map((s) => ({ kind: 'server' as const, id: s.id, name: s.name })),
+  ])
+  $effect(() => { if (currentPage === 'settings' && settingsTab === 'cloud') untrack(() => reloadBrowserServers()) })
 
   let pageReady = $state(true)
   let pageReadyRaf = 0
@@ -810,6 +955,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     { id: 'page:instances', icon: 'ti-box', label: t('nav.instances'), keywords: 'packs збірки modpacks' },
     { id: 'page:browser', icon: 'ti-world-search', label: t('nav.browser'), keywords: 'modrinth curseforge mods моди browser' },
     { id: 'page:servers', icon: 'ti-server-2', label: t('nav.servers'), keywords: 'server сервер' },
+    { id: 'page:cloud', icon: 'ti-cloud', label: t('nav.cloud'), keywords: 'cloud хмара google drive диск копії backup' },
     { id: 'page:friends', icon: 'ti-users', label: t('nav.friends'), keywords: 'chat чат friends друзі' },
     ...(wardrobeVisible ? [{ id: 'page:wardrobe', icon: 'ti-shirt', label: t('nav.wardrobe'), keywords: 'skin скін cape плащ' }] : []),
     { id: 'page:analytics', icon: 'ti-chart-bar', label: t('nav.analytics'), keywords: 'stats статистика playtime час' },
@@ -904,11 +1050,14 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   function padBack(): boolean {
     if (searchOpen) { closeGlobalSearch(); return true }
     if (showCreatePack) { closeCreatePack(); return true }
+    if (variantBase) { closeCreateVariant(); return true }
     if (currentPage === 'instances' && openPackId) { navigate('instances'); return true }
     if (currentPage === 'browser') {
       if (browserAuthor) { browserAuthor = null; return true }
-      if (browserProject) { browserProject = null; return true }
+      if (browserProject) { browserProjectBack(); return true }
     }
+    if (currentPage === 'world') { closeWorld(); return true }
+    if (currentPage === 'cloudpack') { closeCloudPage(); return true }
     if (currentPage === 'servers') {
       if (showServerWizard) { showServerWizard = false; return true }
       if (openRemote) { openRemote = null; return true }
@@ -995,21 +1144,25 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
         if (currentPage === 'instances' && openPackId) flashDeactivate(null, openPackId)
         else if (currentPage !== 'instances') flashDeactivate(currentPage, null)
       }
-      pushPackHistory(id); openPackId = id; currentPage = 'instances'; showCreatePack = false
+      pushPackHistory(id); openPackId = id; currentPage = 'instances'; showCreatePack = false; variantDraft = null
     })
     App.SelectActivePack(id)
   }
 
   const pageKey = $derived(
     showCreatePack ? 'instances:create'
+      : variantBase ? 'instances:variant:create'
       : openPackId ? `instances:pack:${openPackId}`
+      : currentPage === 'world' && worldNav.route ? `world:${worldNav.route.kind}:${worldNav.route.id}:${worldNav.route.world}`
+      : currentPage === 'cloudpack' && cloud.target ? `cloud:${cloud.target.kind}:${cloud.target.id}:${cloud.target.item?.cloudId ?? ''}`
       : currentPage === 'servers' && showServerWizard ? 'servers:create'
       : currentPage === 'servers' && openRemote ? `servers:remote:${openRemote.ownerId}:${openRemote.serverId}`
       : currentPage === 'servers' && openServerId ? `servers:instance:${openServerId}`
       : currentPage
   )
-  let createPackTab = $state<'manual' | 'import'>('manual')
+  let createPackTab = $state<'manual' | 'import' | 'cloud'>('manual')
   function openCreatePack() { createPackTab = 'manual'; showCreatePack = true; openPackId = null; currentPage = 'instances' }
+  function openCloudPack() { createPackTab = 'cloud'; showCreatePack = true; openPackId = null; currentPage = 'instances' }
   function openImportPack() { createPackTab = 'import'; showCreatePack = true; openPackId = null; currentPage = 'instances' }
   function closeCreatePack() { showCreatePack = false }
   async function onPackCreated(packId: string, folderId?: string) {
@@ -1028,7 +1181,10 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     if (!path) return
     try {
       if (/\.shaurmpack$/i.test(path)) {
+        const answer = await confirmPack(path)
+        if (answer === 'cancel') return
         const pack = await App.StartShaurmpackImport(path)
+        if (answer === 'sandbox') await App.SetPackSandbox(pack.id, 'always')
         toast(t('osPack.started', { name: pack?.name ?? '' }), 'info')
         instanceTab = 'custom'
         navigate('instances')
@@ -1036,7 +1192,10 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
         if (pack?.id) openPackPage(pack.id)
       } else if (/\.mrpack$/i.test(path)) {
         const detected = await App.DetectModpackArchive(path)
+        const answer = await confirmPack(path)
+        if (answer === 'cancel') return
         const pack = await App.ImportModpackArchive(path, detected, detected?.suggestedName ?? '', '#ff8a00', '', '')
+        if (answer === 'sandbox') await App.SetPackSandbox(pack.id, 'always')
         toast(t('osPack.started', { name: pack?.name ?? detected?.suggestedName ?? '' }), 'info')
         instanceTab = 'custom'
         navigate('instances')
@@ -1335,17 +1494,43 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       .catch(() => {})
       .finally(() => { packRenamePending = false })
   }
+  async function restoreVariant(id: string) {
+    try {
+      const entry = (await App.ListVariantTrash()).find(x => x.id === id)
+      if (!entry) return
+      await App.RestoreVariant(entry.key)
+      await refreshBuilds()
+      openPackPage(id)
+    } catch (e: any) { toast(t('error.withMessage', { message: e }), 'error', 6000) }
+  }
+
   // Повний ануінстал збірки (файли + реєстр + конфіг).
   async function deletePack(id: string) {
     const pk = packIndex.find(p => p.id === id)
     const bv = builds.find(b => b.build.id === id)
-    const ok = await confirmDialog(t('pack.deleteConfirm'), `${pk?.name ?? id}\n\n${t(bv?.build.kind === 'shaurma' ? 'pack.deleteConfirmHint' : 'pack.deleteConfirmHintCustom')}`, {
+    const group = bv?.build.group
+    const isVariant = !!group && group !== id
+    if (group) {
+      try {
+        const mv = await App.GetMultiBuild(id)
+        const needsChoice = mv.variants.some(v => v.parent === id) || (!isVariant && mv.variants.length > 1)
+        if (needsChoice) { multiDelete = id; return }
+      } catch (e: any) { toast(t('error.withMessage', { message: e }), 'error'); return }
+    }
+    const ok = await confirmDialog(t('pack.deleteConfirm'), isVariant ? t('multi.deleteVariant', { name: pk?.name ?? id }) : `${pk?.name ?? id}\n\n${t(bv?.build.kind === 'shaurma' ? 'pack.deleteConfirmHint' : 'pack.deleteConfirmHintCustom')}`, {
       confirmLabel: t('pack.delete'), cancelLabel: t('cancel'), danger: true
     })
     if (!ok) return
     try {
       await App.DeletePack(id)
       removePackState(id)
+      if (isVariant) {
+        openPackPage(group!)
+        toast(t('multi.deleted', { name: pk?.name ?? id }), 'success', 10000, {
+          label: t('multi.undo'),
+          onClick: () => void restoreVariant(id),
+        })
+      }
       if (bv?.build.kind !== 'shaurma') {
         packLayout = {
           order: packLayout.order.filter(x => x !== id),
@@ -1359,7 +1544,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
           savePackFolders()
         }
       }
-      toast(t('pack.deleted'), 'success')
+      if (!isVariant) toast(t('pack.deleted'), 'success')
       if (bv?.build.kind === 'shaurma') openPackId = id
       else if (openPackId === id) openPackId = null
       await loadData()
@@ -1419,6 +1604,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       const p = await App.GetPackLayout()
       if (p && Array.isArray(p.order) && Array.isArray(p.pinned)) {
         packLayout = { order: p.order, pinned: p.pinned }
+        layoutLoaded = true
       }
     } catch (e) { console.error('loadPackLayout:', e) }
   }
@@ -1432,6 +1618,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     try {
       const f = await App.GetPackFolders()
       if (Array.isArray(f)) packFolders = f
+      foldersLoaded = true
     } catch (e) { console.error('loadPackFolders:', e) }
   }
 
@@ -1558,6 +1745,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   }
 
   // Відкрити модалку створення папки: назва, колір + вибір збірок, які одразу додадуться в папку.
+  let mascotOpen = $state(false)
   function openCreateFolderModal() {
     folderEditor = {
       id: '',
@@ -1640,11 +1828,11 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
 
   const serverFolders = $derived(deriveServerFolders(builds))
   const allFolders = $derived(mergeFolders(packFolders, serverFolders))
-  const orderedBuildViews = $derived(orderMainBuildViews(builds, packLayout, allFolders))
-  const orderedAllBuildViews = $derived(orderFlatBuildViews(builds, packLayout, allFolders))
+  const orderedBuildViews = $derived(orderMainBuildViews(listBuilds, packLayout, allFolders))
+  const orderedAllBuildViews = $derived(orderFlatBuildViews(listBuilds, packLayout, allFolders))
 
   const folderViews = $derived.by(() => {
-    const byId = new Map(builds.map(bv => [bv.build.id, bv]))
+    const byId = new Map(listBuilds.map(bv => [bv.build.id, bv]))
     const source = instanceTab === 'shaurma' ? serverFolders : packFolders
     return source
       .map(f => ({ folder: f, packs: f.packIds.map(id => byId.get(id)).filter((b): b is BuildView => !!b) }))
@@ -1656,7 +1844,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   type LayoutItem = { kind: 'pack' | 'folder'; id: string }
   const customLayoutItems = $derived.by((): LayoutItem[] => {
     const items: LayoutItem[] = []
-    const byId = new Map(builds.map(bv => [bv.build.id, bv]))
+    const byId = new Map(listBuilds.map(bv => [bv.build.id, bv]))
     const folderById = new Map(packFolders.map(f => [f.id, f]))
     const pinnedSet = new Set(packLayout.pinned)
     const inFolder = new Set(packFolders.flatMap(f => f.packIds))
@@ -1675,7 +1863,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     for (const f of packFolders) {
       if (!placed.has(f.id)) { items.push({ kind: 'folder', id: f.id }); placed.add(f.id) }
     }
-    for (const bv of builds) {
+    for (const bv of listBuilds) {
       const id = bv.build.id
       if (bv.build.kind !== 'custom') continue
       if (inFolder.has(id) || pinnedSet.has(id) || placed.has(id)) continue
@@ -1713,6 +1901,16 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     packLayout = { ...packLayout, order: out }
     savePackLayout()
     folderOrderMigrated = true
+  })
+
+  // Нова збірка стає в самий низ і лишається там: місце одразу записується в порядок, без сортування за назвою чи датою.
+  $effect(() => {
+    if (!layoutLoaded || !foldersLoaded || packRenamePending) return
+    const known = new Set(packLayout.order)
+    const fresh = customLayoutItems.filter(it => !known.has(it.id)).map(it => it.id)
+    if (fresh.length === 0) return
+    packLayout = { ...packLayout, order: [...packLayout.order, ...fresh] }
+    savePackLayout()
   })
 
   const browserPacks = $derived(
@@ -1843,6 +2041,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     switch (act) {
       case 'open': openPackPage(id); break
       case 'pin': togglePin(id); break
+      case 'hide': void setPackHidden(id, !hiddenPacks.includes(id)); break
       case 'play': if (bv) buildAction(bv); break
       case 'download': downloadPack(id); break
       case 'console': App.OpenPackConsole(id); break
@@ -1859,7 +2058,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     }
   }
 
-  // Гнучке створення ярлика: відкриває діалог (назва + місце), як CreateShortcutDialog у Prism.
+  // Гнучке створення ярлика: відкриває діалог (назва + місце).
   function openShortcutDialog(id: string) {
     shortcutDialogId = id
   }
@@ -2021,7 +2220,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
 
   // Drag&drop збірок (pointer-based).
   function packPointerDown(e: PointerEvent, id: string, color: string, fromFolder?: boolean) {
-    if (e.button !== 0) return
+    // Кнопка в рядку — це натискання, а не початок перетягування: рука з мишею рідко стоїть нерухомо.
+    if (e.button !== 0 || (e.target as Element | null)?.closest('button')) return
     dragPointerDown = { id, x: e.clientX, y: e.clientY, color }
     dragPointerActive = false
     suppressPackClick = false
@@ -2064,7 +2264,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   let dragFolderDown = $state<{ id: string; x: number; y: number } | null>(null)
 
   function folderPointerDown(e: PointerEvent, id: string) {
-    if (e.button !== 0) return
+    if (e.button !== 0 || (e.target as Element | null)?.closest('button')) return
     dragFolderDown = { id, x: e.clientX, y: e.clientY }
     dragPointerDown = null
     dragPointerActive = false
@@ -2522,10 +2722,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     downloadByPack = { ...downloadByPack, [p.packId]: prog }
     patchBuild(p.packId, b => ({
       ...b,
-      build: {
-        ...b.build,
-        iconUrl: p.iconUrl ?? b.build.iconUrl,
-      },
+      build: p.iconUrl && p.iconUrl !== b.build.iconUrl ? { ...b.build, iconUrl: p.iconUrl } : b.build,
       status: b.status === 'running' ? b.status
         : (b.installed ? 'updating' : 'downloading'),
       progress: prog,
@@ -2536,13 +2733,19 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   function buildAction(bv: BuildView) {
     const st = bv.status
     if (st === 'running') stopInstance(bv.build.id)
-    else if (st === 'ready' && !isLaunchStarting(bv.build.id)) launchWithHealthGuard(bv.build.id)
+    else if (st === 'ready') void launchWithHealthGuard(bv.build.id)
     else if (st === 'not-installed' || st === 'needs-update') downloadPack(bv.build.id)
     else if (st === 'error') refreshBuilds()
   }
 
-  // Раніше під час downloading/updating кнопка показувала «мертвий» спінер і нічого не робила.
+  // Дія кнопки завантаження залежить від стану збірки: почати, пауза або продовжити.
   function downloadAction(bv: BuildView) {
+    if (bv.progress?.mode === 'variant') {
+      // Уже готовий варіант лише добирає зміни основи: це недовго, переривати нема чого.
+      if (bv.installed) toast(t('multi.syncWait'), 'info')
+      else void cancelVariant(bv.build.id)
+      return
+    }
     if (bv.progress?.mode === 'paused') downloadPack(bv.build.id)
     else App.PauseDownload(bv.build.id)
   }
@@ -2566,6 +2769,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     if (lp && !lp.done) return launchStageLabel(lp.stage)
     if (st === 'ready' && isLaunchStarting(bv.build.id)) return t('pack.starting')
     if (st === 'downloading' || st === 'updating') {
+      if (bv.progress?.mode === 'variant') return t(bv.installed ? 'multi.syncing' : 'multi.cancelCreate', { n: bv.progress.percent })
       return bv.progress?.mode === 'paused' ? t('pack.resume') : t('pack.pause')
     }
     return statusTitle(st)
@@ -2689,7 +2893,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   // Перевірка RAM-попереджень + запуск.
   async function ramCheckOrLaunch(id: string, serverAddress?: string, skipControllerOffer = false) {
     const aborted = launchAttempt(id)
-    await flushPendingSettings()
+    await withCallTimeout(flushPendingSettings(), 5000).catch(() => {})
     if (!skipControllerOffer) {
       const offer = await withCallTimeout(App.GetControllerOffer(id), 6000).catch(() => null)
       if (aborted()) return
@@ -2702,7 +2906,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
         return
       }
     }
-    const w = await App.GetLaunchWarnings(id).catch(() => null)
+    const w = await withCallTimeout(App.GetLaunchWarnings(id), 8000).catch(() => null)
     if (aborted()) return
     if (w && (w.showRecommended || w.showLowRam)) {
       endShortcutWindow(true)
@@ -2720,14 +2924,16 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
 
   // Перехоплює запуск: якщо health check повертає warning/error — показує модалку Pack Doctor.
   async function launchWithHealthGuard(id: string, serverAddress?: string) {
-    if (!markLaunchStarting(id)) return
+    if (cloudBlocksLaunch(id)) return
+    if (!markLaunchStarting(id)) { toast(t('launch.already'), 'info'); return }
     const aborted = launchAttempt(id)
     launchProgress = { ...launchProgress, [id]: { instanceId: id, stage: 'checking', done: false, percent: -1 } }
-    await flushAllPendingConfigs()
-    await flushPendingSettings()
+    // Підготовка не може тримати запуск вічно: що не встигло, те пропускається.
+    await withCallTimeout(flushAllPendingConfigs().then(flushPendingSettings), 5000).catch((e) => console.warn('[launch] settings flush:', e))
+    if (aborted()) return
     let healthChecked = false
     try {
-      const report = await App.RunPackHealthCheck(id).catch(() => null)
+      const report = await withCallTimeout(App.RunPackHealthCheck(id), 30000).catch(() => null)
       if (aborted()) return
       if (report) {
         healthChecked = true
@@ -2754,6 +2960,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   }
 
   async function launchInstance(id: string, skipModCheck = false, skipRamCheck = false, serverAddress?: string) {
+    if (cloudBlocksLaunch(id)) return
     const ownLock = markLaunchStarting(id)
     const aborted = launchAttempt(id)
     try {
@@ -2789,9 +2996,46 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     }
   }
 
+  // Новіша версія з іншого ПК: пропонуємо оновити до запуску. false — запуск відкладено.
+  async function checkCloudBeforeLaunch(id: string): Promise<boolean> {
+    const device = await withCallTimeout(App.CloudNewer('pack', id), 5000).catch(() => '')
+    if (!device) return true
+    const update = await confirmChoice(t('cloud.launchTitle', { device }), t('cloud.launchMsg'),
+      { confirmLabel: t('cloud.updateAndPlay'), cancelLabel: t('cloud.playAsIs'), danger: false })
+    if (update === null) return false // закрили вікно — не запускати
+    if (!update) return true
+    try {
+      const review = await App.CloudReview('pack', id, '', false)
+      const changes = review.changes ?? []
+      // Те, що змінене на обох ПК, вирішує лише гравець.
+      if (changes.some((c) => c.conflict)) {
+        openCloud('pack', id, builds.find((b) => b.build.id === id)?.build.name ?? '', true)
+        return false
+      }
+      if (changes.length) {
+        const result = await App.CloudApply('pack', id, review.snapshot, false, changes.map((c) => c.path), [])
+        const undo = result.undoId
+        toast(t('cloud.updatedShort'), 'success', 8000, undo ? {
+          label: t('wb.undo'),
+          onClick: () => { App.CloudUndo('pack', id, undo).then(() => toast(t('wb.undone'), 'success')).catch((e) => toast(String(e?.message ?? e), 'error', 8000)) },
+        } : undefined)
+      }
+      return true
+    } catch (e: any) {
+      toast(String(e?.message ?? e), 'error', 8000)
+      return false
+    }
+  }
+
   // doLaunch — єдина точка виклику бекенд-запуску гри для будь-якої кнопки.
   async function doLaunch(id: string, serverAddress?: string) {
     const aborted = launchAttempt(id)
+    // Позначка минулого скасування не повинна приховати помилку цього запуску.
+    if (launchCancelled.has(id)) {
+      const cancelled = new Set(launchCancelled)
+      cancelled.delete(id)
+      launchCancelled = cancelled
+    }
     try {
       const so = shortcutLaunchOpts
       shortcutLaunchOpts = { accountId: '', autoJoinServer: '' }
@@ -2799,9 +3043,12 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       const acc = viaShortcut ? null : activeAccount()
       if (acc) await App.SetLaunchClickAccount(id, acc.id)
       if (aborted()) return
+      if (!(await checkCloudBeforeLaunch(id)) || aborted()) return
       launchInBackend.add(id)
       if (serverAddress) {
         await App.LaunchInstanceOnServer(id, serverAddress)
+      } else if (so.world) {
+        await App.LaunchInstanceInWorld(id, so.world, so.accountId)
       } else if (so.accountId || so.autoJoinServer) {
         await App.LaunchInstanceShortcut(id, so.accountId, so.autoJoinServer)
       } else {
@@ -2825,10 +3072,27 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     }
   }
 
+  // Грати одразу у вибраному світі (кнопка біля світу).
+  function playWorld(id: string, world: string) {
+    shortcutLaunchOpts = { accountId: '', autoJoinServer: '', world }
+    void launchWithHealthGuard(id)
+  }
+
+  // Посилання shaurma://launch/…: його міг відкрити будь-який сайт, тому запуск підтверджує гравець.
+  async function openLaunchLink() {
+    const l = await App.TakeLaunchLink().catch(() => null)
+    if (!l) return
+    if (l.error) { toast(l.error, 'error', 8000); return }
+    const text = l.world ? t('launchLink.world', { pack: l.packName, world: l.world }) : l.server ? t('launchLink.server', { pack: l.packName, server: l.server }) : t('launchLink.pack', { pack: l.packName })
+    if (!(await confirmDialog(t('launchLink.title'), text, { confirmLabel: t('launchLink.play'), cancelLabel: t('cancel'), danger: false }))) return
+    if (l.world) playWorld(l.packId, l.world)
+    else void launchWithHealthGuard(l.packId, l.server || undefined)
+  }
+
   // Запуск збірки з ярлика на робочому столі (--launch <packID> [--account <id>] [--server <host>]).
-  async function launchFromShortcut(pid: string, opts?: { accountId?: string; autoJoinServer?: string; mode?: string }) {
+  async function launchFromShortcut(pid: string, opts?: { accountId?: string; autoJoinServer?: string; world?: string; mode?: string }) {
     shortcutLaunchOpts = {
-      accountId: opts?.accountId || '', autoJoinServer: opts?.autoJoinServer || '',
+      accountId: opts?.accountId || '', autoJoinServer: opts?.autoJoinServer || '', world: opts?.world || '',
     }
     if (opts?.mode === 'window') {
       const bv = builds.find(b => b.build.id === pid)
@@ -2895,7 +3159,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     }
   }
 
-  // Застарілий шлях без контексту конкретної збірки («зупинити останню запущену») — лишений там, де ID збірки справді невідомий.
+  // Зупиняє останню запущену гру — для місць, де ID збірки невідомий.
   async function stopGame() {
     if (settings.confirmOnStop) {
       const ok = await confirmDialog(t('pack.stopConfirm'), tp('pack.stopConfirmHint'), {
@@ -2934,7 +3198,9 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   }
 
   // Відкрити браузер з контекстом збірки (кнопка «Шукати моди» в менеджері модів / «Додати з браузера» у вкладці «Контент»).
-  function openBrowserForPack(id: string, projectType?: string) {
+  function openBrowserForPack(id: string, projectType?: string, text = '') {
+    browserProject = null; browserAuthor = null
+    browserQueryNavigation = { text }
     const bv = builds.find(b => b.build.id === id)
     navigate('browser')
     browserPackContext = bv
@@ -2955,7 +3221,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   }
 
   // Відкрити браузер з контекстом сервера (кнопка «Знайти онлайн» у менеджері модів/плагінів сторінки сервера, ServerContentTab.svelte).
-  async function openBrowserForServer(id: string, kind: 'mods' | 'plugins') {
+  async function openBrowserForServer(id: string, kind: 'mods' | 'plugins', text = '') {
     let ctx: (ServerCtx & { name?: string }) | null = null
     let name = id
     try {
@@ -2971,6 +3237,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       return
     }
     navigate('browser')
+    browserProject = null; browserAuthor = null
+    browserQueryNavigation = { text }
     browserServerContext = { id, name, mcVersion: ctx.mcVersion, loader, kind }
     browserPackContext = null
   }
@@ -3025,17 +3293,23 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       browserProject = { ...browserProject, versionId }
       return
     }
-    browserProject = { source, projectId, versionId, parent: browserProject ?? undefined }
+    browserProject = { source, projectId, versionId, parent: browserProject ?? undefined, from: browserProject?.from }
     browserAuthor = null
   }
 
   // Клік по моду в менеджері модів (сторінка збірки) → перейти на сторінку «Браузер контенту» й одразу відкрити сторінку цього мода.
   function openModPageFromPack(source: string, projectId: string) {
+    const pack = currentPage === 'instances' && openPackId ? builds.find(b => b.build.id === openPackId)?.build : undefined
+    const server = currentPage === 'servers' && !openRemote ? openServerId : ''
+    const from = pack ? { kind: 'pack' as const, id: pack.id } : server ? { kind: 'server' as const, id: server } : undefined
     if (currentPage === 'instances' && openPackId) flashDeactivate(null, openPackId)
     else if (currentPage !== 'browser') flashDeactivate(currentPage, null)
     currentPage = 'browser'; openPackId = null; showCreatePack = false
     browserAuthor = null
-    browserProject = { source, projectId }
+    // Сторінка одразу показує версії для тієї ж збірки чи сервера, а не для вибраного в каталозі раніше.
+    browserPackContext = pack ? { id: pack.id, name: pack.name, mcVersion: pack.mcVersion, loader: pack.loaderType } : null
+    browserProject = { source, projectId, from }
+    if (server) void pickProjectServer(server, 'mods')
   }
 
   // Відкрити сторінку автора (клік по автору на сторінці проєкту): показується поверх проєкту, «назад» повертає на той самий проєкт.
@@ -3062,6 +3336,12 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     return savingSettings
   }
 
+
+  bindUnknownSetting(() => settings.warnUnknownFiles !== false, () => updateSetting('warnUnknownFiles', false))
+  $effect(() => on('mods:unknown', async (p: any) => {
+    const answer = await askUnknown({ mode: 'shared', files: p?.unknown ?? [], complete: !!p?.complete, from: p?.from })
+    if (answer === 'sandbox') App.SetPackSandbox(p.packId, 'always').then(() => toast(t('unk.sandboxDone'), 'success')).catch((e) => toast(String(e), 'error'))
+  }))
 
   function updateSetting(key: string, v: any) {
     (settings as any)[key] = v
@@ -3097,7 +3377,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     }
   }
 
-  // Зміна папки даних лаунчера (baseDir): вибір у діалозі → бекенд перемігрує всі дані (збірки, Java, кеш, логи) у нову теку і.
+  // Зміна папки даних лаунчера: бекенд переносить у неї збірки, Java, кеш і логи.
   async function setFolder(kind: string) {
     if (gameRunning) { toast(t('settings.folders.runningBlocked'), 'warn'); return }
     if (kind !== 'baseDir') return
@@ -3452,13 +3732,13 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     modalLogin = false
   }
 
-  // Пост-логін черга модалок: єдиний крок — міграція збірок з інших лаунчерів (якщо знайдено лаунчер і ще не питали).
+  // Пост-логін черга модалок: єдиний крок — перенесення знайдених збірок (якщо вони є і ще не питали).
   async function maybeShowPostLoginPrompts() {
     if (showWizard) return
     maybeShowMigration()
   }
 
-  // Міграція збірок: якщо на ПК знайдено інший лаунчер і вікно ще не показувалось (галочка MigrateDismiss у БД) — відкриваємо модалку міграції.
+  // Перенесення збірок: якщо на ПК є що перенести і вікно ще не показувалось (галочка MigrateDismiss у БД) — відкриваємо модалку міграції.
   async function maybeShowMigration() {
     if (migrationPromptDone || migrationOpen || showWizard || showIntro) return
     try {
@@ -3630,7 +3910,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     if (isMaximized) { Window.UnMaximise(); isMaximized = false }
     else { Window.Maximise(); isMaximized = true }
   }
-  // Закриття через кнопку X топбара: йде через бекенд-метод QuitLauncher, який виставляє прапорець consoleAppQuitting — інакше.
+  // Закриття вікна кнопкою X: стан інтерфейсу зберігається, далі виходом керує бекенд.
   function winClose() { flushUIState(); App.QuitLauncher() }
 
   async function removeAccount(id: string) {
@@ -3726,13 +4006,14 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     const pendingSc = await App.TakePendingShortcutLaunch().catch(() => null)
     if (pendingSc?.packId) {
       launchFromShortcut(pendingSc.packId, {
-        accountId: pendingSc.accountId, autoJoinServer: pendingSc.autoJoinServer, mode: pendingSc.mode,
+        accountId: pendingSc.accountId, autoJoinServer: pendingSc.autoJoinServer, world: pendingSc.world, mode: pendingSc.mode,
       })
     }
     const pendingPackFile = await App.TakePendingPackImportFile().catch(() => '')
     if (pendingPackFile) void openPackFile(pendingPackFile)
     const pendingFriend = await App.TakePendingFriendLink().catch(() => '')
     if (pendingFriend) openFriendLinkFromOS(pendingFriend)
+    void openLaunchLink()
     if ((document.documentElement.dataset.platform ?? '') !== 'linux') {
       let winPosTimer = 0
       const trackWindowPos = () => {
@@ -3755,7 +4036,20 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     const contentEl = document.querySelector('.content') as HTMLElement | null
     contentEl?.addEventListener('scroll', onMainScroll, { passive: true })
     window.addEventListener('pagehide', persistMainScrollNow)
-    on('sync:progress', (p: SyncProgress) => { applySyncProgress(p) })
+    // Прогрес кількох збірок застосовується разом, не частіше п'яти разів на секунду; завершення — одразу.
+    const queued = new Map<string, SyncProgress>()
+    let applyTimer: ReturnType<typeof setTimeout> | undefined
+    const applyQueued = () => {
+      applyTimer = undefined
+      const list = [...queued.values()]
+      queued.clear()
+      for (const p of list) applySyncProgress(p)
+    }
+    on('sync:progress', (p: SyncProgress) => {
+      if (p.mode !== 'running') { queued.delete(p.packId); applySyncProgress(p); return }
+      queued.set(p.packId, p)
+      applyTimer ??= setTimeout(applyQueued, 200)
+    })
     on('mods:migrate-progress', (p: any) => {
       const id = p?.packId
       if (!id) return
@@ -3910,6 +4204,19 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     })
     App.CheckNetwork().then((ok) => { networkOnline = ok }).catch(() => {})
     on('builds:changed', () => refreshBuilds())
+    on('multi:progress', (d: { id: string; progress: BuildProgress }) => {
+      downloadByPack = { ...downloadByPack, [d.id]: d.progress }
+      patchBuild(d.id, b => (b.status === 'running' ? b : { ...b, status: b.installed ? 'updating' : 'downloading', progress: d.progress }))
+    })
+    on('multi:synced', (id: string) => {
+      const { [id]: _drop, ...rest } = downloadByPack
+      downloadByPack = rest
+    })
+    on('multi:created', (d: VariantCreated) => {
+      const { [d.id]: _drop, ...rest } = downloadByPack
+      downloadByPack = rest
+      void onVariantDone(d)
+    })
     on('layout:changed', () => { loadPackLayout(); loadPackFolders() })
     on('friends:update', (s: { invites?: unknown[]; unread?: Record<string, number> }) => {
       socialInvites = Array.isArray(s?.invites) ? s.invites.length : 0
@@ -3992,10 +4299,12 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
         launchFromShortcut(pid, {
           accountId: typeof sc === 'string' ? '' : sc?.accountId,
           autoJoinServer: typeof sc === 'string' ? '' : sc?.autoJoinServer,
+          world: typeof sc === 'string' ? '' : sc?.world,
           mode: typeof sc === 'string' ? '' : sc?.mode,
         })
       }
     })
+    on('launch:link', () => { void openLaunchLink() })
     on('friend:open', (url: any) => {
       openFriendLinkFromOS(typeof url === 'string' ? url : url?.url)
     })
@@ -4110,15 +4419,19 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
   {@const dsti = !sti ? syncStageIcon(bv) : null}
   {@const glow = glowClass(bv, lp)}
   {@const mig = migrateByPack[pk.id]}
+  {@const cj = cloudJob(pk.id)}
   {@const isDragSrc = dragSrcId === pk.id}
   {@const isDropTarget = dropTargetId === pk.id}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="inst-tile rise-in" class:running={status === 'running'} class:pin-badge={isPinned(pk.id)} class:glow-green={glow === 'glow-green'} class:glow-orange={glow === 'glow-orange'} class:glow-red={glow === 'glow-red'} class:glow-blue={glow === 'glow-blue'} class:glow-yellow={glow === 'glow-yellow'} class:glow-mig={!!mig && !lp} class:drag-src={isDragSrc} class:drop-before={isDropTarget && dropPos === 'before'} class:drop-after={isDropTarget && dropPos === 'after'} data-pack-id={pk.id} onpointerdown={(e) => packPointerDown(e, pk.id, pcol, inFolder)} onpointermove={packPointerMove} onpointerup={pointerDragEnd} oncontextmenu={(e) => openCtxMenu(e, pk.id)} onclick={() => { if (inFolder) { if (suppressPackClick) return; folderModalId = null } openPackPage(pk.id) }} style="--pcol:{pcol};--drop-c:{dragPackColor};animation-delay:{Math.min(gi,5)*12}ms">
+  <div class="inst-tile rise-in" class:stolen={theft.id === pk.id} class:running={status === 'running'} class:pin-badge={isPinned(pk.id)} class:glow-green={glow === 'glow-green'} class:glow-orange={glow === 'glow-orange'} class:glow-red={glow === 'glow-red'} class:glow-blue={glow === 'glow-blue'} class:glow-yellow={glow === 'glow-yellow'} class:glow-mig={!!mig && !lp} class:drag-src={isDragSrc} class:drop-before={isDropTarget && dropPos === 'before'} class:drop-after={isDropTarget && dropPos === 'after'} data-pack-id={pk.id} onpointerdown={(e) => packPointerDown(e, pk.id, pcol, inFolder)} onpointermove={packPointerMove} onpointerup={pointerDragEnd} oncontextmenu={(e) => openCtxMenu(e, pk.id)} onclick={() => { if (inFolder) { if (suppressPackClick) return; folderModalId = null } openPackPage(pk.id) }} style="--pcol:{pcol};--drop-c:{dragPackColor};animation-delay:{Math.min(gi,5)*12}ms">
     <div class="it-ic" class:has-icon={!!iconSrc} class:blink={status === 'downloading' || status === 'updating'} style="--pcol:{pcol}">
       {#if iconSrc}
         <AnimatedIcon src={iconSrc} paused={shouldPauseIcon(icon, inFolder ? 'folder' : 'grid', true)} alt="" />
       {:else}
         <i class="ti {pk.icon || 'ti-puzzle'}" style="color:var(--pcol)"></i>
+      {/if}
+      {#if cloud.badges[pk.id]?.state === 'update'}
+        <span class="it-cloud-badge" use:launcherTip={t('cloud.badgeUpdate')}><i class="ti ti-cloud-down"></i></span>
       {/if}
       {#if mig && !lp}
         <span class="it-mig-badge" use:launcherTip={t('mods.migratingTitle')}><i class="ti ti-arrows-right-left"></i></span>
@@ -4126,13 +4439,16 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     </div>
     <div class="it-info">
       <div class="it-name">{pk.name}</div>
-      <div class="it-sub" class:live={!!lp && !lp.done || status === 'downloading' || status === 'updating' || !!aiBusyLabel(pk.id)}>
+      <div class="it-sub" class:live={!!lp && !lp.done || status === 'downloading' || status === 'updating' || !!cj || !!aiBusyLabel(pk.id)}>
         {#if aiBusyLabel(pk.id)}
           <i class="ti ti-robot ai-state-ic"></i>
           <span class="ai-state-txt" use:launcherTip={t('ai.state.tip')}>{aiBusyLabel(pk.id)}</span>
         {:else if lp && !lp.done}
           <i class="ti ti-loader spin"></i>
           <span>{launchStageLabel(lp.stage)}</span>
+        {:else if cj}
+          <i class="ti {cloudJobIcon(cj)}"></i>
+          <span>{cloudJobText(cj)}</span>
         {:else if mig && !lp}
           <span class="mig-chip" use:launcherTip={mig.currentFile}>
             <i class="ti ti-arrows-right-left spin-slow"></i>
@@ -4148,7 +4464,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
             {/each}
           </span>
         {:else}
-          <span>{pk.loaderType} {pk.mcVersion}</span>
+          <span use:launcherTip={pk.originName ? originLabel(pk.originName, pk.originVariant) : ''}>{pk.loaderType} {pk.mcVersion}{pk.originName ? ` · ${originLabel(pk.originName, pk.originVariant)}` : ''}</span>
         {/if}
       </div>
       {#if mig && !lp && mig.name}
@@ -4174,6 +4490,10 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       <div class="it-st {dsti.cls}" use:launcherTip={downloadStageLabel(prog?.stage)}>
         <i class="ti {dsti.icon}"></i>
       </div>
+    {:else if cj && status !== 'running'}
+      <button aria-label={cloudJobText(cj)} class="it-btn it-mig" disabled use:launcherTip={t('cloud.job.locked')}>
+        <i class="ti {cloudJobIcon(cj)}"></i>
+      </button>
     {:else if mig && !lp}
       <button aria-label={t('mods.migratingTitle')} class="it-btn it-mig" disabled use:launcherTip={t('mods.migratingTitle')}>
         <i class="ti ti-arrows-right-left"></i>
@@ -4194,6 +4514,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       <div class="it-prog" transition:fade={{ duration: 180 }}><div class="it-prog-fill" style="width:{launchStagePct(lp)}%;background:{launchStageColor(lp.stage)}"></div></div>
     {:else if prog && (status === 'downloading' || status === 'updating')}
       <div class="it-prog" transition:fade={{ duration: 180 }}><div class="it-prog-fill" style="width:{prog.percent}%;background:{downloadStageColor(prog.stage)}"></div></div>
+    {:else if cj && cj.percent >= 0}
+      <div class="it-prog" transition:fade={{ duration: 180 }}><div class="it-prog-fill" style="width:{cj.percent}%;background:var(--blue)"></div></div>
     {:else if mig && !lp}
       <div class="it-prog" transition:fade={{ duration: 180 }}><div class="it-prog-fill mig-fill" style="width:{mig.total ? Math.round(mig.done / mig.total * 100) : 0}%"></div></div>
     {/if}
@@ -4245,6 +4567,10 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       <button class="it-close" aria-label="close"><i class="ti ti-x"></i></button>
     </div>
   {/if}
+  {#if multiDelete}
+    <DeleteMultiModal id={multiDelete} onclose={() => (multiDelete = null)}
+      ondone={() => { multiDelete = null; openPackId = null; void refreshBuilds() }} />
+  {/if}
   <Sidebar
     bind:instanceTab={instanceTab}
     bind:openFolderIds={openFolderIds}
@@ -4258,7 +4584,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     deactivatedPackId={deactivatedPackId}
     wardrobeVisible={wardrobeVisible}
     isShaurmaEdition={isShaurmaEdition}
-    builds={builds}
+    builds={listBuilds}
     autoPackIds={autoPackIds}
     tabPinned={tabPinned}
     tabUnpinned={tabUnpinned}
@@ -4275,7 +4601,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     dragPackColor={dragPackColor}
     dragFolderId={dragFolderId}
     dragFolderTarget={dragFolderTarget}
-    openPackId={openPackId}
+    openPackId={listBuilds.some(b => b.build.id === openPackId) ? openPackId : builds.find(b => b.build.id === openPackId)?.build.group || openPackId}
     suppressPackClick={suppressPackClick}
     accounts={accounts}
     activeAccountId={activeAccountId}
@@ -4345,12 +4671,22 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       onopenmod={openModPageFromPack}
     />
 
-    <div class="content {currentPage === 'wardrobe' || currentPage === 'browser' || currentPage === 'friends' || currentPage === 'settings' || (currentPage === 'servers' && !showServerWizard) ? 'content-no-scroll' : ''} {currentPage === 'instances' && openPackId ? 'content-pack-open' : ''} {currentPage === 'friends' ? 'content-friends' : ''}">
+    <div class="work">
+    {#if pageReady && currentPage === 'instances' && !openPack && !showCreatePack && !variantBase && !pad.bigPicture}<MascotLayer />{/if}
+    <div class="content {currentPage === 'wardrobe' || currentPage === 'browser' || currentPage === 'friends' || currentPage === 'settings' || currentPage === 'world' || (currentPage === 'servers' && !showServerWizard) ? 'content-no-scroll' : ''} {currentPage === 'instances' && openPackId && !variantBase ? 'content-pack-open' : ''} {currentPage === 'friends' ? 'content-friends' : ''}">
       {#key pageKey}
       <div class="page-view" hidden={(currentPage === 'browser' && !browserProject && !browserAuthor) || currentPage === 'wardrobe' || currentPage === 'settings' || currentPage === 'analytics' || currentPage === 'friends'}>
       {#if pageReady}
-      {#if currentPage === 'instances' && showCreatePack}
+      {#if currentPage === 'world' && worldNav.route}
+        {#if WorldPage.current}<WorldPage.current route={worldNav.route} onback={closeWorld} />{/if}
+      {:else if currentPage === 'cloudpack' && cloud.target}
+        {#if CloudBuildPage.current}<CloudBuildPage.current target={cloud.target} onback={closeCloudPage} />{/if}
+      {:else if currentPage === 'instances' && showCreatePack}
         {#if CreatePackPage.current}<CreatePackPage.current {settings} initialTab={createPackTab} onTabChange={(v) => (createPackTab = v)} folders={packFolders} onCancel={closeCreatePack} onCreated={onPackCreated} />{/if}
+      {:else if variantBase}
+        {#if CreateVariantPage.current}<CreateVariantPage.current base={variantBase} {settings}
+          baseIcon={(id: string, kind: 'icon' | 'background') => { const b = builds.find(x => x.build.id === id)?.build; return packAsset(kind === 'icon' ? b?.iconUrl : b?.backgroundUrl) || '' }}
+          onCancel={closeCreateVariant} onCreated={onVariantCreated} />{/if}
       {:else if currentPage === 'instances' && openPack}
         {#key openPackId}
           {#if PackInstancePage.current}<PackInstancePage.current
@@ -4373,8 +4709,12 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
             {modsFocusSignal}
             installError={installError}
             onBack={() => openPackId = null}
+            onCreateVariant={openCreateVariant}
+            onCancelVariant={cancelVariant}
+            onOpenVariant={(id: string) => { void refreshBuilds().then(() => openPackPage(id)) }}
             onLaunch={(id: string) => { const b = builds.find(x => x.build.id === id); if (pad.active && b) startLaunchFx({ id, name: b.build.name, color: b.build.color || 'var(--orange)', iconSrc: packIconSrc(packAsset(b.build.iconUrl, 256)), icon: b.build.icon || 'ti-puzzle' }); return launchWithHealthGuard(id) }}
             onLaunchOnServer={joinPinnedServer}
+            onPlayWorld={(world: string) => playWorld(stablePack.id, world)}
             onStop={() => stopInstance(stablePack.id)}
             {cancelGameInstall}
             onDownload={downloadPack}
@@ -4382,7 +4722,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
             onPackUpdated={refreshBuilds}
             onPackRenamed={onPackRenamed}
             onSearchMods={() => openBrowserForPack(stablePack.id)}
-            onSearchContent={(pt: string) => openBrowserForPack(stablePack.id, pt)}
+            onSearchContent={(pt: string, text?: string) => openBrowserForPack(stablePack.id, pt, text)}
             onOpenModPage={openModPageFromPack}
             migration={migrateByPack[stablePack.id] ?? null}
             {fmtPlaytime}
@@ -4395,16 +4735,16 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
           <button class="btn btn-ghost" onclick={() => navigate('analytics')}><i class="ti ti-chart-bar"></i> {t('nav.analytics')}</button>
           <button class="btn btn-ghost" onclick={() => navigate('browser', true)}><i class="ti ti-world-search"></i> {t('search')}</button>
           <button class="btn btn-ghost" onclick={openImportPack}><i class="ti ti-download"></i> {t('createPack.tab.import')}</button>
-          {#if instanceTab === 'custom'}
-            <button class="btn btn-ghost" onclick={openCreateFolderModal}><i class="ti ti-folder-plus"></i> {t('packs.folderCreate')}</button>
+          <button class="btn btn-ghost" onclick={openCloudPack}><i class="ti ti-cloud"></i> {t('cloud.fromCloud')}</button>
+          {#if customBuildsCount > 0}
+            <button class="btn btn-ghost" onclick={() => { instanceTab = 'custom'; openCreateFolderModal() }}><i class="ti ti-folder-plus"></i> {t('packs.folderCreate')}</button>
           {/if}
           <button class="btn btn-ghost" onclick={() => App.OpenInstancesFolder().catch((e: any) => toast(t('error.withMessage', { message: e }), 'error'))}><i class="ti ti-folder-open"></i> {t('packs.openInstancesFolder')}</button>
+          <button class="btn btn-ghost" onclick={() => (mascotOpen = true)}><i class="ti ti-mood-smile"></i> {t('mascot.button')}</button>
           <button class="btn btn-primary" onclick={openCreatePack}><i class="ti ti-plus"></i> {t('instances.create')}</button>
         </div>
 
         {/if}
-        <NewsBanner />
-
          {#if pinnedServers.list.length && !pad.bigPicture}
           <PinnedServersSection
             servers={pinnedServers.list}
@@ -4485,9 +4825,12 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
             <div class="empty-packs-acts">
               <button class="btn btn-primary" onclick={openCreatePack}><i class="ti ti-plus"></i> {t('instances.create')}</button>
               <button class="btn btn-ghost" onclick={openImportPack}><i class="ti ti-download"></i> {t('createPack.tab.import')}</button>
+              <button class="btn btn-ghost" onclick={openCloudPack}><i class="ti ti-cloud"></i> {t('cloud.fromCloud')}</button>
             </div>
           </div>
         {/if}
+
+        <HiddenPacks packs={hiddenBuilds} onOpen={openPackPage} onShow={(id) => void setPackHidden(id, false)} />
 
         {#if settings.showTotalGameTime}
           <div class="total-time-banner"><i class="ti ti-clock-hour-4"></i> {t('instances.totalTime')}: <b>{fmtPlaytime(Object.values(playtimes).reduce((a, b) => a + (b || 0), 0))}</b></div>
@@ -4516,7 +4859,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
             browserProject = null
             browserAuthor = null
           }}
-          onBack={() => browserProject = browserProject?.parent ?? null}
+          onBack={browserProjectBack}
           packContext={browserPackContext}
           packs={browserPacks}
           packPicker={packPicker}
@@ -4535,7 +4878,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       {#if browserVisited}
         <div class="cb-page-holder" hidden={currentPage !== 'browser' || !!browserProject}>
           {#if ContentBrowser.current}<ContentBrowser.current
-            packContext={browserPackContext}
+            packContext={browserProject?.from ? null : browserPackContext}
+            queryNavigation={browserQueryNavigation}
             serverContext={browserServerContext}
             servers={browserServers}
             packs={browserPacks}
@@ -4572,6 +4916,8 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       {#if pageReady && currentPage === 'settings'}
       {#if SettingsPage.current}<SettingsPage.current
         bind:settingsTab={settingsTab}
+        {cloudOwners}
+        onOpenOwner={(kind: string, id: string, world?: string) => openOwner(kind, id, !!world, world)}
         settings={settings}
         settingsSchema={settingsSchema}
         bind:dragAcc={dragAcc}
@@ -4625,7 +4971,7 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       {/if}
 
       {#if currentPage === 'servers' && showServerWizard}
-        {#if ServerWizard.current}<ServerWizard.current
+        {#if ServerWizard.current}<ServerWizard.current initialTab={serverWizardTab}
           onclose={() => { showServerWizard = false }}
           onCreated={(id, launchNow) => { showServerWizard = false; openServerId = id; openServerAutoStart = launchNow }}
         />{/if}
@@ -4652,13 +4998,17 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       {:else if currentPage === 'servers'}
         {#if ServersLibraryPage.current}<ServersLibraryPage.current
           onOpenServer={(id, autoStart) => { openServerId = id; openServerAutoStart = !!autoStart }}
-          onCreateServer={() => { showServerWizard = true }}
+          onCreateServer={() => { serverWizardTab = 'create'; showServerWizard = true }}
+          onFromCloud={() => { serverWizardTab = 'cloud'; showServerWizard = true }}
           onOpenRemote={(ownerId, serverId) => { openRemote = { ownerId, serverId } }}
         />{/if}
       {/if}
     </div>
+    </div>
   </div>
 </div>
+
+{#if mascotOpen && MascotSettings.current}<MascotSettings.current accountId={activeAccount()?.id ?? ''} onclose={() => (mascotOpen = false)} />{/if}
 
 {#if notifyPlayAddr}
   <P2PJoinModal address={notifyPlayAddr} onclose={() => (notifyPlayAddr = '')} />
@@ -4900,6 +5250,9 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
       <button type="button" class="ctx-item" class:pin-on={isPinned(ctxPack.build.id)} onclick={() => ctxAction('pin', ctxPack.build.id)}>
         <i class="ti ti-pin"></i> {isPinned(ctxPack.build.id) ? t('packs.unpin') : t('packs.pin')}
       </button>
+      <button type="button" class="ctx-item" onclick={() => ctxAction('hide', ctxPack.build.id)}>
+        <i class="ti {hiddenPacks.includes(ctxPack.build.id) ? 'ti-eye' : 'ti-eye-off'}"></i> {hiddenPacks.includes(ctxPack.build.id) ? t('hidden.show') : t('hidden.hide')}
+      </button>
       {#if ctxPack.status === 'not-installed' || ctxPack.status === 'needs-update'}
         <button type="button" class="ctx-item" onclick={() => ctxAction('download', ctxPack.build.id)}>
           <i class="ti ti-download"></i> {ctxPack.status === 'needs-update' ? t('pack.update') : t('pack.download')}
@@ -4912,6 +5265,10 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
         </button>
         {#if ctxPack.build.kind === 'custom'}
           <div class="ctx-sep"></div>
+          <button type="button" class="ctx-item" disabled={!!cloudJob(ctxPack.build.id) || ctxPack.status === 'running'}
+                  onclick={() => { const b = ctxPack.build; ctxMenu = null; void syncCloud('pack', b.id, b.name) }}>
+            <i class="ti ti-cloud-upload"></i> {t('cloud.sync')}
+          </button>
           <button type="button" class="ctx-item" onclick={() => ctxAction('export', ctxPack.build.id)}>
             <i class="ti ti-package-export"></i> {t('pack.export')}
           </button>
@@ -5191,10 +5548,12 @@ import AIAgentIndicator from './lib/aiagent/AIAgentIndicator.svelte'
     </div>
   {/if}
 
+  <CloudHost />
   <Toasts />
   {#if winter && settings.animationsEnabled !== false && !settings.performanceMode && !settings.lowMemoryMode}<Snowfall />{/if}
   <AIAgentIndicator />
   <ConfirmModal />
+  <UnknownFilesModal />
   <QuitProgressModal />
   {#if launchWarning}
     <UiModal open={true} onclose={() => launchWarning = null} icon="ti-wifi-off" title={t('offline.launchTitle')}>

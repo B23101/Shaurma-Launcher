@@ -101,21 +101,6 @@ func (s *Store) SaveAICache(kind, cacheKey, data string) error {
 	return err
 }
 
-func (s *Store) DeleteAICacheOlderThan(ttl time.Duration) (int64, error) {
-	s.mu.Lock()
-	cutoff := time.Now().Add(-ttl)
-	var removed int64
-	for k, e := range s.data.AICache {
-		if e.CreatedAt.Before(cutoff) {
-			delete(s.data.AICache, k)
-			removed++
-		}
-	}
-	err := s.saveGlobal()
-	s.mu.Unlock()
-	return removed, err
-}
-
 func (s *Store) DeleteAICacheKindOlderThan(kind string, ttl time.Duration) (int64, error) {
 	s.mu.Lock()
 	cutoff := time.Now().Add(-ttl)
@@ -137,10 +122,6 @@ func (s *Store) LoadWardrobePresets(username string) (string, bool, error) {
 
 func (s *Store) SaveWardrobePresets(username, data string) error {
 	return s.setEntry(&s.data.WardrobePresets, username, data)
-}
-
-func (s *Store) DeleteWardrobePresets(username string) error {
-	return s.deleteEntry(&s.data.WardrobePresets, username)
 }
 
 func (s *Store) LoadAllWardrobePresets() (map[string]string, error) {

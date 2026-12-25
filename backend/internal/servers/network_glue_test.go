@@ -113,11 +113,11 @@ func TestLoadNetworkMigratesOldFormat(t *testing.T) {
 
 func TestRenderVelocityConfigQuotesNames(t *testing.T) {
 	cfg := ApplyVelocityConfig("", 25577, DefaultProxySettings(), []VelocityBackend{
-		{Alias: "lobby", Address: "127.0.0.1:25566", InTry: true, ForcedHost: "lobby.example.com"},
+		{Alias: "lobby", Address: "127.0.0.1:25566"},
 		{Alias: "survival", Address: "127.0.0.1:25567"},
-	})
+	}, []string{"lobby"}, []NetworkHost{{Host: "lobby.example.com", Servers: []string{"lobby"}}})
 	for _, want := range []string{
-		`config-version = "2.7"`, `bind = "0.0.0.0:25577"`,
+		`config-version = "2.8"`, `bind = "0.0.0.0:25577"`,
 		`"lobby" = "127.0.0.1:25566"`, `"survival" = "127.0.0.1:25567"`,
 		`try = ["lobby"]`, `forced-hosts = {"lobby.example.com" = ["lobby"]}`,
 		`forwarding-secret-file = "forwarding.secret"`,

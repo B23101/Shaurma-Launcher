@@ -18,11 +18,17 @@
   import Setting from './Setting.svelte'
   import WindowSizePicker from '../packs/WindowSizePicker.svelte'
   import AccountsCard from './AccountsCard.svelte'
+  import CloudCard from './CloudCard.svelte'
+  import CloudPage from '../cloud/CloudPage.svelte'
+  import WorldCopiesCard from './WorldCopiesCard.svelte'
   import AutoPacksCard from './AutoPacksCard.svelte'
   import DefaultServersCard from './DefaultServersCard.svelte'
   import FoldersSection from './FoldersSection.svelte'
   import StorageSection from './StorageSection.svelte'
   import AboutSection from './AboutSection.svelte'
+  import InstallLogCard from './InstallLogCard.svelte'
+  import TrustedModsRow from './TrustedModsRow.svelte'
+  import SandboxFolders from './SandboxFolders.svelte'
   import { navGroups, settingsSectionById, normalizeSectionId, searchSettings, labelKeyOf, cardKeyOf, revealSetting } from './registry'
   import './settings.css'
   import type { Account, Settings, SettingDef, UpdateInfo, FolderPaths, SystemInfo, AutoPackView } from '../types'
@@ -43,7 +49,9 @@
     moveAccountTo, reloginAccount, switchAccount, removeAccount, openRenameAccount,
     toggleSidebarOnlyPinned, setSidebarScale, saveSidebarWidth,
     importLanguageFile, exportLanguageFile, exportLauncherErrors, exportingErrors,
-    onaddaccount, onaccountschanged = () => {},
+    onaddaccount,
+    cloudOwners,
+    onOpenOwner, onaccountschanged = () => {},
     autoPacks = [] as AutoPackView[], autoPacksBusy = false,
     onAutoPacksToggle, onAutoPacksDelete, onAutoPacksOpen,
   }: {
@@ -92,6 +100,8 @@
     exportLauncherErrors: () => void
     exportingErrors: boolean
     onaddaccount: () => void
+    cloudOwners: { kind: 'pack' | 'server'; id: string; name: string }[]
+    onOpenOwner: (kind: string, id: string, world?: string) => void
     onaccountschanged?: () => void
     autoPacks?: AutoPackView[]
     autoPacksBusy?: boolean
@@ -594,6 +604,8 @@
             {@render row('showConsoleOnClose')}
           </SCard>
 
+          <InstallLogCard />
+
           <SCard icon="ti-typography" tone="violet" title={t('st.c.look')}>
             {@render row('consoleFontFamily')}
             {@render row('consoleFontMode')}
@@ -669,6 +681,17 @@
 
         {:else if settingsTab === 'privacy'}
           <div id="settings-account-privacy" data-setting-key="x:privacy"><AccountPrivacy /></div>
+          <SCard icon="ti-shield-lock" tone="green" title={t('st.c.modSafety')} desc={t('st.c.modSafety.d')}>
+            {@render row('warnUnknownFiles')}
+            <TrustedModsRow />
+            {@render row('sandboxMode')}
+            {#if settings.sandboxMode && settings.sandboxMode !== 'never'}
+              {@render row('sandboxNetwork', { sub: true })}
+              {@render row('sandboxDownloads', { sub: true })}
+              {@render row('sandboxDocuments', { sub: true })}
+              <SandboxFolders value={settings.sandboxFolders} onchange={(v) => updateSetting('sandboxFolders', v)} />
+            {/if}
+          </SCard>
           <SCard icon="ti-hanger" tone="blue" title={t('st.c.skins')}>
             {@render row('disableSkins', { invert: true })}
             {#if !settings.disableSkins}{@render row('disableMojangSkinFallback', { invert: true, sub: true })}{/if}
@@ -697,6 +720,11 @@
 
         {:else if settingsTab === 'storage'}
           <StorageSection {settings} {settingsSchema} {updateSetting} {clearCache} {deletePackFromStorage} {fmtPlaytime} />
+          <WorldCopiesCard />
+
+        {:else if settingsTab === 'cloud'}
+          <CloudCard />
+          <CloudPage owners={cloudOwners} onopen={onOpenOwner} />
 
         {:else if settingsTab === 'about'}
           <AboutSection {settings} {aboutSys} {aboutVersion} {updateResult} {updatingCheck} {updateStarting} {exportingErrors}

@@ -51,6 +51,26 @@ export function loaderForServer(core: string, kind: ServerContentKind): string {
   return c
 }
 
+// Purpur і Paper запускають плагіни Paper, Spigot і Bukkit (те саме правило — api.LoaderFamily на бекенді).
+const LOADER_FAMILY: Record<string, string[]> = {
+  purpur: ['purpur', 'paper', 'spigot', 'bukkit'],
+  paper: ['paper', 'spigot', 'bukkit'],
+}
+export function loaderFamily(loader: string): string[] {
+  const l = (loader ?? '').toLowerCase()
+  return LOADER_FAMILY[l] ?? (l ? [l] : [])
+}
+
+// Проєкт може мати збірки і для модових ядер, і для плагінових (Simple Voice Chat): підходять обидва види серверів.
+export function serversForProject(list: BrowserServer[], projectType: string, loaders: string[] | undefined | null): BrowserServer[] {
+  const ls = (loaders ?? []).map(l => (l ?? '').toLowerCase())
+  if (!kindForTab(projectType)) return []
+  const mod = ls.some(l => MOD_LOADER_IDS.has(l))
+  const plugin = ls.some(l => PLUGIN_LOADER_IDS.has(l))
+  if (!mod || !plugin) return serversForTab(list, effectiveServerTab(projectType, loaders))
+  return list.filter(s => coreSupports(s.core, 'mods') || coreSupports(s.core, 'plugins'))
+}
+
 // Фільтр списку серверів для вкладки.
 export function serversForTab(list: BrowserServer[], tab: string): BrowserServer[] {
   const kind = kindForTab(tab)

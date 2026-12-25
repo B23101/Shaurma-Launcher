@@ -11,7 +11,7 @@
     icon={confirmState.danger ? 'ti-alert-triangle' : 'ti-question-mark'}
     color={confirmState.danger ? 'var(--red)' : 'var(--orange)'}
     zIndex="2100000"
-    onclose={() => confirmAnswer(false)}
+    onclose={() => confirmAnswer(null)}
   >
     <div style="font-size:13px;color:var(--text-mute);line-height:1.6;white-space:pre-line">{confirmState.message}</div>
     {#snippet footer()}

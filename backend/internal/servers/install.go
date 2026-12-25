@@ -26,7 +26,7 @@ type ServerInstallProgress struct {
 // ServerInstallProgressFunc — колбек прогресу для InstallCore та пов'язаних функцій.
 type ServerInstallProgressFunc func(p ServerInstallProgress)
 
-// InstallProgress — застарілий тип.
+// InstallProgress отримує текстовий опис кроку встановлення.
 type InstallProgress func(text string)
 
 // coreInstaller — єдиний внутрішній інтерфейс встановлення ядра.

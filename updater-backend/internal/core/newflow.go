@@ -122,7 +122,7 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 	}
 	inFlatpak := runningInFlatpak()
 	toDownload = filterFlatpakBundle(toDownload, inFlatpak)
-	if inFlatpak && len(toDownload) > 0 && flatpakRetryBlocked(installDir, best.remote.Version, time.Now()) {
+	if inFlatpak && !cb.Manual && len(toDownload) > 0 && flatpakRetryBlocked(installDir, best.remote.Version, time.Now()) {
 		return launchCurrent(cb.tr("Оновлення %s не встановилося — повторимо пізніше", "Update %s failed to install — will retry later", best.remote.Version))
 	}
 	if len(toDownload) == 0 {
@@ -131,11 +131,17 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 		return nil
 	}
 
+	// Невдачу після того, як оновлення знайдено, показує ще й головне вікно: тут напис видно лише мить.
+	failed := func(msg, reason string) error {
+		saveNotice(installDir, best.remote.Version, reason)
+		updateLog(installDir, "%s: %s", best.remote.Version, reason)
+		return launchCurrent(msg)
+	}
 	if err := eng.Lock(); err != nil {
 		return launchCurrent(cb.tr("Інше оновлення вже виконується", "Another update is already running"))
 	}
 	if err := eng.CheckDiskSpace(toDownload); err != nil {
-		return launchCurrent(err.Error())
+		return failed(err.Error(), err.Error())
 	}
 
 	var totalBytes int64
@@ -148,18 +154,17 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 	notify(cb, StatusUpdateAvailable, cb.tr("Доступне оновлення: %s", "Update available: %s", best.remote.Version))
 	notify(cb, StatusDownloading, cb.meme(StatusDownloading, 0))
 
-	tmpDir, err := os.MkdirTemp(installDir, ".update-tmp-")
+	tmpDir, err := prepareDownloads(installDir, toDownload)
 	if err != nil {
-		return launchCurrent(err.Error())
+		return failed(err.Error(), err.Error())
 	}
-	defer os.RemoveAll(tmpDir)
 	downloaded, err := download.DownloadWith(ctx, best.baseURL, best.token, tmpDir, toDownload, cb.Lang, func(p download.Progress) {
 		if cb.OnProgress != nil {
 			cb.OnProgress(p)
 		}
 	}, best.allowRedirect)
 	if err != nil {
-		return launchCurrent(cb.tr("Не вдалося завантажити оновлення — запускаємо поточну версію", "Couldn't download the update — launching the current version"))
+		return failed(cb.tr("Не вдалося завантажити оновлення — запускаємо поточну версію", "Couldn't download the update — launching the current version"), neterr.Friendly(err, cb.tr2).Error())
 	}
 
 	if best.plan != nil && best.plan.Authenticode && runtime.GOOS == "windows" {
@@ -169,7 +174,8 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 				continue
 			}
 			if err := authenticode.Verify(dc.TempPath, best.plan.Signers); err != nil {
-				return launchCurrent(cb.tr("Оновлення відхилено: підпис файлу ", "Update rejected: file signature ") + dc.Path + ": " + err.Error())
+				msg := cb.tr("Оновлення відхилено: підпис файлу ", "Update rejected: file signature ") + dc.Path + ": " + err.Error()
+				return failed(msg, msg)
 			}
 		}
 	}
@@ -178,6 +184,7 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 	if inFlatpak {
 		// Версію записуємо лише після того, як flatpak реально розгорнув і запустив нову збірку.
 		msg := applyFlatpakUpdate(ctx, installDir, downloaded, best.remote.Version, local.Version, cb, func() {
+			clearNotice(installDir)
 			eng.RecordInstalled(best.remote.Version)
 			eng.Close()
 		})
@@ -203,6 +210,8 @@ func runNew(ctx context.Context, installDir string, edition Channel, updateChann
 	} else {
 		eng.RecordInstalled(best.remote.Version)
 	}
+	clearDownloads(installDir)
+	clearNotice(installDir)
 
 	notify(cb, StatusLaunching, cb.meme(StatusLaunching, 0))
 	time.Sleep(launchPause)

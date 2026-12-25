@@ -241,7 +241,7 @@ func init() {
 			if err := g.require("server_id", "world"); err != nil {
 				return nil, err
 			}
-			list, err := a.ListWorldBackups(g.str("server_id"), g.str("world"))
+			list, err := a.ListWorldCopies("server", g.str("server_id"), g.str("world"))
 			out := []map[string]any{}
 			for _, b := range list {
 				by := b.CreatedBy
@@ -521,11 +521,16 @@ func init() {
 		name: "network_save_settings", desc: "Зберегти налаштування проксі: JSON як у network_get → settings (proxyPort, proxy{motd, forwardingMode, onlineMode, …}).",
 		props: map[string]string{"proxy_id": "id проксі", "settings_json": "JSON налаштувань"}, required: []string{"proxy_id", "settings_json"}, write: true,
 		run: func(a *App, g argMap) (any, error) {
-			var s servers.NetworkSettings
+			// Ключі, яких немає в JSON, лишаються як були.
+			view, err := a.NetworkGetView(g.str("proxy_id"))
+			if err != nil {
+				return nil, err
+			}
+			s := view.Settings
 			if err := json.Unmarshal([]byte(g.str("settings_json")), &s); err != nil {
 				return nil, errors.New("settings_json: некоректний JSON")
 			}
-			if s.ProxyPort < 1024 || s.ProxyPort > 65535 || strings.ContainsAny(s.Proxy.Motd, "\r\n\x00") || len(s.Proxy.Motd) > 400 {
+			if s.ProxyPort < 1024 || s.ProxyPort > 65535 || strings.ContainsAny(s.Proxy.Motd, "\r\x00") || len(s.Proxy.Motd) > 400 {
 				return nil, errors.New("недопустимий порт або motd")
 			}
 			switch s.Proxy.ForwardingMode {
@@ -534,6 +539,17 @@ func init() {
 				return nil, errors.New("forwardingMode: modern | legacy | bungeeguard | none")
 			}
 			return "ok", a.NetworkSaveSettings(g.str("proxy_id"), s)
+		},
+	})
+	regTool(aiTool{
+		name: "network_save_routing", desc: "Куди проксі пускає гравців: try — порядок серверів входу, hosts — домени з серверами (імена alias із network_get). Замінює обидва списки повністю.",
+		props: map[string]string{"proxy_id": "id проксі", "routing_json": `JSON {"try":["lobby"],"hosts":[{"host":"survival.example.com","servers":["survival","lobby"]}]}`}, required: []string{"proxy_id", "routing_json"}, write: true,
+		run: func(a *App, g argMap) (any, error) {
+			var r servers.NetworkRouting
+			if err := json.Unmarshal([]byte(g.str("routing_json")), &r); err != nil || len(r.Try) > 100 || len(r.Hosts) > 200 {
+				return nil, errors.New("routing_json: некоректний JSON")
+			}
+			return "ok", a.NetworkSaveRouting(g.str("proxy_id"), r)
 		},
 	})
 	regTool(aiTool{

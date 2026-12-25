@@ -1,13 +1,6 @@
 ; Shaurm Launcher — InnoSetup installer script (Go/Wails архітектура)
 ;
-; ПРИНЦИПОВА ЗМІНА порівняно зі старим installer.iss (JavaFX-ера):
-; тоді лаунчер складався з launcher-core.exe (Go, supervisor) +
-; shaurma-launcher-jvm.exe (JavaFX + вбудований JRE) + game-monitor.exe +
-; download-engine.exe + mods-service.exe, які спілкувались через
-; TCP-loopback IPC — звідси купа Firewall-правил і CloseApplicationsFilter
-; нижче в старій версії.
-;
-; Тепер (НОВА АРХІТЕКТУРА): shell.exe (тонкий Wails-виконавець, жодної
+; Склад лаунчера: shell.exe (тонкий Wails-виконавець, жодної
 ; бізнес-логіки; змінюється ВКРАЙ рідко і оновлюється self-update через
 ; апдейтер, див. крок 6 нижче) + backend.dll (весь бізнес-код
 ; лаунчера, C ABI bridge.h) + updater.dll (перевірка/встановлення
@@ -24,14 +17,13 @@
 ; Wails-shell) за токеном каналу (вшитий у bootstrap через -X main.cdnToken),
 ; перейменовує СЕБЕ в <name>~ і ставить новий на місце, перезапускає
 ; лаунчер. Далі Shell B при першому запуску САМ качає решту компонентів
-; (updater.dll, backend.dll, frontend.zip...). Постійний хеш setup =
-; репутація SmartScreen не скидається між релізами (той самий принцип,
-; що й з фіксованою версією).
+; (updater.dll, backend.dll, frontend.zip...). Тому setup.exe однаковий
+; для всіх релізів.
 ;
 ; Перший запуск exe (bootstrap = Shell A):
 ;   0. качає з CDN реальний shell (Shell B, той самий файл) у <name>.new,
 ;      перейменовує СЕБЕ (активний exe) у <name>~, ставить .new на місце і
-;      перезапускає лаунчер з НОВОГО файлу. Далі — як раніше:
+;      перезапускає лаунчер з НОВОГО файлу. Далі:
 ;   1. застосовує залишені .new-компоненти (updater.dll.new і т.д.);
 ;   2. якщо updater.dll немає зовсім (щойно встановлений setup) — качає
 ;      його з CDN сам (bootstrap, вікно прогресу в базовому стилі
@@ -43,7 +35,7 @@
 ;   4. після завершення (phase_complete) shell перемикає міст на
 ;      backend.dll і показує головне вікно лаунчера (DLL при цьому НЕ
 ;      вивантажуються — FreeLibrary на c-shared Go-бібліотеці це
-;      crash-ризик, причина «зникання» лаунчера після перевірки оновлень).
+;      crash-ризик).
 ;   5. оновлення самого updater.dll: апдейтер качає нову версію як
 ;      updater.dll.new (завантажену DLL Windows не дає перезаписати), а
 ;      лаунчер при наступному старті видаляє старий файл і перейменовує
@@ -59,14 +51,14 @@
 ;      оновлюється НІКОЛИ.
 
 #ifndef MyAppVersion
-  ; СТАЛИЙ setup.exe (ТЗ): версія в інсталяторі — ФІКСОВАНА "1.0.0", а не
+  ; Версія в інсталяторі — ФІКСОВАНА "1.0.0", а не
   ; актуальний реліз лаунчера. setup.exe містить лише shell.exe (теж
   ; версії "1.0.0" — build.ps1), сам реальний номер версії лаунчера читає
   ; runtime з launcher-version.json на CDN/диску. Якби AppVersion/
   ; VersionInfoVersion/назва файлу залежали від номера релізу — ISCC
   ; перекомпільовував би setup.exe (інша назва, інший version-ресурс,
   ; інший хеш) під КОЖЕН реліз, хоча вміст (shell.exe) не змінюється
-  ; взагалі. build.ps1 більше НЕ передає сюди справжній номер релізу.
+  ; взагалі. build.ps1 НЕ передає сюди справжній номер релізу.
   #define MyAppVersion "1.0.0"
 #endif
 #ifndef MyVersionInfoVersion
@@ -107,9 +99,7 @@
 ; застосунку (той самий AppId → IsUpgrade()=True, без діалогу «виберіть
 ; іншу теку»), а CurStepChanged/CleanupOtherEditionArtifacts нижче прибирає
 ; артефакти (.exe) редакції, яку витісняють — див.
-; CleanupOtherEditionArtifacts. Раніше тут були РІЗНІ AppId і РІЗНІ
-; installDir (ShaurmLauncher/ShaurmLauncherBase) — обидві редакції
-; ставились ПОРУЧ як два незалежних застосунки, і саме це й був баг.
+; CleanupOtherEditionArtifacts.
 ;
 ; Різниця між edition лишається лише в:
 ;   * імені shell.exe (ShaurmLauncher.exe vs ShaurmLauncherBase.exe —
@@ -154,7 +144,7 @@
 ; подвійну, бо { починає Inno-константу). GUID продубльований у MyAppId
 ; (з дужками) і MyAppIdGUID (без, для реєстрового ключа в IsUpgrade).
 ;
-; ОДИН GUID на ОБИДВІ редакції (раніше — різний для shaurma/base): саме
+; ОДИН GUID на ОБИДВІ редакції (shaurma/base): саме
 ; так Windows/Inno розпізнає встановлення іншої редакції як апгрейд
 ; того самого застосунку, а не як окремий продукт поруч.
 #define MyAppIdGUID "9A8B2C3D-4E5F-6789-ABCD-EF0123456789"
@@ -204,11 +194,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#OutputDir}
 OutputBaseFilename={#MyOutputBaseFilename}
 SetupIconFile={#AppImageDir}\build\windows\icon.ico
-; lzma2/normal, а НЕ lzma2/ultra64: максимальне стиснення тригерить у
-; антивірусних ML-евристик класичне «стиснутий/упакований виконуваний
-; файл» (типовий фейл-позитив на абсолютно чистому інсталяторі — див.
-; ANTIVIRUS_FALSE_POSITIVES.md). Setup усього ~2-3 МБ, виграш у розмірі
-; від ultra64 мізерний, а підозра в антивірусів реальна.
+; Setup займає ~2-3 МБ, тож сильніше стиснення помітного виграшу не дає.
 Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
@@ -232,9 +218,7 @@ VersionInfoProductName=Shaurma Launcher
 VersionInfoProductVersion={#MyVersionInfoVersion}
 ; Privacy policy + list of system changes, shown before installation (SignPath Foundation conditions).
 InfoBeforeFile=SYSTEM-CHANGES.txt
-; Примітка про старі JavaFX-версії: там CloseApplicationsFilter був
-; обов'язковим (купа *.exe/*.jar, що блокували перезапис). Тепер у
-; звичайних оновленнях (апдейтер install.replaceFile ретраїть і кладе
+; У звичайних оновленнях (апдейтер install.replaceFile ретраїть і кладе
 ; запущені файли поруч як .new) CloseApplications не потрібен — він тут
 ; лише для RERUN-сценарію (перевстановлення setup.exe поверх запущеного
 ; лаунчера), де [Files] пишуть exe напряму.
@@ -280,8 +264,7 @@ Name: "skinservice"; Description: "{cm:SkinServiceTask}"
 ; При ПЕРШОМУ запуску він качає з CDN реальний shell (Shell B — той самий
 ; файл, але повний Wails-shell), перейменовує СЕБЕ в <name>~ і ставить
 ; новий на місце, перезапускає лаунчер. Так setup.exe НАЗАВЖДИ
-; стабільний (постійний хеш = SmartScreen-репутація не скидається), але
-; на відміну від CDN-качалки в [Code] — встановлення НЕ залежить від
+; однаковий для всіх релізів, а встановлення НЕ залежить від
 ; мережі: файл уже на диску. Усі інші компоненти (updater.dll,
 ; backend.dll, frontend.zip) качає САМ (реальний) shell при першому
 ; запуску.
@@ -325,12 +308,8 @@ Name: "{app}"
 ; ставляться в ОДНУ installDir (див. коментар про AppId вище) — при
 ; перемиканні редакції CurStepChanged/CleanupOtherEditionArtifacts
 ; прибирає .exe і ярлики попередньої редакції ще до створення нових.
-; Ярлик "Видалити {#MyAppName}" у групі Пуск свідомо ПРИБРАНО — щоб
-; звичайний користувач не тицяв на нього випадково. Сам unins000.exe і
-; запис у "Програми і компоненти" НІКУДИ не діваються (Uninstallable за
-; замовчуванням = yes) — деінсталяція, як і раніше, повністю робоча
-; (Панель керування → Програми і компоненти → Shaurm Launcher), включно
-; з CurUninstallStepChanged (taskkill, [UninstallDelete]).
+; Ярлика видалення в меню «Пуск» немає, щоб не натиснути його випадково.
+; Видаляється лаунчер у «Програми і компоненти» → Shaurm Launcher.
 Name: "{group}\{#MyAppName}";                       Filename: "{app}\{#MyShellExeName}"
 Name: "{autodesktop}\{#MyAppName}";                 Filename: "{app}\{#MyShellExeName}"; Tasks: desktopicon
 
@@ -359,7 +338,7 @@ Root: HKCU; Subkey: "Software\Classes\ShaurmLauncher.Shaurbundle\shell\open\comm
 ; Двічі клік по .mrpack у Провіднику запускає shell.exe зі шляхом як аргументом —
 ; лаунчер одразу імпортує збірку у фоні (як .shaurmpack). Крім дефолтного
 ; значення ключа розширення додаємо ProgID у OpenWithProgids: навіть якщо
-; Windows тримає UserChoice іншої програми (Modrinth App/Prism), «Відкрити за
+; Windows тримає UserChoice іншої програми, «Відкрити за
 ; допомогою → {#MyAppName}» завжди присутній у списку. Деінсталяція прибирає ключі.
 Root: HKCU; Subkey: "Software\Classes\.mrpack"; ValueType: string; ValueName: ""; ValueData: "ShaurmLauncher.Mrpack"; Flags: uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.mrpack\OpenWithProgids"; ValueType: string; ValueName: "ShaurmLauncher.Mrpack"; ValueData: ""; Flags: uninsdeletevalue
@@ -385,10 +364,7 @@ Filename: "{app}\{#MyShellExeName}"; \
 [UninstallDelete]
 Type: files; Name: "{app}\disable-skins-once"
 ; Видалення лаунчера має прибирати ВСІ компоненти, які встановив/скачав
-; сам лаунчер: exe, DLL, zip-архіви і розпаковані теки фронтенду. Раніше
-; тут нічого не було, і після унінсталу в installDir лишались backend.dll,
-; updater.dll, frontend.zip, frontend/, updater-frontend/ — «мертвий»
-; лаунчер важив десятки МБ.
+; сам лаунчер: exe, DLL, zip-архіви і розпаковані теки фронтенду.
 ;
 ; ЗБЕРІГАЄМО лише НАЛАШТУВАННЯ користувача: launcher-location.json
 ; (шляхи до папки даних/збірок/Java), shaurma.db (SQLite: налаштування,
@@ -537,9 +513,7 @@ end;
 function InitializeUninstall: Boolean;
 begin
   // ДАНІ КОРИСТУВАЧА НЕ ВИДАЛЯЮТЬСЯ НІКОЛИ (збірки, сервери, світи, акаунти,
-  // налаштування). Раніше тут було питання «Видалити також всі дані?» і
-  // DelTree папки .shaurm — один хибний клік знищував усе без можливості
-  // відновлення. Тепер деінсталятор прибирає лише компоненти лаунчера, а
+  // налаштування). Деінсталятор прибирає лише компоненти лаунчера, а
   // папку даних лише повідомляє користувачу. Видалити її можна тільки руками.
   UninstallDataDir := GetDataDir();
   UninstallDeleteData := False;
@@ -555,12 +529,8 @@ begin
 end;
 
 // ── Перевірка підпису САМОГО інсталятора ───────────────────────────────
-// Раніше тут запускався прихований `powershell.exe -ExecutionPolicy Bypass`
-// (Get-AuthenticodeSignature) — функція була ТИМЧАСОВО вимкнена, але сам код
-// лишався в setup.exe, а «PowerShell + Bypass + SW_HIDE» у скрипті
-// інсталятора — типовий тригер антивірусних ML-евристик («Trojan/Stealer»).
-// Тому код прибрано повністю. Справжній захист — Authenticode-підпис
-// setup.exe (Windows сама показує видавця у вікні UAC/SmartScreen).
+// Інсталятор підпис не перевіряє і PowerShell не запускає: це робить Windows
+// за Authenticode-підписом setup.exe (видавець у вікні UAC/SmartScreen).
 // CustomMessages UnsignedWarnText/ForeignSignerWarnText лишені на випадок,
 // якщо перевірку повернуть нативним способом (без PowerShell).
 
@@ -608,7 +578,7 @@ begin
 
   if IsUpgrade() then
   begin
-    // ПРИМІТКА: setup.exe більше НЕ знає реальну версію релізу (AppVersion
+    // ПРИМІТКА: setup.exe НЕ знає реальну версію релізу (AppVersion
     // фіксована "1.0.0" заради сталого хешу файлу — див. коментар вище),
     // тому текст без номера версії: перевстановлення exe → bootstrap при
     // першому запуску підмінить себе на актуальний shell і той довантажить

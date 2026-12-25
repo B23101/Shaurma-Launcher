@@ -1,4 +1,4 @@
-// worlds_backup_api_test.go — регресійні тести бекапів світів через API-шар (не через низькорівневі функції).
+// worlds_backup_api_test.go — тести бекапів світів через API-шар (не через низькорівневі функції).
 package servers
 
 import (

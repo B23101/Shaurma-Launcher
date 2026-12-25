@@ -1,14 +1,19 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/export"
+	"shaurma-launcher-backend/internal/fsutil"
 	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/modmatch"
 	"shaurma-launcher-backend/internal/mods"
 	"shaurma-launcher-backend/internal/modstore"
+	"shaurma-launcher-backend/internal/neterr"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -117,18 +122,28 @@ func (a *App) GetModPageLink(packID, fileName, mcVersion, loader string) string 
 			return url
 		}
 	}
-	if projID, ok := a.findModOnModrinth(m, mcVersion, loader); ok {
-		if p, err := a.modrinth.GetProject(projID); err == nil && p != nil && p.Slug != "" {
-			return "https://modrinth.com/mod/" + p.Slug
-		}
+	ref, err := a.exactModRef(filepath.Join(a.instanceModsDir(packID), m.FileName), m.Sha1)
+	if err != nil {
+		return ""
 	}
-	if cf, err := a.findModOnCurseForge(m, mcVersion, loader); err == nil && cf != nil {
-		if cf.Slug != "" {
-			return "https://www.curseforge.com/minecraft/mc-mods/" + cf.Slug
+	if ref.ProjectID == "" {
+		ref = a.namedModRef(m.Name, m.Author)
+	}
+	if ref.ProjectID == "" {
+		return ""
+	}
+	if ref.Source == "modrinth" {
+		if p, err := a.modrinth.GetProject(ref.ProjectID); err == nil {
+			return modmatch.PageURL("modrinth", p.Slug, ref.ProjectID)
 		}
-		if cf.ID > 0 {
-			return fmt.Sprintf("https://www.curseforge.com/minecraft/mc-mods/%d", cf.ID)
-		}
+		return modmatch.PageURL("modrinth", "", ref.ProjectID)
+	}
+	slug := ""
+	if projects, err := a.cfClient().GetProjectsByIDs([]int{atoiOr0(ref.ProjectID)}); err == nil {
+		slug = projects[atoiOr0(ref.ProjectID)].Slug
+	}
+	if url := modmatch.PageURL("curseforge", slug, ref.ProjectID); url != "" {
+		return url
 	}
 	return ""
 }
@@ -139,59 +154,73 @@ type ModProjectRef struct {
 	ProjectID string `json:"projectId"`
 }
 
-// GetModProjectRef знаходить проєкт мода за файлом збірки.
-func (a *App) GetModProjectRef(packID, fileName, mcVersion, loader string) ModProjectRef {
+// GetModProjectRef знаходить проєкт мода за файлом збірки. Помилка — каталоги не відповіли; порожня відповідь —
+// файлу немає ні на Modrinth, ні на CurseForge.
+func (a *App) GetModProjectRef(packID, fileName, mcVersion, loader string) (ModProjectRef, error) {
 	mods := a.mergeCachedUpdateInfo(packID, mcVersion, loader, a.ScanModsFull(packID))
 	for i := range mods {
 		m := &mods[i]
-		if m.FileName != fileName {
+		if modCacheFileKey(m.FileName) != modCacheFileKey(fileName) {
 			continue
 		}
 		if m.ProjectID != "" && m.Source != "" && m.Source != "unknown" {
-			return ModProjectRef{Source: m.Source, ProjectID: m.ProjectID}
+			return ModProjectRef{Source: m.Source, ProjectID: m.ProjectID}, nil
 		}
-		// Лише точний збіг за хешем: пошук за назвою відкривав сторінки чужих або неіснуючих модів.
-		if m.Sha1 != "" {
-			if v, err := a.modrinth.GetVersionByHash(m.Sha1); err == nil && v != nil && v.ProjectID != "" {
-				return ModProjectRef{Source: "modrinth", ProjectID: v.ProjectID}
+		ref, err := a.exactModRef(filepath.Join(a.instanceModsDir(packID), m.FileName), m.Sha1)
+		if err != nil || ref.ProjectID != "" {
+			return ref, err
+		}
+		return a.namedModRef(m.Name, m.Author), nil
+	}
+	return ModProjectRef{}, nil
+}
+
+// namedModRef знаходить сторінку мода, файл якого автор прибрав із каталогу або роздавав деінде. Збіг лише за повною
+// назвою разом з автором: схожі назви мають зовсім інші моди.
+func (a *App) namedModRef(name, author string) ModProjectRef {
+	if hits, err := a.modrinth.SearchMods(name, "", "", 20, 0); err == nil {
+		for _, h := range hits {
+			if modmatch.SameProject(name, author, h.Title, h.Author) {
+				return ModProjectRef{Source: "modrinth", ProjectID: h.ProjectID}
 			}
 		}
-		break
+	}
+	if hits, err := a.cfClient().SearchProjects(name, "mod", "", "", "", 20, nil); err == nil {
+		for _, h := range hits {
+			for _, by := range h.Authors {
+				if modmatch.SameProject(name, author, h.Name, by.Name) {
+					return ModProjectRef{Source: "curseforge", ProjectID: strconv.Itoa(h.ID)}
+				}
+			}
+		}
 	}
 	return ModProjectRef{}
 }
 
-// removeModFileName видаляє конкретний jar і його .disabled-двійника.
-func removeModFileName(modsDir, fileName string) {
-	if fileName == "" {
-		return
-	}
-	_ = os.Remove(filepath.Join(modsDir, fileName))
-	_ = os.Remove(filepath.Join(modsDir, strings.TrimSuffix(fileName, ".disabled")))
-	_ = os.Remove(filepath.Join(modsDir, fileName+".disabled"))
-}
-
-// removeModFilesByID видаляє усі файли мода з цим modId (і явний fileName).
-func (a *App) removeModFilesByID(modsDir, modID, fileName string) {
-	if fileName != "" {
-		_ = os.Remove(filepath.Join(modsDir, fileName))
-		_ = os.Remove(strings.TrimSuffix(filepath.Join(modsDir, fileName), ".disabled"))
-	}
-	if modID == "" {
-		return
-	}
-	mods, err := a.modMgr.ScanModsFull(modsDir)
-	if err != nil {
-		return
-	}
-	for _, m := range mods {
-		if m.ID == modID {
-			_ = os.Remove(filepath.Join(modsDir, m.FileName))
-			if strings.HasSuffix(m.FileName, ".jar") {
-				_ = os.Remove(filepath.Join(modsDir, m.FileName+".disabled"))
-			}
+// exactModRef впізнає файл за його вмістом: спершу Modrinth (SHA1), потім CurseForge (відбиток).
+func (a *App) exactModRef(path, sha1 string) (ModProjectRef, error) {
+	if sha1 == "" {
+		var err error
+		if sha1, err = fsutil.SHA1File(path); err != nil {
+			return ModProjectRef{}, err
 		}
 	}
+	v, mrErr := a.modrinth.GetVersionByHash(sha1)
+	if mrErr == nil && v != nil && v.ProjectID != "" {
+		return ModProjectRef{Source: "modrinth", ProjectID: v.ProjectID}, nil
+	}
+	print, err := export.Murmur2Fingerprint(path)
+	if err != nil {
+		return ModProjectRef{}, err
+	}
+	found, cfErr := a.cfClient().ResolveFingerprints([]string{print})
+	if m, ok := found[print]; cfErr == nil && ok {
+		return ModProjectRef{Source: "curseforge", ProjectID: strconv.Itoa(m.ProjectID)}, nil
+	}
+	if err := errors.Join(mrErr, cfErr); err != nil {
+		return ModProjectRef{}, neterr.Friendly(err, "знайти мод у каталогах")
+	}
+	return ModProjectRef{}, nil
 }
 
 func (a *App) modsBusyErr(packID string) error {

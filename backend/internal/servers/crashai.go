@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"shaurma-launcher-backend/internal/ai"
 	"shaurma-launcher-backend/internal/autorepair"
 )
 
@@ -31,8 +32,12 @@ type CrashAnalysis struct {
 	CacheHit bool   `json:"cacheHit"`
 	// Found — локальний аналіз знайшов конкретну причину (не лише «невідома помилка»).
 	Found bool `json:"found"`
+	// Healthy — сервер запустився, і в журналі немає помилок.
+	Healthy bool `json:"healthy"`
 	// LogText — вікно журналу для ШІ (не йде в UI).
 	LogText string `json:"-"`
+	// Report — чи є в журналі свіжий краш-репорт.
+	Report bool `json:"-"`
 }
 
 const (
@@ -70,12 +75,13 @@ func AnalyzeServer(srv *Server, consoleLines []string) CrashAnalysis {
 
 	joined := strings.Join(lines, "\n")
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(srv.Core+"|"+report+"|"+joined)))
-	logText := logWindow(report, lines)
+	base := CrashAnalysis{HasCrash: true, FileName: name, LogText: ai.CrashWindow(report, lines), Report: report != ""}
 	crashCacheMu.RLock()
 	cached, ok := crashCache[hash]
 	crashCacheMu.RUnlock()
 	if ok {
-		return CrashAnalysis{HasCrash: true, FileName: name, Analysis: cached, CacheHit: true, Found: !strings.HasPrefix(cached, unknownPrefix), LogText: logText}
+		base.CacheHit = true
+		return base.with(cached, !strings.HasPrefix(cached, unknownPrefix) && cached != notStartedText)
 	}
 
 	analysis, found := diagnoseServer(srv, report, lines)
@@ -87,10 +93,58 @@ func AnalyzeServer(srv *Server, consoleLines []string) CrashAnalysis {
 	crashCache[hash] = analysis
 	crashCacheMu.Unlock()
 
-	return CrashAnalysis{HasCrash: true, FileName: name, Analysis: analysis, Found: found, LogText: logText}
+	return base.with(analysis, found)
 }
 
-const unknownPrefix = "Не вдалося автоматично"
+func (c CrashAnalysis) with(analysis string, found bool) CrashAnalysis {
+	c.Analysis, c.Found, c.Healthy = analysis, found, analysis == healthyText
+	return c
+}
+
+const (
+	unknownPrefix  = "Не вдалося автоматично"
+	healthyText    = "Сервер запустився без критичних помилок."
+	startedPrefix  = "Сервер запустився, але є проблеми:"
+	notStartedText = "Сервер не дійшов до повного запуску, а помилок у журналі немає: його зупинили або він завис на завантаженні."
+	fixPrefix      = "Як виправити: "
+	evidencePrefix = "У журналі: "
+)
+
+// Finding — одна знайдена причина, розкладена на частини для показу.
+type Finding struct {
+	Title    string
+	Detail   string
+	Steps    []string
+	Evidence []string
+}
+
+// Findings розкладає текст аналізу на окремі причини.
+func (c CrashAnalysis) Findings() []Finding {
+	if !c.Found || c.Healthy {
+		return nil
+	}
+	var out []Finding
+	for _, part := range strings.Split(c.Analysis, "\n\n") {
+		title, rest, _ := strings.Cut(strings.TrimSpace(part), "\n")
+		if !strings.HasPrefix(title, "• ") {
+			continue
+		}
+		f := Finding{Title: strings.TrimPrefix(title, "• ")}
+		var detail []string
+		for _, line := range strings.Split(rest, "\n") {
+			if s, ok := strings.CutPrefix(line, fixPrefix); ok {
+				f.Steps = append(f.Steps, strings.Split(s, "; ")...)
+			} else if s, ok := strings.CutPrefix(line, evidencePrefix); ok {
+				f.Evidence = strings.Split(s, " | ")
+			} else if line != "" {
+				detail = append(detail, line)
+			}
+		}
+		f.Detail = strings.Join(detail, "\n")
+		out = append(out, f)
+	}
+	return out
+}
 
 // diagnoseServer — спільний рушій діагностики збірок + серверні правила.
 func diagnoseServer(srv *Server, report string, lines []string) (string, bool) {
@@ -115,13 +169,13 @@ func diagnoseServer(srv *Server, report string, lines []string) (string, bool) {
 		add(namespaceAdvice(srv.Dir, ns))
 	}
 	if !started && !crashed && len(parts) == 0 && len(lines) > 0 {
-		return "Сервер не дійшов до повного запуску, а помилок у журналі немає: його зупинили або він завис на завантаженні.", false
+		return notStartedText, false
 	}
 	if started && !crashed {
 		if len(parts) == 0 {
-			return "Сервер запустився без критичних помилок.", true
+			return healthyText, true
 		}
-		return "Сервер запустився, але є проблеми:\n\n" + strings.Join(parts, "\n\n"), true
+		return startedPrefix + "\n\n" + strings.Join(parts, "\n\n"), true
 	}
 
 	in := autorepair.Input{
@@ -156,7 +210,7 @@ func formatIssue(is autorepair.Issue) string {
 	}
 	for _, f := range is.Fixes {
 		if len(f.Steps) > 0 {
-			b.WriteString("\nЯк виправити: " + strings.Join(f.Steps, "; "))
+			b.WriteString("\n" + fixPrefix + strings.Join(f.Steps, "; "))
 			break
 		}
 	}
@@ -168,7 +222,7 @@ func formatIssue(is autorepair.Issue) string {
 		if len(ev) > 3 {
 			ev = ev[:3]
 		}
-		b.WriteString("\nУ журналі: " + strings.Join(ev, " | "))
+		b.WriteString("\n" + evidencePrefix + strings.Join(ev, " | "))
 	}
 	return b.String()
 }
@@ -325,29 +379,6 @@ func firstException(text string) string {
 		m = m[:400]
 	}
 	return strings.TrimSpace(m)
-}
-
-// logWindow — що віддати ШІ: краш-репорт або останні помилки журналу.
-func logWindow(report string, lines []string) string {
-	if report != "" {
-		if len(report) > 60*1024 {
-			return report[:60*1024]
-		}
-		return report
-	}
-	var keep []string
-	for i, l := range lines {
-		ll := strings.ToLower(l)
-		if strings.Contains(ll, "error") || strings.Contains(ll, "exception") || strings.Contains(ll, "warn") ||
-			strings.Contains(ll, "caused by") || strings.Contains(ll, "requires") || strings.Contains(ll, "missing") ||
-			strings.HasPrefix(strings.TrimSpace(l), "at ") || i >= len(lines)-60 {
-			keep = append(keep, l)
-		}
-	}
-	if len(keep) > 400 {
-		keep = keep[len(keep)-400:]
-	}
-	return strings.Join(keep, "\n")
 }
 
 // freshCrashReport — найновіший краш-репорт, якщо він свіжий.

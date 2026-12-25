@@ -188,7 +188,7 @@ func aliveFn(pid int) bool {
 	return b[i+2] != 'Z'
 }
 
-// головний сценарій багу.
+// Після перезапуску лаунчер знову читає консоль гри.
 func TestRestartLauncher_ReattachesToGameConsole(t *testing.T) {
 	gameDir := t.TempDir()
 
@@ -276,7 +276,7 @@ func TestRestartLauncher_ReattachesToGameConsole(t *testing.T) {
 	}
 }
 
-// Регресія: після виходу гри хвіст логу (краш-стек) не губиться.
+// Після виходу гри хвіст логу (краш-стек) не губиться.
 func TestAdoptProcess_DrainsTailOnExit(t *testing.T) {
 	gameDir := t.TempDir()
 	cmd := exec.Command("sh", "-c", `echo start; sleep 0.4; echo "#@!@# Game crashed! #@!@#"; echo "at net.minecraft.Foo"`)
@@ -312,7 +312,7 @@ func TestAdoptProcess_DrainsTailOnExit(t *testing.T) {
 	}
 }
 
-// Регресія живого запуску (не відновлення).
+// Живий запуск: лог читається з файлу, код виходу передається.
 func TestLiveLaunchPath_TailsFileAndReportsExitCode(t *testing.T) {
 	gameDir := t.TempDir()
 	cmd := exec.Command("sh", "-c", `echo hello; echo boom 1>&2; exit 3`)

@@ -384,6 +384,12 @@ func (a *App) finalizeShareIn(in *shareIn, m *share.Manifest) {
 	in.view.ResultID = resultID
 	in.mu.Unlock()
 	a.setShareInPhase(in, "done", "", "", false)
+	if m.Kind == share.KindBuild {
+		go func() {
+			defer crashguard.Recover("warnUnknownAfterShare")
+			a.warnUnknownAfterShare(resultID, in.view.From)
+		}()
+	}
 }
 
 func (a *App) installSharedBuild(in *shareIn, m *share.Manifest, files string) (string, error) {

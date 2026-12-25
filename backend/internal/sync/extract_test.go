@@ -43,7 +43,7 @@ func newRunnerForTest(installDir string) *Runner {
 	}
 }
 
-// TestExtractOverrideFolderRemovesZip — регресійний тест основного бага.
+// TestExtractOverrideFolderRemovesZip: після розпакування архів видаляється.
 func TestExtractOverrideFolderRemovesZip(t *testing.T) {
 	dir := t.TempDir()
 	zipPath := makeArchiveZips(t, dir, "configs/my-config.zip", map[string]string{
@@ -72,7 +72,7 @@ func TestExtractOverrideFolderRemovesZip(t *testing.T) {
 	}
 }
 
-// TestExtractOverrideFolderKeepsZipOnError — помилка розпаковки (битий zip) тепер лишає файл на диску.
+// TestExtractOverrideFolderKeepsZipOnError — помилка розпаковки (битий zip) лишає файл на диску.
 func TestExtractOverrideFolderKeepsZipOnError(t *testing.T) {
 	dir := t.TempDir()
 	archivesDir := filepath.Join(dir, ".override-archives")
@@ -99,7 +99,7 @@ func TestExtractOverrideFolderKeepsZipOnError(t *testing.T) {
 	}
 }
 
-// applyArchive розпаковує архів і.
+// applyArchive розпаковує архів і записує його файли в стан збірки.
 func applyArchive(t *testing.T, r *Runner, key string) {
 	t.Helper()
 	if err := r.extractOverrideFolder(Task{Kind: KindOverrideFolder, DestRelPath: "config", ManifestKey: key, IsArchive: true}); err != nil {
@@ -120,7 +120,7 @@ func readCfg(t *testing.T, dir, name string) string {
 	return string(b)
 }
 
-// TestExtractOverrideFolderMergeKeepsPlayerConfigs — регресія «оновив моди, конфіги скинулись за замовчуванням».
+// TestExtractOverrideFolderMergeKeepsPlayerConfigs: оновлення не скидає конфіги гравця.
 func TestExtractOverrideFolderMergeKeepsPlayerConfigs(t *testing.T) {
 	dir := t.TempDir()
 	r := newRunnerForTest(dir)
@@ -158,7 +158,7 @@ func TestExtractOverrideFolderMergeKeepsPlayerConfigs(t *testing.T) {
 	}
 }
 
-// TestExtractOverrideFolderLegacyStateKeepsForeignFiles — стан зі старої версії лаунчера (без Entries).
+// TestExtractOverrideFolderLegacyStateKeepsForeignFiles — стан без списку Entries: чужі файли лишаються.
 func TestExtractOverrideFolderLegacyStateKeepsForeignFiles(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "config"), 0755)
@@ -193,5 +193,28 @@ func TestExtractOverrideFolderResumeSameContent(t *testing.T) {
 	}
 	if _, err := os.Stat(zipPath); !os.IsNotExist(err) {
 		t.Errorf("архів мав бути прибраний")
+	}
+}
+
+// Ресурспак переїхав з архіву теки в окремий список: оновлення архіву не має його стерти.
+func TestExtractKeepsFilesListedSeparately(t *testing.T) {
+	dir := t.TempDir()
+	r := newRunnerForTest(dir)
+	r.State = &InstallState{Files: map[string]FileRecord{}}
+	task := Task{Kind: KindOverrideFolder, DestRelPath: "resourcepacks", ManifestKey: "rp.zip"}
+	makeArchiveZips(t, dir, "rp.zip", map[string]string{"a.zip": "a", "old.zip": "old", "own.zip": "own"})
+	if err := r.extractOverrideFolder(task); err != nil {
+		t.Fatal(err)
+	}
+	r.State.Files["rp.zip"] = FileRecord{Path: "rp.zip", LocalPath: "resourcepacks", Entries: r.appliedEntries["rp.zip"]}
+	r.listed = (&PackManifest{HashMods: []HashMod{{FileName: "a.zip", DestPath: "resourcepacks/a.zip"}}}).ListedPaths()
+	makeArchiveZips(t, dir, "rp.zip", map[string]string{"own.zip": "own"})
+	if err := r.extractOverrideFolder(task); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"a.zip": true, "own.zip": true, "old.zip": false} {
+		if _, err := os.Stat(filepath.Join(dir, "resourcepacks", name)); (err == nil) != want {
+			t.Errorf("%s: очікував наявність %v", name, want)
+		}
 	}
 }

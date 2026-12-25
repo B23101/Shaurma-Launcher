@@ -32,7 +32,7 @@ func TestGradlePathClassifier(t *testing.T) {
 	}
 }
 
-// TestGradlePathExtensionOverride -- регресійний тест на баг, який ламав встановлення NeoForge.
+// TestGradlePathExtensionOverride -- розширення після @ у координатах замінює .jar.
 func TestGradlePathExtensionOverride(t *testing.T) {
 	got := gradlePath("net.neoforged:neoform:25w14craftmine-20250401.222524@zip")
 	want := "net/neoforged/neoform/25w14craftmine-20250401.222524/neoform-25w14craftmine-20250401.222524.zip"
@@ -69,7 +69,7 @@ func TestLoaderVersionID(t *testing.T) {
 	}
 }
 
-// TestGradlePathHasExtension -- регресійний маркер (замінює попередню протилежну поведінку).
+// TestGradlePathHasExtension -- шлях завжди має розширення.
 func TestGradlePathHasExtension(t *testing.T) {
 	got := gradlePath("net.minecraftforge:installertools:1.4.1")
 	if !strings.HasSuffix(got, ".jar") {
@@ -77,7 +77,7 @@ func TestGradlePathHasExtension(t *testing.T) {
 	}
 }
 
-// TestExtractBundledJarsNonJarExtension -- регресійний тест.
+// TestExtractBundledJarsNonJarExtension -- з інсталятора беруться й файли не .jar.
 func TestExtractBundledJarsNonJarExtension(t *testing.T) {
 	tmpDir := t.TempDir()
 	inst := NewInstaller(tmpDir)

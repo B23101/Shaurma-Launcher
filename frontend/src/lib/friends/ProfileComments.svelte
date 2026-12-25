@@ -115,7 +115,7 @@
   })
   const headOf = (nick: string) => heads[nick.toLowerCase()] ?? ''
 
-  // Автор клікабельний, якщо це не власник цього профілю і не я сам: у чужому профілі canDelete=true лише для мого коментаря, у.
+  // У чужому профілі canDelete=true лише для мого коментаря — так впізнаємо себе. Автора профілю повторно не відкриваємо.
   const isMine = (c: { canDelete: boolean }) => !isOwner && c.canDelete
   const canOpen = (c: { authorId: string; canDelete: boolean }) =>
     !!c.authorId && c.authorId !== profileId && (isMine(c) ? !!onopenself : !!onopen)

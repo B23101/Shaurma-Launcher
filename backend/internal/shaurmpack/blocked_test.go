@@ -177,7 +177,7 @@ func TestBlockedCurseForgeGoesBundled(t *testing.T) {
 	}
 }
 
-// TestBlockedCurseForgeInconsistentManifest — страховий сценарій.
+// TestBlockedCurseForgeInconsistentManifest: заблокований мод імпортується навіть із неповними даними про каталог.
 func TestBlockedCurseForgeInconsistentManifest(t *testing.T) {
 	gameDir := t.TempDir()
 	modsDir := filepath.Join(gameDir, "mods")

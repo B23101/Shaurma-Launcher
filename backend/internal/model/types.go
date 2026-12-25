@@ -211,6 +211,15 @@ type Settings struct {
 	TempModsDeleteByDefault bool `json:"tempModsDeleteByDefault"`
 
 	ShowRamWarnings       bool `json:"showRamWarnings"`
+	WarnUnknownFiles      bool `json:"warnUnknownFiles"`
+
+	// Пісочниця для гри: never | unknown | always і що їй дозволено.
+	SandboxMode      string `json:"sandboxMode"`
+	SandboxNetwork   bool   `json:"sandboxNetwork"`
+	SandboxDownloads bool   `json:"sandboxDownloads"`
+	SandboxDocuments bool   `json:"sandboxDocuments"`
+	SandboxFolders   string `json:"sandboxFolders,omitempty"`
+
 	ShowServerWarnings    bool `json:"showServerWarnings"`
 	ServerWarnIgnoreRAM   bool `json:"serverWarnIgnoreRam"`
 	ServerWarnIgnoreJava  bool `json:"serverWarnIgnoreJava"`
@@ -302,7 +311,7 @@ type MinecraftDefaults struct {
 	DarkMojangStudiosBackground bool    `json:"darkMojangStudiosBackground"`
 }
 
-// DefaultMinecraftDefaults повертає значення «за замовчуванням» для налаштувань гри (як у старого лаунчера).
+// DefaultMinecraftDefaults повертає значення «за замовчуванням» для налаштувань гри.
 func DefaultMinecraftDefaults() MinecraftDefaults {
 	return MinecraftDefaults{
 		Enabled:                     false,
@@ -576,6 +585,10 @@ type InstanceConfig struct {
 	SkinSystemOverride    string `json:"skinSystemOverride,omitempty"`
 	ContentInstallChannel string `json:"contentInstallChannel,omitempty"`
 
+	SandboxModeOverride    string `json:"sandboxModeOverride,omitempty"`
+	SandboxNetworkOverride *bool  `json:"sandboxNetworkOverride,omitempty"`
+	SandboxFoldersOverride string `json:"sandboxFoldersOverride,omitempty"`
+
 	PinnedServerIPs  []string `json:"pinnedServerIps,omitempty"`
 	OfficialServerIP string   `json:"officialServerIp,omitempty"`
 
@@ -673,6 +686,7 @@ type ModEntry struct {
 	SourceKind     string   `json:"sourceKind,omitempty"`
 	SourcePath     string   `json:"sourcePath,omitempty"`
 	SourceMissing  bool     `json:"sourceMissing,omitempty"`
+	InheritedFrom  string   `json:"inheritedFrom,omitempty"` // мод приходить від батьківського варіанта
 	Status         string   `json:"status,omitempty"`
 	IsDuplicate    bool     `json:"isDuplicate"`
 	Error          string   `json:"error,omitempty"`

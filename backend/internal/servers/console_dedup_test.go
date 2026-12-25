@@ -2,7 +2,7 @@ package servers
 
 import "testing"
 
-// Регресія.
+// Рядок встановлення потрапляє в консоль один раз.
 func TestNotifyInstallLineStoredOnce(t *testing.T) {
 	m := NewManager()
 	m.NotifyInstallLine("srv-1", "[SYSTEM] Сервер: stopped (PID: 38020)")

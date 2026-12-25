@@ -47,7 +47,7 @@ type CFResolvedFile struct {
 	IconURL   string
 }
 
-// cfFilterOut — символи, що ігноруються при обчисленні fingerprint (Prism: tab, newline, CR, space).
+// cfFilterOut — символи, що ігноруються при обчисленні fingerprint (tab, newline, CR, space).
 func cfFilterOut(c byte) bool {
 	return c == 9 || c == 10 || c == 13 || c == 32
 }

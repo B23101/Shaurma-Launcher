@@ -217,7 +217,7 @@ func (a *App) RetryChatMessage(peerAccountID, text, clientMessageID string) (str
 	return a.socialService().SendChatMessageWithID(peerAccountID, text, clientMessageID)
 }
 
-// SendChatMessageReply — повідомлення-відповідь на конкретне повідомлення (як у Telegram).
+// SendChatMessageReply — повідомлення-відповідь на конкретне повідомлення.
 func (a *App) SendChatMessageReply(peerAccountID, text string, replyToID int64) (string, error) {
 	a.startSocialIfLoggedIn()
 	return a.socialService().SendChatMessageReply(peerAccountID, text, replyToID)

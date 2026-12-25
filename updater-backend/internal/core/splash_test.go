@@ -37,7 +37,7 @@ func TestHold_QuickSkipsPause(t *testing.T) {
 	}
 }
 
-// TestHold_NormalKeepsPause — звичайний старт (без ярлика) поводиться як раніше.
+// TestHold_NormalKeepsPause — звичайний старт (без ярлика) витримує паузу.
 func TestHold_NormalKeepsPause(t *testing.T) {
 	cb := Callbacks{}
 	began := time.Now()

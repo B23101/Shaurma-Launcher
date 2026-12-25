@@ -233,7 +233,7 @@ func (c *Client) FetchPeerKeyHistory(accountID string) ([]PublicKey, error) {
 	return out, nil
 }
 
-// ErrKeyNotFound — у друга ще немає опублікованого ключа E2E.
+// ErrKeyNotFound — у друга ще немає опублікованого ключа чату.
 var ErrKeyNotFound = errors.New("social:key_not_found")
 
 // splitChatID перевіряє, що chatId — рівно "A_B" з двома валідними accountId.
@@ -320,7 +320,7 @@ type ReactionsEvent struct {
 	Action    string     `json:"action"`
 }
 
-// ServerInviteEvent — вхідне запрошення «Зайти на сервер» (структуроване, не шифрується — план 1.3.3).
+// ServerInviteEvent — вхідне запрошення «Зайти на сервер» (структуроване).
 type ServerInviteEvent struct {
 	ChatID     string `json:"chatId"`
 	From       string `json:"from"`

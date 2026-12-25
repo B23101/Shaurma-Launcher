@@ -23,6 +23,11 @@ type Component struct {
 	ExtractTo string `json:"extractTo,omitempty"`
 }
 
+// CacheName — ім'я файлу компонента в теці завантажень: за хешем, тож різні версії не плутаються.
+func (c Component) CacheName() string {
+	return strings.ToLower(c.SHA256) + "-" + filepath.Base(filepath.FromSlash(c.Path))
+}
+
 type UpdateProof struct {
 	Format    int    `json:"format,omitempty"`
 	Payload   []byte `json:"payload"`

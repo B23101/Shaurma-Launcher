@@ -220,6 +220,9 @@ func (a *App) installCurseForgeBrowserDependencies(targetID, destDir, projectID,
 				errs = append(errs, fmt.Errorf("CurseForge dependency %s: %w", depID, err))
 				continue
 			}
+			if a.dropIfPresent(destDir, name) {
+				continue
+			}
 			installed = append(installed, name)
 			walk(depID, v.ID)
 		}

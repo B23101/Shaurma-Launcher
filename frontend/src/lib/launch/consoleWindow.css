@@ -1,0 +1,39 @@
+/* Спільний вигляд консолей гри й сервера: ті самі поверхні, шапка й кнопки, що в головному вікні. */
+.cw-head {
+  display: flex; align-items: center; gap: 12px; flex: none; position: relative; z-index: 10;
+  height: 72px; padding: 0 18px 0 20px;
+  background: var(--bg-card); border-bottom: 1px solid var(--border);
+  user-select: none; -webkit-user-select: none; --wails-draggable: drag;
+}
+.cw-head button, .cw-head [role="button"] { --wails-draggable: no-drag; }
+.cw-ic {
+  width: 40px; height: 40px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 11px;
+  font-size: 20px; color: var(--pcol, var(--orange)); background: color-mix(in srgb, var(--pcol, var(--orange)) 14%, transparent);
+}
+.cw-ic.has-img { background: transparent; }
+.cw-ic img { width: 100%; height: 100%; object-fit: cover; }
+.cw-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.cw-name { display: flex; align-items: center; gap: 9px; min-width: 0; font: 700 16px/1.2 var(--font-ui); color: var(--text); white-space: nowrap; }
+.cw-name > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.cw-sub { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; font-size: 12px; color: var(--text-mute); white-space: nowrap; }
+.cw-sub > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-height: 760px) { .cw-head { height: 60px; } .cw-ic { width: 34px; height: 34px; } }
+
+.cw-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: none; padding: 12px 18px; }
+.cw-seg { display: flex; gap: 2px; height: 36px; box-sizing: border-box; padding: 3px; border-radius: 12px; background: var(--bg-input); border: 1px solid var(--border); }
+.cw-chip { display: flex; align-items: center; gap: 6px; padding: 0 13px; border: 0; border-radius: 9px; background: transparent; color: var(--text-mute); font: 700 12px var(--font-ui); cursor: pointer; transition: background .15s, color .15s; }
+.cw-chip:hover { color: var(--text); background: var(--hover); }
+.cw-chip.active { color: var(--orange); background: rgba(var(--orange-rgb), .15); }
+.cw-chip.warn.active { color: var(--yellow); background: color-mix(in srgb, var(--yellow) 15%, transparent); }
+.cw-chip.err.active { color: var(--red); background: color-mix(in srgb, var(--red) 15%, transparent); }
+.cw-chip small { font: 600 var(--fs-min) var(--font-mono); opacity: .8; }
+.cw-search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 150px; max-width: 340px; height: 36px; box-sizing: border-box; padding: 0 12px; border-radius: 12px; background: var(--bg-input); border: 1px solid var(--border); transition: border-color .15s, box-shadow .15s; }
+.cw-search:focus-within { border-color: rgba(var(--orange-rgb), .55); box-shadow: 0 0 0 3px rgba(var(--orange-rgb), .12); }
+.cw-search > i { font-size: 15px; color: var(--text-mute); }
+.cw-search input { width: 100%; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: 500 12.5px var(--font-ui); }
+.cw-search input::placeholder { color: var(--text-dim); }
+.cw-search button { display: grid; place-items: center; padding: 2px; border: 0; background: none; color: var(--text-mute); font-size: 14px; cursor: pointer; }
+.cw-search button:hover { color: var(--text); }
+.cw-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+.standalone > .cw-tools ~ .paged-wrap { margin: 0 14px 12px; }

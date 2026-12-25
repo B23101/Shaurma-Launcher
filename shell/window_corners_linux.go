@@ -32,7 +32,7 @@ import (
 var roundedCornersOnce sync.Once
 
 // prepareRoundedCorners — один раз дозволяє безрамковим вікнам мати прозорі кути.
-// Сам радіус задає сторінка (frontend/src/lib/ui/linuxCorners.ts).
+// Сам радіус задає сторінка (frontend/src/lib/ui/windowCorners.ts).
 func prepareRoundedCorners() {
 	roundedCornersOnce.Do(func() {
 		application.InvokeAsync(func() { C.shaurma_clear_frameless_background() })

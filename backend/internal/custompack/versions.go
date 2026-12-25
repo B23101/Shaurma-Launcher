@@ -170,7 +170,7 @@ func (p *VersionsProvider) GetFabricLoaderVersions(mcVersion string) ([]LoaderVe
 			Stable:  r.Loader.Stable,
 		})
 	}
-	prismSortAndRecommend(out)
+	sortAndRecommend(out)
 	p.storeLoader(LoaderFabric, mcVersion, out)
 	return out, nil
 }
@@ -198,7 +198,7 @@ func (p *VersionsProvider) GetQuiltLoaderVersions(mcVersion string) ([]LoaderVer
 	for _, r := range raw {
 		out = append(out, LoaderVersionEntry{Version: r.Loader.Version, Stable: true})
 	}
-	prismSortAndRecommend(out)
+	sortAndRecommend(out)
 	p.storeLoader(LoaderQuilt, mcVersion, out)
 	return out, nil
 }
@@ -220,21 +220,21 @@ func (p *VersionsProvider) GetForgeLoaderVersions(mcVersion string) ([]LoaderVer
 
 	list, err := p.prism.Index(prismmeta.UIDForge)
 	if err == nil {
-		out := prismEntriesToLoaderVersions(prismmeta.FilterByMinecraft(list, mcVersion))
+		out := indexToLoaderVersions(prismmeta.FilterByMinecraft(list, mcVersion))
 		p.storeLoader(LoaderForge, mcVersion, out)
 		return out, nil
 	}
-	prismErr := err
+	metaErr := err
 
 	out, mavenErr := p.getForgeLoaderVersionsMaven(mcVersion)
 	if mavenErr != nil {
-		return nil, fmt.Errorf("Forge: Prism-meta: %v; Maven: %v", prismErr, mavenErr)
+		return nil, fmt.Errorf("Forge: мета-сервер: %v; Maven: %v", metaErr, mavenErr)
 	}
 	p.storeLoader(LoaderForge, mcVersion, out)
 	return out, nil
 }
 
-// getForgeLoaderVersionsMaven — колишній шлях через maven-metadata.xml Forge.
+// getForgeLoaderVersionsMaven — запасний шлях: версії Forge з maven-metadata.xml.
 func (p *VersionsProvider) getForgeLoaderVersionsMaven(mcVersion string) ([]LoaderVersionEntry, error) {
 	data, err := p.get("https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml")
 	if err != nil {
@@ -256,11 +256,11 @@ func (p *VersionsProvider) getForgeLoaderVersionsMaven(mcVersion string) ([]Load
 		}
 		out = append(out, LoaderVersionEntry{Version: forgeVer, Stable: true})
 	}
-	prismSortAndRecommend(out)
+	sortAndRecommend(out)
 	return out, nil
 }
 
-// GetNeoForgeLoaderVersions повертає версії NeoForge для вказаної версії Minecraft з мета-сервера Prism.
+// GetNeoForgeLoaderVersions повертає версії NeoForge для вказаної версії Minecraft з мета-сервера.
 func (p *VersionsProvider) GetNeoForgeLoaderVersions(mcVersion string) ([]LoaderVersionEntry, error) {
 	if cached, ok := p.cachedLoader(LoaderNeoForge, mcVersion); ok {
 		return cached, nil
@@ -269,21 +269,21 @@ func (p *VersionsProvider) GetNeoForgeLoaderVersions(mcVersion string) ([]Loader
 
 	list, err := p.prism.Index(prismmeta.UIDNeoForge)
 	if err == nil {
-		out := prismEntriesToLoaderVersions(prismmeta.FilterByMinecraft(list, mcVersion))
+		out := indexToLoaderVersions(prismmeta.FilterByMinecraft(list, mcVersion))
 		p.storeLoader(LoaderNeoForge, mcVersion, out)
 		return out, nil
 	}
-	prismErr := err
+	metaErr := err
 
 	out, mavenErr := p.getNeoForgeLoaderVersionsMaven(mcVersion)
 	if mavenErr != nil {
-		return nil, fmt.Errorf("NeoForge: Prism-meta: %v; Maven: %v", prismErr, mavenErr)
+		return nil, fmt.Errorf("NeoForge: мета-сервер: %v; Maven: %v", metaErr, mavenErr)
 	}
 	p.storeLoader(LoaderNeoForge, mcVersion, out)
 	return out, nil
 }
 
-// getNeoForgeLoaderVersionsMaven — колишній шлях через maven-metadata.xml NeoForge.
+// getNeoForgeLoaderVersionsMaven — запасний шлях: версії NeoForge з maven-metadata.xml.
 func (p *VersionsProvider) getNeoForgeLoaderVersionsMaven(mcVersion string) ([]LoaderVersionEntry, error) {
 	mcVersion = strings.TrimSpace(mcVersion)
 	legacy := mcVersion == "1.20.1"
@@ -318,12 +318,12 @@ func (p *VersionsProvider) getNeoForgeLoaderVersionsMaven(mcVersion string) ([]L
 		}
 		out = append(out, LoaderVersionEntry{Version: ver, Stable: true})
 	}
-	prismSortAndRecommend(out)
+	sortAndRecommend(out)
 	return out, nil
 }
 
-// prismEntriesToLoaderVersions конвертує відсортований список Prism-meta у LoaderVersionEntry.
-func prismEntriesToLoaderVersions(entries []prismmeta.IndexEntry) []LoaderVersionEntry {
+// indexToLoaderVersions конвертує відсортований список мета-сервера у LoaderVersionEntry.
+func indexToLoaderVersions(entries []prismmeta.IndexEntry) []LoaderVersionEntry {
 	out := make([]LoaderVersionEntry, 0, len(entries))
 	for _, e := range entries {
 		out = append(out, LoaderVersionEntry{
@@ -338,8 +338,8 @@ func prismEntriesToLoaderVersions(entries []prismmeta.IndexEntry) []LoaderVersio
 	return out
 }
 
-// prismSortAndRecommend — порт логіки Prism для списку версій лоадера:.
-func prismSortAndRecommend(list []LoaderVersionEntry) {
+// sortAndRecommend сортує версії лоадера від найновішої й позначає рекомендовану.
+func sortAndRecommend(list []LoaderVersionEntry) {
 	sort.SliceStable(list, func(i, j int) bool {
 		return versions.Compare(list[i].Version, list[j].Version) > 0
 	})
@@ -349,7 +349,7 @@ func prismSortAndRecommend(list []LoaderVersionEntry) {
 	}
 }
 
-// pickRecommendedLoaderVersion — порт Prism getBetterVersion().
+// pickRecommendedLoaderVersion — найновіша стабільна версія, а без стабільних просто найновіша.
 func pickRecommendedLoaderVersion(list []LoaderVersionEntry) string {
 	best := ""
 	bestStable := false

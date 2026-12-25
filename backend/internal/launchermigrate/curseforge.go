@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// cfInstanceFile — файл опису збірки в теці інстансу CurseForge App.
+// cfInstanceFile — файл опису збірки у її теці.
 const cfInstanceFile = "minecraftinstance.json"
 
 // cfInstanceJSON — потрібні поля minecraftinstance.json. Решта (список модів, маніфест) не потрібна:
@@ -136,7 +136,7 @@ func scanCFInstancesDir(root string) []Pack {
 
 var cfInstancesPathRE = regexp.MustCompile(`"((?:[A-Za-z]:)?[\\/][^"]*?[Ii]nstances)"`)
 
-// cfInstanceRoots — де CurseForge App тримає збірки: стандартні теки, змінна середовища та
+// cfInstanceRoots — теки зі збірками: стандартні теки, змінна середовища та
 // нестандартна тека, яку гравець міг вказати в налаштуваннях програми (шукається у її файлах конфігу).
 func cfInstanceRoots() []string {
 	var roots []string
@@ -223,7 +223,7 @@ func uniqueExistingDirs(in []string) []string {
 	return out
 }
 
-// scanCurseForge сканує збірки CurseForge App у стандартних (і налаштованих гравцем) теках.
+// scanCurseForge сканує збірки у стандартних (і налаштованих гравцем) теках.
 func scanCurseForge() Launcher {
 	l := Launcher{Kind: LauncherCurseForge, Name: "CurseForge", Packs: []Pack{}}
 	roots := cfInstanceRoots()
@@ -271,46 +271,37 @@ func ScanFolder(dir string) Launcher {
 	return l
 }
 
-// MergeFolder додає до результату сканування збірки CurseForge з теки, яку вибрав гравець.
+// MergeFolder додає до результату сканування збірки з теки, яку вибрав гравець; формат визначається за її файлами.
 // Збірки, що вже знайдені стандартним скануванням (та сама тека гри), не дублюються.
 func MergeFolder(res *ScanResult, dir string) {
-	extra := ScanFolder(dir)
-	var cf *Launcher
-	for i := range res.Launchers {
-		if res.Launchers[i].Kind == LauncherCurseForge {
-			cf = &res.Launchers[i]
-			break
+	mmcOne := func(d string) (Pack, bool) { return readMMCInstance(LauncherMultiMC, filepath.Dir(filepath.Dir(d)), d) }
+	mmcMany := func(d string) []Pack { return scanMMCInstances(LauncherMultiMC, filepath.Dir(d), d) }
+	found := []Launcher{
+		ScanFolder(dir),
+		scanFolderFor(LauncherMultiMC, "MultiMC", dir, mmcOne, mmcMany, mmcInstancesDir(dir, "multimc.cfg")),
+		scanFolderFor(LauncherGDLauncher, "GDLauncher", dir, readGDLInstance, scanGDLInstances,
+			filepath.Join(dir, "instances"), filepath.Join(dir, "data", "instances")),
+	}
+	for _, extra := range found {
+		at := -1
+		for i := range res.Launchers {
+			if res.Launchers[i].Kind == extra.Kind {
+				at = i
+				break
+			}
 		}
-	}
-	if cf == nil {
-		res.Launchers = append(res.Launchers, Launcher{Kind: LauncherCurseForge, Name: "CurseForge", Packs: []Pack{}})
-		cf = &res.Launchers[len(res.Launchers)-1]
-	}
-	if !extra.Found {
-		return
-	}
-	if !cf.Found {
-		cf.Found = true
-		cf.DataDir = dir
-	}
-	ids := map[string]bool{}
-	dirs := map[string]bool{}
-	for _, p := range cf.Packs {
-		ids[p.ID] = true
-		dirs[strings.ToLower(filepath.Clean(p.GameDir))] = true
-	}
-	for _, p := range extra.Packs {
-		key := strings.ToLower(filepath.Clean(p.GameDir))
-		if dirs[key] {
+		if at < 0 {
+			res.Launchers = append(res.Launchers, Launcher{Kind: extra.Kind, Name: extra.Name, Packs: []Pack{}})
+			at = len(res.Launchers) - 1
+		}
+		if !extra.Found {
 			continue
 		}
-		dirs[key] = true
-		base := p.ID
-		for n := 2; ids[p.ID]; n++ { // однакові назви тек у різних місцях
-			p.ID = base + "~" + strconv.Itoa(n)
+		l := &res.Launchers[at]
+		if !l.Found {
+			l.Found, l.DataDir = true, dir
 		}
-		ids[p.ID] = true
-		cf.Packs = append(cf.Packs, p)
+		addPacks(l, extra.Packs)
 	}
 	res.FoundLaunchers = 0
 	for _, l := range res.Launchers {
@@ -318,4 +309,13 @@ func MergeFolder(res *ScanResult, dir string) {
 			res.FoundLaunchers++
 		}
 	}
+}
+
+// uniquePackID розводить однакові назви тек у різних місцях.
+func uniquePackID(id string, taken map[string]bool) string {
+	base := id
+	for n := 2; taken[id]; n++ {
+		id = base + "~" + strconv.Itoa(n)
+	}
+	return id
 }

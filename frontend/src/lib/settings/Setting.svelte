@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { placeFixed } from '../ui/dropdown'
   import NumberInput from '../ui/NumberInput.svelte'
   import { tip as launcherTip } from '../friends/tooltip'
 
@@ -85,20 +86,13 @@
     if (!open || !menuEl || !rootEl) return
     const el = menuEl, root = rootEl
     document.body.appendChild(el)
-    const place = () => {
-      const r = root.getBoundingClientRect()
-      const w = Math.max(r.width, 190)
-      const below = window.innerHeight - r.bottom
-      el.style.position = 'fixed'
-      el.style.minWidth = `${w}px`
-      el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`
-      if (below < 220 && r.top > below) { el.style.top = 'auto'; el.style.bottom = `${window.innerHeight - r.top + 4}px` }
-      else { el.style.bottom = 'auto'; el.style.top = `${r.bottom + 4}px` }
-    }
+    const place = (e?: Event) => { if (e?.target !== el) placeFixed(el, root) }
     place()
+    const mo = new MutationObserver(() => place())
+    mo.observe(el, { childList: true })
     window.addEventListener('resize', place)
     window.addEventListener('scroll', place, true)
-    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); el.remove() }
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); mo.disconnect(); el.remove() }
   })
   function pick(o: SettingOption) { open = false; onchange(o.value) }
 </script>

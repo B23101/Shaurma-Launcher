@@ -260,7 +260,7 @@
 
   $effect(() => { viewer?.playAnimation(anim) })
 
-  // Плащ Шаурми пресету: data URL, null (система Шаурми, без плаща) або undefined (не система Шаурми — беремо Mojang-плащ пресету як раніше).
+  // Плащ Шаурми пресету: data URL, null (система Шаурми, без плаща) або undefined (не система Шаурми — беремо Mojang-плащ пресету).
   function presetShaurmaCape(p: SkinPreset): string | null | undefined {
     const sc = shaurmaCapes
     if (!sc) return undefined
@@ -314,7 +314,7 @@
     }
   })
 
-  // Обрізка передньої панелі плаща — ТА сама логіка, що й у старому коді (обов'язково НЕ чіпаємо; це «картка плаща» за ТЗ).
+  // Вирізає передню панель плаща для картки.
   function cropCapeFront(dataUrl: string): Promise<string> {
     return new Promise((resolve, reject) => {
       const img = new Image()
@@ -612,7 +612,7 @@
     return presets.find((p) => p.id === selectedPresetId)
   }
 
-  // Клік по картці пресета = лише вибір (як у Modrinth App): виділяємо пресет у 3D-сцені й показуємо кнопку «Застосувати», якщо він.
+  // Клік по картці пресета = лише вибір: виділяємо пресет у 3D-сцені й показуємо кнопку «Застосувати», якщо він.
   function selectPreset(id: string) {
     if (applying) return
     selectedPresetId = id

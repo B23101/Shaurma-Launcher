@@ -122,6 +122,10 @@ func (a *App) aiPackHasAIClient(packID string) bool {
 // aiToolHuman — людська назва дії для UI (бокова панель, кнопка «Грати», накладка).
 var aiToolHuman = map[string]string{
 	"delete_mod": "Видалення мода", "delete_content": "Видалення контенту",
+	"make_world_copy": "Копія світу", "restore_world_copy": "Відновлення світу", "set_world_autobackup": "Автокопії світу",
+	"set_world_settings": "Параметри світу", "set_world_player": "Дані гравця", "replace_world_blocks": "Заміна блоків", "undo_world_edit": "Скасування правки світу",
+	"create_variant": "Створення варіанта", "sync_variant": "Оновлення варіанта", "set_inherited_mod": "Успадкований мод", "set_variant_rule": "Правила варіанта",
+	"enable_build_sandbox": "Пісочниця",
 	"install_content": "Встановлення мода", "install_mod_version": "Оновлення мода", "toggle_mod": "Перемикання мода",
 	"update_mods": "Оновлення модів", "install_suggested_mod": "Додавання залежності", "restore_mod_backup": "Відкат мода",
 	"migrate_mods": "Перенесення модів", "update_pack_from_source": "Оновлення модпаку", "install_content_version": "Оновлення контенту",

@@ -6,7 +6,7 @@ import (
 	"sync"
 )
 
-// MaxConcurrentRooms — жорсткий хард-ліміт.
+// MaxConcurrentRooms — скільки кімнат гість тримає відкритими одночасно.
 const MaxConcurrentRooms = 3
 
 // ipPoolBase — з цієї адреси починається видача.

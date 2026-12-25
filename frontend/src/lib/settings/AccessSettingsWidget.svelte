@@ -113,6 +113,7 @@
   class:dragging
   role="region"
   aria-label={tr.title}
+  data-file-drop-target="access"
   ondragover={(e) => { e.preventDefault(); dragging = true }}
   ondragleave={() => (dragging = false)}
   ondrop={onDrop}

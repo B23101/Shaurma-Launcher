@@ -340,7 +340,7 @@ func TestSyncOfficialServer(t *testing.T) {
 	}
 }
 
-// TestOfficialServerHiddenByQuickPlay — регресія «сервер є в лаунчері, а в грі немає».
+// TestOfficialServerHiddenByQuickPlay — прихований запис офіційного сервера стає видимим без дубліката.
 func TestOfficialServerHiddenByQuickPlay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "servers.dat")
 	const ip = "snipers.example.org"

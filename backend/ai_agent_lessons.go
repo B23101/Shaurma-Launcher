@@ -132,7 +132,7 @@ func (a *App) aiLessonList() []aiLesson {
 	return append([]aiLesson(nil), aiLessons.list...)
 }
 
-var aiPlaybookOrder = []string{"start", "build", "quality", "moderation", "launch_test", "balance", "servers", "safety"}
+var aiPlaybookOrder = []string{"start", "build", "quality", "moderation", "launch_test", "balance", "servers", "worlds", "variants", "safety"}
 
 // aiPlaybook — розділи інструкції (topic → текст).
 var aiPlaybook = map[string]string{
@@ -172,6 +172,13 @@ var aiPlaybook = map[string]string{
 		"Після запуску дивіться game_status: FPS < 40 або heap майже повний — зменшуйте збірку/ставте RAM (set_build_ram), а не додавайте ще.",
 	"servers": "Сервер для збірки: create_server_for_build (клієнтські моди відсікаються), start_server, wait_for_server_console «Done», " +
 		"далі start_world_test зі server=127.0.0.1:порт. Упав — read_server_crash і toggle_server_content винуватця. Лише локальні адреси.",
+	"worlds": "Світи: list_worlds → get_world_settings / list_world_players → get_world_inventory. view_world_map повертає картинку ділянки згори, find_world_block — де стоїть блок. " +
+		"Прибрали мод — перевірте scan_world_blocks(only_missing=true) і попередьте користувача ДО запуску: блоки без мода зникнуть, щойно світ відкриють. " +
+		"Зміни (set_world_settings, set_world_player, replace_world_blocks) потребують окремого дозволу «Зміни у світах» і закритого світу; копія робиться сама, скасування — list_world_edits → undo_world_edit. " +
+		"restore_world_copy створює новий світ поруч і чинного не чіпає.",
+	"variants": "Варіант — окремий набір модів, налаштувань і світів у тій самій збірці. Щоб перевірити ідею, не чіпаючи збірку, беріть create_variant замість duplicate_build: спільні файли не займають місця двічі. " +
+		"list_variants показує дерево й незгоди, set_variant_rule (спершу dry_run) — що брати від основи, set_inherited_mod — вимкнути чи зробити своїм один мод, sync_variant — оновити з основи. " +
+		"Моди основи міняйте лише на прохання: зміна дійде до всіх варіантів.",
 	"safety": "Захист даних: збірки/сервери користувача спершу дублюйте (duplicate_build/duplicate_server) або спитайте «поточну чи копію?». " +
 		"Керування грою (game_*) — лише під акаунтом ШІ і лише локально; питайте дозвіл, якщо інструмент так вимагає. Контент збірки видаляйте через delete_mod/delete_content, коли остаточно відмовились від нього; вимикання залишайте для тимчасових тестів. Цілком видаляти можна тільки власні збірки. " +
 		"Уроки (add_lesson) — підказки, вони не скасовують запитів на підтвердження і не змінюють права.",
@@ -181,7 +188,7 @@ func init() {
 	regTool(aiTool{
 		name: "get_instructions",
 		desc: "ПОЧНІТЬ ЗВІДСИ: правильні кроки роботи з лаунчером (створення збірки, тест запуску з читанням помилок Forge, баланс/оптимізація, сервери, безпека) + уроки, які ШІ записали раніше. " +
-			"topic: start | build | quality | moderation | launch_test | balance | servers | safety | lessons (порожній — усе).",
+			"topic: start | build | quality | moderation | launch_test | balance | servers | worlds | variants | safety | lessons (порожній — усе).",
 		props: map[string]string{"topic": "розділ інструкції (необов'язково)"},
 		run: func(a *App, g argMap) (any, error) {
 			topic := strings.TrimSpace(g.str("topic"))

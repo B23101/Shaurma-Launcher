@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { tick, untrack } from 'svelte'
   import IdleCountdown from './components/IdleCountdown.svelte'
   import { tip as launcherTip } from '../friends/tooltip'
@@ -18,7 +19,10 @@
   import ServerConsoleTab from './tabs/ServerConsoleTab.svelte'
   import ServerContentTab from './tabs/ServerContentTab.svelte'
   import ServerProxyTab from './tabs/ServerProxyTab.svelte'
+  import { netUi, type NetSection } from './network/networkStore.svelte'
+  import { takeTabReturn, rememberTab } from './tabReturn'
   import ServerWorldsTabPanel from './tabs/ServerWorldsTabPanel.svelte'
+  import { takeWorldReturn } from '../worlds/worldStore.svelte'
   import ServerNetworkTabPanel from './tabs/ServerNetworkTabPanel.svelte'
   import ServerSettingsTab from './tabs/ServerSettingsTab.svelte'
   import RemoteAccessPanel from './components/RemoteAccessPanel.svelte'
@@ -43,7 +47,7 @@
     serverId?: string
     onBack?: () => void
     autoStart?: boolean
-    onSearchOnline?: ((serverId: string, kind: 'mods' | 'plugins') => void) | null
+    onSearchOnline?: ((serverId: string, kind: 'mods' | 'plugins', text?: string) => void) | null
     onOpenModPage?: ((source: string, projectId: string) => void) | null
     canShare?: boolean
     onOpenServer?: ((id: string) => void) | null
@@ -67,8 +71,10 @@
   let loading = $state(true)
   let ipBarKey = $state(0)
   type TabId = 'proxy' | 'console' | 'players' | 'mods' | 'plugins' | 'worlds' | 'network' | 'appearance' | 'access' | 'settings' | 'files'
-  let tab = $state<TabId>('console')
+  let tab = $state<TabId>(takeWorldReturn(untrack(() => serverId)) ? 'worlds' : takeTabReturn(untrack(() => serverId)) as TabId || 'console')
   let actionBusy = $state(false)
+  // Зі сторінки мода «Назад» веде на ту саму вкладку сервера.
+  const openModPage = $derived(onOpenModPage ? (source: string, projectId: string) => { rememberTab(serverId, tab); onOpenModPage?.(source, projectId) } : null)
   let view = $state<'main' | 'properties'>('main')
 
   async function loadServer() {
@@ -284,7 +290,7 @@
   }
 
   // «Де тут змінюється порт / пам'ять / хто з друзів має доступ?» — один рядок пошуку шукає по всіх розділах сервера і по ключах.
-  type Hit = { id: string; section: TabId | 'properties'; key: string; icon: string; name: string; path: string; terms: string }
+  type Hit = { id: string; section: TabId | 'properties'; key: string; icon: string; name: string; path: string; terms: string; net?: NetSection }
   const hit = (section: TabId | 'properties', key: string, icon: string, name: string, extra = ''): Hit => {
     const path = navGroups.flatMap(g => g.items).find(i => i.id === section)?.label ?? ''
     return { id: `${section}:${key}`, section, key, icon, name, path, terms: `${name} ${path} ${extra}`.toLowerCase() }
@@ -311,6 +317,19 @@
       hit('files', '', 'ti-files', t('servers.tabs.files'), 'files configs файли конфіги'),
     ]
     if (!isVelocity) out.push(hit('settings', 'port', 'ti-plug', t('servers.settings.port'), 'port порт 25565'))
+    if (isVelocity) {
+      const net = (section: NetSection, key: string, icon: string, name: string, extra: string) =>
+        out.push({ ...hit('proxy', key, icon, name, extra), net: section })
+      net('settings', 'port', 'ti-plug', t('proxy.port'), 'port bind порт')
+      net('settings', 'motd', 'ti-message-2', t('proxy.motd'), 'motd опис description')
+      net('settings', 'onlineMode', 'ti-lock', t('proxy.k.onlineMode'), 'online-mode offline офлайн ліцензія')
+      net('settings', 'forwarding', 'ti-id', t('proxy.forwarding'), 'player-info-forwarding-mode modern bungeecord uuid')
+      net('settings', 'guard', 'ti-shield-half', t('proxy.g.guard'), 'packet-limiter rate limit login-ratelimit спам захист')
+      net('settings', 'failoverOnUnexpectedDisconnect', 'ti-route', t('proxy.k.failoverOnUnexpectedDisconnect'), 'failover fallback')
+      net('routing', 'try', 'ti-door-enter', t('proxy.entry'), 'try lobby hub лобі вхід fallback')
+      net('routing', 'hosts', 'ti-world-www', t('proxy.hosts'), 'forced-hosts domain dns srv домен')
+      net('players', '', 'ti-users', t('proxy.sendAll'), 'send alert broadcast оголошення перевести')
+    }
     if (hasWorlds) out.push(hit('worlds', '', 'ti-world', t('servers.tabs.worlds'), 'world backup світ бекап резервна копія'))
     if (hasMods) out.push(hit('mods', '', 'ti-puzzle', t('servers.tabs.mods'), 'mods моди'))
     if (hasPlugins) out.push(hit('plugins', '', 'ti-plug', t('servers.tabs.plugins'), 'plugins плагіни'))
@@ -364,6 +383,7 @@
     searchEl?.blur()
     if (h.section === 'properties') { propsFocus = h.key; view = 'properties'; return }
     tab = h.section
+    if (h.net) netUi.section = h.net
     if (!h.key) return
     for (let i = 0; i < 20; i++) {
       await tick()
@@ -388,7 +408,7 @@
 </script>
 
 {#if loading}
-  <div class="sv-loading"><i class="ti ti-loader spin"></i> {t('servers.page.loading')}</div>
+  <SkeletonRows count={5} height={96} gap={12} label={t('servers.page.loading')} />
 {:else if !srv}
   <div class="sv-loading"><i class="ti ti-alert-triangle"></i> {t('servers.page.notFound')}</div>
 {:else if view === 'properties'}
@@ -423,6 +443,7 @@
       onKill={killServer}
       onOpenFolder={openFolder}
       onShare={canShare && !isVelocity && !isRemote ? () => { shareOpen = true } : null}
+      withCloud={!isVelocity && !isRemote}
       onOpenConsole={() => { App.ToggleServerConsoleWindow(serverId).catch((e: any) => toast(String(e?.message ?? e), 'error')) }}
       remoteOwner={isRemote ? remoteNick : ''}
       canStart={!isRemote || (remoteOnline && !!rs?.canStart)}
@@ -495,11 +516,11 @@
       {:else if tab === 'proxy' && (isVelocity || isRemote)}
         <div class="sv-scroll"><ServerProxyTab {srv} {onOpenServer} remoteServer={rs} /></div>
       {:else if tab === 'mods'}
-        <div class="sv-scroll"><ServerContentTab {srv} kind="mods" running={isRunning} {onSearchOnline} {onOpenModPage} /></div>
+        <div class="sv-scroll"><ServerContentTab {srv} kind="mods" running={isRunning} {onSearchOnline} onOpenModPage={openModPage} /></div>
       {:else if tab === 'plugins'}
-        <div class="sv-scroll"><ServerContentTab {srv} kind="plugins" running={isRunning} {onSearchOnline} {onOpenModPage} /></div>
+        <div class="sv-scroll"><ServerContentTab {srv} kind="plugins" running={isRunning} {onSearchOnline} onOpenModPage={openModPage} /></div>
       {:else if tab === 'worlds'}
-        <div class="sv-panel"><ServerWorldsTabPanel {serverId} running={isRunning} /></div>
+        <div class="sv-panel"><ServerWorldsTabPanel {serverId} owner={srv?.name ?? ''} running={isRunning} /></div>
       {:else if tab === 'network'}
         <div class="sv-scroll">
           <ServerNetworkTabPanel
@@ -558,7 +579,7 @@
 <style>
   .sv { display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; }
   .sv-main {
-    position: relative; overflow-y: auto; scrollbar-gutter: stable; overflow-anchor: none;
+    position: relative; overflow-y: auto; scrollbar-gutter: stable;
     scroll-padding-top: calc(var(--sv-toolbar-height) + var(--sv-tabs-height));
     margin-inline: -6px; padding-inline: 6px;
   }

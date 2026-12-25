@@ -39,7 +39,7 @@ func (o *ImportOptions) progress(p ImportProgress) {
 	}
 }
 
-// Import переносить збірку pack з іншого лаунчера у Shaurma Launcher.
+// Import переносить знайдену збірку pack у Shaurma Launcher.
 func Import(pack Pack, opts ImportOptions) (custompack.Pack, error) {
 	if opts.Store == nil {
 		return custompack.Pack{}, fmt.Errorf("внутрішня помилка: реєстр збірок не задано")
@@ -158,13 +158,13 @@ var presetIconKeys = []string{
 	"device-gamepad", "device-desktop", "device-laptop", "device-mobile",
 }
 
-// PackID повертає ID збірки у старому лаунчері (для подій прогресу).
+// PackID повертає ID збірки в джерелі (для подій прогресу).
 func (p Pack) PackID() string { return p.ID }
 
-// LauncherKind повертає тип лаунчера, з якого походить збірка (Kind заповнюється сканером: prism | modrinth).
+// LauncherKind повертає джерело збірки (Kind заповнює сканер).
 func (p Pack) LauncherKind() LauncherKind { return p.Kind }
 
-// copyIcon копіює іконку іншого лаунчера у теку збірки під фіксованим іменем icon.<ext>.
+// copyIcon копіює іконку у теку збірки під фіксованим іменем icon.<ext>.
 func copyIcon(src, packDir string) string {
 	ext := strings.ToLower(filepath.Ext(src))
 	if ext == "" || (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp") {

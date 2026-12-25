@@ -35,7 +35,7 @@ func TestCacheExcluded(t *testing.T) {
 	}
 }
 
-// TestFallbackStyle — детермінований стиль.
+// TestFallbackStyle: та сама назва завжди дає ту саму іконку й колір.
 func TestFallbackStyle(t *testing.T) {
 	icon1, color1 := fallbackStyle("Cobblemon")
 	icon2, color2 := fallbackStyle("Cobblemon")

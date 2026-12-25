@@ -150,6 +150,7 @@ type Runner struct {
 	actuallyDownloadedMu sync.Mutex
 
 	appliedEntries map[string]map[string]uint32
+	listed         map[string]bool // файли, які маніфест віддає окремо, а не в архіві теки
 
 	IsWhitelisted func(fileName string) bool
 
@@ -224,6 +225,9 @@ func (r *Runner) Run(ctx context.Context, manifest *PackManifest, maxConcurrentD
 	r.State.ManifestUpdatedAt = manifest.UpdatedAt
 	r.State.ManifestContentHash = manifest.ContentHash
 	r.StateStore.Save(r.State)
+
+	r.listed = manifest.ListedPaths()
+	r.adoptFirst(manifest)
 
 	localMods := r.listLocalMods
 	if r.KeepForeignMods {
@@ -791,6 +795,33 @@ func (r *Runner) writeDownloadedBody(ctx context.Context, resp *http.Response, t
 	return nil
 }
 
+// adoptFirst запам'ятовує те, що ставиться «лише перший раз» і вже лежить у гравця: видалене потім не повернеться.
+func (r *Runner) adoptFirst(manifest *PackManifest) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.State.Files == nil {
+		r.State.Files = map[string]FileRecord{}
+	}
+	if r.State.InstalledOnMissing == nil {
+		r.State.InstalledOnMissing = map[string]bool{}
+	}
+	for _, hm := range manifest.HashMods {
+		if _, has := r.State.Files[hm.FileName]; !has && hm.Keep == KeepFirst && hm.DestPath != "" && r.localExists(hm.DestPath) {
+			r.State.Files[hm.FileName] = FileRecord{Path: hm.FileName, LocalPath: hm.DestPath, SHA: hm.SHA1, UpdatedAt: hm.UpdatedAt}
+		}
+	}
+	for _, f := range manifest.OnMissingFiles {
+		if f.First && r.localExists(f.LocalPath) {
+			r.State.InstalledOnMissing[f.LocalPath] = true
+		}
+	}
+	for _, d := range manifest.OnMissingFolders {
+		if d.First && r.localExists(d.LocalPath) {
+			r.State.InstalledOnMissing[d.LocalPath] = true
+		}
+	}
+}
+
 // extractOverrideFolder розпаковує завантажений .zip override-теки.
 func (r *Runner) extractOverrideFolder(t Task) error {
 	fs, err := openInstallFS(r.InstallDir)
@@ -841,13 +872,7 @@ func (r *Runner) extractOverrideFolder(t Task) error {
 		r.trackPartial(destDir)
 	}
 
-	extractConc := runtime.NumCPU()
-	if extractConc < 2 {
-		extractConc = 2
-	}
-	if extractConc > 8 {
-		extractConc = 8
-	}
+	extractConc := min(max(runtime.NumCPU()/2, 2), 8)
 	sem := make(chan struct{}, extractConc)
 	var ewg sync.WaitGroup
 	var errMu sync.Mutex
@@ -882,6 +907,9 @@ func (r *Runner) extractOverrideFolder(t Task) error {
 		applied[key] = f.CRC32
 
 		if fi, serr := fs.Stat(target); serr == nil {
+			if t.OnlyMissing {
+				continue
+			}
 			if fi.IsDir() {
 				if err := fs.RemoveAll(target); err != nil {
 					setErr(err)
@@ -938,8 +966,14 @@ func (r *Runner) extractOverrideFolder(t Task) error {
 		return firstErr
 	}
 
+	if t.OnlyMissing {
+		prev = nil // тут нічого не прибираємо: тека належить гравцеві
+	}
 	for key, oldCRC := range prev {
 		if _, still := applied[key]; still {
+			continue
+		}
+		if r.listed[strings.ToLower(t.DestRelPath+"/"+key)] {
 			continue
 		}
 		target, jerr := SafeJoin(destDir, key)

@@ -105,7 +105,7 @@ func (a *App) p2pAuth() (string, string) {
 		if err == nil && tok != "" {
 			break
 		}
-		if err != nil && err.Error() != "social:network" {
+		if err != nil && !social.IsNetworkError(err) {
 			break
 		}
 	}

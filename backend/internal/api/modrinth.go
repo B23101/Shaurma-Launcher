@@ -176,10 +176,13 @@ func (c *ModrinthClient) GetLatestVersionsByHashesFiltered(hashes, loaders, game
 		}
 		chunk := hashes[start:end]
 		body := map[string]any{
-			"hashes":        chunk,
-			"algorithm":     "sha1",
-			"loaders":       loaders,
-			"game_versions": gameVersions,
+			"hashes":    chunk,
+			"algorithm": "sha1",
+			"loaders":   loaders,
+		}
+		// Проксі не має версії гри, а порожній рядок у фільтрі не збігається ні з чим.
+		if games := slices.DeleteFunc(slices.Clone(gameVersions), func(v string) bool { return v == "" }); len(games) > 0 {
+			body["game_versions"] = games
 		}
 		if len(versionTypes) > 0 {
 			body["version_types"] = versionTypes
@@ -386,10 +389,11 @@ func (c *ModrinthClient) GetProjectVersionSummaries(projectID, gameVersion, load
 			versions := make([]mrVersion, 0, len(raw))
 			for _, v := range raw {
 				version := v.normalized()
-				if loader == "" || slices.Contains(version.Loaders, strings.ToLower(loader)) {
+				if LoaderFits(version.Loaders, loader) {
 					versions = append(versions, version)
 				}
 			}
+			preferNativeBuilds(versions, loader)
 			return versions, nil
 		}
 	}
@@ -419,8 +423,7 @@ func (c *ModrinthClient) getProjectVersions(projectID, gameVersion, loader strin
 		params["game_versions"] = string(gv)
 	}
 	if loader != "" {
-		lj, _ := json.Marshal([]string{strings.ToLower(loader)})
-		params["loaders"] = string(lj)
+		params["loaders"] = loaderFamilyJSON(loader)
 	}
 	data, err := c.fetch(path, params)
 	if err != nil {
@@ -430,6 +433,7 @@ func (c *ModrinthClient) getProjectVersions(projectID, gameVersion, loader strin
 	if err := json.Unmarshal(data, &versions); err != nil {
 		return nil, err
 	}
+	preferNativeBuilds(versions, loader)
 	return versions, nil
 }
 
@@ -540,6 +544,8 @@ type BrowserAdvancedFilters struct {
 	ExcludedTypes       []string                  `json:"excludedTypes"`
 	ExcludedProjects    []string                  `json:"excludedProjects"`
 	ClosedSource        bool                      `json:"closedSource"`
+	// ServerTarget — шукаємо для сервера: сховати лише те, що на сервері не працює.
+	ServerTarget bool `json:"serverTarget"`
 }
 
 type BrowserDependencyFilter struct {
@@ -547,7 +553,7 @@ type BrowserDependencyFilter struct {
 	Kinds []string `json:"kinds"`
 }
 
-// mrSearchResponse — відповідь /search (ті самі поля, що й у веб-апки).
+// mrSearchResponse — відповідь /search.
 type mrSearchResponse struct {
 	Hits      []mrBrowserHit `json:"hits"`
 	Offset    int            `json:"offset"`
@@ -623,6 +629,13 @@ func (c *ModrinthClient) SearchBrowser(p BrowserSearchParams) ([]model.BrowserEn
 			facets = append(facets, createEnvironmentFacets(p.Client, p.Server)...)
 		} else {
 			facets = append(facets, browserEnvironmentOptions(p.Client, p.Server))
+		}
+	}
+	if p.Advanced.ServerTarget {
+		if len(dependencies) == 0 {
+			facets = append(facets, []string{"server_side!=unsupported"})
+		} else {
+			facets = append(facets, []string{"environment!=client_only"}, []string{"environment!=singleplayer_only"})
 		}
 	}
 	if p.OpenSource {

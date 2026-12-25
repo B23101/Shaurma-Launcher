@@ -16,7 +16,7 @@ const deviceIDFileName = "device-id.txt"
 // deviceIDMetaKey — ключ солі DeviceID у shaurma.json (Store.GetMeta/ SetMeta).
 const deviceIDMetaKey = "deviceIdSalt"
 
-// legacyDeviceIDPath — шлях до старого файла сі́лі (для міграції).
+// legacyDeviceIDPath — запасне розташування файлу ID пристрою, звідки його переносить міграція.
 func (m *Manager) legacyDeviceIDPath() string { return filepath.Join(m.ConfigDir(), deviceIDFileName) }
 
 // DeviceID повертає стабільний ідентифікатор цього фізичного пристрою для підрахунку унікальних встановлень лаунчера на сервері.

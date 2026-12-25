@@ -72,7 +72,7 @@ func TestGroupResultResolvesRequest(t *testing.T) {
 	p.handleGroupFrame("group_result", []byte(`{"type":"group_result","reqId":"nope"}`))
 }
 
-// Регресія: group_message несе "message" ОБ'єктом.
+// group_message несе "message" ОБ'єктом.
 func TestGroupMessageFrameParsesIntoInEvent(t *testing.T) {
 	frame := []byte(`{"type":"group_message","message":{"id":7,"groupId":"g` + strings.Repeat("a", 32) + `","from":"x","kind":"text","body":"hi","ts":1}}`)
 	var ev inEvent

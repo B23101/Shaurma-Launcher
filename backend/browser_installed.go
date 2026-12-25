@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"shaurma-launcher-backend/internal/crashguard"
+	"shaurma-launcher-backend/internal/custompack"
+	"shaurma-launcher-backend/internal/export"
 	"shaurma-launcher-backend/internal/fsutil"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -40,15 +43,15 @@ func (a *App) GetServerBrowserInstalledMap(serverID string) map[string]BrowserIn
 
 // browserInstalledMapFor — спільне ядро GetBrowserInstalledMap / GetServerBrowserInstalledMap.
 func (a *App) browserInstalledMapFor(cacheKey, base string) map[string]BrowserInstalledItem {
-	if items, ok := a.caches().installed.Get(cacheKey); ok {
-		return items
-	}
-
 	files := a.collectInstalledFiles(base)
 	sig := installedSignature(files)
-
+	// Підпис у ключі: щойно видалений чи доданий файл видно одразу, а не після закінчення кешу.
+	memKey := cacheKey + "|" + sig
+	if items, ok := a.caches().installed.Get(memKey); ok {
+		return items
+	}
 	if items, ok := a.readInstalledDiskCache(cacheKey, sig); ok {
-		a.caches().installed.Set(cacheKey, items)
+		a.caches().installed.Set(memKey, items)
 		return items
 	}
 
@@ -139,9 +142,50 @@ func (a *App) browserInstalledMapFor(cacheKey, base string) map[string]BrowserIn
 		wg.Wait()
 	}
 
-	a.writeInstalledDiskCache(cacheKey, sig, out)
-	a.caches().installed.Set(cacheKey, out)
+	// CurseForge впізнає файл за власним відбитком. Не відповів — показуємо знайдене, але надовго не запам'ятовуємо.
+	paths := make([]installedFile, 0, len(toResolve))
+	for _, f := range toResolve {
+		paths = append(paths, installedFile{full: f.full, dir: f.dir})
+	}
+	complete := a.addCurseForgeInstalled(out, paths)
+	if complete {
+		a.writeInstalledDiskCache(cacheKey, sig, out)
+	}
+	a.caches().installed.Set(memKey, out)
 	return out
+}
+
+// addCurseForgeInstalled доповнює мапу проєктами CurseForge; false — каталог не відповів.
+func (a *App) addCurseForgeInstalled(out map[string]BrowserInstalledItem, files []installedFile) bool {
+	if len(files) == 0 || !custompack.CurseForgeAvailable() {
+		return true
+	}
+	byPrint := make(map[string]installedFile, len(files))
+	prints := make([]string, 0, len(files))
+	for _, f := range files {
+		if fp, err := export.Murmur2Fingerprint(f.full); err == nil {
+			if _, dup := byPrint[fp]; !dup {
+				prints = append(prints, fp)
+			}
+			byPrint[fp] = f
+		}
+	}
+	found, err := a.cfClient().ResolveFingerprints(prints)
+	if err != nil {
+		return false
+	}
+	for fp, m := range found {
+		f, ok := byPrint[fp]
+		if !ok {
+			continue
+		}
+		id := strconv.Itoa(m.ProjectID)
+		out[id] = BrowserInstalledItem{
+			ProjectID: id, VersionID: strconv.Itoa(m.FileID), VersionNumber: filepath.Base(f.full),
+			Source: "curseforge", FileName: filepath.Base(f.full), Dir: f.dir,
+		}
+	}
+	return true
 }
 
 // BrowserInstalledInPack — одна збірка, у якій знайдено проєкт (для сторінки контенту: «Встановлено у ...»).
@@ -233,6 +277,7 @@ func installedSignature(files []installedFile) string {
 		}
 	}
 	sort.Strings(lines)
+	lines = append(lines, "v2") // з v2 тут і проєкти CurseForge
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
 	return hex.EncodeToString(sum[:])
 }
@@ -276,7 +321,6 @@ func (a *App) writeInstalledDiskCache(packID, sig string, items map[string]Brows
 
 // InvalidateBrowserInstalledCache скидає кеш аналізу для збірки (після встановлення/оновлення контенту).
 func (a *App) InvalidateBrowserInstalledCache(packID string) {
-	a.caches().installed.Delete(packID)
 	_ = os.Remove(filepath.Join(a.browserInstalledDiskDir(), packID+".json"))
 }
 

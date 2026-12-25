@@ -13,7 +13,7 @@ import (
 const metaCacheSubdir = "mod-meta-cache"
 
 // metaCacheVersion — підняти, якщо змінюється розбір jar (parseJar) або формат jarMeta.
-const metaCacheVersion = 5
+const metaCacheVersion = 6
 
 type metaCacheEntry struct {
 	Size  int64    `json:"size"`

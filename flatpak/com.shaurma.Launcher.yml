@@ -100,6 +100,8 @@ modules:
         - --share=network
       env:
         CGO_ENABLED: '1'
+        # Wails викликає застарілі функції GTK; їхні попередження ховали б важливі з нашого коду.
+        CGO_CFLAGS: -O2 -g -Wno-deprecated-declarations
         GOTOOLCHAIN: local
         GOFLAGS: -mod=mod -modcacherw
     build-commands:

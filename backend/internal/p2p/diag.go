@@ -59,19 +59,24 @@ func explainLobbyErr(err error) string {
 			return "VPS відмовив за режимом/списками кімнати (p2p_not_allowed): це рішення власника кімнати, режим доступу=" + le.Access
 		case le.Status == 401:
 			return "VPS вимагає вхід в акаунт Шаурми (401): JWT відсутній або протермінований — перезайдіть в акаунт"
+		case le.Code == "p2p_not_configured":
+			return "на сервері P2P не налаштований (немає Headscale) — проблема на боці сервера, а не гравця"
+		case le.Status >= 500:
+			return "помилка на боці сервера lobby (5xx) — повторити пізніше"
 		}
+	}
+	var silent *noAnswerError
+	unanswered := errors.As(err, &silent)
+	if unanswered {
+		err = silent.cause
 	}
 	m := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(m, "не налаштований на сервері"):
-		return "на сервері P2P не налаштований (Worker без Headscale) — проблема на боці сервера, а не гравця"
 	case strings.Contains(m, "забагато спроб"):
 		return "lobby обмежив запити з цього IP (rate-limit) — зачекати кілька хвилин"
 	case strings.Contains(m, "http 401"), strings.Contains(m, "http 403"):
 		return "lobby відповів 401/403 — причину дивіться за кодом і джерелом у рядку запиту до lobby"
-	case strings.Contains(m, "http 5"):
-		return "помилка на боці сервера lobby (5xx) — повторити пізніше / перевірити Worker"
-	case strings.Contains(m, "запит до lobby"):
+	case unanswered:
 		switch {
 		case errors.Is(err, context.DeadlineExceeded), strings.Contains(m, "timeout"), strings.Contains(m, "deadline exceeded"):
 			return "lobby НЕ ВІДПОВІВ вчасно: у гравця проблеми з інтернетом, або провайдер/VPN/файрвол блокує cdn-домен лаунчера"

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Регресія: toggle вимкненого мода додавав ще один суфікс ".disabled".
+// Перемикання вимкненого мода не додає другий суфікс ".disabled".
 func TestToggleServerMod_DisabledFileNameDoesNotDoubleSuffix(t *testing.T) {
 	dir := t.TempDir()
 	mustWrite(t, filepath.Join(dir, "mods", "example.jar.disabled"))

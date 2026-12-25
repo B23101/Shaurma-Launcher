@@ -21,3 +21,6 @@ func resolveWindowBackground(frameless bool, background, backgroundHex string) (
 	}
 	return "solid", backgroundHex
 }
+
+// pageRoundsCorners — на Linux системної рамки в безрамкових вікон немає, вимикати нічого.
+func pageRoundsCorners() bool { return false }

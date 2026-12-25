@@ -147,7 +147,7 @@ func (a *App) SaveUIState(s store.UIState) error {
 	return st.SaveUIState(s)
 }
 
-// migrateLayoutFromSettingsOnce — user-safety fallback.
+// migrateLayoutFromSettingsOnce один раз переносить порядок збірок і теки з налаштувань у сховище.
 func (a *App) migrateLayoutFromSettingsOnce() store.BuildLayout {
 	st := a.cfg.Store()
 	if st == nil {

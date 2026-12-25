@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"shaurma-launcher-backend/internal/atomicfile"
+	"shaurma-launcher-backend/internal/worldbackup"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -617,4 +619,23 @@ func DefaultProxyJVMArgs(ramMB int) string {
 // NowMs повертає поточний час як Unix milliseconds.
 func NowMs() int64 {
 	return time.Now().UnixMilli()
+}
+
+// NewServerDir — вільна тека для сервера з такою назвою всередині теки лаунчера.
+func (a *API) NewServerDir(name string) string {
+	base := filepath.Join(a.dataDir, "servers", worldbackup.SafeSegment(name))
+	dir := base
+	for i := 2; ; i++ {
+		if _, err := os.Lstat(dir); os.IsNotExist(err) {
+			return dir
+		}
+		dir = base + " " + strconv.Itoa(i)
+	}
+}
+
+// Adopt реєструє готову теку сервера (відновленого з хмари) з відомими параметрами.
+func (a *API) Adopt(srv Server) (Server, error) {
+	srv.ID = generateID()
+	srv.CreatedAt = NowMs()
+	return srv, a.store.Save(&srv)
 }

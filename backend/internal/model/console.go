@@ -68,6 +68,7 @@ type AIResult struct {
 	Kind              string              `json:"kind"`
 	Cause             string              `json:"cause"`
 	Explanation       string              `json:"explanation"`
+	Steps             []string            `json:"steps"`
 	Facts             []string            `json:"facts"`
 	Actionable        bool                `json:"actionable"`
 	RecommendedAction AIRecommendedAction `json:"recommendedAction"`

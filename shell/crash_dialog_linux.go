@@ -7,30 +7,24 @@ package main
 #include <gtk/gtk.h>
 #include <stdlib.h>
 
-static void show_crash_dialog(const char* message) {
-    if (!gtk_is_initialized()) {
-        gtk_init();
+static void crash_dialog_closed(GObject *dialog, GAsyncResult *result, gpointer done) {
+    gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(dialog), result, NULL);
+    *(gboolean *)done = TRUE;
+}
+
+// Процес завершується одразу після цього вікна, тому власного циклу подій достатньо.
+static void show_crash_dialog(const char *message) {
+    if (!gtk_init_check()) {
+        return;
     }
-    GtkWidget *dialog = gtk_message_dialog_new(
-        NULL,
-        GTK_DIALOG_MODAL,
-        GTK_MESSAGE_ERROR,
-        GTK_BUTTONS_OK,
-        "%s",
-        message
-    );
-    gtk_window_set_title(GTK_WINDOW(dialog), "Shaurm Launcher — error");
-    // GTK4 gtk_dialog_run був видалений в бік async — але для
-    // one-shot стартового crash-діалогу (процес одразу завершується
-    // після закриття) простіше й надійніше просто показати вікно і
-    // прокрутити main loop, поки воно не закриється, ніж підписуватись
-    // на "response" сигнал і городити callback-інфраструктуру заради
-    // одного повідомлення, яке бачить хіба що розробник.
-    g_signal_connect_swapped(dialog, "response", G_CALLBACK(gtk_window_destroy), dialog);
-    gtk_window_present(GTK_WINDOW(dialog));
-    while (GTK_IS_WIDGET(dialog) && gtk_widget_get_visible(dialog)) {
+    gboolean done = FALSE;
+    GtkAlertDialog *dialog = gtk_alert_dialog_new("Shaurma Launcher");
+    gtk_alert_dialog_set_detail(dialog, message);
+    gtk_alert_dialog_choose(dialog, NULL, NULL, crash_dialog_closed, &done);
+    while (!done) {
         g_main_context_iteration(NULL, TRUE);
     }
+    g_object_unref(dialog);
 }
 */
 import "C"

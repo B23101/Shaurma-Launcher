@@ -10,7 +10,7 @@ import (
 	"shaurma-launcher-backend/internal/store"
 )
 
-// MigrateScan сканує інші лаунчери у їхніх стандартних теках даних.
+// MigrateScan шукає на ПК збірки, які можна перенести.
 func (a *App) MigrateScan() launchermigrate.ScanResult {
 	res := launchermigrate.Scan()
 	a.markAlreadyImported(&res)
@@ -108,7 +108,7 @@ type MigrateImportResult struct {
 	Errors   map[string]string `json:"errors"`
 }
 
-// MigrateImport переносить вибрані збірки з іншого лаунчера.
+// MigrateImport переносить вибрані збірки.
 func (a *App) MigrateImport(req MigrateImportRequest) (MigrateImportResult, error) {
 	res := MigrateImportResult{Imported: []string{}, Failed: []string{}, Errors: map[string]string{}}
 	if len(req.PackIDs) == 0 {
@@ -193,7 +193,7 @@ func (a *App) applyMigratedConfig(newPackID string, src launchermigrate.Pack) {
 	}
 }
 
-// MigrateIconDataURL читає PNG-іконку збірки іншого лаунчера.
+// MigrateIconDataURL читає PNG-іконку знайденої збірки.
 func (a *App) MigrateIconDataURL(path string) (string, error) {
 	if path == "" {
 		return "", nil

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestCheckForgeInstalledFindsInstallerProfileID — регресійний тест на баг, зафіксований користувачем.
+// TestCheckForgeInstalledFindsInstallerProfileID: Forge знаходиться за ID профілю, який створив інсталятор.
 func TestCheckForgeInstalledFindsInstallerProfileID(t *testing.T) {
 	baseDir := t.TempDir()
 	inst := NewInstaller(baseDir)

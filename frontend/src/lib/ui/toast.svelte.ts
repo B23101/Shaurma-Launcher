@@ -50,7 +50,7 @@ export interface ConfirmState {
   confirmLabel: string
   cancelLabel: string
   danger: boolean
-  resolve?: (v: boolean) => void
+  resolve?: (v: boolean | null) => void
 }
 
 export const confirmState = $state<ConfirmState>({
@@ -63,6 +63,17 @@ export function confirmDialog(
   message: string,
   opts: { confirmLabel?: string; cancelLabel?: string; danger?: boolean } = {}
 ): Promise<boolean> {
+  return confirmChoice(title, message, opts).then((v) => v === true)
+}
+
+/** Як confirmDialog, але закриття вікна (×, Escape) — null, а не друга кнопка. */
+export function confirmChoice(
+  title: string,
+  message: string,
+  opts: { confirmLabel?: string; cancelLabel?: string; danger?: boolean } = {}
+): Promise<boolean | null> {
+  // Нове питання замінює попереднє: те отримує відповідь «закрито», інакше його чекали б вічно.
+  confirmState.resolve?.(null)
   return new Promise((resolve) => {
     confirmState.open = true
     confirmState.title = title
@@ -74,7 +85,7 @@ export function confirmDialog(
   })
 }
 
-export function confirmAnswer(v: boolean) {
+export function confirmAnswer(v: boolean | null) {
   const r = confirmState.resolve
   confirmState.open = false
   confirmState.resolve = undefined

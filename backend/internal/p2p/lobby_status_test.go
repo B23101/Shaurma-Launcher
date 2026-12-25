@@ -28,18 +28,18 @@ func TestClaimNotConfiguredGivesHumanMessage(t *testing.T) {
 		t.Fatal("очікували помилку")
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "не налаштований") {
-		t.Errorf("у тексті немає пояснення про неналаштований сервер: %q", msg)
+	if !strings.Contains(msg, "вимкнено на сервері") {
+		t.Errorf("у тексті немає пояснення про вимкнений сервер: %q", msg)
 	}
-	if !strings.Contains(msg, "Headscale") {
-		t.Errorf("у тексті немає причини (Headscale): %q", msg)
+	if strings.Contains(msg, "Headscale") {
+		t.Errorf("гравцю показано нутрощі сервера: %q", msg)
 	}
 	if strings.Contains(msg, "HTTP 503") || strings.Contains(msg, "HTTP 500") {
 		t.Errorf("користувачу не має показуватись голий HTTP-код: %q", msg)
 	}
 }
 
-func TestClaimUpstreamErrorIncludesCause(t *testing.T) {
+func TestClaimUpstreamErrorHidesServerInternals(t *testing.T) {
 	c := lobbyServer(t, http.StatusBadGateway,
 		`{"error":"p2p_headscale_error","errorMessage":"Headscale відмовив у видачі ключа (HTTP 401)"}`)
 
@@ -47,8 +47,8 @@ func TestClaimUpstreamErrorIncludesCause(t *testing.T) {
 	if err == nil {
 		t.Fatal("очікували помилку")
 	}
-	if !strings.Contains(err.Error(), "Headscale відмовив") {
-		t.Errorf("причина з errorMessage не дійшла до користувача: %q", err.Error())
+	if msg := err.Error(); strings.Contains(msg, "Headscale") || strings.Contains(msg, "401") || !strings.Contains(msg, "у вас усе гаразд") {
+		t.Errorf("гравець має бачити лише, що збій на сервері: %q", msg)
 	}
 }
 

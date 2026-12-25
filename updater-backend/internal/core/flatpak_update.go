@@ -107,9 +107,14 @@ func readFlatpakInfo() (flatpakInfo, error) {
 	return parseFlatpakInfo(string(raw))
 }
 
-// flatpakInstallArgs — аргументи flatpak-spawn для перевстановлення пакета.
-func flatpakInstallArgs(info flatpakInfo, bundle string) []string {
-	return []string{"--host", "flatpak", "install", info.scope(), "--noninteractive", "-y", "--reinstall", "--bundle", bundle}
+// flatpakInstallArgs — команда перевстановлення пакета. appOnly не чіпає рантайм: оновлюється лише лаунчер,
+// тож це триває секунди, а бібліотеки, з якими працює відкрите вікно, лишаються на місці.
+func flatpakInstallArgs(info flatpakInfo, bundle string, appOnly bool) []string {
+	args := []string{"flatpak", "install", info.scope(), "--noninteractive", "-y", "--reinstall"}
+	if appOnly {
+		args = append(args, "--no-deps", "--no-related")
+	}
+	return append(args, "--bundle", bundle)
 }
 
 // hostCommand запускає команду на хості (поза пісочницею). Змінна — щоб тести могли підмінити хост.
@@ -198,7 +203,7 @@ func runningFlatpakVersion() string {
 }
 
 // installFlatpakBundle ставить пакет на хості й перевіряє, що встановилася саме want (або новіша).
-func installFlatpakBundle(ctx context.Context, bundle, want string) (flatpakInfo, string, error) {
+func installFlatpakBundle(ctx context.Context, dir, bundle, want string) (flatpakInfo, string, error) {
 	info, err := readFlatpakInfo()
 	if err != nil {
 		return info, "", err
@@ -206,11 +211,11 @@ func installFlatpakBundle(ctx context.Context, bundle, want string) (flatpakInfo
 	if _, err := exec.LookPath("flatpak-spawn"); err != nil {
 		return info, "", errors.New("flatpak-spawn недоступний")
 	}
-	return installFlatpakBundleAs(ctx, info, bundle, want, runningFlatpakVersion())
+	return installFlatpakBundleAs(ctx, dir, info, bundle, want, runningFlatpakVersion())
 }
 
 // installFlatpakBundleAs — сам процес встановлення й перевірки (окремо від /.flatpak-info для тестів).
-func installFlatpakBundleAs(ctx context.Context, info flatpakInfo, bundle, want, running string) (flatpakInfo, string, error) {
+func installFlatpakBundleAs(ctx context.Context, dir string, info flatpakInfo, bundle, want, running string) (flatpakInfo, string, error) {
 	if _, err := hostCommand(ctx, "flatpak", "--version"); err != nil {
 		return info, "", fmt.Errorf("flatpak на системі недоступний: %w", err)
 	}
@@ -219,47 +224,67 @@ func installFlatpakBundleAs(ctx context.Context, info flatpakInfo, bundle, want,
 		return info, "", fmt.Errorf("система не бачить завантажений пакет %s", bundle)
 	}
 	info = resolveFlatpakScope(ctx, info)
-	if !info.System {
-		// Нова версія може потребувати нового рантайму GNOME; без remote flathub install впаде.
-		_, _ = hostCommand(ctx, "flatpak", "remote-add", "--user", "--if-not-exists", "flathub", flathubRepoURL)
-	}
-
-	ictx, cancel := context.WithTimeout(ctx, 20*time.Minute)
-	defer cancel()
-	lastErr := installWithRetry(ictx, info, bundle)
-	if lastErr != nil && info.System && isFlatpakPermissionDenied(lastErr) {
+	got, err := deployFlatpak(ctx, dir, info, bundle, want, running)
+	if err != nil && info.System && isFlatpakPermissionDenied(err) {
 		// Системну інсталяцію без прав адміністратора не оновити: з --noninteractive polkit пароль не питає
 		// і відмовляє. Ставимо в користувацьку (як install.sh і пакети): `flatpak run` без --system бере її
 		// першою, а рантайм GNOME береться з системної. Далі перевірка й перезапуск ідуть уже з --user.
 		info.System = false
-		_, _ = hostCommand(ctx, "flatpak", "remote-add", "--user", "--if-not-exists", "flathub", flathubRepoURL)
-		lastErr = installWithRetry(ictx, info, bundle)
+		got, err = deployFlatpak(ctx, dir, info, bundle, want, running)
 	}
-	if lastErr != nil {
-		return info, "", fmt.Errorf("flatpak install: %w", lastErr)
-	}
+	return info, got, err
+}
 
-	vctx, vcancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer vcancel()
-	got, commit, err := installedFlatpakVersion(vctx, info)
-	if err != nil {
-		return info, "", fmt.Errorf("не вдалося перевірити встановлену версію: %w", err)
+// deployFlatpak ставить пакет і перевіряє, що запускається саме він. Спершу оновлюється лише лаунчер;
+// якщо новій версії бракує рантайму, виконується повне встановлення.
+func deployFlatpak(ctx context.Context, dir string, info flatpakInfo, bundle, want, running string) (string, error) {
+	check := func() (string, error) {
+		vctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		got, commit, err := installedFlatpakVersion(vctx, info)
+		if err != nil {
+			return "", fmt.Errorf("не вдалося перевірити встановлену версію: %w", err)
+		}
+		return got, freshFlatpak(info, got, commit, want, running)
 	}
-	if manifest.CompareVersions(got, want) < 0 {
-		return info, got, fmt.Errorf("після встановлення працює %s, а не %s", got, want)
+	err := hostInstall(ctx, dir, flatpakInstallArgs(info, bundle, true))
+	if err == nil {
+		if got, err := check(); err == nil {
+			return got, nil
+		}
+	} else if isFlatpakPermissionDenied(err) {
+		return "", err
+	}
+	if !info.System {
+		// Нова версія може потребувати нового рантайму GNOME; без remote flathub install впаде.
+		_, _ = hostCommand(ctx, "flatpak", "remote-add", "--user", "--if-not-exists", "flathub", flathubRepoURL)
+	}
+	if err := installWithRetry(ctx, dir, info, bundle); err != nil {
+		return "", fmt.Errorf("flatpak install: %w", err)
+	}
+	return check()
+}
+
+// freshFlatpak перевіряє, що розгорнуто саме потрібну версію, а не ту, що працює зараз.
+func freshFlatpak(info flatpakInfo, got, commit, want, running string) error {
+	if !compareTarget(got, want) {
+		return fmt.Errorf("після встановлення працює %s, а не %s", got, want)
 	}
 	if info.Commit != "" && commit == info.Commit && manifest.CompareVersions(got, running) <= 0 {
-		return info, got, errors.New("flatpak лишив попередню збірку")
+		return errors.New("flatpak лишив попередню збірку")
 	}
-	return info, got, nil
+	return nil
 }
+
+// compareTarget — чи версія got не старіша за потрібну.
+func compareTarget(got, want string) bool { return manifest.CompareVersions(got, want) >= 0 }
 
 var flatpakRetryDelay = 3 * time.Second
 
 // installWithRetry — flatpak install з однією повторною спробою при тимчасовому збої (мережа, рантайм).
 // Відмова в правах повторюватись не буде: другий раз нічого не змінить.
-func installWithRetry(ctx context.Context, info flatpakInfo, bundle string) error {
-	args := flatpakInstallArgs(info, bundle)[1:]
+func installWithRetry(ctx context.Context, dir string, info flatpakInfo, bundle string) error {
+	args := flatpakInstallArgs(info, bundle, false)
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
@@ -269,7 +294,7 @@ func installWithRetry(ctx context.Context, info flatpakInfo, bundle string) erro
 			case <-time.After(flatpakRetryDelay):
 			}
 		}
-		if _, lastErr = hostCommand(ctx, args...); lastErr == nil {
+		if lastErr = hostInstall(ctx, dir, args); lastErr == nil {
 			return nil
 		}
 		if isFlatpakPermissionDenied(lastErr) {
@@ -393,18 +418,25 @@ func applyFlatpakUpdate(ctx context.Context, dir string, downloaded []download.D
 	_ = saveFlatpakPending(dir, p)
 	updateLog(dir, "flatpak: встановлення %s (було %s, спроба %d)", version, current, p.Attempts)
 
-	info, got, err := installFlatpakBundle(ctx, bundle, version)
+	info, got, err := installFlatpakBundle(ctx, dir, bundle, version)
 	if err != nil {
 		p.Failed, p.Error, p.At = true, tail(err.Error(), 300), time.Now()
 		_ = saveFlatpakPending(dir, p)
 		updateLog(dir, "flatpak: помилка: %v", err)
+		saveNotice(dir, version, tail(err.Error(), 300))
 		return cb.tr("Не вдалося встановити оновлення: ", "Couldn't install the update: ") + tail(err.Error(), 200)
 	}
 	updateLog(dir, "flatpak: встановлено й перевірено %s (%s)", got, info.scope())
 	if onInstalled != nil {
 		onInstalled()
 	}
-	notify(cb, StatusLaunching, cb.tr("Оновлено до %s — перезапуск…", "Updated to %s — restarting…", got))
+	return restartUpdatedFlatpak(dir, info, got, cb)
+}
+
+// restartUpdatedFlatpak закриває цей процес і запускає розгорнуту версію. Повертається лише в разі помилки.
+func restartUpdatedFlatpak(dir string, info flatpakInfo, version string, cb Callbacks) string {
+	clearDownloads(dir)
+	notify(cb, StatusLaunching, cb.tr("Оновлено до %s — перезапуск…", "Updated to %s — restarting…", version))
 	if err := relaunchFlatpak(info); err != nil {
 		updateLog(dir, "flatpak: перезапуск: %v", err)
 		return cb.tr("Оновлення встановлено, перезапустіть лаунчер", "Update installed, please restart the launcher")

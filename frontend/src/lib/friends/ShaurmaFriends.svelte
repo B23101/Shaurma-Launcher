@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { onMount } from 'svelte'
   import { App } from '../wails'
   import { windowActive } from '../ui/windowActive.svelte'
@@ -98,7 +99,7 @@
 <div class="sf" class:chat-open={!!activePeer || !!activeGroup} bind:clientWidth={width}>
   {#if s.loading}
     <FriendsToolbar minimal {lead} onAdd={() => {}} onPrivacy={() => {}} />
-    <div class="sf-state"><div class="sf-spin"><i class="ti ti-loader-2 ff-spin"></i></div><span>{t('friends.loading')}</span></div>
+    <SkeletonRows count={7} height={56} icon={36} label={t('friends.loading')} />
 
   {:else if !s.st.loggedIn && serverIssue}
     <FriendsToolbar minimal {lead} onAdd={() => {}} onPrivacy={() => {}} />
@@ -180,8 +181,6 @@
   .sf-body > :global(*) { min-width: 0; min-height: 0; }
 
   .sf-state { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 20px; overflow-y: auto; color: var(--text-mute); font: 500 13px/1.4 var(--font-ui); }
-  .sf-spin { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 17px; background: rgba(var(--orange-rgb), .1); border: 1px solid rgba(var(--orange-rgb), .24); }
-  .sf-spin i { font-size: 24px; color: var(--orange); }
   .sf-note { display: flex; flex-direction: column; gap: 4px; max-width: 420px; padding: 10px 12px; border-radius: 11px; font: 400 11.5px/1.5 var(--font-ui); color: var(--text);
     border: 1px solid rgba(var(--orange-rgb), .3); background: rgba(var(--orange-rgb), .07); }
   .sf-note b { display: flex; align-items: center; gap: 6px; } .sf-note i { color: var(--orange); }

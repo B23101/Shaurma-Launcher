@@ -1,6 +1,7 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { formatBytes } from '../ui/format'
-  import { onMount } from 'svelte'
+  import { onMount, type Snippet } from 'svelte'
   import UiModal from '../ui/UiModal.svelte'
   import ExportTreeNode, { type ExportTreeNodeData } from './ExportTreeNode.svelte'
   import FriendPickerModal from '../friends/FriendPickerModal.svelte'
@@ -10,10 +11,12 @@
   import { openTransfer } from '../friends/shareStore.svelte'
   import type { SocialFriend, ExportCandidate } from '../types'
 
-  let { kind, refId, name, onClose = () => {} }: {
+  let { kind, refId, name, picker, onClose = () => {} }: {
     kind: 'build' | 'server'
     refId: string
     name: string
+    /** Рядок вибору варіанта, якщо збірка їх має. */
+    picker?: Snippet
     onClose?: () => void
   } = $props()
 
@@ -215,6 +218,7 @@
     onclose={onClose}
   >
     <div class="sm-wrap">
+      {@render picker?.()}
       <div class="sm-bar">
         <div class="sm-search">
           <i class="ti ti-search"></i>
@@ -232,7 +236,7 @@
       {/if}
       <div class="sm-tree">
         {#if loading}
-          <div class="sm-state"><i class="ti ti-loader-2 spin"></i><span>{t('share.send.loading')}</span></div>
+          <SkeletonRows count={5} height={54} icon={34} label={t('share.send.loading')} />
         {:else if loadErr}
           <div class="sm-state bad">
             <i class="ti ti-alert-triangle"></i><span>{loadErr}</span>

@@ -2,7 +2,7 @@ package mods
 
 import "testing"
 
-// TestModsTomlHeaderWithComment — регресія «білий список не працює».
+// TestModsTomlHeaderWithComment — заголовок mods.toml читається разом із коментарем у рядку.
 func TestModsTomlHeaderWithComment(t *testing.T) {
 	jar := writeJar(t, map[string]string{
 		"META-INF/mods.toml": "modLoader=\"javafml\" #mandatory\r\n" +

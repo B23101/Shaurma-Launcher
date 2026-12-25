@@ -253,19 +253,14 @@ func (c *GroqClient) AnalyzeCrash(ctx context.Context, lang string, cc CrashCont
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
-	out, err := c.chat(ctx, prompt, "Поверни JSON діагнозу суворо у формі, описаній у системному промті.", 1200, true)
+	out, err := c.chat(ctx, prompt, "Поверни JSON діагнозу суворо у формі, описаній у системному промті.", 3000, true)
 	if err != nil {
 		return model.AIResult{}, err
 	}
 
-	var result model.AIResult
-	if err := json.Unmarshal([]byte(out), &result); err != nil {
-		if idx := extractJSONObject(out); idx >= 0 {
-			if err2 := json.Unmarshal([]byte(idxText(out, idx)), &result); err2 == nil {
-				return result, nil
-			}
-		}
-		return model.AIResult{}, fmt.Errorf("Groq не повернув валідний JSON: %w", err)
+	result, err := parseCrashResult(out)
+	if err != nil {
+		return model.AIResult{}, fmt.Errorf("Groq: %w", err)
 	}
 	return result, nil
 }

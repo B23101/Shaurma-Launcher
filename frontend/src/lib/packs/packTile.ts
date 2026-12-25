@@ -49,6 +49,7 @@ export function launchStageIcon(stage?: string): { icon: string; cls: string } |
 export function syncStageIcon(bv: BuildView): { icon: string; cls: string } | null {
   if (bv.status !== 'downloading' && bv.status !== 'updating') return null
   if (bv.progress?.mode === 'paused') return null
+  if (bv.progress?.mode === 'variant') return { icon: 'ti-versions', cls: '' }
   return downloadStageIcon(bv.progress?.stage)
 }
 
@@ -72,6 +73,7 @@ export function spBtnClass(bv: BuildView): string {
 export function spBtnTitle(bv: BuildView): string {
   const st = bv.status
   if (st === 'downloading' || st === 'updating') {
+    if (bv.progress?.mode === 'variant') return t(bv.installed ? 'multi.syncWait' : 'multi.cancelCreate')
     return bv.progress?.mode === 'paused' ? t('pack.resume') : t('pack.pause')
   }
   return statusTitle(st)
@@ -82,6 +84,7 @@ export function packSubText(bv: BuildView, lp?: LaunchProgress | null): string {
   const st = bv.status
   if (lp && !lp.done) return launchStageLabel(lp.stage)
   if (st === 'updating') {
+    if (bv.progress?.mode === 'variant') return t('multi.syncing', { n: bv.progress.percent })
     const stage = bv.progress?.stage
     const cur = bv.progress?.currentFile
     if ((stage === 'extracting' || stage === 'finalizing' || stage === 'manifest_fetched') && cur) {
@@ -93,6 +96,7 @@ export function packSubText(bv: BuildView, lp?: LaunchProgress | null): string {
     return t('build.status.updating')
   }
   if (st === 'downloading') {
+    if (bv.progress?.mode === 'variant') return t('multi.creating', { n: bv.progress.percent })
     return bv.progress?.currentFile || downloadStageLabel(bv.progress?.stage)
   }
   return `${bv.build.loaderType} · ${bv.build.mcVersion}`

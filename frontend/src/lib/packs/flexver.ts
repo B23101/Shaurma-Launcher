@@ -1,4 +1,4 @@
-// той самий алгоритм порівняння версій, яким Prism сортує списки версій (Minecraft, лоадери) та визначає рекомендовану версію.
+// Порівняння версій Minecraft і лоадерів за алгоритмом FlexVer (як у backend/internal/versions).
 
 export type SectionType = 0 | 1 | 2 | 3
 
@@ -76,7 +76,7 @@ export function flexverCompare(a: string, b: string): number {
   return 0
 }
 
-// Сортування версій за спаданням (найновіші перші) — те саме, що Prism VersionFilterModel (SortRole, DescendingOrder).
+// Сортування версій за спаданням (найновіші перші).
 export function sortVersionsDesc<T>(
   versions: T[],
   versionOf: (v: T) => string = (v) => String(v)

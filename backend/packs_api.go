@@ -11,6 +11,7 @@ import (
 	"shaurma-launcher-backend/internal/custompack"
 	"shaurma-launcher-backend/internal/imagemime"
 	"shaurma-launcher-backend/internal/model"
+	"shaurma-launcher-backend/internal/packdir"
 	syncengine "shaurma-launcher-backend/internal/sync"
 	"strings"
 )
@@ -150,7 +151,7 @@ func (a *App) packDir(packID, kind string) string {
 		}
 		return newDir
 	}
-	return filepath.Join(a.cfg.InstancesDir(), packID)
+	return packdir.Dir(a.cfg.InstancesDir(), packID)
 }
 
 // gameDir повертає .minecraft теку збірки (авто-детект kind).
@@ -208,7 +209,11 @@ func (a *App) GetInstanceConfig(id string) model.InstanceConfig {
 
 // SaveInstanceConfig зберігає редаговані параметри однієї збірки.
 func (a *App) SaveInstanceConfig(cfg model.InstanceConfig) error {
-	return a.cfg.SaveInstanceConfig(cfg)
+	if err := a.cfg.SaveInstanceConfig(cfg); err != nil {
+		return err
+	}
+	a.emit("sandbox:changed", cfg.ID)
+	return nil
 }
 
 func (a *App) SearchContent(query string) ([]model.BrowserEntry, error) {

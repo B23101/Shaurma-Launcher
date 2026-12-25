@@ -49,9 +49,9 @@
       toast(t('social.mod.sentTo', { name: gr.title }), 'success')
     } catch (err) {
       const m = /social:([A-Za-z_ ]+)/.exec(errorText(err))
-      const key = m ? `groups.err.${m[1].trim().replace(/ /g, '_')}` : ''
-      const txt = key ? t(key) : ''
-      toast(txt && txt !== key ? txt : t('groups.err.unknown'), 'error')
+      const code = m ? m[1].trim().replace(/ /g, '_') : ''
+      const key = [`groups.err.${code}`, `social.err.${code}`].find((k) => t(k) !== k)
+      toast(t(key ?? 'groups.err.unknown'), 'error')
     } finally { sending = false }
   }
 

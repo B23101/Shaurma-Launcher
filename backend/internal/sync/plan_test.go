@@ -85,7 +85,7 @@ func TestBuildPlanArchiveReplannedWhenFolderMissing(t *testing.T) {
 	}
 }
 
-// TestBuildPlanOnMissingFoldersPlannedWhenMissing — регресія 2026-08-09.
+// TestBuildPlanOnMissingFoldersPlannedWhenMissing: відсутні теки потрапляють у план.
 func TestBuildPlanOnMissingFoldersPlannedWhenMissing(t *testing.T) {
 	manifest := &PackManifest{
 		ID:          "test-pack",
@@ -137,7 +137,7 @@ func TestBuildPlanOnMissingFoldersSkippedWhenExists(t *testing.T) {
 
 	state := &InstallState{
 		PackID:             "test-pack",
-		Files:              map[string]FileRecord{},
+		Files:              map[string]FileRecord{"packs/test-pack/override-folders-once/config.zip": {SHA: "aabb"}},
 		InstalledOnMissing: map[string]bool{},
 	}
 
@@ -183,7 +183,7 @@ func TestBuildPlanOnMissingFoldersRestoredWhenFolderLost(t *testing.T) {
 	}
 }
 
-// TestBuildPlanStrictModsRemovesForeignJars — вимога 2026-08-09.
+// TestBuildPlanStrictModsRemovesForeignJars: у суворому режимі зайві моди видаляються.
 func TestBuildPlanStrictModsRemovesForeignJars(t *testing.T) {
 	manifest := &PackManifest{
 		ID:        "test-pack",
@@ -224,7 +224,7 @@ func TestBuildPlanStrictModsRemovesForeignJars(t *testing.T) {
 	}
 }
 
-// TestBuildPlanWhitelistProtectsForeignJars — ТЗ.
+// TestBuildPlanWhitelistProtectsForeignJars: моди з білого списку не видаляються.
 func TestBuildPlanWhitelistProtectsForeignJars(t *testing.T) {
 	manifest := &PackManifest{
 		ID:        "test-pack",
@@ -263,7 +263,7 @@ func TestBuildPlanWhitelistProtectsForeignJars(t *testing.T) {
 	}
 }
 
-// TestBuildPlanHashModDestPath — регресія.
+// TestBuildPlanHashModDestPath: мод за хешем отримує правильний шлях.
 func TestBuildPlanHashModDestPath(t *testing.T) {
 	manifest := &PackManifest{
 		ID:        "test-pack",
@@ -314,7 +314,7 @@ func TestBuildPlanHashModDestPath(t *testing.T) {
 	}
 }
 
-// TestBuildPlanOrphansUseLocalPath — регресія 2026-08-09.
+// TestBuildPlanOrphansUseLocalPath: зайві файли шукаються за локальним шляхом.
 func TestBuildPlanOrphansUseLocalPath(t *testing.T) {
 	manifest := &PackManifest{ID: "test-pack", UpdatedAt: "2026-08-01T10:00:00Z"}
 	state := &InstallState{
@@ -390,7 +390,7 @@ func TestBuildPlanArchiveReplannedWhenUpdated(t *testing.T) {
 	}
 }
 
-// TestBuildPlanDoesNotRemoveServersDatAsOrphan — регресія: після оновлення збірки servers.dat зникав.
+// TestBuildPlanDoesNotRemoveServersDatAsOrphan: оновлення збірки не видаляє servers.dat.
 func TestBuildPlanDoesNotRemoveServersDatAsOrphan(t *testing.T) {
 	manifest := &PackManifest{
 		ID:        "test-pack",

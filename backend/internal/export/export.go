@@ -51,10 +51,10 @@ type ExportResult struct {
 	Files []string `json:"files"`
 }
 
-// modPrefixes — теки, файли з яких намагаємось резолвнути в Modrinth (Prism ModrinthPackExportTask::PREFIXES).
+// modPrefixes — теки, файли з яких намагаємось резолвнути в Modrinth.
 var modPrefixes = []string{"mods/", "coremods/", "resourcepacks/", "texturepacks/", "shaderpacks/"}
 
-// modExtensions — розширення, що резолвнуться (Prism FILE_EXTENSIONS).
+// modExtensions — розширення, що резолвнуться.
 var modExtensions = map[string]bool{".jar": true, ".litemod": true, ".zip": true}
 
 // isResolvableCandidate — чи файл претендує на резолв у Modrinth.

@@ -65,7 +65,7 @@ func (a *App) migrateBuildsRegistry(st *store.Store) {
 	log.Printf("migration: builds.json імпортовано (%d збірок), файл видалено", len(rows))
 }
 
-// migrateCustomPacks — legacy: custom-packs.json вже є джерелом правди.
+// migrateCustomPacks нічого не переносить: збірки живуть у custom-packs.json.
 func (a *App) migrateCustomPacks(st *store.Store) {}
 
 // migrateShaurmaPacksToSubdir переносить Shaurma-збірки з installations/<id>/ в installations/shaurma_packs/<id>/.
@@ -193,7 +193,7 @@ func (a *App) migrateBrowserAICache(st *store.Store) {
 	_ = safedel.RemoveAll(root)
 }
 
-// migrateInstallState — legacy migration.
+// migrateInstallState нічого не переносить: стан встановлення живе у файлах збірок.
 func (a *App) migrateInstallState(st *store.Store) {
 }
 
@@ -246,7 +246,7 @@ func (a *App) migrateWardrobePresets(st *store.Store) {
 	log.Printf("migration: presets.json імпортовано (%d акаунтів), файл видалено", imported)
 }
 
-// cleanupLegacyGarbage прибирає файли/теки.
+// cleanupLegacyGarbage прибирає з теки даних файли, які лаунчер не використовує.
 func (a *App) cleanupLegacyGarbage() {
 	base := a.cfg.Dir()
 	cacheDir := a.cfg.CacheDir()

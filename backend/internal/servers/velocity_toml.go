@@ -13,7 +13,91 @@ type tomlDoc struct{ lines []string }
 
 func parseTOMLDoc(s string) *tomlDoc {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
-	return &tomlDoc{lines: strings.Split(strings.TrimRight(s, "\n"), "\n")}
+	return &tomlDoc{lines: joinMultilineStrings(strings.Split(strings.TrimRight(s, "\n"), "\n"))}
+}
+
+var tomlLineContinuation = regexp.MustCompile(`\\\n\s*`)
+
+// joinMultilineStrings зводить багаторядкові рядки TOML до одного рядка файлу: решта редактора працює порядково,
+// а Velocity сама записує опис із двох рядків у потрійних лапках.
+func joinMultilineStrings(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		eq := strings.Index(l, "=")
+		if tomlLineKey(l) == "" || eq < 0 {
+			out = append(out, l)
+			continue
+		}
+		val := strings.TrimSpace(l[eq+1:])
+		quote := ""
+		for _, q := range []string{`"""`, "'''"} {
+			if strings.HasPrefix(val, q) {
+				quote = q
+			}
+		}
+		if quote == "" {
+			out = append(out, l)
+			continue
+		}
+		body, end := val[3:], i
+		for closingQuote(body, quote) < 0 && end+1 < len(lines) {
+			end++
+			body += "\n" + lines[end]
+		}
+		at := closingQuote(body, quote)
+		if at < 0 {
+			out = append(out, l)
+			continue
+		}
+		body = strings.TrimPrefix(body[:at], "\n")
+		if quote == `"""` {
+			body = unescapeMultiline(body)
+		}
+		out = append(out, l[:eq+1]+" "+strconv.Quote(body))
+		i = end
+	}
+	return out
+}
+
+// closingQuote — де закінчується рядок (-1 — ще не закрито); екрановані лапки не рахуються.
+func closingQuote(body, quote string) int {
+	for i := 0; i < len(body); i++ {
+		if quote == `"""` && body[i] == '\\' {
+			i++
+			continue
+		}
+		if strings.HasPrefix(body[i:], quote) {
+			// До двох лапок перед закриттям належать самому рядку.
+			for n := 0; n < 2 && strings.HasPrefix(body[i+1:], quote); n++ {
+				i++
+			}
+			return i
+		}
+	}
+	return -1
+}
+
+func unescapeMultiline(body string) string {
+	body = tomlLineContinuation.ReplaceAllString(body, "")
+	var sb strings.Builder
+	for i := 0; i < len(body); i++ {
+		switch c := body[i]; {
+		case c == '\\' && i+1 < len(body):
+			sb.WriteString(body[i : i+2])
+			i++
+		case c == '"':
+			sb.WriteString(`\"`)
+		case c == '\n':
+			sb.WriteString(`\n`)
+		default:
+			sb.WriteByte(c)
+		}
+	}
+	if v, err := strconv.Unquote(`"` + sb.String() + `"`); err == nil {
+		return v
+	}
+	return body
 }
 
 func (d *tomlDoc) String() string { return strings.Join(d.lines, "\n") + "\n" }

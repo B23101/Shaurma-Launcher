@@ -17,6 +17,7 @@ type PlayerPlaytime struct {
 	LastSeen     int64  `json:"lastSeen,omitempty"`
 	Online       bool   `json:"online,omitempty"`
 	SessionStart int64  `json:"sessionStart,omitempty"`
+	Unknown      bool   `json:"unknown,omitempty"` // ніка немає ні в яких списках сервера
 }
 
 const ticksPerSecond = 20
@@ -124,7 +125,8 @@ func ReadPlayerPlaytimes(serverDir string) []PlayerPlaytime {
 			continue
 		}
 		name := names[normUUID(uuid)]
-		if name == "" {
+		unknown := name == ""
+		if unknown {
 			name = uuid
 			if len(name) > 8 {
 				name = name[:8] + "…"
@@ -134,7 +136,7 @@ func ReadPlayerPlaytimes(serverDir string) []PlayerPlaytime {
 		if fi, err := e.Info(); err == nil {
 			last = fi.ModTime().UnixMilli()
 		}
-		out = append(out, PlayerPlaytime{Name: name, UUID: uuid, Seconds: secs, LastSeen: last})
+		out = append(out, PlayerPlaytime{Name: name, UUID: uuid, Seconds: secs, LastSeen: last, Unknown: unknown})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Seconds != out[j].Seconds {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shaurma-launcher-backend/internal/modstore"
+	"shaurma-launcher-backend/internal/packdir"
 )
 
 const hashOldPacksAge = 30 * 24 * time.Hour
@@ -44,15 +45,11 @@ func (a *App) runModHashPass() {
 		return out, nil
 	}
 	for _, root := range []string{a.cfg.InstancesDir(), a.cfg.ShaurmaPacksDir()} {
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if !e.IsDir() || e.Name() == "shaurma_packs" {
+		for _, e := range packdir.List(root) {
+			if e.ID == "shaurma_packs" {
 				continue
 			}
-			gameDir := filepath.Join(root, e.Name(), ".minecraft")
+			gameDir := filepath.Join(e.Dir, ".minecraft")
 			modsDir := filepath.Join(gameDir, "mods")
 			if _, err := os.Stat(modsDir); err != nil {
 				continue
@@ -65,11 +62,11 @@ func (a *App) runModHashPass() {
 			}
 			res, err := modstore.HashDir(a.modStoreDir(), modsDir, known)
 			if err != nil {
-				log.Printf("mod-hash %s: %v", e.Name(), err)
+				log.Printf("mod-hash %s: %v", e.ID, err)
 				return
 			}
 			if res.Hashed > 0 {
-				log.Printf("mod-hash %s: захешовано %d, заощаджено ~%d КБ", e.Name(), res.Hashed, res.Saved/1024)
+				log.Printf("mod-hash %s: захешовано %d, заощаджено ~%d КБ", e.ID, res.Hashed, res.Saved/1024)
 			}
 		}
 	}

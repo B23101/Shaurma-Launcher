@@ -163,7 +163,7 @@ func (a *App) serverTargetFilesFor(source, projectID, projectType, mc, loader st
 		}
 		r := serverTargetFiles{has: len(versions) > 0}
 		if r.has {
-			r.fileName = versions[0].FileName
+			r.fileName = catalog.PickBest(versions).FileName
 		}
 		return r
 	}

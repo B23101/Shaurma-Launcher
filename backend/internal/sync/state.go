@@ -124,7 +124,7 @@ func (s *StateStore) Save(st *InstallState) error {
 	return os.Rename(tmp, final)
 }
 
-// NeedsRecovery — true.
+// NeedsRecovery — чи обірвалося встановлення на півдорозі.
 func (st *InstallState) NeedsRecovery() bool {
 	return st.Stage != StageNone && st.Stage != StageComplete
 }

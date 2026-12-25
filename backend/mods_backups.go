@@ -91,10 +91,14 @@ func (a *App) RestoreModBackup(packID string, entry model.ModBackupEntry) error 
 	if err != nil {
 		return fmt.Errorf("резервну копію не знайдено: %v", err)
 	}
-	a.removeModFilesByID(modsDir, entry.ModID, entry.FileName)
-	if err := os.WriteFile(filepath.Join(modsDir, entry.FileName), data, 0644); err != nil {
+	if err := a.serverRunningErr(packID); err != nil {
 		return err
 	}
+	// Спершу стара версія лягає на місце, і лише потім зникає нова.
+	if err := atomicfile.WriteFile(filepath.Join(modsDir, entry.FileName), data, 0644); err != nil {
+		return err
+	}
+	a.removeReplaced(modsDir, entry.FileName, nil)
 
 	a.deleteBackupEntry(packID, entry.ID)
 

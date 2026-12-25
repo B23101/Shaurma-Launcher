@@ -19,15 +19,26 @@ static int shaurmaSetApplicationID(const char *id) {
 import "C"
 
 import (
+	"context"
 	"os"
 	"unsafe"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+// flatpakIDService викликає applyFlatpakAppID у єдиний придатний момент: Wails створює GTK-застосунок
+// у Run, потім запускає сервіси, і лише після них реєструє застосунок.
+type flatpakIDService struct{}
+
+func (flatpakIDService) ServiceStartup(context.Context, application.ServiceOptions) error {
+	applyFlatpakAppID()
+	return nil
+}
 
 // applyFlatpakAppID — у Flatpak робить GTK application-id рівним app-id пакета.
 // Wails ставить «org.wails.<назва>», а WebKitGTK будує з нього D-Bus-ім'я
 // веб-процесу (<id>.Sandboxed.WebProcess-…). Портал Flatpak приймає лише імена
-// під app-id пакета, інакше веб-процес не стартує і лаунчер падає з SIGABRT.
-// Викликати після application.New і до app.Run (доки застосунок не зареєстровано).
+// під app-id пакета, інакше веб-процес не стартує.
 func applyFlatpakAppID() {
 	id := os.Getenv("FLATPAK_ID")
 	if id == "" {

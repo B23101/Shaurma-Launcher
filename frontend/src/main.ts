@@ -3,9 +3,15 @@ import App from './App.svelte'
 import { App as Backend } from './lib/wails'
 import { toast } from './lib/ui/toast.svelte'
 import { t } from './lib/i18n.svelte'
-import { initLinuxCorners } from './lib/ui/linuxCorners'
+import { initWindowCorners } from './lib/ui/windowCorners'
+import { initColorPicker } from './lib/ui/colorPicker'
+import { initScrollPanes } from './lib/ui/scrollPanes'
+import { installClickGuard } from './lib/ui/clickGuard'
 
-initLinuxCorners()
+initWindowCorners()
+initColorPicker()
+initScrollPanes()
+installClickGuard()
 
 window.addEventListener('error', (e) => {
   if (!e?.message) return

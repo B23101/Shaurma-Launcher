@@ -180,7 +180,7 @@ export async function cleanupOrphanLibs() {
   }
 }
 
-// Аналіз «сирітських» об'єктів асетів (minecraft/assets/objects): те саме для звуків/текстур/шрифтів гри — бекенд сам захищає від.
+// Шукає звуки, текстури й шрифти гри, яких не потребує жодна встановлена версія.
 export async function analyzeOrphanAssets() {
   if (storage.orphanAssetsBusy) return
   storage.orphanAssetsBusy = true

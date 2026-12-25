@@ -7,7 +7,7 @@ import (
 	"shaurma-launcher-backend/internal/custompack"
 )
 
-// TestGetBrowserCompatiblePacksUnconfirmedOnCurseForgeError покриває баг.
+// TestGetBrowserCompatiblePacksUnconfirmedOnCurseForgeError: якщо CurseForge не відповів, сумісність позначається непідтвердженою.
 func TestGetBrowserCompatiblePacksUnconfirmedOnCurseForgeError(t *testing.T) {
 	custompack.SetUserCurseForgeAPIKey("")
 	t.Cleanup(func() { custompack.SetUserCurseForgeAPIKey("") })
@@ -27,7 +27,7 @@ func TestGetBrowserCompatiblePacksUnconfirmedOnCurseForgeError(t *testing.T) {
 	}
 }
 
-// TestGetBrowserCompatiblePacksSkipsVanillaForMods перевіряє, що це виправлення не зламало сусідню логіку.
+// TestGetBrowserCompatiblePacksSkipsVanillaForMods: для модів ванільні збірки пропускаються.
 func TestGetBrowserCompatiblePacksSkipsVanillaForMods(t *testing.T) {
 	custompack.SetUserCurseForgeAPIKey("")
 	t.Cleanup(func() { custompack.SetUserCurseForgeAPIKey("") })

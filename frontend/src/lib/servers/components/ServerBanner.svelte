@@ -1,4 +1,6 @@
 <script lang="ts">
+  import CloudButtons from '../../cloud/CloudButtons.svelte'
+  import CloudTag from '../../cloud/CloudTag.svelte'
   import { tip as launcherTip } from '../../friends/tooltip'
 
   import type { Snippet } from 'svelte'
@@ -25,6 +27,7 @@
     onOpenFolder = () => {},
     onOpenConsole = () => {},
     onShare = null,
+    withCloud = false,
     toolbarExtra,
     compact = false,
     toolbarEl = $bindable<HTMLElement | null>(null),
@@ -48,6 +51,7 @@
     onOpenFolder?: () => void
     onOpenConsole?: () => void
     onShare?: (() => void) | null
+    withCloud?: boolean
     toolbarExtra?: Snippet
     compact?: boolean
     toolbarEl?: HTMLElement | null
@@ -89,6 +93,7 @@
   {#if !remoteOwner}
     <button class="btn btn-ghost btn-sm" onclick={onOpenFolder} use:launcherTip={t('servers.toolbar.openFolder')}><i class="ti ti-folder-open"></i> {t('pack.openFolder')}</button>
     <button class="btn btn-ghost btn-sm" onclick={onOpenConsole} use:launcherTip={t('servers.toolbar.openConsole')}><i class="ti ti-terminal-2"></i> {t('pack.openConsole')}</button>
+    {#if withCloud}<CloudButtons kind="server" id={srv.id} name={srv.name} busy={isRunning || installing} />{/if}
     {#if onShare}
       <button class="btn btn-ghost btn-sm" onclick={onShare} use:launcherTip={t('shareFriends.tip')}><i class="ti ti-share-3"></i> {t('shareFriends.btn')}</button>
     {/if}
@@ -128,6 +133,7 @@
           {#if srv.port}<span class="ib-tag svb-tag"><i class="ti ti-plug"></i> :{srv.port}</span>{/if}
           {#if srv.javaMajor}<span class="ib-tag svb-tag"><i class="ti ti-coffee"></i> Java {srv.javaMajor}</span>{/if}
           <span class="ib-tag svb-tag"><i class="ti ti-device-desktop"></i> {ramGb} GB</span>
+          {#if withCloud}<CloudTag kind="server" id={srv.id} name={srv.name} />{/if}
         {/if}
       </div>
     </div>

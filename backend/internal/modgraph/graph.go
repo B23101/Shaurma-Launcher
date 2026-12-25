@@ -303,7 +303,7 @@ type Impact struct {
 	Degrades []string `json:"degrades"`
 }
 
-// RemovalImpact — зворотний обхід графа за обов'язковими ребрами (метод Nivora removal_impact).
+// RemovalImpact — зворотний обхід графа за обов'язковими ребрами.
 func RemovalImpact(g Graph, modID string) Impact {
 	start := strings.ToLower(strings.TrimSpace(modID))
 	reverse := map[string][]string{}

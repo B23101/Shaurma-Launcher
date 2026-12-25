@@ -232,8 +232,10 @@ func TestAPIErrorMapping(t *testing.T) {
 		{409, `{"error":"already_friends"}`, "social:already_friends"},
 		{403, `{"error":"invites_disabled"}`, "social:invites_disabled"},
 		{404, `{"error":"account_not_found"}`, "social:account_not_found"},
-		{500, `{"error":"<script>alert(1)</script>"}`, "social:unknown"},
-		{500, `not json`, "social:unknown"},
+		{500, `{"error":"<script>alert(1)</script>"}`, "social:server_down"},
+		{500, `not json`, "social:server_down"},
+		{503, `{"error":"draining"}`, "social:server_maintenance"},
+		{500, `{"error":"friends_internal_error"}`, "social:friends_internal_error"},
 		{429, `{}`, "social:rate_limited"},
 	}
 	for _, cs := range cases {

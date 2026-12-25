@@ -106,8 +106,7 @@ typedef void (*bridge_free_string_fn)(char* s);
 // (backend_init) і перемикає вікно з "updater-splash" на основний UI
 // лаунчера. ОБИДВІ DLL лишаються завантаженими на весь час життя
 // процесу: FreeLibrary на c-shared Go-бібліотеці — crash-ризик (Go
-// Runtime не підтримує вивантаження таких DLL), це було причиною
-// «зникання» лаунчера після перевірки оновлень.
+// Runtime не підтримує вивантаження таких DLL).
 typedef void (*bridge_phase_complete_fn)(void);
 
 // run_updater() — backend.dll просить shell перейти у фазу оновлення

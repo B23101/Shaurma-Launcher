@@ -15,12 +15,19 @@ var aiToolHumanRead = map[string]string{
 	"review_build": "Перевірка якості збірки", "get_system_info": "Характеристики ПК", "list_ai_clients": "Клієнти ШІ",
 	"list_content": "Перегляд контенту", "read_pack_file": "Читання файлу збірки", "list_build_worlds": "Світи збірки",
 	"list_servers": "Список серверів", "get_server_console": "Консоль сервера", "list_world_snapshots": "Знімки світів",
+	"list_worlds": "Список світів", "get_world_settings": "Параметри світу", "list_world_players": "Гравці світу", "get_world_player": "Дані гравця",
+	"get_world_inventory": "Інвентар гравця", "scan_world_blocks": "Підрахунок блоків", "find_world_block": "Пошук блока", "view_world_map": "Перегляд карти світу",
+	"list_world_edits": "Правки світу", "list_world_copies": "Копії світу", "list_variants": "Варіанти збірки", "get_variant_rules": "Правила варіанта",
+	"get_build_sandbox": "Стан пісочниці", "list_mod_groups": "Групи модів", "diagnose_server": "Діагностика сервера",
 	"game_status": "Стан гри", "list_mod_sources": "Джерела модів", "validate_jvm_args": "Перевірка Java-аргументів",
 }
 
 // aiToolIcons — іконки Tabler для інструментів; решта — за замовчуванням (змінна/читання).
 var aiToolIcons = map[string]string{
 	"delete_mod": "ti-trash", "delete_content": "ti-trash",
+	"list_worlds": "ti-world", "view_world_map": "ti-map-2", "scan_world_blocks": "ti-cube", "find_world_block": "ti-cube", "replace_world_blocks": "ti-cube",
+	"make_world_copy": "ti-shield-check", "restore_world_copy": "ti-history", "undo_world_edit": "ti-arrow-back-up", "get_world_inventory": "ti-backpack",
+	"create_variant": "ti-versions", "sync_variant": "ti-versions", "list_variants": "ti-versions", "diagnose_server": "ti-stethoscope",
 	"install_content": "ti-package", "install_mod_version": "ti-refresh", "toggle_mod": "ti-toggle-right", "update_mods": "ti-refresh",
 	"install_suggested_mod": "ti-package", "restore_mod_backup": "ti-history", "migrate_mods": "ti-arrows-right-left",
 	"install_content_version": "ti-package", "toggle_content": "ti-toggle-right", "copy_content_between_builds": "ti-copy",

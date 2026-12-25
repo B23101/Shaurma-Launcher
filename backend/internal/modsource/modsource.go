@@ -483,6 +483,46 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 	return res, nil
 }
 
+// Wanted — що джерела поклали б у mods прямо зараз: назва -> файл джерела, і назви, які вони прибрали б.
+// Сама тека модів не змінюється.
+func (s Store) Wanted() (fresh map[string]string, gone []string) {
+	cfg, err := s.Load()
+	if err != nil {
+		return nil, nil
+	}
+	fresh = map[string]string{}
+	low := map[string]bool{}
+	add := func(name, src string) { fresh[name], low[strings.ToLower(name)] = src, true }
+	folder := false
+	for _, src := range cfg.Sources {
+		if src.Kind == KindFile {
+			if st, err := os.Stat(src.Path); err == nil && st.Mode().IsRegular() {
+				add(src.FileName, src.Path)
+			}
+			continue
+		}
+		entries, err := os.ReadDir(src.Path)
+		if err != nil {
+			continue
+		}
+		folder = true
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".jar") {
+				add(e.Name(), filepath.Join(src.Path, e.Name()))
+			}
+		}
+	}
+	if folder {
+		st, _ := s.loadState()
+		for _, n := range st.Managed {
+			if !low[strings.ToLower(n)] {
+				gone = append(gone, n)
+			}
+		}
+	}
+	return fresh, gone
+}
+
 func namesOf(items []item) []string {
 	out := make([]string, 0, len(items))
 	for _, it := range items {

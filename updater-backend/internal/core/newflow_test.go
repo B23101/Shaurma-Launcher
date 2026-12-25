@@ -135,7 +135,9 @@ func runE2E(t *testing.T, authenticode string) {
 	if st.Phase != newupdate.PhaseSwapped || st.PendingVersion != "2.8.0" || st.HighestSeen != "2.8.0" {
 		t.Fatalf("state: %+v", st)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".update.lock")); err == nil {
-		t.Fatal("lock not released")
+	next := &newupdate.Engine{}
+	if err := next.LockDir(dir); err != nil {
+		t.Fatalf("lock not released: %v", err)
 	}
+	next.Unlock()
 }

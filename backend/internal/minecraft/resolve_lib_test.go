@@ -154,7 +154,7 @@ func TestBuildClassPathIncludesResolvedLoaderJar(t *testing.T) {
 	}
 }
 
-// TestBuildClassPathDedupesLibraryAcrossChain -- регресійний тест на баг "IllegalStateException.
+// TestBuildClassPathDedupesLibraryAcrossChain -- бібліотека з кількох профілів ланцюжка потрапляє в classpath один раз.
 func TestBuildClassPathDedupesLibraryAcrossChain(t *testing.T) {
 	baseDir := t.TempDir()
 	gsonArtifact := Artifact{Path: "com/google/code/gson/gson/2.10.1/gson-2.10.1.jar", URL: "https://x"}
@@ -256,7 +256,7 @@ func TestBuildClassPathKeepsNewerLibraryVersion(t *testing.T) {
 	}
 }
 
-// TestBuildClassPathOldFormatNatives -- регресійний тест на баг, що ламав запуск Forge/NeoForge 1.20.1.
+// TestBuildClassPathOldFormatNatives -- natives у старому форматі (Forge/NeoForge 1.20.1).
 func TestBuildClassPathOldFormatNatives(t *testing.T) {
 	baseDir := t.TempDir()
 
@@ -333,7 +333,7 @@ func TestLibraryKeyIncludesClassifier(t *testing.T) {
 	}
 }
 
-// TestBuildClassPathKeepsNonNativesClassifier -- регресійний тест на баг, що ламав запуск Forge 1.20.1.
+// TestBuildClassPathKeepsNonNativesClassifier -- бібліотеки з іншим classifier лишаються в classpath.
 func TestBuildClassPathKeepsNonNativesClassifier(t *testing.T) {
 	baseDir := t.TempDir()
 
@@ -473,7 +473,7 @@ func writeForgeChain(t *testing.T, baseDir string) *VersionJSON {
 	return loadTestVersion(t, filepath.Join(loaderDir, "1.20.1-forge-47.4.10.json"))
 }
 
-// TestEnsureLoaderClientJarCopiesVanillaJar -- регресійний тест на "java.lang.module.ResolutionException.
+// TestEnsureLoaderClientJarCopiesVanillaJar -- для профілю лоадера копіюється jar ванільного клієнта.
 func TestEnsureLoaderClientJarCopiesVanillaJar(t *testing.T) {
 	baseDir := t.TempDir()
 	vjson := writeForgeChain(t, baseDir)

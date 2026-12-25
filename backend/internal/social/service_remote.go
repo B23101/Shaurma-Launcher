@@ -27,7 +27,7 @@ func (s *Service) presence() *PresenceClient {
 	return s.pc
 }
 
-// RemoteCrypto — E2E-шифрування з друзями (nil, якщо чат вимкнено).
+// RemoteCrypto — модуль тексту чату й керування ПК (nil, якщо чат вимкнено).
 func (s *Service) RemoteCrypto() *ChatCrypto { return s.crypto }
 
 // RemoteSelf — мій accountId (з підписаного JWT).

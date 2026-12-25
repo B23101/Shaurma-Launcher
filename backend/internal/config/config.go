@@ -65,6 +65,9 @@ var DefaultSettings = model.Settings{
 	WindowHeight:            480,
 	RecordGameTime:          true,
 	ShowRamWarnings:         true,
+	WarnUnknownFiles:        true,
+	SandboxMode:             "never",
+	SandboxNetwork:          true,
 	ShowServerWarnings:      true,
 	ShowSessionTime:         true,
 	ShowGameTimeOnPage:      true,
@@ -148,7 +151,7 @@ func flatpakDataBaseDir() string {
 	return filepath.Join(base, ".shaurm")
 }
 
-// lostFlatpakHomePath — шлях усередині $HOME/.shaurm, збережений у Flatpak ранішою версією:
+// lostFlatpakHomePath — чи веде шлях у $HOME/.shaurm всередині Flatpak:
 // там нічого не живе між запусками, тож його треба ігнорувати.
 func lostFlatpakHomePath(p string) bool {
 	if p == "" || !inFlatpak() {
@@ -201,7 +204,7 @@ func (m *Manager) LocationConfigFile() string {
 	return filepath.Join(home, ".config", "shaurm-launcher", "launcher-location.json")
 }
 
-// legacyLocationConfigFile — старий шлях launcher-location.json (версія ≤2.0.x).
+// legacyLocationConfigFile — запасне розташування launcher-location.json, звідки його переносить міграція.
 func (m *Manager) legacyLocationConfigFile() string {
 	if os.Getenv("OS") == "Windows_NT" {
 		if local := os.Getenv("LOCALAPPDATA"); local != "" {
@@ -431,10 +434,6 @@ func (m *Manager) ConfigDir() string {
 // SettingsPath / AccountsPath / SetupProgressPath.
 func (m *Manager) SettingsPath() string { return filepath.Join(m.ConfigDir(), "settings.json") }
 func (m *Manager) AccountsPath() string { return filepath.Join(m.ConfigDir(), "accounts.json") }
-func (m *Manager) PlaytimePath() string { return filepath.Join(m.ConfigDir(), "playtime.json") }
-func (m *Manager) InstanceConfigsPath() string {
-	return filepath.Join(m.ConfigDir(), "instance-configs.json")
-}
 func (m *Manager) SetupProgressPath() string {
 	return filepath.Join(m.ConfigDir(), "setup-progress.json")
 }
@@ -760,6 +759,9 @@ func (m *Manager) normalize() {
 		s.UIScale = DefaultSettings.UIScale
 	}
 	s.UIScale = ClampUIScale(s.UIScale)
+	if s.SandboxMode != "unknown" && s.SandboxMode != "always" {
+		s.SandboxMode = "never"
+	}
 	if !ValidJavaProvider(s.JavaProvider) {
 		s.JavaProvider = DefaultSettings.JavaProvider
 	}
@@ -948,7 +950,7 @@ func (m *Manager) GetAccountByID(id string) (model.Account, bool) {
 	return model.Account{}, false
 }
 
-// AddAccount додає акаунт або.
+// AddAccount додає акаунт або замінює наявний із тим самим ID і робить його активним.
 func (m *Manager) AddAccount(a model.Account) error {
 	m.mu.Lock()
 	replaced := false
@@ -1351,8 +1353,12 @@ func (m *Manager) DeleteInstanceConfig(id string) error {
 
 // RenameInstanceConfig копіює конфіг інстанції з oldID → newID і видаляє старий.
 func (m *Manager) RenameInstanceConfig(oldID, newID string) {
-	cfg := m.GetInstanceConfig(oldID)
-	if cfg.ID == "" && cfg.MaxRAMOverride == 0 && cfg.MinRAMOverride == 0 {
+	if m.st == nil {
+		return
+	}
+	// Тека вже переїхала разом зі своїм instance.json — порожній конфіг не має його перекрити.
+	cfg, ok, err := m.st.GetInstanceConfig(oldID)
+	if err != nil || !ok {
 		return
 	}
 	cfg.ID = newID

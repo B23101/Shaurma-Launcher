@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// TestNeoForgeLoaderVersions1201 — регресійний тест бага 1.20.1.
+// TestNeoForgeLoaderVersions1201 — версії NeoForge для Minecraft 1.20.1.
 func TestNeoForgeLoaderVersions1201(t *testing.T) {
 	p := NewVersionsProvider()
 
@@ -36,7 +36,7 @@ func TestNeoForgeLoaderVersions1201(t *testing.T) {
 		len(list), list[0].Version, recName(list))
 }
 
-// TestForgeLoaderVersions1201 — Forge 1.20.1 через Prism-meta.
+// TestForgeLoaderVersions1201 — Forge 1.20.1 через мета-сервер.
 func TestForgeLoaderVersions1201(t *testing.T) {
 	p := NewVersionsProvider()
 
@@ -92,7 +92,7 @@ func TestGetAvailableLoaders1201(t *testing.T) {
 		}
 	}
 	if !hasNeo {
-		t.Error("NeoForge має бути доступний для 1.20.1 (47.1.x у Prism-meta)")
+		t.Error("NeoForge має бути доступний для 1.20.1 (47.1.x на мета-сервері)")
 	}
 	if !hasForge {
 		t.Error("Forge має бути доступний для 1.20.1")
@@ -113,7 +113,7 @@ func TestNeoForgeUnsupportedMC(t *testing.T) {
 		if len(list) > 0 {
 			t.Fatalf("NeoForge не підтримує 99.99.99, отримали %d версій", len(list))
 		}
-		t.Skip("Prism-meta не віддав помилку для 99.99.99, але список порожній")
+		t.Skip("Мета-сервер не віддав помилку для 99.99.99, але список порожній")
 	}
 	if !strings.Contains(err.Error(), "не підтримує") {
 		t.Errorf("помилка має містити 'не підтримує', отримали: %v", err)

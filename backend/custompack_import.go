@@ -1,6 +1,7 @@
 package main
 
 import (
+	"shaurma-launcher-backend/internal/installlog"
 	"context"
 	"fmt"
 	"log"
@@ -105,6 +106,8 @@ func (a *App) ImportModpackArchive(archivePath string, detected *custompack.Dete
 	packName := firstNonEmpty(name, detected.SuggestedName)
 
 	preID := a.customPacks.UniqueID(packName)
+	a.installs().Begin(installlog.Event{Kind: installlog.KindPack, Target: preID, Title: packName,
+		Retry: &installlog.Retry{Archive: archivePath, Name: packName, Color: color, Icon: icon}})
 	ctx, cancel := context.WithCancel(context.Background())
 	packIDCh := make(chan string, 1)
 	resultCh := make(chan struct {
@@ -205,6 +208,7 @@ func (a *App) ImportModpackArchive(archivePath string, detected *custompack.Dete
 	case res := <-resultCh:
 		cancel()
 		if res.err != nil {
+			a.installs().Observe(installlog.Event{Kind: installlog.KindPack, Target: preID, State: installlog.Failed, Err: res.err.Error()})
 			return custompack.Pack{}, res.err
 		}
 		a.applyMinecraftDefaultsNow(res.pack.ID)

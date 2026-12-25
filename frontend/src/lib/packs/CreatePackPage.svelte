@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmPack } from './unknownFiles.svelte'
   import { loaderImgFor } from './packTile'
   import { fade } from 'svelte/transition'
   import PreviewStateBar from '../ui/PreviewStateBar.svelte'
@@ -9,34 +10,31 @@
   import { App, on } from '../wails'
   import { toast, confirmDialog } from '../ui/toast.svelte'
   import UiModal from '../ui/UiModal.svelte'
+  import { fileDrop } from '../ui/fileDrop'
   import { packAsset } from './packAssets.svelte'
-  import { sortVersionsDesc } from './flexver'
   import SelectField from '../ui/SelectField.svelte'
-  import VersionPickerModal from './VersionPickerModal.svelte'
+  import GameVersionCard from './GameVersionCard.svelte'
+  import RamCard from './RamCard.svelte'
   import MigrationPanel from './MigrationPanel.svelte'
   import { ModMigrationFlow } from './modMigrationFlow.svelte'
   import AppearanceEditor from './AppearanceEditor.svelte'
   import JavaPicker from './JavaPicker.svelte'
-  import type { CustomLoader, MCVersionEntry, LoaderVersionEntry, DetectedPack, Settings, LaunchProgress, ShaurmbundlePreview } from '../types'
+  import CloudPick from '../cloud/CloudPick.svelte'
+  import type { CustomLoader, DetectedPack, Settings, LaunchProgress, ShaurmbundlePreview } from '../types'
   import { launchStageLabel, launchStagePct, launchStageColor, downloadStageLabel, downloadStageColor, downloadStageIcon, downloadStageGlow } from '../launch/launchStages'
-  import vanillaIcon from '../../assets/images/vanilla_icon.png'
-  import fabricIcon from '../../assets/images/fabric_icon.png'
-  import forgeIcon from '../../assets/images/forge_icon.png'
-  import neoforgeIcon from '../../assets/images/neoforge_icon.png'
-  import quiltIcon from '../../assets/images/quilt_icon.png'
 
 
   let { settings, initialTab = 'manual', onCancel, onCreated, onTabChange, folders = [] } = $props<{
     settings: Settings
-    initialTab?: 'manual' | 'import'
+    initialTab?: 'manual' | 'import' | 'cloud'
     onCancel: () => void
-    onTabChange?: (tab: 'manual' | 'import') => void
+    onTabChange?: (tab: 'manual' | 'import' | 'cloud') => void
     onCreated: (packId: string, folderId?: string) => void
     folders?: { id: string; name: string; color?: string }[]
   }>()
 
   // svelte-ignore state_referenced_locally
-  let tab = $state<'manual' | 'import'>(initialTab)
+  let tab = $state<'manual' | 'import' | 'cloud'>(initialTab)
   $effect(() => { onTabChange?.(tab) })
   let submitting = $state(false)
   let targetFolderId = $state('')
@@ -46,24 +44,6 @@
   let mcVersion = $state('')
   let loader = $state<CustomLoader>('vanilla')
   let loaderVersion = $state('')
-  let showSnapshots = $state(false)
-  let showOld = $state(false)
-
-  let mcVersions = $state<MCVersionEntry[]>([])
-  let loaderVersions = $state<LoaderVersionEntry[]>([])
-  let mcVersionsLoading = $state(true)
-  let loaderVersionsLoading = $state(false)
-
-  let availableLoaders = $state<CustomLoader[]>(['vanilla', 'fabric', 'forge', 'neoforge', 'quilt'])
-  let availabilityChecked = $state(false)
-
-  const filteredMCVersions = $derived(
-    mcVersions.filter(v => {
-      if (v.type === 'release') return true
-      if (v.type === 'snapshot') return showSnapshots
-      return showOld
-    })
-  )
 
   // slugify — генератор ID збірки.
   function slugify(s: string | null | undefined): string {
@@ -74,113 +54,9 @@
     r = r.replace(/\s+/g, " ").trim()
     return r || "pack"
   }
-  const loaders: { id: CustomLoader; icon: string; color: string }[] = [
-    { id: 'vanilla', icon: vanillaIcon, color: '#8b8b8b' },
-    { id: 'fabric', icon: fabricIcon, color: '#ff8a00' },
-    { id: 'forge', icon: forgeIcon, color: '#d08b5b' },
-    { id: 'neoforge', icon: neoforgeIcon, color: '#ff6b35' },
-    { id: 'quilt', icon: quiltIcon, color: '#9d7cff' },
-  ]
-
-  async function loadMCVersions() {
-    mcVersionsLoading = true
-    try {
-      mcVersions = (await App.GetCustomPackMCVersions()) ?? []
-      if (!mcVersion) {
-        try { mcVersion = await App.GetCustomPackDefaultMCVersion() }
-        catch { mcVersion = mcVersions.find(v => v.type === 'release')?.id ?? '' }
-      }
-    } catch (e: any) {
-      toast(t('error.withMessage', { message: e }), 'error')
-    } finally {
-      mcVersionsLoading = false
-    }
-  }
-
-  async function loadLoaderVersions() {
-    if (loader === 'vanilla' || !mcVersion) { loaderVersions = []; loaderVersion = ''; return }
-    loaderVersionsLoading = true
-    try {
-      const raw = await App.GetCustomPackLoaderVersions(loader, mcVersion)
-      loaderVersions = sortVersionsDesc([...(raw ?? [])], v => v.version)
-      const recommended = loaderVersions.find(v => v.recommended) ?? loaderVersions[0]
-      loaderVersion = recommended?.version ?? ''
-    } catch (e: any) {
-      loaderVersions = []
-      toast(t('error.withMessage', { message: e }), 'error')
-    } finally {
-      loaderVersionsLoading = false
-    }
-  }
-
-  // Які лоадери мають версії під обрану версію Minecraft.
-  async function loadLoaderAvailability() {
-    if (!mcVersion) return
-    try {
-      const list = (await App.GetCustomPackLoaderAvailability(mcVersion)) as CustomLoader[]
-      availabilityChecked = true
-      const next: CustomLoader[] = list.length ? list : ['vanilla']
-      availableLoaders = next.includes('vanilla') ? next : ['vanilla', ...next]
-      if (!availableLoaders.includes(loader)) {
-        loader = 'vanilla'
-        loaderVersion = ''
-        loaderVersions = []
-      }
-    } catch { }
-  }
-
-  let lastLoaderKey = ''
-  $effect(() => {
-    const key = `${loader}:${mcVersion}`
-    if (key !== lastLoaderKey) {
-      lastLoaderKey = key
-      loadLoaderVersions()
-    }
-  })
-
-  let lastAvailKey = ''
-  $effect(() => {
-    if (mcVersion && lastAvailKey !== mcVersion) {
-      lastAvailKey = mcVersion
-      loadLoaderAvailability()
-    }
-  })
-
-  loadMCVersions()
-
-  function selectLoader(id: CustomLoader) {
-    if (availableLoaders.includes(id)) loader = id
-  }
-
-  const ramMin = 1024
-  const ramMax = 16384
-  const ramStep = 512
   let useCustomRam = $state(false)
   let ramMinValue = $state(2048)
   let ramMaxValue = $state(4096)
-  let ramDragging = $state(false)
-  const ramMinPct = $derived(((ramMinValue - ramMin) / (ramMax - ramMin)) * 100)
-  const ramMaxPct = $derived(((ramMaxValue - ramMin) / (ramMax - ramMin)) * 100)
-
-  function ramValueFromPoint(e: PointerEvent | MouseEvent, el: HTMLElement): number {
-    const r = el.getBoundingClientRect()
-    let pct = (e.clientX - r.left) / r.width
-    pct = Math.max(0, Math.min(1, pct))
-    return Math.round((ramMin + pct * (ramMax - ramMin)) / ramStep) * ramStep
-  }
-
-  function startRamDrag(e: PointerEvent) {
-    const el = e.currentTarget as HTMLElement
-    el.setPointerCapture(e.pointerId)
-    ramDragging = true
-    ramMaxValue = Math.max(ramMinValue + ramStep, Math.min(ramMax, ramValueFromPoint(e, el)))
-  }
-  function onRamDragMove(e: PointerEvent) {
-    if (!ramDragging) return
-    const el = e.currentTarget as HTMLElement
-    ramMaxValue = Math.max(ramMinValue + ramStep, Math.min(ramMax, ramValueFromPoint(e, el)))
-  }
-  function stopRamDrag() { ramDragging = false }
 
   let useSeparateJava = $state(false)
   let javaPath = $state('')
@@ -201,7 +77,7 @@
   let backgroundSrcPath = $state('')
   let iconName = $state('ti-puzzle')
 
-  // Пресет-іконки — у спільному компоненті PresetIconPicker (категорії, пошук, згортання; ti-castle прибрано — іконки не існує у шрифті).
+  // Готові іконки — у спільному компоненті PresetIconPicker.
 
   function selectPresetIcon(name: string) {
     iconName = name
@@ -292,7 +168,6 @@
   let bundlePreview = $state<ShaurmbundlePreview | null>(null)
   let detectError = $state('')
   let importName = $state('')
-  let dragOver = $state(false)
   let hasCFKey = $state(true)
 
   const importReady = $derived(!!detected || !!bundlePreview)
@@ -382,14 +257,6 @@
     }
   }
 
-  function onDrop(e: DragEvent) {
-    e.preventDefault()
-    dragOver = false
-    const file = e.dataTransfer?.files?.[0] as any
-    const path = file?.path
-    if (path) detectArchive(path)
-  }
-
   function formatLoaderLabel(l: string): string {
     switch (l) {
       case 'fabric': return 'Fabric'
@@ -438,9 +305,12 @@
     if (!finalName) { toast(t('createPack.error.nameRequired'), 'error'); return }
     submitting = true
     try {
+      const answer = await confirmPack(importArchivePath)
+      if (answer === 'cancel') return
       const pack = detected.format === 'shaurmpack'
         ? await App.ImportShaurmpackFile(importArchivePath, finalName, color, iconSrcPath, iconName)
         : await App.ImportModpackArchive(importArchivePath, detected, finalName, color, iconSrcPath, iconName)
+      if (answer === 'sandbox') await App.SetPackSandbox(pack.id, 'always')
       toast(t('createPack.imported'), 'success')
       onCreated(pack.id, targetFolderId)
     } catch (e: any) {
@@ -639,11 +509,16 @@
   <button class="tab-btn" class:active={tab === 'import'} onclick={() => tab = 'import'}>
     <i class="ti ti-download"></i> {t('createPack.tab.import')}
   </button>
+  <button class="tab-btn" class:active={tab === 'cloud'} onclick={() => tab = 'cloud'}>
+    <i class="ti ti-cloud"></i> {t('cloud.fromCloud')}
+  </button>
   </div>
 
   {#key tab}
   <div class="create-form">
-  {#if tab === 'manual'}
+  {#if tab === 'cloud'}
+    <CloudPick kind="build" />
+  {:else if tab === 'manual'}
   <div class="create-grid">
     <div>
       <div class="card" data-tour="basic">
@@ -681,68 +556,7 @@
         {/if}
       </div>
 
-      <div class="card" data-tour="version">
-        <div class="card-head">
-          <div class="ci violet"><i class="ti ti-versions"></i></div>
-          <div class="ctw"><div class="ct">{t('createPack.section.version')}</div></div>
-          <span class="step-num">2</span>
-        </div>
-        <div class="row">
-          <div class="row-label"><div class="rl-name">{t('createPack.mcVersion')}</div></div>
-          <div class="flex gap8">
-            <button type="button" aria-pressed={showSnapshots} class="chip" class:on={showSnapshots} onclick={() => showSnapshots = !showSnapshots}  >{t('createPack.mcVersion.snapshot')}</button>
-            <button type="button" aria-pressed={showOld} class="chip" class:on={showOld} onclick={() => showOld = !showOld}  >{t('createPack.mcVersion.old')}</button>
-            <VersionPickerModal
-              value={mcVersion}
-              onselect={(v) => mcVersion = v}
-              disabled={mcVersionsLoading}
-              minWidth="170px"
-              placeholder={mcVersionsLoading ? '…' : ''}
-              title={t('createPack.mcVersion')}
-              icon="ti-versions"
-              ariaLabel={t('createPack.mcVersion')}
-              options={filteredMCVersions.map(v => ({ value: v.id, label: v.id, sub: v.type !== 'release' ? v.type : undefined }))}
-            />
-          </div>
-        </div>
-        <div class="row col">
-          <div class="rl-name">{t('createPack.loader')}</div>
-          {#if availabilityChecked && availableLoaders.length < loaders.length}
-            <div class="field-hint" style="margin-bottom:6px;color:var(--yellow)"><i class="ti ti-alert-triangle"></i> {t('createPack.loader.unavailableHint')}</div>
-          {/if}
-          <div class="loader-grid" data-tour="loader">
-            {#each loaders.filter(l => availableLoaders.includes(l.id)) as l (l.id)}
-              <button type="button" aria-pressed={loader === l.id} class="loader-opt" class:sel={loader === l.id} onclick={() => selectLoader(l.id)}  >
-                <img class="loader-ic" src={l.icon} alt="" style="--lcol:{l.color}" />
-                <span class="ln">{t(`createPack.loader.${l.id}`)}</span>
-
-              </button>
-            {/each}
-          </div>
-          {#if loader !== 'vanilla'}
-            <div class="flex" style="justify-content:space-between;margin-top:4px">
-              <div class="rl-sub">{t('createPack.loaderVersion')}</div>
-              <VersionPickerModal
-                value={loaderVersion}
-                onselect={(v) => loaderVersion = v}
-                disabled={loaderVersionsLoading || loaderVersions.length === 0}
-                minWidth="170px"
-                placeholder={loaderVersionsLoading ? '…' : loaderVersions.length === 0 ? t('createPack.loaderVersion.none') : ''}
-                title={t('createPack.loaderVersion')}
-                icon="ti-versions"
-                ariaLabel={t('createPack.loaderVersion')}
-                emptyText={t('createPack.loaderVersion.none')}
-                options={loaderVersions.map(v => ({
-                  value: v.version,
-                  label: v.version,
-                  badgeIcon: v.recommended ? 'ti-star' : undefined,
-                  badgeTitle: v.recommended ? t('createPack.loaderVersion.recommended') : undefined
-                }))}
-              />
-            </div>
-          {/if}
-        </div>
-      </div>
+      <GameVersionCard bind:mcVersion bind:loader bind:loaderVersion step={2} />
 
       {#if loader !== 'vanilla'}
         <MigrationPanel
@@ -753,32 +567,7 @@
         />
       {/if}
 
-      <div class="card" data-tour="perf">
-        <div class="card-head">
-          <div class="ci green"><i class="ti ti-cpu"></i></div>
-          <div class="ctw"><div class="ct">{t('createPack.section.perf')}</div></div>
-          <span class="step-num">3</span>
-        </div>
-        <div class="row">
-          <div class="row-label"><div class="rl-name">{t('createPack.customRam')}</div></div>
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <div class="toggle" class:on={useCustomRam} onclick={() => useCustomRam = !useCustomRam} role="button" tabindex="0"></div>
-        </div>
-        {#if useCustomRam}
-          <div class="row col">
-            <div class="flex" style="justify-content:space-between">
-              <div class="rl-sub">{t('createPack.ramMin')}: <b class="mono" style="color:#fff">{ramMinValue} MB</b></div>
-              <div class="rl-sub">{t('createPack.ramMax')}: <b class="mono" style="color:var(--pc)">{ramMaxValue} MB</b></div>
-            </div>
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="ram-track" onpointerdown={startRamDrag} onpointermove={onRamDragMove} onpointerup={stopRamDrag} onpointercancel={stopRamDrag}>
-              <div class="ram-fill" style="left:{ramMinPct}%;width:{ramMaxPct - ramMinPct}%"></div>
-              <div class="ram-knob" style="left:{ramMaxPct}%"></div>
-            </div>
-            <div class="rl-sub mono">{t('createPack.ramGlobal', { mb: settings.maxRAM, gb: (ramMax / 1024).toFixed(0) })}</div>
-          </div>
-        {/if}
-      </div>
+      <RamCard bind:useCustomRam bind:ramMinValue bind:ramMaxValue globalMb={settings.maxRAM} step={3} />
 
       <div class="card" data-tour="java">
         <div class="card-head">
@@ -836,12 +625,10 @@
       <div class="card">
         <div class="row col">
           <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <div class="dropzone" class:big={!importArchivePath} class:drag-over={dragOver}
+          <div class="dropzone" class:big={!importArchivePath}
             role="button" tabindex="0"
             onclick={pickArchive}
-            ondragover={(e) => { e.preventDefault(); dragOver = true }}
-            ondragleave={() => dragOver = false}
-            ondrop={onDrop}>
+            use:fileDrop={{ onfiles: (paths) => void detectArchive(paths[0]) }}>
             <i class="ti ti-cloud-upload"></i>
             <div class="rl-name">{importArchivePath ? importArchivePath.split(/[\\/]/).pop() : t('createPack.import.dropTitle')}</div>
 
@@ -918,31 +705,7 @@
 
 
       {#if detected}
-        <div class="card">
-          <div class="card-head">
-            <div class="ci green"><i class="ti ti-cpu"></i></div>
-            <div class="ctw"><div class="ct">{t('createPack.section.perf')}</div></div>
-          <span class="step-num">3</span>
-          </div>
-          <div class="row">
-            <div class="row-label"><div class="rl-name">{t('createPack.customRam')}</div></div>
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <div class="toggle" class:on={useCustomRam} onclick={() => useCustomRam = !useCustomRam} role="button" tabindex="0"></div>
-          </div>
-          {#if useCustomRam}
-            <div class="row col">
-              <div class="flex" style="justify-content:space-between">
-                <div class="rl-sub">{t('createPack.ramMin')}: <b class="mono" style="color:#fff">{ramMinValue} MB</b></div>
-                <div class="rl-sub">{t('createPack.ramMax')}: <b class="mono" style="color:var(--pc)">{ramMaxValue} MB</b></div>
-              </div>
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="ram-track" onpointerdown={startRamDrag} onpointermove={onRamDragMove} onpointerup={stopRamDrag} onpointercancel={stopRamDrag}>
-                <div class="ram-fill" style="left:{ramMinPct}%;width:{ramMaxPct - ramMinPct}%"></div>
-                <div class="ram-knob" style="left:{ramMaxPct}%"></div>
-              </div>
-            </div>
-          {/if}
-        </div>
+        <RamCard bind:useCustomRam bind:ramMinValue bind:ramMaxValue step={3} />
 
         <AppearanceEditor
           title={t('createPack.section.visual')}
@@ -997,6 +760,7 @@
 
 <div class="create-footer" data-tour="submit">
   <button class="btn btn-ghost" onclick={onCancel}><i class="ti ti-x"></i> {t('createPack.cancel')}</button>
+  {#if tab !== 'cloud'}
   <button class="btn btn-primary" disabled={submitting || (tab === 'import' && !importReady) || (tab === 'manual' && loader !== 'vanilla' && !loaderVersion)} onclick={submit}>
     <i class="ti {submitting ? 'ti-loader spin' : tab === 'import' ? 'ti-download' : 'ti-check'}"></i>
     {submitting ? t('createPack.submitting')
@@ -1004,6 +768,7 @@
         ? (bundlePreview ? t('createPack.import.bundleSubmit', { count: bundlePreview.packCount }) : t('createPack.import.submit'))
         : t('createPack.submit')}
   </button>
+  {/if}
 </div>
 </div>
 

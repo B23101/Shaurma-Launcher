@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestRenameFileBackendNoPhantom — файловий фолбек.
+// TestRenameFileBackendNoPhantom: після перейменування збірка є лише під новим ID.
 func TestRenameFileBackendNoPhantom(t *testing.T) {
 	configDir := t.TempDir()
 	instancesDir := filepath.Join(configDir, "installations")
@@ -33,7 +33,7 @@ func TestRenameFileBackendNoPhantom(t *testing.T) {
 	}
 }
 
-// TestRenameSQLiteNoPhantom — регресійний тест.
+// TestRenameSQLiteNoPhantom: після перейменування не лишається запису зі старим ID.
 func TestRenameSQLiteNoPhantom(t *testing.T) {
 	configDir := t.TempDir()
 	instancesDir := filepath.Join(configDir, "installations")

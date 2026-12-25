@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { tip as launcherTip } from '../friends/tooltip'
-
   import { t } from '../i18n.svelte'
   import TransferWidget from './TransferWidget.svelte'
+  import LauncherUpdate from './LauncherUpdate.svelte'
+  import WindowButtons from '../ui/WindowButtons.svelte'
 
   // Крихта: текст + режим «назад» (для аналітики — кнопка-повернення в «Мої збірки»); null = крихт немає.
   type Crumb = null | { text: string; back: boolean; onback: (() => void) | null }
@@ -85,12 +85,9 @@
     <span>{t('topbar.search')}</span>
     <kbd>Ctrl+F</kbd>
   </div>
+  <LauncherUpdate />
   <TransferWidget onOpenMod={onopenmod} />
-  <div class="ctrl-box">
-    <button aria-label={t('win.minimize')} class="ctrl-btn" use:launcherTip={t('win.minimize')} onclick={onmin}><i class="ti ti-minus"></i></button>
-    <button aria-label={t('win.maximize')} class="ctrl-btn" use:launcherTip={t('win.maximize')} onclick={onmax}><i class="ti {isMaximized ? 'ti-copy' : 'ti-square'}"></i></button>
-    <button aria-label={t('win.close')} class="ctrl-btn close" use:launcherTip={t('win.close')} onclick={onclose}><i class="ti ti-x"></i></button>
-  </div>
+  <WindowButtons maximized={isMaximized} {onmin} {onmax} {onclose} />
 </div>
 
 <style>
@@ -144,30 +141,9 @@
   .tb-trail-img { width:22px; height:22px; border-radius:6px; object-fit:cover; flex:none; background:var(--bg-input); }
   .tb-sep { width:1px; height:26px; background:var(--border); margin:0 4px; }
 
-  .ctrl-box {
-    display:flex; align-items:center;
-    background:var(--hover);
-    border:1px solid var(--border);
-    border-radius:12px;
-    padding:5px;
-    margin-left:auto; margin-right:0;
-    --wails-draggable: no-drag;
-  }
-  .ctrl-btn {
-    width:34px; height:34px; border-radius:8px;
-    border:none; background:transparent; cursor:pointer;
-    color:var(--text-mute); font-size:15px;
-    display:flex; align-items:center; justify-content:center;
-    transition:background .15s, color .15s;
-    --wails-draggable: no-drag;
-  }
-  .ctrl-btn:hover { background:var(--hover-strong); color:var(--text); }
-  .ctrl-btn.close:hover { background:var(--red); color:#fff; }
   .no-drag { --wails-draggable: no-drag; }
   @media (max-height: 760px) {
     .topbar { height:60px; min-height:60px; }
     .tb-icon { width:34px; height:34px; font-size:24px; }
-    .ctrl-box { padding:4px; }
-    .ctrl-btn { width:30px; height:30px; }
   }
 </style>

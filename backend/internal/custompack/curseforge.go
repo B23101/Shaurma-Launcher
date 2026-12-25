@@ -196,7 +196,7 @@ func ProjectTypeForClass(classID int) string {
 	return "mod"
 }
 
-// CFSortField — поле сортування /mods/search (ті самі значення, що в офіційному клієнті CurseForge).
+// CFSortField — поле сортування /mods/search.
 func cfSearchSortField(query, sort string) int {
 	if strings.TrimSpace(query) != "" && (sort == "" || sort == "featured" || sort == "relevance") {
 		return 1

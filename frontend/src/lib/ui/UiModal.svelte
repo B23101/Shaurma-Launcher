@@ -85,6 +85,8 @@
     })
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || stack[stack.length - 1] !== id) return
+      // Відкритий випадний список закривається першим, вікно лишається.
+      if (document.querySelector('.st-menu')) return
       e.stopPropagation()
       requestClose()
     }

@@ -272,11 +272,11 @@
   }
   .sc-ico:hover { background: var(--hover); color: var(--text); border-color: var(--border); }
 
-  /* Світіння іконки за станом — як у плитки збірки (keyframes sb-glow — глобальні). */
-  .sc.glow-green .sc-ic  { --glow-c: rgba(16, 185, 129, .8); animation: sb-glow 2.2s ease-in-out infinite; }
-  .sc.glow-orange .sc-ic { --glow-c: rgba(var(--orange-rgb), .85); animation: sb-glow 1.6s ease-in-out infinite; }
-  .sc.glow-pcol .sc-ic   { --glow-c: color-mix(in srgb, var(--pcol) 80%, transparent); animation: sb-glow 1.8s ease-in-out infinite; }
-  .sc.glow-red .sc-ic    { --glow-c: rgba(239, 68, 68, .8); animation: sb-glow 1.3s ease-in-out infinite; }
+  /* Світіння іконки за станом — як у плитки збірки (стилі світіння — глобальні). */
+  .sc.glow-green .sc-ic  { --glow-c: rgba(16, 185, 129, .8); --glow-t: 2.2s; }
+  .sc.glow-orange .sc-ic { --glow-c: rgba(var(--orange-rgb), .85); --glow-t: 1.6s; }
+  .sc.glow-pcol .sc-ic   { --glow-c: color-mix(in srgb, var(--pcol) 80%, transparent); --glow-t: 1.8s; }
+  .sc.glow-red .sc-ic    { --glow-c: rgba(239, 68, 68, .8); --glow-t: 1.3s; }
   .sc-ic.blink img, .sc-ic.blink > i { animation: sc-blink 1s ease-in-out infinite; }
   @keyframes sc-blink { 50% { opacity: .45; } }
   .sc-fill.shimmer { position: relative; overflow: hidden; }

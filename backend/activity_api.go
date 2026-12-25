@@ -26,6 +26,9 @@ const (
 	actRepair        = "repair"
 	actModSources    = "mod-sources"
 	actBundleExport  = "bundle-export"
+	actCloudUp       = "cloud-up"
+	actCloudDown     = "cloud-down"
+	actVariant       = "variant"
 )
 
 // activityEmitDelay — розсилка activity:changed не частіше за цей інтервал.
@@ -35,6 +38,7 @@ var (
 	activities = activity.New()
 
 	activityEmitMu     sync.Mutex
+	activityFlushMu    sync.Mutex // списки надсилаються в тому порядку, в якому зняті
 	activityEmitTimer  *time.Timer
 	activityLingerTime *time.Timer
 )
@@ -56,7 +60,7 @@ func (a *App) activitySnapshot() ([]activity.Activity, time.Duration) {
 	a.dlTransientMu.Lock()
 	dls := make([]dl, 0, len(a.dlTransient))
 	for id, p := range a.dlTransient {
-		if p != nil {
+		if p != nil && !quietProgress(id, p.Mode) {
 			dls = append(dls, dl{id, p.Percent, p.Mode, p.Stage})
 		}
 	}
@@ -69,17 +73,24 @@ func (a *App) activitySnapshot() ([]activity.Activity, time.Duration) {
 		if d.mode == "paused" {
 			st = activity.StatePaused
 		}
-		out = append(out, activity.Activity{ID: actDownload + ":" + d.id, Kind: actDownload, Title: a.activityPackName(d.id),
+		kind := actDownload
+		if d.mode == variantMode {
+			kind = actVariant
+		}
+		out = append(out, activity.Activity{ID: actDownload + ":" + d.id, Kind: kind, Title: a.activityPackName(d.id),
 			Detail: d.stage, Percent: d.percent, State: st, Target: d.id})
 	}
 	return append(out, reg...), next
 }
 
+// quietProgress — оновлення варіанта з основи: його видно лише на сторінці самого варіанта, а не в завданнях.
+func quietProgress(id, mode string) bool { return mode == variantMode && variantJobErr(id) == nil }
+
 // drawTaskbarLocked малює прогрес у панелі завдань за всіма операціями.
 func (a *App) drawTaskbarLocked() {
 	var g activity.Aggregate
-	for _, p := range a.dlTransient {
-		if p == nil {
+	for id, p := range a.dlTransient {
+		if p == nil || quietProgress(id, p.Mode) {
 			continue
 		}
 		pct := p.Percent
@@ -121,6 +132,8 @@ func (a *App) flushActivity() {
 	activityEmitTimer = nil
 	activityEmitMu.Unlock()
 
+	activityFlushMu.Lock()
+	defer activityFlushMu.Unlock()
 	list, next := a.activitySnapshot()
 	a.dlTransientMu.Lock()
 	a.drawTaskbarLocked()

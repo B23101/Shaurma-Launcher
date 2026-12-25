@@ -52,6 +52,12 @@ func (a *App) startModIconServer() {
 	mux.HandleFunc(packIconRoutePrefix, func(w http.ResponseWriter, r *http.Request) {
 		a.servePackIcon(w, r, token, port)
 	})
+	mux.HandleFunc(worldMapRoute, func(w http.ResponseWriter, r *http.Request) {
+		a.serveWorldMap(w, r, token, port)
+	})
+	mux.HandleFunc(mascotRoute, func(w http.ResponseWriter, r *http.Request) {
+		a.serveMascot(w, r, token, port)
+	})
 	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { onMount } from 'svelte'
   import { marked } from 'marked'
   import { sanitizeHtml } from '../ui/sanitizeHtml'
@@ -50,7 +51,7 @@
 </script>
 
 {#if loading}
-  <div class="pwk-empty"><i class="ti ti-loader spin"></i> {t('pack.wiki.loading')}</div>
+  <SkeletonRows count={5} height={60} icon={0} label={t('pack.wiki.loading')} />
 {:else if error}
   <div class="pwk-empty err"><i class="ti ti-alert-triangle"></i> {error}</div>
 {:else if !doc || !doc.enabled || sections.length === 0}

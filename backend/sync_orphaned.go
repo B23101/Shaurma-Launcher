@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"shaurma-launcher-backend/internal/custompack"
+	"shaurma-launcher-backend/internal/packdir"
 	"time"
 )
 
@@ -32,7 +33,7 @@ func (a *App) syncOrphanedToCustomPacks() {
 			continue
 		}
 
-		instDir := filepath.Join(a.cfg.InstancesDir(), id)
+		instDir := packdir.Dir(a.cfg.InstancesDir(), id)
 		cfgPath := filepath.Join(instDir, "instance.json")
 		raw, err := os.ReadFile(cfgPath)
 		if err != nil {

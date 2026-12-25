@@ -129,7 +129,7 @@ func TestAccountTokensUndecryptableKept(t *testing.T) {
 	}
 }
 
-// Шифрування недоступне — токени пишуться як раніше, вхід не втрачається.
+// Шифрування недоступне — токени пишуться без шифрування, вхід не втрачається.
 func TestAccountTokensNoSealer(t *testing.T) {
 	old := newSealer
 	newSealer = func(string) *shaurmaid.Sealer { return nil }

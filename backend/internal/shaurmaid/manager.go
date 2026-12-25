@@ -373,7 +373,7 @@ var nickOK = func(n string) bool {
 	return true
 }
 
-// Register — окремий вхід.
+// Register реєструє акаунт Шаурми через вхід провайдера.
 func (m *Manager) Register(ctx context.Context, id string, opts RegisterOpts, src IDTokenSource) (*Cell, error) {
 	p, err := m.Prepare()
 	if err != nil {
@@ -572,7 +572,7 @@ func (m *Manager) SetProfileStyle(ctx context.Context, id, bio, color string) er
 	return m.call(ctx, "POST", "/api/account/profile", map[string]string{"bio": bio, "color": color}, hwid, s.AccessToken, nil)
 }
 
-// SyncNickname — ліцензійний акаунт.
+// SyncNickname оновлює нік ліцензійного акаунта на сервері.
 func (m *Manager) SyncNickname(ctx context.Context, id string) (string, error) {
 	c, ok := m.Cell(id)
 	if !ok {

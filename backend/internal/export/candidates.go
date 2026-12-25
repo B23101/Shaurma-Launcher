@@ -17,7 +17,7 @@ type ExportCandidate struct {
 	DefaultSelected bool   `json:"defaultSelected"`
 }
 
-// defaultSelectedPrefixes — папки, вибрані за замовчуванням (як Modrinth App).
+// defaultSelectedPrefixes — папки, вибрані за замовчуванням.
 var defaultSelectedPrefixes = []string{
 	"mods", "datapacks", "resourcepacks", "shaderpacks", "config",
 }
@@ -197,3 +197,6 @@ func sortCandidates(candidates []ExportCandidate) {
 		return candidates[i].Path < candidates[j].Path
 	})
 }
+
+// IsNeverExportable — шляхи, які не покидають пристрій ні в експорті, ні в хмарі.
+func IsNeverExportable(rel string) bool { return isNeverExportable(rel) }

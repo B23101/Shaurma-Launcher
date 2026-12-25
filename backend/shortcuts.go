@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"shaurma-launcher-backend/internal/imageconvert"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +36,7 @@ type shortcutEntry struct {
 	IconPath       string `json:"iconPath,omitempty"`
 	Exe            string `json:"exe,omitempty"`
 	Kind           string `json:"kind,omitempty"`
+	Name           string `json:"name,omitempty"` // назва світу для ярлика у світ
 }
 
 // shortcutRegistry — мапа packID → shortcutEntry (закодована в JSON) або (старий формат) просто ім'я/шлях .lnk.
@@ -140,15 +143,15 @@ func (a *App) shortcutIconsDir() string {
 
 // shortcutIconPath — де має лежати .ico збірки.
 func (a *App) shortcutIconPath(packID string) string {
-	return filepath.Join(a.shortcutIconsDir(), packID+shortcutIconExt)
+	return filepath.Join(a.shortcutIconsDir(), strings.ReplaceAll(packID, ":", "_")+shortcutIconExt)
 }
 
-// legacyShortcutIconPath — де .ico лежав у старих версіях (cache/shortcuts).
+// legacyShortcutIconPath — запасне місце .ico у теці кешу.
 func (a *App) legacyShortcutIconPath(packID string) string {
 	return filepath.Join(a.cfg.CacheDir(), "shortcuts", packID+".ico")
 }
 
-// removeShortcutIcons прибирає .ico збірки (нове і легасі розташування).
+// removeShortcutIcons прибирає .ico збірки (основне й запасне місце).
 func (a *App) removeShortcutIcons(packID string) {
 	_ = os.Remove(a.shortcutIconPath(packID))
 	_ = os.Remove(a.legacyShortcutIconPath(packID))
@@ -173,7 +176,15 @@ func (a *App) existingShortcutIcon(packID string) string {
 
 // ensureShortcutIcon готує .ico іконки збірки в постійній теці (shortcutIconsDir).
 func (a *App) ensureShortcutIcon(packID string) string {
+	if _, world := splitShortcutKey(packID); world != "" {
+		return a.worldShortcutIcon(packID)
+	}
 	if png, ok := a.packIconPNG(packID); ok {
+		// Іконка збірки може бути GIF, WebP чи JPG, а ярлик розуміє лише PNG усередині ICO.
+		var conv bytes.Buffer
+		if imageconvert.ToPNG(bytes.NewReader(png), &conv) == nil {
+			png = imageconvert.ResizePNGToFit(conv.Bytes(), 256)
+		}
 		ico, err := png, error(nil)
 		if shortcutIconExt == ".ico" {
 			ico, err = shortcuts.PNGToICO(png)
@@ -211,17 +222,12 @@ func (a *App) writeShortcutLNK(lnkPath, name, args, icoPath string) (shortcutEnt
 
 // parseShortcutLaunchArgs розбирає аргументи .lnk нашого лаунчера.
 func parseShortcutLaunchArgs(args string) (packID string, opts ShortcutOptions, ok bool) {
-	f := strings.Fields(args)
-	for i := 0; i+1 < len(f); i++ {
-		switch f[i] {
-		case "--launch":
-			packID = strings.Trim(f[i+1], `"`)
-		case "--account":
-			opts.AccountID = strings.Trim(f[i+1], `"`)
-		case "--server":
-			opts.AutoJoinServer = strings.Trim(f[i+1], `"`)
-		}
+	f := shortcutArgs(args)
+	opts.AccountID, opts.AutoJoinServer = f["--account"], f["--server"]
+	if w := f["--world"]; w != "" {
+		opts.World = decodeWorldArg(w)
 	}
+	packID = f["--launch"]
 	return packID, opts, packID != ""
 }
 
@@ -260,6 +266,11 @@ func (a *App) discoverShortcuts(reg shortcutRegistry) bool {
 			if !ok {
 				continue
 			}
+			name := ""
+			if opts.World != "" {
+				pid = shortcutKey(pid, opts.World)
+				name = strings.TrimSuffix(de.Name(), filepath.Ext(de.Name()))
+			}
 			if val, has := reg[pid]; has {
 				cur := a.resolveShortcutEntry(val)
 				if _, statErr := os.Stat(cur.Path); statErr == nil {
@@ -271,7 +282,7 @@ func (a *App) discoverShortcuts(reg shortcutRegistry) bool {
 				continue
 			}
 			reg[pid] = encodeShortcutEntry(shortcutEntry{
-				Path: path, AccountID: opts.AccountID, AutoJoinServer: opts.AutoJoinServer,
+				Path: path, AccountID: opts.AccountID, AutoJoinServer: opts.AutoJoinServer, Name: name,
 			})
 			changed = true
 		}
@@ -281,6 +292,7 @@ func (a *App) discoverShortcuts(reg shortcutRegistry) bool {
 
 // shortcutKind — тип збірки для запису реєстру.
 func (a *App) shortcutKind(packID string) string {
+	packID, _ = splitShortcutKey(packID)
 	if a.isShaurmaRegistered(packID) {
 		return "shaurma"
 	}
@@ -290,7 +302,7 @@ func (a *App) shortcutKind(packID string) string {
 	return ""
 }
 
-// repairShortcuts — самовідновлення ярликів.
+// repairShortcuts відновлює іконки й шляхи ярликів збірок; повертає кількість виправлених.
 func (a *App) repairShortcuts() int {
 	if runtime.GOOS != "windows" {
 		return 0
@@ -302,6 +314,16 @@ func (a *App) repairShortcuts() int {
 	}
 	exe := execPath()
 	repaired := 0
+	known := func(id string) bool {
+		_, ok := a.findPack(id)
+		return ok || a.isShaurmaRegistered(id)
+	}
+	var packIDs []string
+	for _, p := range a.customPacks.List() {
+		packIDs = append(packIDs, p.ID)
+	}
+	rewrite := healShortcutKeys(reg, a.resolveShortcutPath, known, packIDs)
+	changed = changed || len(rewrite) > 0
 	for pid, val := range reg {
 		e := a.resolveShortcutEntry(val)
 		if e.Path == "" {
@@ -320,7 +342,8 @@ func (a *App) repairShortcuts() int {
 			kind = a.shortcutKind(pid)
 		}
 		if kind == "custom" {
-			if _, ok := a.customPacks.Get(pid); !ok {
+			owner, _ := splitShortcutKey(pid)
+			if _, ok := a.customPacks.Get(owner); !ok {
 				_ = os.Remove(e.Path)
 				delete(reg, pid)
 				a.removeShortcutIcons(pid)
@@ -328,12 +351,20 @@ func (a *App) repairShortcuts() int {
 				continue
 			}
 		}
+		// Збірки зараз не видно (індекс не завантажився, ID незнайомий) — перезапис стер би її іконку.
+		if owner, _ := splitShortcutKey(pid); !known(owner) {
+			continue
+		}
+		args := a.shortcutLaunchArgs(pid, ShortcutOptions{AccountID: e.AccountID, AutoJoinServer: e.AutoJoinServer})
+		if _, onDisk, err := readShellLink(e.Path); err == nil && onDisk != args {
+			rewrite[pid] = true
+		}
 		kindChanged := kind != e.Kind
 		ico := a.existingShortcutIcon(pid)
 		if ico == "" {
 			ico = a.ensureShortcutIcon(pid)
 		}
-		if e.Exe == exe && e.IconPath == ico {
+		if e.Exe == exe && e.IconPath == ico && !rewrite[pid] {
 			if kindChanged {
 				e.Kind = kind
 				reg[pid] = encodeShortcutEntry(e)
@@ -341,14 +372,11 @@ func (a *App) repairShortcuts() int {
 			}
 			continue
 		}
-		args := a.shortcutLaunchArgs(pid, ShortcutOptions{
-			AccountID: e.AccountID, AutoJoinServer: e.AutoJoinServer,
-		})
-		ne, err := a.writeShortcutLNK(e.Path, a.shortcutPackName(pid), args, ico)
+		ne, err := a.writeShortcutLNK(e.Path, firstNonEmpty(e.Name, a.shortcutPackName(pid)), args, ico)
 		if err != nil {
 			continue
 		}
-		ne.AccountID, ne.AutoJoinServer, ne.Kind = e.AccountID, e.AutoJoinServer, kind
+		ne.AccountID, ne.AutoJoinServer, ne.Kind, ne.Name = e.AccountID, e.AutoJoinServer, kind, e.Name
 		reg[pid] = encodeShortcutEntry(ne)
 		repaired++
 		changed = true
@@ -365,6 +393,7 @@ type ShortcutOptions struct {
 	Location       string `json:"location"`
 	AccountID      string `json:"accountId,omitempty"`
 	AutoJoinServer string `json:"autoJoinServer,omitempty"`
+	World          string `json:"-"`
 }
 
 // CreateDesktopShortcut створює ярлик збірки на робочому столі.
@@ -399,6 +428,10 @@ func (a *App) CreateShortcut(packID string, opts ShortcutOptions) (DesktopShortc
 	lnkPath := filepath.Join(targetDir, lnkName)
 
 	reg := a.loadShortcutRegistry()
+	_, world := splitShortcutKey(packID)
+	if world != "" {
+		lnkPath = a.freeShortcutPath(reg, packID, lnkPath)
+	}
 	for pid, val := range reg {
 		oldPath := a.resolveShortcutPath(val)
 		if pid != packID && filepath.Clean(oldPath) == filepath.Clean(lnkPath) {
@@ -418,6 +451,9 @@ func (a *App) CreateShortcut(packID string, opts ShortcutOptions) (DesktopShortc
 	}
 	entry.AccountID, entry.AutoJoinServer = opts.AccountID, opts.AutoJoinServer
 	entry.Kind = a.shortcutKind(packID)
+	if world != "" {
+		entry.Name = name
+	}
 	reg[packID] = encodeShortcutEntry(entry)
 	_ = a.saveShortcutRegistry(reg)
 
@@ -429,12 +465,16 @@ func (a *App) CreateShortcut(packID string, opts ShortcutOptions) (DesktopShortc
 
 // shortcutLaunchArgs будує CLI-аргументи для ярлика збірки:.
 func (a *App) shortcutLaunchArgs(packID string, opts ShortcutOptions) string {
-	args := "--launch " + packID
+	packID, world := splitShortcutKey(packID)
+	args := "--launch " + quoteShortcutArg(packID)
+	if world != "" {
+		args += " --world " + encodeWorldArg(world)
+	}
 	if opts.AccountID != "" {
-		args += " --account " + opts.AccountID
+		args += " --account " + quoteShortcutArg(opts.AccountID)
 	}
 	if opts.AutoJoinServer != "" {
-		args += " --server " + opts.AutoJoinServer
+		args += " --server " + quoteShortcutArg(opts.AutoJoinServer)
 	}
 	return args
 }
@@ -537,6 +577,17 @@ func (a *App) updateDesktopShortcut(packID string) error {
 
 // renameShortcut переносить ярлик збірки з oldID на newID при зміні ID кастомної збірки (ChangeCustomPackID).
 func (a *App) renameShortcut(oldID, newID string) error {
+	for key := range a.loadShortcutRegistry() {
+		if p, world := splitShortcutKey(key); p == oldID && world != "" {
+			if err := a.renameShortcutKey(key, shortcutKey(newID, world)); err != nil {
+				return err
+			}
+		}
+	}
+	return a.renameShortcutKey(oldID, newID)
+}
+
+func (a *App) renameShortcutKey(oldID, newID string) error {
 	reg := a.loadShortcutRegistry()
 	oldVal, ok := reg[oldID]
 	if !ok {
@@ -555,12 +606,12 @@ func (a *App) renameShortcut(oldID, newID string) error {
 	args := a.shortcutLaunchArgs(newID, ShortcutOptions{
 		AccountID: oldEntry.AccountID, AutoJoinServer: oldEntry.AutoJoinServer,
 	})
-	entry, err := a.writeShortcutLNK(oldPath, a.shortcutPackName(newID), args, icoPath)
+	entry, err := a.writeShortcutLNK(oldPath, firstNonEmpty(oldEntry.Name, a.shortcutPackName(newID)), args, icoPath)
 	if err != nil {
 		return err
 	}
 	entry.AccountID, entry.AutoJoinServer = oldEntry.AccountID, oldEntry.AutoJoinServer
-	entry.Kind = a.shortcutKind(newID)
+	entry.Kind, entry.Name = a.shortcutKind(newID), oldEntry.Name
 	a.removeShortcutIcons(oldID)
 
 	delete(reg, oldID)
@@ -609,6 +660,7 @@ func (a *App) GetDesktopShortcut(packID string) DesktopShortcut {
 		path = e.Path
 		accID = e.AccountID
 		joinServer = e.AutoJoinServer
+		name = firstNonEmpty(e.Name, name)
 		_, err := os.Stat(path)
 		exists = err == nil
 	}
@@ -640,6 +692,7 @@ type PendingShortcutLaunch struct {
 	PackID         string `json:"packId"`
 	AccountID      string `json:"accountId,omitempty"`
 	AutoJoinServer string `json:"autoJoinServer,omitempty"`
+	World          string `json:"world,omitempty"`
 	Mode           string `json:"mode,omitempty"`
 }
 

@@ -7,6 +7,7 @@ import (
 	"shaurma-launcher-backend/internal/crashguard"
 	"shaurma-launcher-backend/internal/java"
 	"shaurma-launcher-backend/internal/model"
+	"shaurma-launcher-backend/internal/packdir"
 	"shaurma-launcher-backend/internal/safedel"
 	"shaurma-launcher-backend/internal/sysinfo"
 	"sort"
@@ -105,7 +106,7 @@ func (a *App) GetStorageSuggestions() []StorageSuggestion {
 		if !v.Installed {
 			continue
 		}
-		bytes := cachedDirSize(filepath.Join(a.cfg.GetSettings().InstanceDir, v.Build.ID))
+		bytes := packSize(a.packDir(v.Build.ID, string(v.Build.Kind)))
 		secs := playtime[v.Build.ID]
 		out = append(out, StorageSuggestion{
 			ID:          v.Build.ID,
@@ -166,6 +167,11 @@ func (a *App) GetStorageUsage() model.StorageInfo {
 	return info
 }
 
+// packSize — розмір збірки без її варіантів: вони рахуються окремо.
+func packSize(dir string) int64 {
+	return max(0, cachedDirSize(dir)-cachedDirSize(filepath.Join(dir, packdir.VariantsDir)))
+}
+
 // GetStoragePacks повертає розмір теки кожної встановленої збірки.
 func (a *App) GetStoragePacks() []model.StoragePackEntry {
 	type inst struct {
@@ -190,7 +196,7 @@ func (a *App) GetStoragePacks() []model.StoragePackEntry {
 		go func(idx int, s inst, dir string) {
 			defer crashguard.Recover("GetStoragePacks")
 			defer wg.Done()
-			sizes[idx] = cachedDirSize(dir)
+			sizes[idx] = packSize(dir)
 			a.emit("storage:packs-scan", map[string]any{"done": idx, "total": len(list), "label": s.name})
 		}(i, s, dir)
 	}

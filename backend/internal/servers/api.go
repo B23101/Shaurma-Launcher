@@ -18,6 +18,7 @@ import (
 	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/modsource"
 	"shaurma-launcher-backend/internal/safedel"
+	"shaurma-launcher-backend/internal/worldbackup"
 )
 
 // API — загальний контекст для серверних API-викликів.
@@ -33,8 +34,8 @@ type API struct {
 	backupMu       sync.RWMutex
 	backupProgress func(serverID string, p BackupProgress)
 	importProgress func(serverID string, p WorldImportProgress)
-	backupLocksMu  sync.Mutex
-	backupLocks    map[string]*sync.Mutex
+	backupDefaults BackupDefaults
+	afterCopy      func(serverID, world string)
 	netNotifyMu    sync.RWMutex
 	netNotify      func(proxyID, serverID, message string)
 	versions       *custompack.VersionsProvider
@@ -693,6 +694,11 @@ func (a *API) StartServer(id string) error {
 			if err := a.applyNetwork(srv, net); err != nil {
 				log.Printf("[network] %s: %v", srv.Name, err)
 			}
+		} else if !fileExists(filepath.Join(srv.Dir, "velocity.toml")) {
+			// Без конфіга Velocity зайняла б типовий порт 25565, а не свій.
+			if err := a.applyNetwork(srv, NewNetwork(srv)); err != nil {
+				return err
+			}
 		}
 	}
 	if err := a.prepareAndStart(srv); err != nil {
@@ -772,15 +778,10 @@ func (a *API) prepareAndStart(srv *Server) error {
 	startErr := a.manager.Start(srv, javaPath)
 	if startErr == nil {
 		a.scheduleAutoBackup(id)
-		if cfg := srv.AutoBackup; cfg.Enabled && cfg.BackupOnStart {
-			{
-				_f, _a0, _a1 := a.runAutoBackups, srv, cfg
-				go func() {
-					defer crashguard.Recover("a.runAutoBackups")
-					_f(_a0, _a1)
-				}()
-			}
-		}
+		go func() {
+			defer crashguard.Recover("a.runTrigger")
+			a.runTrigger(srv, worldbackup.TriggerStart)
+		}()
 	}
 	return startErr
 }
@@ -800,16 +801,10 @@ func (a *API) StopServer(id string, graceful bool) error {
 	if !ok {
 		return nil
 	}
-	cfg := srv.AutoBackup
-	if cfg.Enabled && cfg.BackupOnStop {
-		{
-			_f, _a0, _a1 := a.runAutoBackups, srv, cfg
-			go func() {
-				defer crashguard.Recover("a.runAutoBackups")
-				_f(_a0, _a1)
-			}()
-		}
-	}
+	go func() {
+		defer crashguard.Recover("a.runTrigger")
+		a.runTrigger(srv, worldbackup.TriggerExit)
+	}()
 	return nil
 }
 
@@ -1093,9 +1088,7 @@ func (a *API) ImportWorld(serverID, srcPath, name string) (WorldInfo, error) {
 	if err != nil {
 		return WorldInfo{}, err
 	}
-	mu := a.backupLock(serverID)
-	mu.Lock()
-	defer mu.Unlock()
+	defer a.worldTarget(srv).Lock(name)()
 
 	report := func(p WorldImportProgress) {
 		p.World = name
@@ -1142,21 +1135,6 @@ func (a *API) SetActiveWorld(serverID, worldName string) error {
 	return WriteServerPropertiesForVersion(srv.Dir, srv.MCVersion, []PropUpdate{{Key: "level-name", Value: worldName}})
 }
 
-// backupLock повертає м'ютекс сервера для створення бекапів.
-func (a *API) backupLock(serverID string) *sync.Mutex {
-	a.backupLocksMu.Lock()
-	defer a.backupLocksMu.Unlock()
-	if a.backupLocks == nil {
-		a.backupLocks = make(map[string]*sync.Mutex)
-	}
-	mu, ok := a.backupLocks[serverID]
-	if !ok {
-		mu = &sync.Mutex{}
-		a.backupLocks[serverID] = mu
-	}
-	return mu
-}
-
 func (a *API) ListWorlds(serverID string) ([]WorldInfo, error) {
 	srv, err := a.store.Get(serverID)
 	if err != nil {
@@ -1171,41 +1149,40 @@ func (a *API) CreateWorldBackup(serverID, worldName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	mu := a.backupLock(serverID)
-	mu.Lock()
-	defer mu.Unlock()
-	return CreateBackupWithProgress(srv.Dir, worldName, "", false, func(p BackupProgress) {
-		a.notifyBackupProgress(serverID, p)
-	})
+	release := a.quiesce(serverID)
+	defer release()
+	info, err := a.copyWorld(srv, worldName, worldbackup.KindManual)
+	return info.Path, err
 }
 
 func (a *API) ListWorldBackups(serverID, worldName string) ([]BackupInfo, error) {
-	srv, err := a.store.Get(serverID)
+	t, err := a.WorldTarget(serverID)
 	if err != nil {
 		return nil, err
 	}
-	return ListBackups(srv.Dir, worldName, ""), nil
+	return t.List(worldName), nil
 }
 
 // RestoreWorldBackup відновлює світ з бекапу.
 func (a *API) RestoreWorldBackup(serverID, worldName, backupID string) error {
-	srv, err := a.store.Get(serverID)
+	t, err := a.WorldTarget(serverID)
 	if err != nil {
 		return err
 	}
 	if a.manager.IsRunning(serverID) {
 		return fmt.Errorf("зупиніть сервер перед відновленням світу з бекапу")
 	}
-	return RestoreBackup(srv.Dir, worldName, "", backupID)
+	_, _, err = t.Restore(worldName, backupID, "")
+	return err
 }
 
 // DeleteWorldBackup видаляє бекап.
 func (a *API) DeleteWorldBackup(serverID, worldName, backupID string) error {
-	srv, err := a.store.Get(serverID)
+	t, err := a.WorldTarget(serverID)
 	if err != nil {
 		return err
 	}
-	return DeleteBackupForServer(srv.Dir, backupID)
+	return t.Delete(worldName, backupID)
 }
 
 // OnlinePlayers — хто зараз на сервері (нік + час входу).
@@ -1384,16 +1361,4 @@ func (a *API) SavePackServerLink(link PackServerLink) error {
 // RemovePackServerLink прибирає зв'язок збірка ↔ сервер.
 func (a *API) RemovePackServerLink(packID, serverID string) error {
 	return NewPackLinkStore(a.store.dataDir).RemoveLink(packID, serverID)
-}
-
-func (a *API) SetPackServerLinks(packID string, links []PackServerLink) error {
-	store := NewPackLinkStore(a.store.dataDir)
-	for _, l := range store.GetLinksForPack(packID) {
-		store.RemoveLink(packID, l.ServerID)
-	}
-	for _, l := range links {
-		l.PackID = packID
-		store.AddLink(l)
-	}
-	return nil
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import { App } from '../wails'
@@ -46,7 +47,7 @@
       <div class="ctw"><div class="ct">{t('pack.whitelist.title')}</div></div>
     </div>
     {#if loading}
-      <div class="wlp-state"><i class="ti ti-loader-2 spin"></i> {t('whitelist.loading')}</div>
+      <SkeletonRows count={5} height={54} icon={34} label={t('whitelist.loading')} />
     {:else if error}
       <div class="wlp-state wlp-error"><i class="ti ti-alert-triangle"></i> {error}</div>
     {:else}

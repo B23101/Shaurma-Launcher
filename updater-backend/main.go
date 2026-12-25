@@ -35,6 +35,9 @@ type App struct {
 	quick       bool
 	splashShown atomic.Bool
 
+	stateMu sync.Mutex
+	state   map[string]any // остання подія кожного виду — для вікна, яке завантажилось пізніше
+
 	ctx    context.Context
 	cancel context.CancelFunc
 }
@@ -190,6 +193,9 @@ func (a *App) GetLanguage() string {
 
 // Retry — кнопка «Повторити» у splash-вікні: перезапускає весь runUpdate.
 func (a *App) Retry() {
+	a.stateMu.Lock()
+	a.state = nil
+	a.stateMu.Unlock()
 	go a.runUpdate()
 }
 
@@ -214,7 +220,24 @@ func (a *App) showSplash() {
 	}
 }
 
+// GetState віддає останні події. Вікно малюється кілька секунд, і без цього перші з них губилися б.
+func (a *App) GetState() map[string]any {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	out := make(map[string]any, len(a.state))
+	for k, v := range a.state {
+		out[k] = v
+	}
+	return out
+}
+
 func (a *App) emit(name string, data any) {
+	a.stateMu.Lock()
+	if a.state == nil {
+		a.state = map[string]any{}
+	}
+	a.state[name] = data
+	a.stateMu.Unlock()
 	b, err := json.Marshal(data)
 	if err != nil {
 		bridgeEmit(name, "null")
@@ -235,8 +258,9 @@ func (a *App) runUpdate() {
 	}
 
 	cb := core.Callbacks{
-		Lang:  a.lang,
-		Quick: a.quick,
+		Lang:   a.lang,
+		Quick:  a.quick,
+		Manual: a.finalize,
 		OnStatus: func(s core.Status, msg string) {
 			switch s {
 			case core.StatusDownloading, core.StatusInstalling, core.StatusError:

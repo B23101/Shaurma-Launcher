@@ -1,9 +1,12 @@
 <script lang="ts">
+  import CrashHelper from './CrashHelper.svelte'
   import { downloadStageLabel } from './launchStages'
   import { highlightMatch, levelLabel } from './consoleText'
   import { escapeHtml } from '../ui/html'
   import { tip as launcherTip } from '../friends/tooltip'
 
+  import './consoleWindow.css'
+  import WindowButtons from '../ui/WindowButtons.svelte'
   import PagedConsole from './PagedConsole.svelte'
   import type { ConsolePage } from './consolePage'
   import { onMount, onDestroy } from 'svelte'
@@ -62,7 +65,6 @@
   let launchProgress = $state<LaunchProgress | null>(null)
   let filter = $state<'all' | 'info' | 'warn' | 'error'>('all')
   let search = $state('')
-  let maximized = $state(false)
   let loaded = $state(false)
 
   let aiState = $state<'idle' | 'thinking' | 'done' | 'basic'>('idle')
@@ -623,57 +625,36 @@
     } catch { }
   }
 
-  // Контроли вікна (standalone).
-  function winMin() { Window.Minimise() }
-  function winMax() {
-    if (maximized) { Window.UnMaximise(); maximized = false }
-    else { Window.Maximise(); maximized = true }
-  }
   // Закриття вікна консолі ховає лише це вікно (пакID жорстко прив'язаний до збірки): інші відкриті вікна консолей інших збірок не зачіпаються.
   function winClose() {
     if (standalone) App.HideConsoleWindowFor(packID || '')
   }
-
-  const actionType = $derived(aiDiag?.aiResult?.recommendedAction.type ?? 'none')
-  const actionTarget = $derived(aiDiag?.aiResult?.recommendedAction.targetMod ?? '')
-  const actionDep = $derived(aiDiag?.aiResult?.recommendedAction.dependencyName ?? '')
-
-  function toggleAICollapse() {
-    if (aiState === 'thinking') return
-    aiCollapsed = !aiCollapsed
-  }
 </script>
 
-<div class="gc" class:standalone class:maximized={maximized} class:wrap={settings.consoleWrap}>
+<div class="gc" class:standalone class:wrap={settings.consoleWrap}>
 
   {#if standalone}
     <Toasts />
     <ConfirmModal />
   {/if}
 
-  <div class="gc-head" class:drag={standalone}>
-    <div class="gc-ico"><i class="ti ti-terminal-2"></i></div>
-
+  <div class={standalone ? 'cw-head' : 'gc-head'} style="--pcol:{glColor}">
     {#if standalone}
-    <div class="gl-ico" class:has-icon={!!glIcon} style="--pcol:{glColor}">
-      {#if glIcon}<img src={glIcon} alt="" loading="lazy" />{:else}<i class="ti {glIconFallback}"></i>{/if}
-    </div>
-
-    <div class="gl-info">
-      <div class="gl-name">
-        <span class="status-dot" class:stopped={!gameRunning} class:crashed={gameCrashed}></span>
-        {ctx.name || t('console.noInstance')}
+      <span class="cw-ic" class:has-img={!!glIcon}>{#if glIcon}<img src={glIcon} alt="" />{:else}<i class="ti {glIconFallback}"></i>{/if}</span>
+      <div class="cw-meta">
+        <div class="cw-name"><span class="status-dot" class:stopped={!gameRunning} class:crashed={gameCrashed}></span><span>{ctx.name || t('console.noInstance')}</span></div>
+        <div class="cw-sub">
+          <span><i class="ti ti-terminal-2"></i> {t('console.tab.console')}</span>
+          {#if ctx.mcVersion}<span><i class="ti ti-cube"></i> {ctx.mcVersion}{ctx.loader ? ' · ' + ctx.loader : ''}</span>{/if}
+          {#if gameRunning}
+            <span class="ok">{t('console.gameRunning')}</span>
+          {:else if gameCrashed}
+            <span class="err">{t('console.gameCrashed', { code: lastExitCode })}</span>
+          {/if}
+        </div>
       </div>
-      <div class="gl-sub">
-        {#if ctx.loader}<span class="gl-tag">{ctx.loader}</span>{/if}
-        {#if ctx.mcVersion}<span class="gl-ver">{ctx.mcVersion}</span>{/if}
-        {#if gameRunning}
-          <span class="ok">{t('console.gameRunning')}</span>
-        {:else if gameCrashed}
-          <span class="err">{t('console.gameCrashed', { code: lastExitCode })}</span>
-        {/if}
-      </div>
-    </div>
+    {:else}
+      <div class="gc-ico"><i class="ti ti-terminal-2"></i></div>
     {/if}
 
     {#if ctx.instanceId && ctx.accounts && ctx.accounts.length === 1}
@@ -710,15 +691,11 @@
       </div>
     {/if}
 
-    <div class="gc-actions">
-      {#if standalone}
-        <button aria-label={t('win.minimize')} class="gbtn" use:launcherTip={t('win.minimize')} onclick={winMin}><i class="ti ti-minus"></i></button>
-        <button aria-label={t('win.maximize')} class="gbtn" use:launcherTip={t('win.maximize')} onclick={winMax}><i class="ti {maximized ? 'ti-copy' : 'ti-square'}"></i></button>
-        <button aria-label={t('win.close')} class="gbtn close" use:launcherTip={t('win.close')} onclick={winClose}><i class="ti ti-x"></i></button>
-      {:else}
-        <button aria-label={t('console.openWindow')} class="gbtn" use:launcherTip={t('console.openWindow')} onclick={() => App.ToggleConsoleWindowFor(packID || '')}><i class="ti ti-arrows-maximize"></i></button>
-      {/if}
-    </div>
+    {#if standalone}
+      <WindowButtons onclose={winClose} />
+    {:else}
+      <button aria-label={t('console.openWindow')} class="gbtn" use:launcherTip={t('console.openWindow')} onclick={() => App.ToggleConsoleWindowFor(packID || '')}><i class="ti ti-arrows-maximize"></i></button>
+    {/if}
   </div>
 
   {#if !gameRunning && standalone}
@@ -790,30 +767,27 @@
   {/if}
 
   {#if consoleTab === 'console' || !aiDiag?.rawLogText}
-  <div class="gc-tools">
-    <div class="gc-seg" role="tablist">
-      <button class="fchip" class:active={filter === 'all'} onclick={() => setFilter('all')}>{t('console.filter.all')}</button>
-      <button class="fchip" class:active={filter === 'info'} onclick={() => setFilter('info')}>{t('console.filter.info')}</button>
-      <button class="fchip fc-warn" class:active={filter === 'warn'} onclick={() => setFilter('warn')}>{t('console.filter.warn')}</button>
-      <button class="fchip fc-err" class:active={filter === 'error'} onclick={() => setFilter('error')}>{t('console.filter.error')}</button>
+  <div class="cw-tools">
+    <div class="cw-seg" role="tablist">
+      <button class="cw-chip" class:active={filter === 'all'} onclick={() => setFilter('all')}>{t('console.filter.all')}</button>
+      <button class="cw-chip" class:active={filter === 'info'} onclick={() => setFilter('info')}>{t('console.filter.info')}</button>
+      <button class="cw-chip warn" class:active={filter === 'warn'} onclick={() => setFilter('warn')}>{t('console.filter.warn')}</button>
+      <button class="cw-chip err" class:active={filter === 'error'} onclick={() => setFilter('error')}>{t('console.filter.error')}</button>
     </div>
 
-    <div class="gc-search">
+    <div class="cw-search">
       <i class="ti ti-search"></i>
-      <input bind:value={search} placeholder={t('console.searchPlaceholder')} />
-      {#if search}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <i class="ti ti-x gc-search-clear" onclick={clearSearch}></i>
-      {/if}
+      <input bind:value={search} placeholder={t('console.searchPlaceholder')} aria-label={t('console.searchPlaceholder')} />
+      {#if search}<button type="button" onclick={clearSearch} aria-label={t('browser.clearSearch')}><i class="ti ti-x"></i></button>{/if}
     </div>
 
-    <div class="gc-tool-right">
-      <button class="tbtn" use:launcherTip={t('console.copyLog')} onclick={copyLog}>
+    <div class="cw-right tool-cluster">
+      <button aria-label={t('console.copyLog')} use:launcherTip={t('console.copyLog')} onclick={copyLog}>
         {#if copiedTick > 0 && Date.now() - copiedTick < 1500}<i class="ti ti-check" style="color:var(--green)"></i>{:else}<i class="ti ti-copy"></i>{/if}
       </button>
-      <button aria-label={t('console.saveLog')} class="tbtn" use:launcherTip={t('console.saveLog')} onclick={saveLog}><i class="ti ti-download"></i></button>
-      <button aria-label={t('console.shareLog')} class="tbtn" use:launcherTip={t('console.shareLog')} onclick={shareLog}><i class="ti ti-cloud-upload"></i></button>
-      <button aria-label={t('console.clear')} class="tbtn" use:launcherTip={t('console.clear')} onclick={clearLog}><i class="ti ti-trash"></i></button>
+      <button aria-label={t('console.saveLog')} use:launcherTip={t('console.saveLog')} onclick={saveLog}><i class="ti ti-download"></i></button>
+      <button aria-label={t('console.shareLog')} use:launcherTip={t('console.shareLog')} onclick={shareLog}><i class="ti ti-cloud-upload"></i></button>
+      <button aria-label={t('console.clear')} use:launcherTip={t('console.clear')} onclick={clearLog}><i class="ti ti-trash"></i></button>
     </div>
   </div>
 
@@ -822,16 +796,16 @@
     colorInfo={settings.consoleInfoColor} colorWarn={settings.consoleWarnColor} colorError={settings.consoleErrorColor}
     revision={consoleRevision} {lineFont} lineColor={levelColor} onStats={(p: ConsolePage) => { pageStats = { count: p.count, errors: p.errors } }} />
   {:else}
-  <div class="gc-tools">
+  <div class="cw-tools">
     <div class="gc-crashfile-hint">
       <i class="ti ti-info-circle"></i>
       {aiDiag?.crashReportFile ? t('console.crashFile.fromReport') : t('console.crashFile.fromLog')}
     </div>
-    <div class="gc-tool-right">
-      <button class="tbtn" use:launcherTip={t('console.copyLog')} onclick={copyCrashLog}>
+    <div class="cw-right tool-cluster">
+      <button aria-label={t('console.copyLog')} use:launcherTip={t('console.copyLog')} onclick={copyCrashLog}>
         {#if crashCopiedTick > 0 && Date.now() - crashCopiedTick < 1500}<i class="ti ti-check" style="color:var(--green)"></i>{:else}<i class="ti ti-copy"></i>{/if}
       </button>
-      <button aria-label={t('console.saveLog')} class="tbtn" use:launcherTip={t('console.saveLog')} onclick={saveCrashLog}><i class="ti ti-download"></i></button>
+      <button aria-label={t('console.saveLog')} use:launcherTip={t('console.saveLog')} onclick={saveCrashLog}><i class="ti ti-download"></i></button>
     </div>
   </div>
   <div class="gc-term gc-crashfile" style="font-size:{consoleFontSize}px;font-family:{consoleFontStack}">
@@ -839,122 +813,11 @@
   </div>
   {/if}
 
-  {#snippet aiActions()}
-    {#if aiState === 'basic'}
-      <button class="ai-act ghost" onclick={analyzeCrash} disabled={aiBusy}><i class="ti ti-refresh"></i> {t('console.ai.retry')}</button>
-      <button class="ai-act ghost" onclick={() => { aiState = 'idle'; aiDismissed = true }}><i class="ti ti-x"></i> {t('console.ai.dismiss')}</button>
-    {:else if aiState === 'done' && aiDiag?.aiResult}
-      {@const r = aiDiag.aiResult}
-      {#if r.actionable && actionType === 'disable_mod' && actionTarget}
-        <button class="ai-act primary" onclick={applyAction} disabled={aiBusy}>
-          <i class="ti ti-power"></i> {t('console.ai.disableMod', { mod: actionTarget })}
-        </button>
-      {:else if r.actionable && actionType === 'download_dependency' && actionDep}
-        <button class="ai-act primary" onclick={applyAction} disabled={aiBusy}>
-          <i class="ti ti-download"></i> {t('console.ai.downloadDep', { dep: actionDep })}
-        </button>
-      {:else if r.actionable && actionType === 'increase_ram'}
-        <button class="ai-act primary" onclick={applyAction} disabled={aiBusy}>
-          <i class="ti ti-player-play"></i> {t('console.ai.applyAndRelaunch')}
-        </button>
-      {:else if r.actionable && actionType === 'repair'}
-        <button class="ai-act repair" onclick={applyAction} disabled={aiBusy}>
-          <i class="ti ti-tools"></i> {t('console.ai.repair')}
-        </button>
-      {/if}
-
-      {#if aiActionState === 'done' && actionType !== 'increase_ram'}
-        <button class="ai-act success" onclick={launchGame}><i class="ti ti-player-play"></i> {t('console.ai.relaunch')}</button>
-      {/if}
-      {#if aiActionState === 'failed' && aiActionResult?.projectUrl}
-        <button class="ai-act ghost" onclick={() => App.OpenExternal(aiActionResult!.projectUrl)}>
-          <i class="ti ti-external-link"></i> {t('console.ai.openPage')}
-        </button>
-      {/if}
-      {#if aiDiag?.aiResult?.copyText}
-        <button class="ai-act ghost" onclick={copyImportant}><i class="ti ti-copy"></i> {t('console.ai.copyImportant')}</button>
-      {/if}
-    {/if}
-  {/snippet}
-
   {#if !aiDismissed && (gameCrashed || aiState !== 'idle')}
-    <div class="gc-ai" class:collapsed={aiCollapsed}>
-      <div class="ai-head" role="button" tabindex="0" onclick={toggleAICollapse}
-           onkeydown={(e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleAICollapse() } }}>
-        <div class="ai-ico"><i class="ti ti-sparkles"></i></div>
-        <div class="ai-title">{t('console.ai.title')}</div>
-        <div class="ai-badge">beta</div>
-        {#if aiState === 'done' || aiState === 'basic'}
-          <button class="ai-collapse" use:launcherTip={aiCollapsed ? t('console.ai.expand') : t('console.ai.collapse')}
-                  aria-label={aiCollapsed ? t('console.ai.expand') : t('console.ai.collapse')}
-                  onclick={(e: any) => { e.stopPropagation(); toggleAICollapse() }}>
-            <i class="ti {aiCollapsed ? 'ti-chevron-down' : 'ti-chevron-up'}"></i>
-          </button>
-        {/if}
-      </div>
-
-      {#if aiState === 'thinking'}
-        <div class="ai-thinking">
-          <div class="ai-spinner"></div>           <span>{t('console.ai.thinking')}</span>
-  </div>
-
-      {:else if aiCollapsed}
-        <div class="ai-collapsed-hint">{t('console.ai.collapsedHint')}</div>
-
-      {:else if aiState === 'basic' || (aiState === 'done' && aiDiag?.aiResult)}
-        <div class="ai-body">
-            {#if aiState === 'basic'}
-              <div class="ai-cause">{t('console.ai.basicNote')}</div>
-              {#if aiDiag?.aiError}
-                <div class="ai-note"><i class="ti ti-alert-triangle"></i> {aiDiag.aiError}</div>
-              {/if}
-            {:else}
-              {@const r = aiDiag!.aiResult!}
-              <div class="ai-cause">{r.cause}</div>
-              <div class="ai-expl">{r.explanation}</div>
-              {#if r.facts?.length}
-                <ul class="ai-facts">
-                  {#each r.facts as f}<li>{f}</li>{/each}
-                </ul>
-              {/if}
-
-              {#if actionType === 'increase_ram'}
-                <div class="ram-adjust">
-                  <div class="ram-label">{t('console.ai.ramLabel')}</div>
-                  <input type="range" class="ram-input" min="1" max="16" step="1" bind:value={ramValue} />
-                  <div class="ram-value">{ramValue} GB</div>
-                </div>
-              {/if}
-            {/if}
-        </div>
-
-        <div class="ai-actions">{@render aiActions()}</div>
-
-        {#if aiState === 'done'}
-          {#if aiActionState === 'working'}
-            <div class="ai-working"><div class="ai-spinner sm"></div> <span>{t('console.ai.working')}</span></div>
-          {/if}
-          {#if aiActionResult}
-            <div class="ai-result {aiActionState === 'done' ? 'ok' : 'fail'}">{aiActionResult.message}</div>
-          {/if}
-          {#if aiDiag?.aiResult}
-            <div class="ai-model">{t('console.ai.model', { model: aiDiag.aiResult.model || 'gemini' })}</div>
-          {/if}
-        {/if}
-
-      {:else}
-        <div class="ai-hint">
-          {#if !settings.consoleAI}
-            <div class="ai-disabled"><i class="ti ti-sparkles-off"></i> <RichT key="console.ai.disabled" /></div>
-          {:else}
-            {t('console.ai.hint')}
-            <button class="btn btn-violet btn-sm" onclick={analyzeCrash} disabled={aiBusy || !ctx.instanceId}>
-              <i class="ti ti-wand"></i> {t('console.ai.analyze')}
-            </button>
-          {/if}
-        </div>
-      {/if}
-    </div>
+    <CrashHelper phase={aiState} diag={aiDiag} busy={aiBusy} actionState={aiActionState} actionResult={aiActionResult}
+      aiEnabled={settings.consoleAI} canAnalyze={!!ctx.instanceId} bind:collapsed={aiCollapsed} bind:ramGb={ramValue}
+      onanalyze={analyzeCrash} onapply={applyAction} onrelaunch={launchGame} oncopy={copyImportant}
+      ondismiss={() => { aiState = 'idle'; aiDismissed = true }} />
   {/if}
 
   <div class="gc-footer">
@@ -965,7 +828,7 @@
     </div>
     {#if gameRunning && standalone}
       <div class="gc-footer-actions">
-        <button class="fbtn stop" onclick={stopGame}><i class="ti ti-player-stop"></i> {t('console.stop')}</button>
+        <button class="btn btn-danger btn-sm" onclick={stopGame}><i class="ti ti-player-stop"></i> {t('console.stop')}</button>
       </div>
     {/if}
   </div>
@@ -981,14 +844,7 @@
     height: 100%;
     flex: 1;
   }
-  .gc.standalone {
-    border: none; border-radius: 0;
-    background:
-      radial-gradient(900px 500px at 12% -5%, rgba(var(--orange-rgb), .06), transparent 60%),
-      radial-gradient(900px 600px at 100% 110%, rgba(123, 77, 255, .07), transparent 55%),
-      var(--bg-app);
-  }
-  .gc.maximized { border-radius: 0; }
+  .gc.standalone { border: none; border-radius: 0; background: var(--bg-app); }
 
   .gc-head {
     display: flex; align-items: center; gap: 10px;
@@ -999,39 +855,14 @@
     flex-shrink: 0;
     position: relative; z-index: 10;
   }
-  .gc-head::after {
-    content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
-    background: linear-gradient(90deg, transparent, rgba(var(--orange-rgb), .55), transparent);
-  }
-  .gc-head.drag { --wails-draggable: drag; }
-  .gc-head .gc-actions, .gc-head button, .gc-head .acc-sel, .gc-head .gl-ico { --wails-draggable: no-drag; }
-
   .gc-ico {
     width: 26px; height: 26px; border-radius: 7px;
     background: rgba(var(--orange-rgb), .13); color: var(--orange);
     display: flex; align-items: center; justify-content: center; font-size: 14px; flex-shrink: 0;
   }
-  .gl-ico {
-    width: 28px; height: 28px; min-width: 28px; border-radius: 7px;
-    background: color-mix(in srgb, var(--pcol, var(--orange)) 16%, var(--bg-input-hi));
-    display: flex; align-items: center; justify-content: center;
-    font-size: 13px; color: var(--pcol, var(--orange)); position: relative; overflow: hidden;
-  }
-  .gl-ico.has-icon { background: transparent; }
-  .gl-ico img { width: 100%; height: 100%; object-fit: cover; border-radius: 7px; }
-  .gl-ico i { display: block; }
-  .gl-info { flex: 1; min-width: 0; }
-  .gl-name { font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .gl-sub { font-size: var(--fs-min); color: var(--text-mute); margin-top: 1px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .gl-sub .ok { color: var(--green); }
-  .gl-sub .err { color: var(--red); }
-  .gl-tag {
-    padding: 1px 7px; border-radius: 6px; font-size: var(--fs-min); font-weight: 800;
-    background: rgba(var(--orange-rgb), .13); color: var(--orange);
-    text-transform: uppercase; letter-spacing: .4px; flex-shrink: 0;
-  }
-  .gl-ver { font-family: var(--font-mono); font-size: var(--fs-min); color: var(--text-dim); flex-shrink: 0; }
-
+  .cw-sub .ok { color: var(--green); }
+  .cw-sub .err { color: var(--red); }
   .acc-wrap { position: relative; flex-shrink: 0; }
   .acc-sel {
     display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
@@ -1088,16 +919,14 @@
   .status-dot.stopped { background: var(--text-mute); box-shadow: none; }
   .status-dot.crashed { background: var(--red); box-shadow: 0 0 8px rgba(239,68,68,.6); }
 
-  .gc-actions { display: flex; gap: 6px; flex-shrink: 0; }
   .gbtn {
-    width: 30px; height: 30px; border-radius: var(--r-sm);
+    margin-left: auto; width: 30px; height: 30px; border-radius: var(--r-sm);
     background: var(--bg-panel); border: 1px solid var(--border);
     color: var(--text-mute); display: flex; align-items: center; justify-content: center;
     font-size: 14px; cursor: pointer; transition: .15s;
   }
-  .gbtn:hover { color: #fff; border-color: var(--border-hi); background: var(--bg-input-hi); }
+  .gbtn:hover { color: var(--text); border-color: var(--border-hi); background: var(--bg-input-hi); }
   .gbtn:active { transform: scale(.94); }
-  .gbtn.close:hover { color: var(--red); border-color: rgba(239,68,68,.35); background: rgba(239,68,68,.1); }
 
   .gc-launch {
     padding: 6px 12px; display: flex; align-items: center; gap: 12px;
@@ -1132,47 +961,6 @@
     padding: 2px 10px; border-radius: 18px; flex-shrink: 0;
   }
 
-  .gc-tools {
-    display: flex; gap: 6px; padding: 9px 14px;
-    border-bottom: 1px solid var(--border); flex-wrap: wrap; align-items: center;
-    background: color-mix(in srgb, var(--bg-window) 92%, transparent);
-    flex-shrink: 0;
-  }
-  .gc-seg {
-    display: flex; gap: 2px; padding: 3px; border-radius: 12px;
-    background: var(--bg-input); border: 1px solid var(--border);
-  }
-  .fchip {
-    padding: 5px 12px; border-radius: 9px; font-size: var(--fs-min); font-weight: 700;
-    background: transparent; border: none; color: var(--text-mute);
-    cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s; display: flex; align-items: center; gap: 6px;
-  }
-  .fchip:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
-  .fchip.active { background: var(--hover-strong); color: var(--text); box-shadow: 0 1px 6px rgba(0,0,0,.28), inset 0 0 0 1px var(--border-hi); }
-  .fchip.fc-warn.active { color: #ffd166; }
-  .fchip.fc-err.active { color: #ff6b6b; }
-
-  .gc-search {
-    display: flex; align-items: center; gap: 6px;
-    background: var(--bg-input); border: 1px solid var(--border); border-radius: 12px;
-    padding: 6px 12px; min-width: 150px; flex: 1; max-width: 280px;
-    transition: border-color .15s, box-shadow .15s;
-  }
-  .gc-search:focus-within { border-color: rgba(var(--orange-rgb), .55); box-shadow: 0 0 0 3px rgba(var(--orange-rgb), .12); }
-  .gc-search i { font-size: 13px; color: var(--text-mute); }
-  .gc-search input { background: none; border: none; outline: none; color: #fff; font-size: 11px; font-family: inherit; width: 100%; }
-  .gc-search input::placeholder { color: var(--text-dim); }
-  .gc-search-clear { cursor: pointer; }
-
-  .gc-tool-right { margin-left: auto; display: flex; gap: 5px; }
-  .tbtn {
-    width: 27px; height: 27px; border-radius: var(--r-sm);
-    background: var(--bg-panel); border: 1px solid var(--border);
-    color: var(--text-mute); display: flex; align-items: center; justify-content: center;
-    font-size: 13px; cursor: pointer; transition: .15s;
-  }
-  .tbtn:hover { color: #fff; border-color: var(--border-hi); }
-
   .gc-tabs {
     display: flex; gap: 6px; padding: 8px 14px 0;
     border-bottom: 1px solid var(--border); flex-shrink: 0;
@@ -1185,9 +973,9 @@
     background: transparent; border: 1px solid transparent; border-bottom: none;
     cursor: pointer; transition: .15s; position: relative;
   }
-  .gc-tab:hover { color: #fff; }
+  .gc-tab:hover { color: var(--text); }
   .gc-tab.active {
-    color: #fff; background: var(--bg-panel);
+    color: var(--text); background: var(--bg-panel);
     border-color: var(--border); border-bottom: 1px solid var(--bg-panel);
     margin-bottom: -1px;
   }
@@ -1272,92 +1060,6 @@
 
   .gc-empty { color: var(--text-dim); font-size: 12px; padding: 8px 2px; font-family: var(--font-mono); }
 
-  .gc-ai {
-    margin: 0 14px 12px; flex-shrink: 0;
-    background: rgba(123, 77, 255, .07);
-    border: 1px solid rgba(123, 77, 255, .25);
-    border-radius: var(--r-md);
-    padding: 12px 14px;
-    max-height: 320px; overflow-y: auto;
-    transition: max-height .15s;
-  }
-  .gc-ai.collapsed { overflow: visible; max-height: none; }
-  .ai-head { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; cursor: pointer; user-select: none; }
-  .ai-ico {
-    width: 24px; height: 24px; border-radius: 7px;
-    background: rgba(123, 77, 255, .18); color: var(--violet-l);
-    display: flex; align-items: center; justify-content: center; font-size: 13px; flex-shrink: 0;
-  }
-  .ai-title { font-size: 12.5px; font-weight: 700; color: var(--violet-l); }
-  .ai-badge {
-    font-size: var(--fs-min); font-weight: 700; color: var(--violet-l);
-    background: rgba(123, 77, 255, .16); padding: 2px 8px; border-radius: 20px; letter-spacing: .3px;
-  }
-  .ai-fold { margin-left: auto; }
-  .ai-collapse {
-    margin-left: auto; display: flex; align-items: center; justify-content: center;
-    width: 22px; height: 22px; border-radius: 6px; border: none; cursor: pointer;
-    background: rgba(123, 77, 255, .12); color: var(--violet-l); font-size: 13px;
-    transition: .15s;
-  }
-  .ai-collapse:hover { background: rgba(123, 77, 255, .26); }
-  .ai-collapsed-hint {
-    font-size: 11.5px; color: var(--text-dim); padding: 2px 0; cursor: pointer;
-    display: flex; align-items: center; gap: 6px;
-  }
-
-  .ai-thinking { display: flex; align-items: center; gap: 10px; padding: 4px 0; color: var(--text-mute); font-size: 12px; }
-  .ai-spinner {
-    width: 15px; height: 15px; border-radius: 50%;
-    border: 2px solid rgba(123, 77, 255, .25); border-top-color: var(--violet-l);
-    animation: spin .7s linear infinite; flex-shrink: 0;
-  }
-  .ai-spinner.sm { width: 12px; height: 12px; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-
-  .ai-body { font-size: 12.5px; line-height: 1.7; color: var(--text); }
-  .ai-cause { font-weight: 600; color: var(--text); margin-bottom: 4px; }
-  .ai-cause.one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ai-body.ai-collapsed { padding: 0 0 2px; }
-  .ai-expl { color: var(--text-mute); font-size: 11.5px; margin-bottom: 6px; }
-  .ai-facts { margin: 6px 0 0 18px; color: var(--text-mute); font-size: 12px; line-height: 1.8; }
-  .ai-note { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--yellow); margin-top: 4px; }
-  .ai-hint { font-size: 11.5px; color: var(--text-dim); }
-  .ai-disabled { display: flex; align-items: center; gap: 7px; color: var(--text-mute); }
-
-  .ai-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-  .ai-act {
-    display: flex; align-items: center; gap: 6px;
-    font-size: 11.5px; font-weight: 600; padding: 7px 12px; border-radius: var(--r-sm);
-    background: rgba(123, 77, 255, .14); border: 1px solid rgba(123, 77, 255, .3); color: var(--violet-l);
-    cursor: pointer; transition: .15s;
-  }
-  .ai-act:hover:not(:disabled) { background: rgba(123, 77, 255, .24); }
-  .ai-act:disabled { opacity: .5; cursor: default; }
-  .ai-act.ghost { background: var(--bg-panel); border-color: var(--border); color: var(--text-mute); }
-  .ai-act.ghost:hover:not(:disabled) { color: var(--text); border-color: var(--border-hi); }
-  .ai-act.primary { background: rgba(123, 77, 255, .2); border-color: rgba(123, 77, 255, .5); }
-  .ai-act.success { background: rgba(16, 185, 129, .15); border-color: rgba(16, 185, 129, .4); color: var(--green); }
-  .ai-act.repair {
-    background: rgba(255, 138, 0, .16); border-color: rgba(255, 138, 0, .45); color: var(--orange);
-  }
-  .ai-act.repair:hover:not(:disabled) { background: rgba(255, 138, 0, .28); }
-
-  .ai-working { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 11.5px; color: var(--text-mute); }
-  .ai-result { margin-top: 10px; font-size: 11.5px; padding: 8px 10px; border-radius: var(--r-sm); line-height: 1.5; }
-  .ai-result.ok { background: rgba(16, 185, 129, .1); border: 1px solid rgba(16, 185, 129, .3); color: var(--green); }
-  .ai-result.fail { background: rgba(239, 68, 68, .1); border: 1px solid rgba(239, 68, 68, .3); color: var(--red); }
-  .ai-model { margin-top: 8px; font-size: var(--fs-min); color: var(--text-dim); font-family: var(--font-mono); }
-
-  .ram-adjust {
-    display: flex; align-items: center; gap: 12px; margin-top: 12px;
-    background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-md);
-    padding: 10px 12px;
-  }
-  .ram-label { font-size: 11px; color: var(--text-mute); flex-shrink: 0; }
-  .ram-input { flex: 1; }
-  .ram-value { font-size: 12px; font-weight: 700; color: #fff; font-family: var(--font-mono); width: 56px; text-align: right; flex-shrink: 0; }
-
   .gc-footer {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 9px 16px;
@@ -1371,16 +1073,4 @@
   .gc-stats span.err { color: var(--red); }
   .gc-stats i { font-size: 13px; }
   .gc-footer-actions { display: flex; gap: 8px; }
-  .fbtn {
-    display: flex; align-items: center; gap: 6px;
-    padding: 6px 12px; border-radius: var(--r-sm);
-    background: var(--bg-panel); border: 1px solid var(--border);
-    color: var(--text-mute); font-size: 11px; font-weight: 600; cursor: pointer;
-    transition: .15s; font-family: inherit;
-  }
-  .fbtn:hover { color: #fff; border-color: var(--border-hi); }
-  .fbtn.stop { color: var(--red); border-color: rgba(239, 68, 68, .25); }
-  .fbtn.stop:hover { background: rgba(239, 68, 68, .1); border-color: rgba(239, 68, 68, .4); }
-  .fbtn.play { color: var(--orange); border-color: rgba(var(--orange-rgb), .25); }
-  .fbtn.play:hover { background: rgba(var(--orange-rgb), .1); border-color: rgba(var(--orange-rgb), .4); }
 </style>

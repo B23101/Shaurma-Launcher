@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Інші лаунчери, з яких можна перенести збірки.
+// Джерела, з яких можна перенести збірки.
 const (
 	LauncherATLauncher LauncherKind = "atlauncher"
 	LauncherFTB        LauncherKind = "ftb"
@@ -54,7 +54,7 @@ func join(base string, parts ...string) string {
 	return filepath.Join(append([]string{base}, parts...)...)
 }
 
-// normalizeLoader зводить назву лоадера іншого лаунчера до нашої (forge/neoforge/fabric/quilt/vanilla).
+// normalizeLoader зводить назву лоадера до нашої (forge/neoforge/fabric/quilt/vanilla).
 func normalizeLoader(name string) string {
 	n := strings.ToLower(strings.TrimSpace(name))
 	switch {
@@ -102,7 +102,7 @@ func sortPacks(ps []Pack) {
 	sort.SliceStable(ps, func(i, j int) bool { return strings.ToLower(ps[i].Name) < strings.ToLower(ps[j].Name) })
 }
 
-// ---------- ATLauncher ----------
+// ---------- instance.json із секцією launcher ----------
 
 type atlInstanceJSON struct {
 	ID           string `json:"id"`
@@ -157,7 +157,7 @@ func readATLInstance(dir string) (Pack, bool) {
 		Name:      firstNonEmpty(j.Launcher.Name, j.Launcher.Pack, filepath.Base(dir)),
 		MCVersion: mc,
 		Loader:    "vanilla",
-		GameDir:   dir, // в ATLauncher тека інстансу і є тека гри
+		GameDir:   dir, // тека збірки і є текою гри
 		JvmArgs:   strings.TrimSpace(j.Launcher.JavaArguments),
 		SizeBytes: dirSize(dir),
 	}
@@ -313,7 +313,7 @@ func scanFTB() Launcher {
 	return l
 }
 
-// ---------- Technic Launcher ----------
+// ---------- bin/version.json ----------
 
 func technicRoots() []string {
 	return pathsFor(
@@ -330,7 +330,7 @@ type technicInstalled struct {
 	} `json:"installedPacks"`
 }
 
-// technicVersionJSON — bin/version.json збірки Technic (формат version.json Mojang/лоадера).
+// Вміст bin/version.json (формат version.json Mojang/лоадера).
 type technicVersionJSON struct {
 	ID           string `json:"id"`
 	InheritsFrom string `json:"inheritsFrom"`
@@ -341,7 +341,7 @@ type technicVersionJSON struct {
 
 var technicMCInIDRE = regexp.MustCompile(`(\d+\.\d+(?:\.\d+)?)`)
 
-// technicLoaderFromVersion визначає версію гри й лоадер з bin/version.json.
+// Визначає версію гри й лоадер з bin/version.json.
 func technicLoaderFromVersion(v technicVersionJSON) (mc, loader, lv string) {
 	mc = strings.TrimSpace(v.InheritsFrom)
 	if mc == "" {

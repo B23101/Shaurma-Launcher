@@ -21,7 +21,7 @@ const ANIM_MAP: Record<WardrobeAnim, string> = {
 
 export const SIT_LOOP_SECONDS = 40
 
-type SitPose = Record<string, number>
+export type SitPose = Record<string, number>
 
 const SIT_BASE: SitPose = {
   wy: 0.04,
@@ -61,7 +61,7 @@ const SIT_KEYS: { t: number; p: SitPose }[] = [
 
 const smoother = (k: number) => k * k * k * (k * (k * 6 - 15) + 10)
 
-function sitPoseAt(t: number): SitPose {
+export function sitPoseAt(t: number): SitPose {
   let i = 0
   while (i < SIT_KEYS.length - 2 && t > SIT_KEYS[i + 1].t) i++
   const a = SIT_KEYS[i], b = SIT_KEYS[i + 1]
@@ -86,7 +86,7 @@ function sitPoseAt(t: number): SitPose {
   return out
 }
 
-// Як у Modrinth: базовий idle + випадкові короткі під-анімації.
+// Базовий idle + випадкові короткі під-анімації.
 type GPose = Record<string, number>
 interface Gesture { dur: number; keys: { t: number; p: GPose }[]; swapArms?: boolean }
 
@@ -220,17 +220,19 @@ export interface WardrobeViewerHandle {
   dispose(): void
 }
 
-function loadImage(url: string): Promise<HTMLImageElement> {
+export function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => resolve(img)
     img.onerror = () => reject(new Error(`Failed to load texture: ${url}`))
+    // WebGL приймає картинку з іншого джерела, зокрема з локального сервера лаунчера, лише із запитом CORS.
+    if (/^https?:/i.test(url)) img.crossOrigin = 'anonymous'
     img.src = url
   })
 }
 
-// Розтягнути PNG плаща в 64x64 nearest-neighbor (аналог toCapeAtlas у JavaFX).
-function capeToAtlas(img: HTMLImageElement): HTMLCanvasElement {
+// Розтягує PNG плаща до 64×64 без згладжування.
+export function capeToAtlas(img: HTMLImageElement): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
   canvas.width = 64
   canvas.height = 64
@@ -243,7 +245,7 @@ function capeToAtlas(img: HTMLImageElement): HTMLCanvasElement {
 }
 
 // Знайти меші плаща в зчитаній моделі: node "Cape" → mesh "cube".
-function collectCapeMeshes(root: THREE.Object3D): THREE.Mesh[] {
+export function collectCapeMeshes(root: THREE.Object3D): THREE.Mesh[] {
   const out: THREE.Mesh[] = []
   root.traverse((o) => {
     if (o.name !== 'Cape' && o.name !== 'cube') return
@@ -292,7 +294,7 @@ const rendererPool: THREE.WebGLRenderer[] = []
 const RESOURCE_IDLE_MS = 60_000
 const rendererIdleTimers = new Map<THREE.WebGLRenderer, ReturnType<typeof setTimeout>>()
 
-function acquireRenderer(): THREE.WebGLRenderer {
+export function acquireRenderer(): THREE.WebGLRenderer {
   const pooled = rendererPool.pop()
   if (pooled) {
     clearTimeout(rendererIdleTimers.get(pooled))
@@ -302,7 +304,7 @@ function acquireRenderer(): THREE.WebGLRenderer {
   return new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' })
 }
 
-function releaseRenderer(renderer: THREE.WebGLRenderer) {
+export function releaseRenderer(renderer: THREE.WebGLRenderer) {
   renderer.domElement.remove()
   renderer.renderLists.dispose()
   if (rendererPool.length < RENDERER_POOL_MAX) {
@@ -318,7 +320,7 @@ function releaseRenderer(renderer: THREE.WebGLRenderer) {
   renderer.forceContextLoss()
 }
 
-export function createWardrobeViewer(container: HTMLElement): Promise<WardrobeViewerHandle> {
+export function createWardrobeViewer(container: HTMLElement, startYaw = Math.PI - 0.31): Promise<WardrobeViewerHandle> {
   const scene = new THREE.Scene()
 
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100)
@@ -778,7 +780,7 @@ export function createWardrobeViewer(container: HTMLElement): Promise<WardrobeVi
 
   let dragging = false
   let lastX = 0
-  let yaw = Math.PI - 0.31
+  let yaw = startYaw
   group.rotation.y = yaw
 
   let downX = 0

@@ -79,6 +79,8 @@ type Callbacks struct {
 	OnUpdateAvailable func(version string, bytesTotal int64, fileCount int)
 	Lang              string
 	Quick             bool
+	// Manual — гравець сам натиснув «Оновити»: пауза після невдалих спроб не діє.
+	Manual bool
 }
 
 // launchPause — пауза між повідомленням "Запуск лаунчера..." і реальним стартом launcher.exe.
@@ -95,7 +97,7 @@ func holdSplash(start time.Time, min time.Duration) {
 	}
 }
 
-// hold — те саме.
+// hold тримає вікно оновлювача щонайменше minSplashShow, щоб воно не блимало.
 func (cb Callbacks) hold(start time.Time) {
 	if cb.Quick {
 		return
@@ -120,7 +122,7 @@ func (cb Callbacks) tr2(uk, en string) string {
 	return cb.tr(uk, en)
 }
 
-// Користувач просив: «оновлювач має писати мемні фрази, а не двічі „активно активно“».
+// Жартівливі підписи для кожної фази оновлення.
 type memePhrase struct {
 	uk, en string
 }
@@ -178,6 +180,10 @@ func Run(ctx context.Context, installDir string, edition Channel, updateChannel 
 	}
 
 	if runningInFlatpak() {
+		if info, version, ok := resumeFlatpakJob(ctx, installDir, cb); ok {
+			clearNotice(installDir)
+			notify(cb, StatusChecking, restartUpdatedFlatpak(installDir, info, version, cb))
+		}
 		if msg := checkFlatpakPending(installDir, runningFlatpakVersion(), cb); msg != "" {
 			notify(cb, StatusChecking, msg)
 		}
@@ -231,7 +237,7 @@ func Run(ctx context.Context, installDir string, edition Channel, updateChannel 
 	// а новий маніфест показував би версію, якої насправді немає.
 	inFlatpak := runningInFlatpak()
 	toDownload = filterFlatpakBundle(toDownload, inFlatpak)
-	if inFlatpak && len(toDownload) > 0 && flatpakRetryBlocked(installDir, remote.Version, time.Now()) {
+	if inFlatpak && !cb.Manual && len(toDownload) > 0 && flatpakRetryBlocked(installDir, remote.Version, time.Now()) {
 		notify(cb, StatusUpToDate, cb.tr("Оновлення %s не встановилося — повторимо пізніше", "Update %s failed to install — will retry later", remote.Version))
 		cb.hold(start)
 		return nil
@@ -254,17 +260,17 @@ func Run(ctx context.Context, installDir string, edition Channel, updateChannel 
 	notify(cb, StatusUpdateAvailable, cb.tr("Доступне оновлення: %s", "Update available: %s", remote.Version))
 	notify(cb, StatusDownloading, cb.meme(StatusDownloading, 0))
 
-	tmpDir, err := os.MkdirTemp(installDir, ".update-tmp-")
+	tmpDir, err := prepareDownloads(installDir, toDownload)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmpDir)
 	downloaded, err := download.Download(ctx, CDNBaseURL, token, tmpDir, toDownload, cb.Lang, func(p download.Progress) {
 		if cb.OnProgress != nil {
 			cb.OnProgress(p)
 		}
 	})
 	if err != nil {
+		saveNotice(installDir, remote.Version, err.Error())
 		if launcherInstalled {
 			notify(cb, StatusUpToDate, cb.tr(
 				"Не вдалося завантажити оновлення (немає мережі) — запускаємо поточну версію",
@@ -291,6 +297,8 @@ func Run(ctx context.Context, installDir string, edition Channel, updateChannel 
 		notify(cb, StatusError, err.Error())
 		return err
 	}
+	clearDownloads(installDir)
+	clearNotice(installDir)
 
 	notify(cb, StatusLaunching, cb.meme(StatusLaunching, 0))
 	time.Sleep(launchPause)

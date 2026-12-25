@@ -19,6 +19,10 @@ func (k LauncherKind) DisplayName() string {
 		return "Modrinth App"
 	case LauncherCurseForge:
 		return "CurseForge"
+	case LauncherMultiMC:
+		return "MultiMC"
+	case LauncherGDLauncher:
+		return "GDLauncher"
 	case LauncherATLauncher:
 		return "ATLauncher"
 	case LauncherFTB:
@@ -30,7 +34,7 @@ func (k LauncherKind) DisplayName() string {
 	}
 }
 
-// Pack — одна збірка (інстанс) іншого лаунчера, знайдена при скануванні.
+// Pack — одна збірка, знайдена при скануванні.
 type Pack struct {
 	Kind            LauncherKind `json:"kind"`
 	ID              string       `json:"id"`

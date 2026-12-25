@@ -71,7 +71,7 @@ export function metaLine(srv: ServerView): string {
   return parts.join(' · ')
 }
 
-// Detect log-line level з тексту (те саме, що було в консолі).
+// Detect log-line level з тексту.
 export function detectLevel(text: string): 'error' | 'warn' | 'info' {
   if (/error|exception|fatal|crash|failed|unable to|outofmemory|severe|\[stderr\]|\[error\]|throwable/i.test(text)) return 'error'
   if (/warn|warning|can't keep up/i.test(text)) return 'warn'

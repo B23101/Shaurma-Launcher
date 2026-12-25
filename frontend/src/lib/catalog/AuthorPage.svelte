@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { formatCount, formatDate } from '../ui/format'
   import { tip as launcherTip } from '../friends/tooltip'
 
@@ -75,7 +76,7 @@
 
 <div class="ap-wrap">
   {#if loading}
-    <div class="ap-loading"><i class="ti ti-loader spin"></i> {t('browser.author.loading')}</div>
+    <SkeletonRows count={9} grid={280} height={120} gap={12} label={t('browser.author.loading')} />
   {:else if !author}
     <div class="ap-empty">
       <i class="ti ti-alert-triangle"></i>
@@ -168,7 +169,6 @@
   .ap-external:hover { color: var(--orange); }
 
   .ap-loading, .ap-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 70px 0; color: var(--text-mute); font-size: 13px; }
-  .ap-loading i { font-size: 30px; }
   .ap-empty i { font-size: 34px; color: var(--border-hi); }
   .ap-empty.sm { padding: 30px 0; font-size: 12px; }
   .ap-empty.sm i { font-size: 24px; }

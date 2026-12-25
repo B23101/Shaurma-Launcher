@@ -61,6 +61,9 @@ func (a *App) ExportPack(req ExportPackRequest) (ExportPackResult, error) {
 	if err != nil {
 		return ExportPackResult{}, err
 	}
+	if err := a.packSourceErr(req.PackID); err != nil {
+		return ExportPackResult{}, err
+	}
 	if build.IsShaurma {
 		return ExportPackResult{}, errExportForbidden
 	}

@@ -315,33 +315,30 @@ func (e *Engine) toLegacy(m *trust.Manifest) (*manifest.Manifest, error) {
 }
 
 // Lock — lock-файл проти двох одночасних оновлень (§5.4).
-func (e *Engine) Lock() error {
-	path := filepath.Join(e.opt.InstallDir, ".update.lock")
-	for i := 0; i < 2; i++ {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if err == nil {
-			fmt.Fprintf(f, "%d %s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339))
-			e.lock = f
-			return nil
-		}
-		fi, serr := os.Stat(path)
-		if serr != nil || time.Since(fi.ModTime()) < 30*time.Minute {
-			return ErrBusy
-		}
-		_ = os.Remove(path)
+func (e *Engine) Lock() error { return e.LockDir(e.opt.InstallDir) }
+
+// LockDir бере замок оновлення в указаній теці лаунчера.
+func (e *Engine) LockDir(dir string) error {
+	f, err := openLock(filepath.Join(dir, ".update.lock"))
+	if err != nil {
+		return err
 	}
-	return ErrBusy
+	e.lock = f
+	return nil
 }
 
 // Close знімає lock і зберігає стан.
 func (e *Engine) Close() {
+	e.Unlock()
+	_ = saveState(e.opt.InstallDir, e.state)
+}
+
+// Unlock знімає замок оновлення.
+func (e *Engine) Unlock() {
 	if e.lock != nil {
-		name := e.lock.Name()
 		e.lock.Close()
-		_ = os.Remove(name)
 		e.lock = nil
 	}
-	_ = saveState(e.opt.InstallDir, e.state)
 }
 
 // CheckDiskSpace — вільне місце до завантаження: двічі розмір оновлення (тимчасові файли + .previous) і запас.
@@ -371,7 +368,7 @@ func (e *Engine) BeforeApply(p *Plan) error {
 	return nil
 }
 
-// AfterApply — фаза swapped.
+// AfterApply записує, що файли замінено, а оновлення чекає підтвердження після запуску.
 func (e *Engine) AfterApply(p *Plan, applied []manifest.Component) error {
 	s := e.state
 	s.PreviousVersion = e.opt.CurrentVersion

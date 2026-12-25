@@ -253,7 +253,7 @@ func TestServiceRespondAcceptsAndRefreshes(t *testing.T) {
 	waitFor(t, "новий друг зі знімка", func() bool { return len(e.svc.Snapshot().Friends) == 2 })
 }
 
-// Регресія на дедлок.
+// Видалення друга, який онлайн, не блокує сервіс.
 func TestServiceRemoveOnlineFriendNoDeadlock(t *testing.T) {
 	e := newSvcEnv(t)
 	e.ws.onAccept = func(ctx context.Context, c *websocket.Conn) {
@@ -394,7 +394,7 @@ func TestServiceGameStatusMultipleBuilds(t *testing.T) {
 	})
 }
 
-// Регресія.
+// Після тимчасового 401 вхід відновлюється.
 func TestServiceLoggedInRecoversAfterTransient401(t *testing.T) {
 	e := newSvcEnv(t)
 	e.w.mu.Lock()

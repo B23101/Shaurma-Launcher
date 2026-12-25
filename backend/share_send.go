@@ -113,6 +113,10 @@ func (a *App) ShareStart(req ShareStartRequest) (ShareOutView, error) {
 		if root == "" {
 			return ShareOutView{}, errors.New("теку збірки не знайдено")
 		}
+		// Друг отримує готову плоску збірку: спершу дотягуємо успадковане.
+		if _, aerr := a.assembleVariant(req.RefID, nil); aerr != nil {
+			return ShareOutView{}, aerr
+		}
 		name = b.Name
 		meta = map[string]string{"mc": b.MCVersion, "loader": b.Loader, "loaderVersion": b.LoaderVersion}
 		if b.UseCustomRAM {

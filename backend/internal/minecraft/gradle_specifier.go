@@ -17,7 +17,7 @@ type GradleSpecifier struct {
 	RawValue   string
 }
 
-// Регулярний вираз для парсингу (точно як у Prism).
+// Регулярний вираз для розбору координат Maven.
 var gradleSpecifierRegex = regexp.MustCompile(`^([^:@]+):([^:@]+):([^:@]+)(?::([^:@]+))?(?:@([^:@]+))?$`)
 
 // ParseGradleSpecifier парсить Maven координати з рядка.

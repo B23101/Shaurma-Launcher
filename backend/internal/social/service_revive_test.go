@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Регрес: presence-WS зупиняється назавжди на першому not_logged_in.
+// presence-WS відновлюється після not_logged_in.
 func TestServiceRevivesStoppedWebSocket(t *testing.T) {
 	w := &fakeWorker{
 		friends: []string{fr(idFriend, "bob")},
@@ -52,7 +52,7 @@ func TestServiceRevivesStoppedWebSocket(t *testing.T) {
 	waitFor(t, "WS піднявся сам", func() bool { return svc.Snapshot().Conn == ConnOnline })
 }
 
-// Регрес: токена при Start не було → Me порожній назавжди, і чати писали «Потрібен вхід».
+// Якщо токена при Start не було, Me береться з локального акаунта.
 func TestServiceMeFallsBackToLocalAccount(t *testing.T) {
 	ws := newWSHarness(t)
 	svc := NewService(Deps{

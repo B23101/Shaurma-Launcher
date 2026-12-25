@@ -94,7 +94,7 @@ func pathExists(p string) bool {
 	return err == nil
 }
 
-// reconcileLegacyFolders — одноразова консолідація легасі-тек у папці даних .shaurm.
+// reconcileLegacyFolders один раз збирає теки збірок і Java в папку даних .shaurm.
 func (a *App) reconcileLegacyFolders() {
 	defInst := filepath.Join(a.cfg.Dir(), "installations")
 	if inst := a.cfg.CustomInstancesDir(); inst != "" && !samePath(inst, defInst) && pathExists(inst) {

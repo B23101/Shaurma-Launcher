@@ -56,7 +56,7 @@ func traySet(iconB64, tooltip, menuJSON string) {
 	})
 }
 
-// trayLabel — підпис трею.
+// trayLabel — підпис значка в треї; порожній замінюється назвою лаунчера.
 func trayLabel(tooltip string) string {
 	if s := strings.TrimSpace(tooltip); s != "" {
 		return s

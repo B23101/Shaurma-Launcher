@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { cloudJob, cloudJobIcon, cloudJobText } from '../cloud/cloudStore.svelte'
+  import { onDestroy } from 'svelte'
+  import { createIceLogo } from '../winter/iceLogo'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import { onMount } from 'svelte'
@@ -23,6 +26,8 @@
   let logoPuffs = $state<{ id: string; dx: number; dy: number; hue: number }[]>([])
   let logoBoxEl = $state<HTMLDivElement | undefined>()
 
+  const iceLogo = createIceLogo()
+  onDestroy(iceLogo.destroy)
   const BESHANGA_CLICKS = 10
   const BESHANGA_MS = 3000
   let logoClickCount = 0
@@ -42,12 +47,14 @@
 
   function logoParty() {
     const el = logoBoxEl
+    // Зимою замість веселки й beshanga — лід.
+    const winter = document.documentElement.hasAttribute('data-winter')
     if (el) {
       el.classList.remove('sb-logo-pop')
       void el.offsetWidth
       el.classList.add('sb-logo-pop')
     }
-    const n = 6
+    const n = winter ? 0 : 6
     const base = Date.now()
     logoPuffs = Array.from({ length: n }, (_, i) => ({
       id: base + '-' + i,
@@ -60,8 +67,11 @@
     if (logoClickResetTimer) clearTimeout(logoClickResetTimer)
     logoClickResetTimer = setTimeout(() => { logoClickCount = 0 }, 2500)
     if (logoClickCount >= BESHANGA_CLICKS) {
+      if (!winter) triggerBeshanga()
+      else if (el) iceLogo.click(el, logoClickCount, BESHANGA_CLICKS)
       logoClickCount = 0
-      triggerBeshanga()
+    } else if (winter && el) {
+      iceLogo.click(el, logoClickCount, BESHANGA_CLICKS)
     }
   }
 
@@ -319,7 +329,7 @@
       presenceMode = st?.presenceMode ?? ''
     } catch { }
   }
-  // Вибір статусу (як у Discord): «В мережі» / «Відійшов» / «Не турбувати» / «Невидимий».
+  // Вибір статусу: «В мережі» / «Відійшов» / «Не турбувати» / «Невидимий».
   async function pickStatus(mode: 'online' | 'away' | 'dnd' | 'invisible') {
     if (statusBusy) return
     statusBusy = true
@@ -381,7 +391,7 @@
 
   function closeEmptyMenu() { emptyMenu = null }
 
-  // Чи сховано елемент sidebar (кнопка «Створити», перемикач типів) у поточному режимі: '' — показувати, 'collapsed' — ховати у.
+  // Чи сховано елемент панелі: '' — показувати, 'collapsed' / 'expanded' — ховати у цьому стані, 'all' — завжди.
   function sbHidden(mode: string, collapsed: boolean): boolean {
     return mode === 'all' || (mode === 'collapsed' && collapsed) || (mode === 'expanded' && !collapsed)
   }
@@ -499,6 +509,7 @@
         {@const dsti = !sti ? syncStageIcon(bv) : null}
         {@const glow = glowClass(bv, lp)}
         {@const mig = migrateByPack[pk.id]}
+        {@const cj = cloudJob(pk.id)}
         {@const isDragSrc = dragSrcId === pk.id}
         {@const isDropTarget = dropTargetId === pk.id}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -516,13 +527,16 @@
                 <span class="sp-auto-badge" use:launcherTip={t('sidebar.autoBadgeHint')}>{t('sidebar.autoBadge')}</span>
               {/if}
             </div>
-            <div class="sp-sub" class:live={!!lp && !lp.done || status === 'downloading' || status === 'updating' || !!aiBusyLabel(pk.id)}>
+            <div class="sp-sub" class:live={!!lp && !lp.done || status === 'downloading' || status === 'updating' || !!cj || !!aiBusyLabel(pk.id)}>
               {#if aiBusyLabel(pk.id)}
                 <i class="ti ti-robot ai-state-ic"></i>
                 <span class="ai-state-txt" use:launcherTip={t('ai.state.tip')}>{aiBusyLabel(pk.id)}</span>
               {:else if lp && !lp.done}
                 <i class="ti ti-loader spin"></i>
                 <span>{launchStageLabel(lp.stage)}</span>
+              {:else if cj}
+                <i class="ti {cloudJobIcon(cj)}"></i>
+                <span>{cloudJobText(cj)}</span>
               {:else if mig && !lp}
                 <span class="mig-chip" use:launcherTip={mig.currentFile}>
                   <i class="ti ti-arrows-right-left spin-slow"></i>
@@ -555,6 +569,10 @@
             <div class="sp-st {dsti.cls}" use:launcherTip={downloadStageLabel(prog?.stage)}>
               <i class="ti {dsti.icon}"></i>
             </div>
+          {:else if cj && status !== 'running'}
+            <button aria-label={cloudJobText(cj)} class="sp-btn sp-mig" disabled use:launcherTip={t('cloud.job.locked')}>
+              <i class="ti {cloudJobIcon(cj)}"></i>
+            </button>
           {:else if mig && !lp}
             <button aria-label={t('mods.migratingTitle')} class="sp-btn sp-mig" disabled use:launcherTip={t('mods.migratingTitle')}>
               <i class="ti ti-arrows-right-left"></i>
@@ -575,6 +593,8 @@
             <div class="sp-prog" transition:fade={{ duration: 180 }}><div class="sp-prog-fill" style="width:{launchStagePct(lp)}%;background:{launchStageColor(lp.stage)}"></div></div>
           {:else if prog && (status === 'downloading' || status === 'updating')}
             <div class="sp-prog" transition:fade={{ duration: 180 }}><div class="sp-prog-fill" style="width:{prog.percent}%;background:{downloadStageColor(prog.stage)}"></div></div>
+          {:else if cj && cj.percent >= 0}
+            <div class="sp-prog" transition:fade={{ duration: 180 }}><div class="sp-prog-fill" style="width:{cj.percent}%;background:var(--blue)"></div></div>
           {/if}
         </div>
       {/each}
@@ -626,6 +646,7 @@
                     {@const lp = launchProgress[pk.id]}
                     {@const glow = glowClass(bv, lp)}
                     {@const mig = migrateByPack[pk.id]}
+        {@const cj = cloudJob(pk.id)}
                     {@const isDragSrc = dragSrcId === pk.id}
                     {@const isDropTarget = dropTargetId === pk.id}
                     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -644,8 +665,9 @@
                 <span class="sp-auto-badge" use:launcherTip={t('sidebar.autoBadgeHint')}>{t('sidebar.autoBadge')}</span>
               {/if}
             </div>
-                        <div class="sp-sub" class:live={!!lp && !lp.done || status === 'downloading' || status === 'updating' || !!aiBusyLabel(pk.id)}>
+                        <div class="sp-sub" class:live={!!lp && !lp.done || status === 'downloading' || status === 'updating' || !!cj || !!aiBusyLabel(pk.id)}>
                           {#if lp && !lp.done}<span>{launchStageLabel(lp.stage)}</span>
+                          {:else if cj}<i class="ti {cloudJobIcon(cj)}"></i><span>{cloudJobText(cj)}</span>
                           {:else}<span>{packSubText(bv, lp)}</span>
                           {/if}
                         </div>
@@ -672,6 +694,7 @@
         {@const dsti = !sti ? syncStageIcon(bv) : null}
         {@const glow = glowClass(bv, lp)}
         {@const mig = migrateByPack[pk.id]}
+        {@const cj = cloudJob(pk.id)}
         {@const isDragSrc = dragSrcId === pk.id}
         {@const isDropTarget = dropTargetId === pk.id}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -689,13 +712,16 @@
                 <span class="sp-auto-badge" use:launcherTip={t('sidebar.autoBadgeHint')}>{t('sidebar.autoBadge')}</span>
               {/if}
             </div>
-            <div class="sp-sub" class:live={!!lp && !lp.done || status === 'downloading' || status === 'updating' || !!aiBusyLabel(pk.id)}>
+            <div class="sp-sub" class:live={!!lp && !lp.done || status === 'downloading' || status === 'updating' || !!cj || !!aiBusyLabel(pk.id)}>
               {#if aiBusyLabel(pk.id)}
                 <i class="ti ti-robot ai-state-ic"></i>
                 <span class="ai-state-txt" use:launcherTip={t('ai.state.tip')}>{aiBusyLabel(pk.id)}</span>
               {:else if lp && !lp.done}
                 <i class="ti ti-loader spin"></i>
                 <span>{launchStageLabel(lp.stage)}</span>
+              {:else if cj}
+                <i class="ti {cloudJobIcon(cj)}"></i>
+                <span>{cloudJobText(cj)}</span>
               {:else if mig && !lp}
                 <span class="mig-chip" use:launcherTip={mig.currentFile}>
                   <i class="ti ti-arrows-right-left spin-slow"></i>
@@ -728,6 +754,10 @@
             <div class="sp-st {dsti.cls}" use:launcherTip={downloadStageLabel(prog?.stage)}>
               <i class="ti {dsti.icon}"></i>
             </div>
+          {:else if cj && status !== 'running'}
+            <button aria-label={cloudJobText(cj)} class="sp-btn sp-mig" disabled use:launcherTip={t('cloud.job.locked')}>
+              <i class="ti {cloudJobIcon(cj)}"></i>
+            </button>
           {:else if mig && !lp}
             <button aria-label={t('mods.migratingTitle')} class="sp-btn sp-mig" disabled use:launcherTip={t('mods.migratingTitle')}>
               <i class="ti ti-arrows-right-left"></i>
@@ -748,6 +778,8 @@
             <div class="sp-prog" transition:fade={{ duration: 180 }}><div class="sp-prog-fill" style="width:{launchStagePct(lp)}%;background:{launchStageColor(lp.stage)}"></div></div>
           {:else if prog && (status === 'downloading' || status === 'updating')}
             <div class="sp-prog" transition:fade={{ duration: 180 }}><div class="sp-prog-fill" style="width:{prog.percent}%;background:{downloadStageColor(prog.stage)}"></div></div>
+          {:else if cj && cj.percent >= 0}
+            <div class="sp-prog" transition:fade={{ duration: 180 }}><div class="sp-prog-fill" style="width:{cj.percent}%;background:var(--blue)"></div></div>
           {/if}
         </div>
           {/if}

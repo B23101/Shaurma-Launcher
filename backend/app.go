@@ -26,11 +26,14 @@ import (
 	"shaurma-launcher-backend/internal/discordrpc"
 	"shaurma-launcher-backend/internal/download"
 	"shaurma-launcher-backend/internal/gallery"
+	"shaurma-launcher-backend/internal/installlog"
 	"shaurma-launcher-backend/internal/java"
 	"shaurma-launcher-backend/internal/launchlog"
 	"shaurma-launcher-backend/internal/minecraft"
 	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/mods"
+	"shaurma-launcher-backend/internal/modtrust"
+	"shaurma-launcher-backend/internal/packsync"
 	"shaurma-launcher-backend/internal/p2p"
 	"shaurma-launcher-backend/internal/safedel"
 	"shaurma-launcher-backend/internal/servers"
@@ -101,6 +104,9 @@ type App struct {
 	autoPacks  *autopacks.Store
 	banners    *newsbanner.Service
 	netCaches  *contentCaches
+	installLog *installlog.Log
+	trust      *modtrust.Store
+	sharedPacks *packsync.Store
 
 	migrateAnalyzeMu     sync.Mutex
 	migrateAnalyzeCancel map[string]context.CancelFunc
@@ -209,11 +215,9 @@ func NewApp() *App {
 	a.wireShaurmaAvatarResolver()
 
 	a.sessionsM.OnRunningStateChange(func(running bool) {
+		yieldToGame.setGame(running)
 		if running {
-			guardGamePriority()
 			releaseMemoryNow()
-		} else {
-			restoreGamePriority()
 		}
 	})
 
@@ -285,6 +289,7 @@ func (a *App) serviceStartup() error {
 	a.startAccess()
 	a.startAIAgentIfEnabled()
 	a.startModHashJob()
+	a.startPackSyncCleanup()
 	go func() {
 		defer crashguard.Recover("FinishLegacyPending")
 		exe, _ := os.Executable()
@@ -317,12 +322,14 @@ func (a *App) serviceStartup() error {
 	a.buildsReg = a.newBuildsRegistry()
 	a.buildsReg.Load()
 	a.migrateShaurmaPacksToSubdir()
+	a.migrateVariantDirs()
 	go func() {
 		defer crashguard.Recover("a.syncOrphanedToCustomPacks")
 		a.syncOrphanedToCustomPacks()
 	}()
 	a.syncAutostart()
 	a.updater.SetChannel(a.cfg.GetSettings().UpdateChannel)
+	a.startLauncherUpdates()
 
 	a.rpc = discordrpc.New(discordAppID, uint32(os.Getpid()), false, "", "")
 	a.rpc.SetConfig(
@@ -390,6 +397,7 @@ func (a *App) serviceStartup() error {
 	a.startQuitFlagWatcher()
 	a.startScreenshotWatcher()
 	a.startMaintenance()
+	a.startCloudWatch()
 	a.ensureAutoVersionsAtStartup()
 	a.ensureNewsBannerAtStartup()
 	a.startNetworkStatusLoop()
@@ -409,12 +417,21 @@ func (a *App) emit(name string, data ...any) {
 	} else if len(data) > 1 {
 		payload = data
 	}
+	if key, state, final := progressOf(name, payload); key != "" {
+		progressEvents.offer(key, state, final, func() { a.emitNow(name, payload) })
+		return
+	}
+	a.emitNow(name, payload)
+}
+
+func (a *App) emitNow(name string, payload any) {
 	a.observeActivity(name, payload)
 	b, err := json.Marshal(payload)
 	if err != nil {
 		bridgeEmit(name, "null")
 		return
 	}
+	a.observeInstall(name, b)
 	bridgeEmit(name, string(b))
 }
 
@@ -431,7 +448,7 @@ func (a *App) rewireComponents() {
 		return []string{
 			a.cfg.Dir(), a.cfg.InstancesDir(), a.cfg.ShaurmaPacksDir(),
 			filepath.Join(a.cfg.Dir(), "servers"), filepath.Join(a.cfg.Dir(), "minecraft"),
-			a.cfg.JavaDir(),
+			a.cfg.JavaDir(), a.multiStore().Root,
 		}
 	})
 	a.p2pAPI = p2p.NewAPI(a.cfg.Dir(), update.Token, p2pLobbyBase)
@@ -485,6 +502,8 @@ func (a *App) rewireComponents() {
 	a.srvAPI.SetNetworkNotifyCallback(func(proxyID, serverID, message string) {
 		a.emit("server:network-event", map[string]any{"proxyId": proxyID, "serverId": serverID, "message": message})
 	})
+	a.srvAPI.SetBackupDefaults(func() (string, string) { return a.worldBackupBase(), worldDeviceName() })
+	a.srvAPI.AfterWorldCopy(func(id, world string) { a.cloudWorldCopied(worldKindServer, id, world) })
 	a.srvAPI.SetBackupProgressCallback(func(serverID string, p servers.BackupProgress) {
 		a.emit("server:backup-progress", map[string]any{
 			"serverId": serverID,
@@ -523,6 +542,9 @@ func (a *App) rewireComponents() {
 	a.buildsReg = a.newBuildsRegistry()
 	a.buildsReg.Load()
 	a.customPacks = a.newCustomPacksStore()
+	for _, id := range custompack.RecoverInterruptedUpdates(a.customPacks, a.cfg.InstancesDir()) {
+		a.installs().MarkRolledBack(id)
+	}
 	a.gallery = a.newGalleryStore()
 	a.wardrobe = a.newWardrobeService()
 

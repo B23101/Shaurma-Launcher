@@ -16,7 +16,7 @@
   type Tool = 'brush' | 'marker' | 'eraser' | 'rect' | 'ellipse' | 'arrow' | 'line' | 'crop'
   type Point = { x: number; y: number }
 
-  // 'eraser' — окремий рід штриха (не 'brush'/'marker'): малюється тим самим механізмом points[], але у drawAction рендериться через.
+  // 'eraser' малюється як штрих, але стирає намальоване.
   type StrokeAction = { kind: 'stroke'; tool: 'brush' | 'marker' | 'eraser'; color: string; width: number; points: Point[] }
   type ShapeAction = { kind: 'shape'; tool: 'rect' | 'ellipse' | 'line' | 'arrow'; color: string; width: number; from: Point; to: Point }
   type Action = StrokeAction | ShapeAction

@@ -10,11 +10,14 @@ import (
 	"regexp"
 	"shaurma-launcher-backend/internal/atomicfile"
 	"shaurma-launcher-backend/internal/crashguard"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/idna"
 )
 
 // NetworkMemberView — рядок списку мережі у UI: сервер + його роль у мережі.
@@ -36,6 +39,8 @@ type NetworkMemberView struct {
 	ForcedHost    string `json:"forcedHost"`
 	OtherNetwork  string `json:"otherNetwork,omitempty"`
 	Forwarding    string `json:"forwarding"`
+	// Players — хто зараз на сервері (лише для запущених).
+	Players []string `json:"players"`
 }
 
 // NetworkSettings — налаштування мережі та самого проксі.
@@ -56,6 +61,9 @@ type NetworkView struct {
 	NetworkSaved  bool                `json:"networkSaved"`
 	Members       []NetworkMemberView `json:"members"`
 	External      []ExternalServer    `json:"external"`
+	Try           []string            `json:"try"`
+	Players       []string            `json:"players"`
+	Hosts         []NetworkHost       `json:"hosts"`
 	Settings      NetworkSettings     `json:"settings"`
 }
 
@@ -107,7 +115,7 @@ func (a *API) importNetwork(proxy *Server) (*Network, bool) {
 	for _, t := range try {
 		inTry[t] = true
 	}
-	hosts := readForcedHosts(d)
+	net.TryOrder = try
 
 	byPort := map[int]*Server{}
 	for _, srv := range a.store.LoadAll() {
@@ -131,19 +139,32 @@ func (a *API) importNetwork(proxy *Server) (*Network, bool) {
 			order++
 			net.Servers = append(net.Servers, NetworkServer{
 				ServerID: srv.ID, Order: order, Alias: alias, AutoStart: true,
-				InTry: inTry[alias], ForcedHost: hosts[alias],
+				InTry: inTry[alias],
 			})
 			if ip := parsePropertiesFile(filepath.Join(srv.Dir, "server.properties"))["server-ip"]; ip != "127.0.0.1" && ip != "localhost" {
 				locked = false
 			}
 			continue
 		}
-		net.External = append(net.External, ExternalServer{Alias: alias, Address: addr, InTry: inTry[alias], ForcedHost: hosts[alias]})
+		net.External = append(net.External, ExternalServer{Alias: alias, Address: addr, InTry: inTry[alias]})
 	}
 	if order == 0 && len(net.External) == 0 {
 		return nil, false
 	}
 	net.LockBackends = locked && order > 0
+	listed := map[string]string{}
+	for _, e := range entries {
+		listed[e[0]] = e[0]
+	}
+	for _, h := range readForcedHosts(d) {
+		for _, a := range h.Servers {
+			if _, ok := listed[a]; !ok {
+				listed[a] = ""
+			}
+		}
+		net.Hosts = append(net.Hosts, h)
+	}
+	net.renameAliases(listed)
 	log.Printf("[network] %s: імпортовано з velocity.toml (%d серверів лаунчера, %d зовнішніх)", proxy.Name, order, len(net.External))
 	return net, true
 }
@@ -212,10 +233,20 @@ func (a *API) NetworkGetView(proxyServerID string) (NetworkView, error) {
 		NetworkSaved:  saved,
 		Members:       []NetworkMemberView{},
 		External:      append([]ExternalServer{}, net.External...),
+		Try:           net.Try(),
+		Players:       []string{},
+		Hosts:         append([]NetworkHost{}, net.Hosts...),
 		Settings: NetworkSettings{
 			ProxyPort: proxy.Port, Proxy: net.Proxy,
 			StopMembersWithProxy: net.StopMembersWithProxy, LockBackends: net.LockBackends,
 		},
+	}
+
+	if view.ProxyRunning {
+		view.Players = OnlinePlayerNames(proxy.ID)
+	}
+	for i := range view.External {
+		view.External[i].ForcedHost = net.HostOf(view.External[i].Alias)
 	}
 
 	otherNet := map[string]string{}
@@ -248,11 +279,17 @@ func (a *API) NetworkGetView(proxyServerID string) (NetworkView, error) {
 			Status:    a.manager.GetStatus(srv.ID).Status,
 			InNetwork: in, Order: ns.Order, DelaySec: ns.DelaySec,
 			Alias: ns.Alias, AutoStart: ns.AutoStart, StartsNetwork: ns.StartsNetwork,
-			InTry: ns.InTry, ForcedHost: ns.ForcedHost,
+			InTry:        ns.InTry,
+			Players:      []string{},
 			OtherNetwork: otherNet[id],
 			Forwarding:   backendForwarding(srv),
 		}
-		if !in {
+		if mv.Running {
+			mv.Players = OnlinePlayerNames(id)
+		}
+		if in {
+			mv.ForcedHost = net.HostOf(ns.Alias)
+		} else {
 			mv.Alias = AliasFromName(srv.Name)
 			mv.AutoStart, mv.InTry = true, true
 		}
@@ -287,6 +324,12 @@ func (a *API) NetworkSave(proxyServerID string, members []NetworkMemberView) err
 	taken := map[string]bool{}
 	ports := map[int]string{}
 	servers := []NetworkServer{{ServerID: proxy.ID, IsProxy: true}}
+	renamed := map[string]string{}
+	for _, old := range net.Members() {
+		renamed[old.Alias] = ""
+	}
+	type hostEdit struct{ alias, host string }
+	var hostEdits []hostEdit
 	for i, m := range in {
 		srv, err := a.store.Get(m.ServerID)
 		if err != nil {
@@ -325,13 +368,31 @@ func (a *API) NetworkSave(proxyServerID string, members []NetworkMemberView) err
 		}
 		alias = uniqueAlias(alias, taken)
 
+		was := ""
+		if old, ok := net.Member(srv.ID); ok {
+			renamed[old.Alias] = alias
+			was = net.HostOf(old.Alias)
+		}
+		if host := strings.TrimSpace(m.ForcedHost); host != was {
+			if host != "" {
+				if host, err = normalizeHost(host); err != nil {
+					return err
+				}
+			}
+			hostEdits = append(hostEdits, hostEdit{alias, host})
+		}
+
 		servers = append(servers, NetworkServer{
 			ServerID: srv.ID, Order: i + 1, DelaySec: max(0, m.DelaySec),
 			Alias: alias, AutoStart: m.AutoStart, StartsNetwork: m.StartsNetwork,
-			InTry: m.InTry, ForcedHost: strings.TrimSpace(m.ForcedHost),
+			InTry: m.InTry,
 		})
 	}
 	net.Servers = servers
+	net.renameAliases(renamed)
+	for _, h := range hostEdits {
+		net.setHostOf(h.alias, h.host)
+	}
 	if err := SaveNetwork(proxy.Dir, net); err != nil {
 		return err
 	}
@@ -366,7 +427,7 @@ func (a *API) linkExternals(proxy *Server, net *Network) int {
 		delete(byPort, port)
 		net.Servers = append(net.Servers, NetworkServer{
 			ServerID: srv.ID, Order: len(net.Members()) + 1, Alias: ex.Alias,
-			InTry: ex.InTry, ForcedHost: ex.ForcedHost,
+			InTry: ex.InTry,
 		})
 		linked++
 	}
@@ -385,7 +446,12 @@ func (a *API) NetworkSaveExternal(proxyServerID string, list []ExternalServer) e
 	for _, m := range net.Members() {
 		taken[strings.ToLower(m.Alias)] = true
 	}
+	gone := map[string]string{}
+	for _, ex := range net.External {
+		gone[ex.Alias] = ""
+	}
 	out := make([]ExternalServer, 0, len(list))
+	hosts := map[string]string{}
 	for _, ex := range list {
 		ex.Alias, ex.Address, ex.ForcedHost = strings.TrimSpace(ex.Alias), strings.TrimSpace(ex.Address), strings.TrimSpace(ex.ForcedHost)
 		if !ValidAlias(ex.Alias) {
@@ -398,10 +464,21 @@ func (a *API) NetworkSaveExternal(proxyServerID string, list []ExternalServer) e
 		if p, err := strconv.Atoi(port); !ok || host == "" || err != nil || p < 1 || p > 65535 {
 			return fmt.Errorf("адреса «%s»: потрібно host:порт, напр. 192.168.1.10:25565", ex.Address)
 		}
+		if ex.ForcedHost != "" {
+			if ex.ForcedHost, err = normalizeHost(ex.ForcedHost); err != nil {
+				return err
+			}
+		}
 		taken[strings.ToLower(ex.Alias)] = true
+		delete(gone, ex.Alias)
+		hosts[ex.Alias], ex.ForcedHost = ex.ForcedHost, ""
 		out = append(out, ex)
 	}
 	net.External = out
+	net.renameAliases(gone)
+	for alias, host := range hosts {
+		net.setHostOf(alias, host)
+	}
 	a.linkExternals(proxy, net)
 	if err := SaveNetwork(proxy.Dir, net); err != nil {
 		return err
@@ -409,8 +486,91 @@ func (a *API) NetworkSaveExternal(proxyServerID string, list []ExternalServer) e
 	return a.applyNetwork(proxy, net)
 }
 
+var hostLabelRe = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$`)
+
+// normalizeHost — домен у вигляді, в якому його надсилає клієнт Minecraft: малі літери, без порту й крапки в кінці.
+func normalizeHost(raw string) (string, error) {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+	if ascii, err := idna.ToASCII(h); err == nil {
+		h = ascii
+	}
+	bad := h == "" || len(h) > 253
+	for _, label := range strings.Split(h, ".") {
+		bad = bad || !hostLabelRe.MatchString(label)
+	}
+	if bad {
+		return "", fmt.Errorf("домен «%s»: потрібно ім'я без порту й «https://», напр. survival.example.com", raw)
+	}
+	return h, nil
+}
+
+// NetworkRouting — куди проксі пускає гравців: порядок входу й домени.
+type NetworkRouting struct {
+	Try   []string      `json:"try"`
+	Hosts []NetworkHost `json:"hosts"`
+}
+
+// NetworkSaveRouting зберігає порядок входу й домени мережі.
+func (a *API) NetworkSaveRouting(proxyServerID string, r NetworkRouting) error {
+	proxy, err := a.proxyServer(proxyServerID)
+	if err != nil {
+		return err
+	}
+	net, _ := a.loadNetwork(proxy)
+	known := map[string]bool{}
+	for _, m := range net.Members() {
+		known[m.Alias] = true
+	}
+	for _, ex := range net.External {
+		known[ex.Alias] = true
+	}
+	check := func(list []string) error {
+		for _, alias := range list {
+			if !known[alias] {
+				return fmt.Errorf("у мережі немає сервера «%s»", alias)
+			}
+		}
+		return nil
+	}
+	if err := check(r.Try); err != nil {
+		return err
+	}
+	hosts := make([]NetworkHost, 0, len(r.Hosts))
+	seen := map[string]bool{}
+	for _, h := range r.Hosts {
+		host, err := normalizeHost(h.Host)
+		if err != nil {
+			return err
+		}
+		if seen[host] {
+			return fmt.Errorf("домен «%s» уже додано", host)
+		}
+		if len(h.Servers) == 0 {
+			return fmt.Errorf("домен «%s»: оберіть хоча б один сервер", host)
+		}
+		if err := check(h.Servers); err != nil {
+			return err
+		}
+		seen[host] = true
+		hosts = append(hosts, NetworkHost{Host: host, Servers: h.Servers})
+	}
+	for i := range net.Servers {
+		if !net.Servers[i].IsProxy {
+			net.Servers[i].InTry = slices.Contains(r.Try, net.Servers[i].Alias)
+		}
+	}
+	for i := range net.External {
+		net.External[i].InTry = slices.Contains(r.Try, net.External[i].Alias)
+	}
+	net.TryOrder, net.Hosts = r.Try, hosts
+	if err := SaveNetwork(proxy.Dir, net); err != nil {
+		return err
+	}
+	return a.applyNetwork(proxy, net)
+}
+
 var validForwarding = map[string]bool{"modern": true, "legacy": true, "bungeeguard": true, "none": true}
-var validPassthrough = map[string]bool{"disabled": true, "mods": true, "description": true, "all": true}
+var validPassthrough = map[string]bool{"disabled": true, "mods": true, "description": true, "all": true, "custom": true}
 
 // NetworkSaveSettings зберігає налаштування проксі й мережі.
 func (a *API) NetworkSaveSettings(proxyServerID string, s NetworkSettings) error {
@@ -430,6 +590,25 @@ func (a *API) NetworkSaveSettings(proxyServerID string, s NetworkSettings) error
 	}
 	if p.QueryPort < 1 || p.QueryPort > 65535 {
 		return fmt.Errorf("порт query: від 1 до 65535")
+	}
+	if strings.ContainsAny(p.QueryMap, "\r\n") || strings.Contains(p.Motd, "\r") || strings.Count(p.Motd, "\n") > 1 {
+		return fmt.Errorf("опис проксі: щонайбільше два рядки")
+	}
+	if p.PacketLimitInterval < 1 {
+		return fmt.Errorf("вікно ліміту пакетів: від 1 с")
+	}
+	for name, v := range map[string]int{"тайм-аут з'єднання": p.ConnectionTimeout, "тайм-аут читання": p.ReadTimeout} {
+		if v < 1 {
+			return fmt.Errorf("%s: має бути більше 0", name)
+		}
+	}
+	for name, v := range map[string]int{
+		"макс. гравців": p.ShowMaxPlayers, "пауза між входами": p.LoginRatelimit, "пауза між командами": p.CommandRateLimit,
+		"пауза між підказками": p.TabCompleteRateLimit,
+	} {
+		if v < 0 {
+			return fmt.Errorf("%s: не може бути від'ємним", name)
+		}
 	}
 	if s.ProxyPort < 1 || s.ProxyPort > 65535 {
 		return fmt.Errorf("порт проксі: від 1 до 65535")
@@ -462,30 +641,32 @@ func (a *API) NetworkSaveSettings(proxyServerID string, s NetworkSettings) error
 // applyNetwork переносить мережу у файли: velocity.toml, forwarding.secret і конфіги backend-ів.
 func (a *API) applyNetwork(proxy *Server, net *Network) error {
 	all := a.store.LoadAll()
+	for i := range net.Servers {
+		if m := &net.Servers[i]; !m.IsProxy && m.Alias == "" {
+			if srv, ok := all[m.ServerID]; ok {
+				m.Alias = AliasFromName(srv.Name)
+			}
+		}
+	}
 	var backends []VelocityBackend
 	for _, m := range net.Members() {
 		srv, ok := all[m.ServerID]
 		if !ok {
 			continue
 		}
-		alias := m.Alias
-		if alias == "" {
-			alias = AliasFromName(srv.Name)
-		}
 		backends = append(backends, VelocityBackend{
-			Alias: alias, Address: fmt.Sprintf("127.0.0.1:%d", a.effectiveServerPort(srv)),
-			InTry: m.InTry, ForcedHost: m.ForcedHost,
+			Alias: m.Alias, Address: fmt.Sprintf("127.0.0.1:%d", a.effectiveServerPort(srv)),
 		})
 	}
 	for _, ex := range net.External {
-		backends = append(backends, VelocityBackend{Alias: ex.Alias, Address: ex.Address, InTry: ex.InTry, ForcedHost: ex.ForcedHost})
+		backends = append(backends, VelocityBackend{Alias: ex.Alias, Address: ex.Address})
 	}
 	if err := ensureDir(proxy.Dir); err != nil {
 		return err
 	}
 	cfgPath := filepath.Join(proxy.Dir, "velocity.toml")
 	existing, _ := os.ReadFile(cfgPath)
-	cfg := ApplyVelocityConfig(string(existing), proxy.Port, net.Proxy, backends)
+	cfg := ApplyVelocityConfig(string(existing), proxy.Port, net.Proxy, backends, net.Try(), net.Hosts)
 	if err := atomicfile.WriteFile(cfgPath, []byte(cfg), 0644); err != nil {
 		return fmt.Errorf("velocity.toml: %w", err)
 	}
@@ -662,19 +843,26 @@ func (a *API) NetworkRepair(proxyServerID string) error {
 	}
 	net, _ := a.loadNetwork(proxy)
 	taken := map[string]bool{}
+	renamed := map[string]string{}
 	kept := []NetworkServer{{ServerID: proxy.ID, IsProxy: true}}
 	for _, m := range net.Members() {
+		was := m.Alias
 		srv, ok := a.store.GetNoErr(m.ServerID)
 		if !ok {
+			if !taken[was] {
+				renamed[was] = ""
+			}
 			continue
 		}
 		if !ValidAlias(m.Alias) {
 			m.Alias = AliasFromName(srv.Name)
 		}
 		m.Alias = uniqueAlias(m.Alias, taken)
+		renamed[was] = m.Alias
 		kept = append(kept, m)
 	}
 	net.Servers = kept
+	net.renameAliases(renamed)
 	a.linkExternals(proxy, net)
 	if err := SaveNetwork(proxy.Dir, net); err != nil {
 		return err
@@ -701,8 +889,12 @@ func (a *API) NetworkDiagnose(proxyServerID string) ([]NetworkIssue, error) {
 		return out, nil
 	}
 
+	// Поки сервер вантажиться, він не відповідає — це не проблема мережі.
+	ready := func(id string) bool { return a.manager.GetStatus(id).Status == "running" }
 	proxyRunning := a.manager.IsRunning(proxy.ID)
-	if !proxyRunning {
+	if proxyRunning && !ready(proxy.ID) {
+		// ще вантажиться
+	} else if !proxyRunning {
 		if c := CheckPortFree(proxy.Port, a.store.LoadAll(), proxy.ID, a.manager.IsRunning); !c.Free {
 			add("error", proxy.ID, fmt.Sprintf("Порт проксі %d зайнятий", proxy.Port), c.Holder, false)
 		}
@@ -804,6 +996,9 @@ func (a *API) NetworkDiagnose(proxyServerID string) ([]NetworkIssue, error) {
 			}
 		}
 		if a.manager.IsRunning(srv.ID) {
+			if !ready(srv.ID) {
+				continue
+			}
 			if st, err := PingMCStatus(port, 2*time.Second); err != nil || !st.Online {
 				add("error", srv.ID, name+": запущено, але не відповідає", fmt.Sprintf("127.0.0.1:%d не приймає з'єднання (ще вантажиться або впав).", port), false)
 			} else {

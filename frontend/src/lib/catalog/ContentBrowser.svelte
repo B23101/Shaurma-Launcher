@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
+  import { fitMenu } from '../ui/dropdown'
   import { loaderImgFor } from '../packs/packTile'
   import { contentDirFor } from './contentDirs'
   import { formatCount } from '../ui/format'
@@ -30,7 +32,7 @@
   import PackPicker from '../packs/PackPicker.svelte'
   import PresetIconPicker from '../ui/PresetIconPicker.svelte'
   import ServerTargetList from '../servers/ServerTargetList.svelte'
-  import { kindForTab, serversForTab, serverVisual, coreName, loaderForServer, type BrowserServer } from '../servers/serverTargets'
+  import { kindForTab, serversForTab, serverVisual, coreName, loaderForServer, loaderFamily, type BrowserServer } from '../servers/serverTargets'
   import { CORE_META } from '../servers/constants'
   import type { PackPickerItem, PackRow, PackFolderRow } from '../packs/PackPicker.svelte'
   import EmptyState from '../ui/EmptyState.svelte'
@@ -49,6 +51,7 @@
     onPickServer,
     onClearServerContext,
     categoryNavigation = null,
+    queryNavigation = null,
     visible = true,
   } = $props<{
     packContext?: { id: string; name: string; mcVersion: string; loader: string; projectType?: string } | null
@@ -66,6 +69,7 @@
     onOpenPack?: (packId: string) => void
     visible?: boolean
     categoryNavigation?: { source: string; projectType: string; name: string } | null
+    queryNavigation?: { text: string } | null
   }>()
 
   const allContentTypes = [
@@ -731,13 +735,14 @@
       selectedLoaders.some(loader => !curseForgeSupportsFilterLoader(loader)))) ||
     openSourceOnly || closedSource || (!serverTargetMods && (envClient || envServer)))
   const searchEnvClient = $derived(serverTargetMods ? false : envClient)
-  const searchEnvServer = $derived(serverTargetMods ? true : envServer)
+  const searchEnvServer = $derived(serverTargetMods ? false : envServer)
 
-  let lastCtxId = ''
+  // Порівнюємо сам контекст, а не ID: ту саму збірку відкривають і за модами, і за ресурспаками.
+  let lastCtx: typeof packContext = null
   $effect(() => {
     const ctxId = packContext?.id ?? ''
-    if (ctxId && ctxId !== lastCtxId) {
-      lastCtxId = ctxId
+    if (ctxId && packContext !== lastCtx) {
+      lastCtx = packContext
       const pt = packContext?.projectType ?? ''
       const want = ['mod', 'resourcepack', 'shader', 'datapack'].includes(pt) ? pt : 'mod'
       if (activeType !== want) activeType = want
@@ -755,11 +760,12 @@
     if (activeType !== 'plugin' && !hasTargetServers && pickMode === 'servers') pickMode = 'packs'
   })
 
-  let lastServerCtxId = ''
+  let lastServerCtx: typeof serverContext = null
   $effect(() => {
     const ctxId = serverContext?.id ?? ''
-    if (ctxId && ctxId !== lastServerCtxId) {
-      lastServerCtxId = ctxId
+    if (!ctxId) lastServerCtx = null
+    if (ctxId && serverContext !== lastServerCtx) {
+      lastServerCtx = serverContext
       const want = serverContext?.kind === 'plugins' ? 'plugin' : 'mod'
       if (activeType !== want) activeType = want
       offset = 0
@@ -847,25 +853,25 @@
   let offCompat: (() => void) | null = null
   $effect(() => {
     if (!offCompat) {
+      // Відповіді приходять десятками: картки перебудовуються один раз на пачку, а не на кожну.
+      const verdicts = new Map<string, boolean>()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const settle = () => {
+        timer = undefined
+        const applyTo = (list: BrowserEntry[]): BrowserEntry[] => {
+          const verdict = (e: BrowserEntry) => verdicts.get(e.source + ':' + entryKey(e))
+          if (!list.some(e => verdict(e) !== undefined)) return list
+          return list.filter(e => verdict(e) !== false)
+            .map(e => (verdict(e) ? { ...e, compatibilityChecking: false, compatibilityUnconfirmed: false } : e))
+        }
+        const modrinth = applyTo(results.modrinth ?? []), curseforge = applyTo(results.curseforge ?? [])
+        verdicts.clear()
+        if (modrinth !== results.modrinth || curseforge !== results.curseforge) results = { ...results, modrinth, curseforge }
+      }
       offCompat = on('browser:compat', (ev: BrowserCompatEvent) => {
         if (!ev || !ev.projectId) return
-        const applyTo = (list: BrowserEntry[]): { changed: boolean; next: BrowserEntry[] } => {
-          const idx = list.findIndex(e => e.source === ev.source && entryKey(e) === ev.projectId)
-          if (idx === -1) return { changed: false, next: list }
-          if (!ev.compatible) {
-            const next = list.slice()
-            next.splice(idx, 1)
-            return { changed: true, next }
-          }
-          const next = list.slice()
-          next[idx] = { ...next[idx], compatibilityChecking: false, compatibilityUnconfirmed: false }
-          return { changed: true, next }
-        }
-        const mr = applyTo(results.modrinth ?? [])
-        const cf = applyTo(results.curseforge ?? [])
-        if (mr.changed || cf.changed) {
-          results = { ...results, modrinth: mr.next, curseforge: cf.next }
-        }
+        verdicts.set(ev.source + ':' + ev.projectId, !!ev.compatible)
+        timer ??= setTimeout(settle, 250)
       })
     }
   })
@@ -982,6 +988,7 @@
           excludedTypes,
           excludedProjects: hideInstalled ? hiddenProjectsFor('modrinth') : [],
           closedSource,
+          serverTarget: serverTargetMods,
         },
       ), SEARCH_TIMEOUT_MS, t('browser.timeout')).then((res) => {
         if (seq !== searchSeq) return
@@ -1482,7 +1489,8 @@
       try {
         const version = await resolveCatalogVersion(entry, { ...target, packId: server ? '' : target.id, filters: catalogInstallFilters() })
         if (target.id !== activePack?.id) return
-        const ok = await confirmInstallOrUpdate(entry.name, version, installed)
+        // Ресурспак чи шейдер на гру не впливає: перше встановлення без зайвого питання.
+        const ok = (!installed && isLooks(entry.type)) || await confirmInstallOrUpdate(entry.name, version, installed)
         if (ok && target.id === activePack?.id) await installQuick(target.id, entry, !!installed, version.id, server, false, serverKind)
       } catch (error) {
         toast(t('error.withMessage', { message: String(error) }), 'error')
@@ -1492,6 +1500,8 @@
     await openPackPickDialog(entry)
   }
 
+  const isLooks = (type: string) => type === 'resourcepack' || type === 'shader'
+
   function catalogInstallFilters() {
     if (viewMode !== 'search' || activePack) return { games: [], loaders: [], excludedLoaders: [] }
     return { games: [...selectedGameVersions], loaders: [...selectedLoaders], excludedLoaders: [...excludedLoaders] }
@@ -1500,7 +1510,7 @@
   function targetFitsCatalogFilters(mcVersion: string, loader: string, type: string): boolean {
     const { games, loaders, excludedLoaders } = catalogInstallFilters()
     return (!games.length || games.includes(mcVersion)) &&
-      (!kindForTab(type) || ((!loaders.length || loaders.includes(loader)) && !excludedLoaders.includes(loader)))
+      (!kindForTab(type) || ((!loaders.length || loaderFamily(loader).some(l => loaders.includes(l))) && !excludedLoaders.includes(loader)))
   }
 
   type CatalogInstallTarget = { packId?: string; mcVersion: string; loader: string; filters: ReturnType<typeof catalogInstallFilters> }
@@ -1719,6 +1729,11 @@
       const list = (await App.GetBrowserCompatiblePacks(entry.source, entryKey(entry), entry.type, contentDirFor(entry.type), '')) ?? []
       if (packPickDialog === dialog) {
         packPickDialog.packs = list.filter(pack => targetFitsCatalogFilters(pack.mcVersion, pack.loader, entry.type))
+        const only = packPickDialog.packs.length === 1 ? packPickDialog.packs[0] : null
+        if (only && isLooks(entry.type) && !only.alreadyInstalled) { // вибирати немає з чого
+          packPickDialog.loading = false
+          await installToPickedPack(only.packId)
+        }
       }
     } catch (e: any) {
       if (packPickDialog === dialog) {
@@ -2072,6 +2087,20 @@
     return () => window.removeEventListener('hashchange', restore)
   })
 
+  // Пошук назви, з якою прийшли з менеджера модів.
+  let handledQueryNavigation: typeof queryNavigation
+  $effect(() => {
+    const request = queryNavigation
+    if (!request || request === handledQueryNavigation || !visible) return
+    handledQueryNavigation = request
+    untrack(() => {
+      cancelLiveSearch()
+      backToSearch()
+      query = request.text
+      void doSearch(1, { record: false })
+    })
+  })
+
   let handledCategoryNavigation: typeof categoryNavigation
   $effect(() => {
     const request = categoryNavigation
@@ -2361,7 +2390,7 @@
 
       {#if savedTab === 'bookmarks'}
         {#if loadingBookmarks}
-          <div class="cb-saved-loading"><i class="ti ti-loader spin"></i> {t('loading')}</div>
+          <SkeletonRows count={6} height={72} />
         {:else if bookmarkedEntries.length === 0}
           <EmptyState icon="ti-star" title={t('browser.saved.emptyBookmarks')} />
         {:else}
@@ -2398,7 +2427,7 @@
           </button>
         </div>
         {#if loadingCollectionItems}
-          <div class="cb-saved-loading"><i class="ti ti-loader spin"></i> {t('loading')}</div>
+          <SkeletonRows count={6} height={72} />
         {:else if openCollectionItems.length === 0}
           <EmptyState icon="ti-folder" title={t('browser.saved.emptyCollection')} />
         {:else}
@@ -2415,7 +2444,7 @@
           </button>
         </div>
         {#if loadingCollections}
-          <div class="cb-saved-loading"><i class="ti ti-loader spin"></i> {t('loading')}</div>
+          <SkeletonRows count={6} height={72} />
         {:else if collectionsList.length === 0}
           <EmptyState icon="ti-folder" title={t('browser.saved.emptyCollections')} />
         {:else}
@@ -3054,7 +3083,7 @@
           {#if packPickWhitelistedPacks.length > 0}
             <div class="cb-pp-shaurma-head">
               <i class="ti ti-shield-check"></i>
-              <span>{t('browser.install.shaurmaAllowed')}</span>
+              <span>{t(isLooks(dlg.entry.type) ? 'browser.install.shaurmaPacks' : 'browser.install.shaurmaAllowed')}</span>
             </div>
             <div class="cb-pack-list cb-pack-list-shaurma">
               {#each packPickWhitelistedPacks as p (p.packId)}
@@ -3236,7 +3265,7 @@
 
 {#if addToCollectionMenu}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="ctx-menu" style="left:{addToCollectionMenu.x}px;top:{addToCollectionMenu.y}px" onclick={(e) => e.stopPropagation()}>
+  <div use:fitMenu class="ctx-menu" style="left:{addToCollectionMenu.x}px;top:{addToCollectionMenu.y}px" onclick={(e) => e.stopPropagation()}>
     {#if loadingCollections}
       <div class="ctx-hint"><i class="ti ti-loader spin"></i> {t('loading')}</div>
     {:else if collectionsList.length === 0}

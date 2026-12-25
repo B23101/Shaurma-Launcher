@@ -245,7 +245,7 @@ export function applyAnimations(enabled: boolean) {
   document.documentElement.setAttribute('data-animations', enabled ? 'on' : 'off')
 }
 
-// Performance Mode (Налаштування → Вигляд) — окремо від animationsEnabled: той лише обнуляє тривалість переходів/keyframes, а.
+// Режим продуктивності вимикає важкі ефекти (розмиття, тіні) через атрибут data-performance-mode.
 export function applyPerformanceMode(enabled: boolean) {
   document.documentElement.setAttribute('data-performance-mode', enabled ? 'on' : 'off')
 }
@@ -255,7 +255,7 @@ export function applyPlatform(platform: string) {
   document.documentElement.setAttribute('data-platform', platform)
 }
 
-// Кожне вікно — окремий документ зі своїм <html>: inline-змінні кастомної теми (--bg-app/--text/...) і data-* атрибути, які головне.
+// Застосовує тему й акцент до цього вікна: кожне вікно має власний документ.
 export function applyAppearance(s: Settings) {
   const x = s as any
   applyAccent(s.accent, s.accentCustom, x.accentCustomMode, x.accentCustom2)

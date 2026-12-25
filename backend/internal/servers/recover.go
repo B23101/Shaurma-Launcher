@@ -179,7 +179,7 @@ func (m *Manager) watchAdopted(serverID string, pid int, createdNs int64) {
 	}
 }
 
-// finalizeAdopted — завершення відновленого сервера (аналог хвоста watchProcess, але без Wait.
+// finalizeAdopted завершує облік сервера, до якого лаунчер під'єднався після перезапуску.
 func (m *Manager) finalizeAdopted(serverID string, pi *processInfo) {
 	m.mu.Lock()
 	cur, ok := m.running[serverID]

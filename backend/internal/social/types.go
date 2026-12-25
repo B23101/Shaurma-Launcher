@@ -49,7 +49,7 @@ type Privacy struct {
 	WhoCanMessage string `json:"whoCanMessage"`
 }
 
-// DefaultPrivacy — те.
+// DefaultPrivacy — приватність нового акаунта.
 func DefaultPrivacy() Privacy {
 	return Privacy{ShowStatusTo: "friends", ShowServerTo: "friends", FriendRequest: "everyone", WhoCanMessage: "friends"}
 }

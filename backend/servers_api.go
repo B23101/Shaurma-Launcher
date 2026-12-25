@@ -2,10 +2,8 @@
 package main
 
 import (
-	"context"
 	"strings"
 
-	"shaurma-launcher-backend/internal/ai"
 	"shaurma-launcher-backend/internal/console"
 	"shaurma-launcher-backend/internal/custompack"
 	"shaurma-launcher-backend/internal/model"
@@ -204,23 +202,6 @@ func (a *App) GetServerPlayerPlaytimes(serverID string) ([]servers.PlayerPlaytim
 func (a *App) ListWorlds(serverID string) ([]servers.WorldInfo, error) {
 	return a.srvAPI.ListWorlds(serverID)
 }
-func (a *App) CreateWorldBackup(serverID, worldName string) (string, error) {
-	return a.srvAPI.CreateWorldBackup(serverID, worldName)
-}
-func (a *App) ListWorldBackups(serverID, worldName string) ([]servers.BackupInfo, error) {
-	list, err := a.srvAPI.ListWorldBackups(serverID, worldName)
-	for i := range list {
-		list[i].CreatedBy = a.aiProvenanceOf("server-backup", serverID+"|"+list[i].ID)
-	}
-	return list, err
-}
-func (a *App) RestoreWorldBackup(serverID, worldName, backupID string) error {
-	return a.srvAPI.RestoreWorldBackup(serverID, worldName, backupID)
-}
-func (a *App) DeleteWorldBackup(serverID, worldName, backupID string) error {
-	return a.srvAPI.DeleteWorldBackup(serverID, worldName, backupID)
-}
-
 // PickWorldZip — діалог вибору zip-архіву зі світом ("" = скасовано).
 func (a *App) PickWorldZip() (string, error) {
 	return bridgeDialogOpenFile("Оберіть zip зі світом", false, map[string][]string{
@@ -301,6 +282,34 @@ func (a *App) NetworkSaveExternal(proxyServerID string, list []servers.ExternalS
 	return nil
 }
 
+func (a *App) NetworkSaveRouting(proxyServerID string, r servers.NetworkRouting) error {
+	return a.srvAPI.NetworkSaveRouting(proxyServerID, r)
+}
+
+func (a *App) NetworkSend(proxyServerID, player, alias string) error {
+	return a.srvAPI.NetworkSend(proxyServerID, player, alias)
+}
+
+func (a *App) NetworkMessage(proxyServerID, text string) (int, error) {
+	return a.srvAPI.NetworkMessage(proxyServerID, text)
+}
+
+func (a *App) NetworkCommand(proxyServerID, cmd string) (int, error) {
+	return a.srvAPI.NetworkCommand(proxyServerID, cmd)
+}
+
+func (a *App) NetworkRestart(proxyServerID, serverID string) error {
+	return a.srvAPI.NetworkRestart(proxyServerID, serverID)
+}
+
+func (a *App) NetworkClone(proxyServerID, serverID, name string) (servers.ServerView, error) {
+	view, err := a.srvAPI.NetworkClone(proxyServerID, serverID, name)
+	if view.ID != "" {
+		a.remoteOnNetworkChanged()
+	}
+	return view, err
+}
+
 // DetectNetworkFolder / ImportNetworkFolder.
 func (a *App) DetectNetworkFolder(dir string) (servers.NetworkFolderInfo, error) {
 	return a.srvAPI.DetectNetworkFolder(dir)
@@ -316,42 +325,6 @@ func (a *App) ListServerPlugins(serverID string) ([]servers.ServerPluginInfo, er
 	return a.srvAPI.ListServerPlugins(serverID)
 }
 
-func (a *App) AnalyzeServerCrash(serverID string) (servers.CrashAnalysis, error) {
-	res, err := a.srvAPI.AnalyzeServerCrash(serverID)
-	if err != nil || !res.HasCrash || res.LogText == "" {
-		return res, err
-	}
-	// ШІ-пояснення поверх локального аналізу (якщо ШІ увімкнено в налаштуваннях консолі).
-	if s := a.cfg.GetSettings(); s.ConsoleAI {
-		core, mc, lv, mods := a.srvAPI.ServerAIContext(serverID)
-		cc := ai.CrashContext{
-			LogWindow:        res.LogText,
-			MCVersion:        mc,
-			Loader:           core,
-			LoaderVersion:    lv,
-			Mods:             mods,
-			AvailableActions: []string{"none"},
-			HasCrashReport:   strings.HasPrefix(res.FileName, "crash-"),
-			HasErrorLines:    true,
-			Private:          a.aiPrivateValues(),
-		}
-		if r, aiModel, aerr := a.analyzeCrashFirst(context.Background(), s.Language, cc); aerr == nil {
-			txt := strings.TrimSpace(r.Cause)
-			if r.Explanation != "" {
-				txt = strings.TrimSpace(txt + "\n" + r.Explanation)
-			}
-			for _, f := range r.Facts {
-				txt += "\n– " + f
-			}
-			if txt != "" {
-				res.Analysis = strings.TrimSpace(res.Analysis + "\n\nШІ (" + aiModel + "):\n" + txt)
-			}
-		} else if !res.Found {
-			res.Analysis += "\n\nШІ недоступний: " + aerr.Error()
-		}
-	}
-	return res, nil
-}
 func (a *App) HasCrashReport(serverID string) bool { return a.srvAPI.HasCrashReport(serverID) }
 
 // GetServerConsoleSnapshot повертає знімок буфера консолі сервера.

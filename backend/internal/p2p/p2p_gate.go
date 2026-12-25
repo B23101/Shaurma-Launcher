@@ -95,7 +95,7 @@ func (g *P2PGate) check(ticket string) (AdmitResult, bool) {
 	return res, ok
 }
 
-// checkErr — те саме.
+// checkErr — рішення за квитком; unavailable=true, якщо сервер квитків не відповів.
 func (g *P2PGate) checkErr(ticket string) (res AdmitResult, ok, unavailable bool) {
 	now := g.clock()
 	g.mu.Lock()

@@ -21,7 +21,7 @@ func snapFrame(extra string) string {
 		`"privacy":{"showStatusTo":"nobody","showServerTo":"friends","friendRequests":"everyone"}` + extra + `}`
 }
 
-// Головний регрес: друзі, що були онлайн ДО нашого підключення, мають показуватись одразу після hello.
+// Друзі, що були онлайн до нашого підключення, показуються одразу після hello.
 func TestSnapshotShowsAlreadyOnlineFriendsInstantly(t *testing.T) {
 	e := newSvcEnv(t)
 	e.svc.Start()

@@ -82,7 +82,7 @@ func (c *ModrinthClient) SearchMods(query, gameVersion, loader string, limit, of
 		facets = append(facets, []string{"versions:" + gameVersion})
 	}
 	if loader != "" {
-		facets = append(facets, []string{"categories:" + strings.ToLower(loader)})
+		facets = append(facets, browserFacetValues("categories:", LoaderFamily(loader)...))
 	}
 	if len(facets) > 0 {
 		fj, _ := json.Marshal(facets)
@@ -108,8 +108,7 @@ func (c *ModrinthClient) GetLatestVersion(projectID, gameVersion, loader string)
 		params["game_versions"] = string(gv)
 	}
 	if loader != "" {
-		lj, _ := json.Marshal([]string{strings.ToLower(loader)})
-		params["loaders"] = string(lj)
+		params["loaders"] = loaderFamilyJSON(loader)
 	}
 	data, err := c.fetch(path, params)
 	if err != nil {
@@ -161,7 +160,7 @@ type FullVersionDependency struct {
 	Type      string
 }
 
-// GetVersionFull повертає повну версію проєкту за її ID — те, що Modrinth app отримує запитом GET /version/{id}.
+// GetVersionFull повертає повну версію проєкту за її ID (GET /version/{id}).
 func (c *ModrinthClient) GetVersionFull(versionID string) (*FullVersion, error) {
 	return c.getVersionFull("/version/" + url.PathEscape(versionID))
 }
@@ -214,7 +213,7 @@ func versionToFull(v *mrVersion) *FullVersion {
 	return out
 }
 
-// DownloadFile завантажує файл за URL у dest (без ключа, як у старого).
+// DownloadFile завантажує файл за URL у dest (без ключа).
 func (c *ModrinthClient) DownloadFile(fileURL, dest string) (string, error) {
 	req, err := http.NewRequest("GET", fileURL, nil)
 	if err != nil {
@@ -280,7 +279,7 @@ func (c *ModrinthClient) ResolveDependency(depName, gameVersion, loader, modsDir
 	}
 }
 
-// tryCurseForge — фолбек-гілка (як у Java: потребує API-ключ).
+// tryCurseForge — фолбек-гілка (потребує API-ключ).
 func (c *ModrinthClient) tryCurseForge(depName, gameVersion, loader, modsDir string, cause error) model.DependencyResult {
 	return model.DependencyResult{
 		Success: false,
@@ -294,7 +293,7 @@ func BestModrinthMatch(hits []mrDepHit, depName string) *mrDepHit {
 	return pickBestModrinthMatch(hits, depName)
 }
 
-// pickBestModrinthMatch — вибір найкращого збігу (порт Java-версії).
+// pickBestModrinthMatch — вибір найкращого збігу.
 func pickBestModrinthMatch(hits []mrDepHit, depName string) *mrDepHit {
 	if len(hits) == 0 {
 		return nil

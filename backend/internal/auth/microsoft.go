@@ -20,7 +20,7 @@ import (
 	"shaurma-launcher-backend/internal/neterr"
 )
 
-// Microsoft OAuth — як у старому лаунчері (і HMCL): 1.
+// Параметри входу через Microsoft OAuth.
 const (
 	msClientID = "90bdddf4-ae0e-456b-ac6f-64b366a0b596"
 	msAuthURL  = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize"

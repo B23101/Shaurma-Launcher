@@ -57,6 +57,7 @@ func (a *App) onWindowActive(dataJSON string) {
 		return
 	}
 	setNotifyMainWindowActive(st.Active)
+	go yieldToGame.setWindow(st.Active)
 	a.socialWindowActive(st.Active)
 	webviewMemoryWindowActive(st.Active)
 	if st.Active {

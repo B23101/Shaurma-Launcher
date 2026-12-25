@@ -10,6 +10,7 @@ import (
 	"shaurma-launcher-backend/internal/crashguard"
 	"shaurma-launcher-backend/internal/creds"
 	"shaurma-launcher-backend/internal/netproxy"
+	"sort"
 	"strings"
 	stdsync "sync"
 	"time"
@@ -291,5 +292,16 @@ func (c *ShaurmaClient) GetEffectiveWhitelistDetailed(packID string) ([]sync.Whi
 	for _, e := range byID {
 		out = append(out, e)
 	}
+	sort.Slice(out, func(i, j int) bool { return whitelistTitle(out[i]) < whitelistTitle(out[j]) })
+	if len(out) > 0 { // один із двох списків прочитано: він чинний і без другого
+		return out, nil
+	}
 	return out, firstErr
+}
+
+func whitelistTitle(e sync.WhitelistEntry) string {
+	if e.Name != "" {
+		return strings.ToLower(e.Name)
+	}
+	return strings.ToLower(e.ModID)
 }

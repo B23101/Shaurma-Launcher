@@ -845,7 +845,7 @@ func (g *GuestService) closeRoom(r *guestRoom) {
 	})
 }
 
-// setLastRoom — оновлює "останню активну кімнату" і.
+// setLastRoom запам'ятовує останню активну кімнату і готує для неї прийом голосу (UDP).
 func (g *GuestService) setLastRoom(r *guestRoom, room RoomInfo) {
 	g.roomMu.Lock()
 	g.lastRoom = &room

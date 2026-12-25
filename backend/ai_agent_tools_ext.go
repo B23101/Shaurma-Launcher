@@ -889,7 +889,7 @@ func init() {
 					before[b.ID] = true
 				}
 			}
-			res, err := a.CreateWorldBackup(sid, g.str("world"))
+			res, err := a.srvAPI.CreateWorldBackup(sid, g.str("world"))
 			if err == nil {
 				if l, e := a.srvAPI.ListWorldBackups(sid, g.str("world")); e == nil {
 					for _, b := range l {

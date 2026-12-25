@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fitMenu } from '../ui/dropdown'
   import { errorText } from '../ui/errors'
   import { tip as launcherTip } from './tooltip'
 
@@ -276,7 +277,7 @@ import { windowActive } from '../ui/windowActive.svelte'
     if (r.bottom > window.innerHeight - 8) menuEl.style.top = Math.max(8, window.innerHeight - r.height - 8) + 'px'
   })
 
-  // Виділення протягуванням: затисни ліву кнопку на повідомленні й веди на інші (як у Telegram).
+  // Виділення протягуванням: затисни ліву кнопку на повідомленні й веди на інші.
   function onDragDown(e: MouseEvent, key: string) {
     if (e.button !== 0 || menu) return
     if ((e.target as HTMLElement).closest('button, a, input, textarea')) return
@@ -332,7 +333,7 @@ import { windowActive } from '../ui/windowActive.svelte'
     toggleSel(key, e.shiftKey)
   }
 
-  // Копіювання пачки: одне повідомлення — чистий текст; кілька — «Автор, [дата час]» + текст (як у Telegram).
+  // Копіювання пачки: одне повідомлення — чистий текст; кілька — «Автор, [дата час]» + текст.
   async function copySelected() {
     const list = selectedMsgs.filter(m => !m.decryptFailed)
     if (!list.length || bulkBusy) return
@@ -1552,7 +1553,7 @@ import { windowActive } from '../ui/windowActive.svelte'
           <span>{t('social.chat.inviteBtn')}</span>
         </button>
         {#if quickMenu}
-          <div class="sc-qi-menu" data-testid="chat-quick-invite-menu" transition:fly={{ y: -6, duration: 150 }}>
+          <div use:fitMenu class="sc-qi-menu" data-testid="chat-quick-invite-menu" transition:fly={{ y: -6, duration: 150 }}>
             <button data-testid="chat-quick-invite-open" onclick={() => { quickMenu = false; showTempInvite = true }}>
               <i class="ti ti-plus"></i>
               <span>{t('social.chat.inviteTip')}</span>
@@ -1580,7 +1581,7 @@ import { windowActive } from '../ui/windowActive.svelte'
         <i class="ti ti-dots-vertical"></i>
       </button>
       {#if moreMenu}
-        <div class="sc-more-menu" role="menu" transition:fly={{ y: -6, duration: 150 }}>
+        <div use:fitMenu class="sc-more-menu" role="menu" transition:fly={{ y: -6, duration: 150 }}>
           {#if group}
             <button role="menuitem" onclick={() => { moreMenu = false; group.toggleMute() }}>
               <i class="ti {group.muted ? 'ti-bell-off' : 'ti-bell'}"></i><span>{t(group.muted ? 'groups.unmute' : 'groups.mute')}</span>

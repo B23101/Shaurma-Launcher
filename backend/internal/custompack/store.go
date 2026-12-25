@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"shaurma-launcher-backend/internal/pathlink"
+	"shaurma-launcher-backend/internal/multibuild"
+	"shaurma-launcher-backend/internal/packdir"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -77,6 +79,13 @@ type Pack struct {
 	TempMods map[string]TempModEntry `json:"tempMods,omitempty"`
 
 	SidebarFolderOpen bool `json:"sidebarFolderOpen,omitempty"`
+
+	// Multi — місце збірки в мультизбірці (головна чи варіант).
+	Multi *multibuild.Ref `json:"multi,omitempty"`
+
+	// OriginName і OriginVariant — якою збіркою та яким її варіантом була самостійна збірка.
+	OriginName    string `json:"originName,omitempty"`
+	OriginVariant string `json:"originVariant,omitempty"`
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
@@ -164,7 +173,7 @@ func NewStore(instancesDir string) *Store {
 }
 
 func (s *Store) packPath(id string) string {
-	return filepath.Join(s.instancesDir, id, "instance.json")
+	return filepath.Join(packdir.Dir(s.instancesDir, id), "instance.json")
 }
 
 func (s *Store) load() map[string]Pack {
@@ -172,24 +181,23 @@ func (s *Store) load() map[string]Pack {
 	if s.instancesDir == "" {
 		return out
 	}
-	entries, err := os.ReadDir(s.instancesDir)
-	if err != nil {
-		return out
-	}
-	for _, e := range entries {
-		if !e.IsDir() && !(pathlink.IsLink(filepath.Join(s.instancesDir, e.Name())) && isDir(filepath.Join(s.instancesDir, e.Name()))) {
+	for _, e := range packdir.List(s.instancesDir) {
+		p := readPack(filepath.Join(e.Dir, "instance.json"), e.ID)
+		if p.ID == "" {
 			continue
 		}
-		p := s.loadPack(e.Name())
-		if p.ID != "" {
-			out[p.ID] = p
+		if e.Variant { // теку головної могли перейменувати — ID варіанта йде за нею
+			p.ID = e.ID
 		}
+		out[p.ID] = p
 	}
 	return out
 }
 
-func (s *Store) loadPack(id string) Pack {
-	data, err := os.ReadFile(s.packPath(id))
+func (s *Store) loadPack(id string) Pack { return readPack(s.packPath(id), id) }
+
+func readPack(path, id string) Pack {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return Pack{}
 	}
@@ -207,7 +215,7 @@ func (s *Store) savePack(p Pack) error {
 	if p.ID == "" {
 		return fmt.Errorf("custompack: empty pack ID")
 	}
-	dir := filepath.Join(s.instancesDir, p.ID)
+	dir := packdir.Dir(s.instancesDir, p.ID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
@@ -271,6 +279,13 @@ func (s *Store) List() []Pack {
 	for _, p := range all {
 		out = append(out, p)
 	}
+	// Порядок сталий: нові — в кінці. Обхід мапи щоразу перемішував би список.
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out
 }
 
@@ -504,8 +519,13 @@ func (s *Store) Rename(instancesDir, oldID, newID string) (Pack, error) {
 		return Pack{}, fmt.Errorf("збірку %q не знайдено", oldID)
 	}
 
-	oldDir := filepath.Join(instancesDir, oldID)
+	oldDir := packdir.Dir(instancesDir, oldID)
 	newDir := filepath.Join(instancesDir, newID)
+	if p.Multi != nil && !p.Multi.Root { // варіант лишається всередині головної збірки
+		if slug, ok := packdir.Slug(p.Multi.Group, newID); ok {
+			newDir = packdir.VariantDir(instancesDir, p.Multi.Group, slug)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(newDir), 0755); err != nil {
 		return Pack{}, err
 	}
@@ -749,9 +769,4 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-func isDir(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.IsDir()
 }

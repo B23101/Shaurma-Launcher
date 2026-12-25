@@ -62,7 +62,7 @@ func TestPrepareJavaCommandArgsFallsBackForJava8(t *testing.T) {
 	os.MkdirAll(filepath.Join(root, "bin"), 0o755)
 	os.WriteFile(filepath.Join(root, "release"), []byte(`JAVA_VERSION="1.8.0_392"`+"\n"), 0o644)
 	args := []string{"-cp", "a.jar", "Main", "--accessToken", "t"}
-	got, cleanup := prepareJavaCommandArgs(filepath.Join(root, "bin", "java"), args)
+	got, cleanup := prepareJavaCommandArgs(filepath.Join(root, "bin", "java"), args, "")
 	defer cleanup()
 	if len(got) != len(args) {
 		t.Fatalf("для Java 8 аргументи мають лишитись у командному рядку: %v", got)
@@ -87,7 +87,7 @@ func TestArgFileRoundTripWithRealJava(t *testing.T) {
 	}
 	tricky := `C:\Program Files\a b\"q" 'x' #y`
 	args := []string{"-Dshaurma.test=" + tricky, "-XshowSettings:properties", "-version"}
-	cmdArgs, cleanup := prepareJavaCommandArgs(javaPath, args)
+	cmdArgs, cleanup := prepareJavaCommandArgs(javaPath, args, "")
 	defer cleanup()
 	if len(cmdArgs) != 1 || !strings.HasPrefix(cmdArgs[0], "@") {
 		t.Fatalf("очікували @file, отримали %v", cmdArgs)
@@ -142,7 +142,7 @@ func TestArgFileUsesNativeEncodingForCyrillic(t *testing.T) {
 	defer func() { argFileEncode = old }()
 
 	args := []string{"--gameDir", `C:\Users\User\.shaurm\installations\немає інвентаря\.minecraft`, "--username", "Їжак_є"}
-	got, cleanup := prepareJavaCommandArgs(javaWithRelease(t), args)
+	got, cleanup := prepareJavaCommandArgs(javaWithRelease(t), args, "")
 	defer cleanup()
 	if len(got) != 1 || !strings.HasPrefix(got[0], "@") {
 		t.Fatalf("очікували @file, отримали %v", got)
@@ -166,7 +166,7 @@ func TestArgFileFallsBackWhenNotRepresentable(t *testing.T) {
 	defer func() { argFileEncode = old }()
 
 	args := []string{"--username", "Steve🙂", "--accessToken", "t"}
-	got, cleanup := prepareJavaCommandArgs(javaWithRelease(t), args)
+	got, cleanup := prepareJavaCommandArgs(javaWithRelease(t), args, "")
 	defer cleanup()
 	if len(got) != len(args) || got[1] != "Steve🙂" {
 		t.Fatalf("без втрат у @file не вміщається — аргументи мають іти напряму: %v", got)

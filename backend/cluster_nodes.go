@@ -33,7 +33,7 @@ func vpsPool() *nodes.Pool {
 	return nodePool
 }
 
-// p2pLobbyBase — база лобі P2P (/p2p/*): тепер його обслуговує вузол кластера (Postgres), а не Worker.
+// p2pLobbyBase — база лобі P2P (/p2p/*): його обслуговує вузол кластера (Postgres).
 func p2pLobbyBase() string {
 	vpsPool().Prime()
 	if bases := vpsPool().GatewayBases("p2p"); len(bases) > 0 {
@@ -42,7 +42,7 @@ func p2pLobbyBase() string {
 	return update.CDNBaseURL()
 }
 
-// nodeKeyFor — ключ розподілу.
+// nodeKeyFor — ключ, за яким запит закріплюється за вузлом.
 func nodeKeyFor(path, bearer string) string {
 	const pfx = "/api/skin/by-nick/"
 	if strings.HasPrefix(path, pfx) {
@@ -55,7 +55,7 @@ func nodeKeyFor(path, bearer string) string {
 	return "path:" + path
 }
 
-// socialWSURLNow — адреса WebSocket вузла з роллю social, якщо Worker її віддав; інакше вбудована (як було).
+// socialWSURLNow — адреса WebSocket вузла з роллю social, якщо Worker її віддав; інакше вбудована.
 func socialWSURLNow() string {
 	vpsPool().Prime()
 	if u, ok := vpsPool().SocialWSURL(); ok {

@@ -208,8 +208,14 @@ func shareIsControlText(text string) bool {
 	return ok
 }
 
-// shareLockErr — помилка, якщо збірка/сервер зараз віддається друзям.
+// shareLockErr — помилка, якщо збірка/сервер зараз віддається друзям або синхронізується з хмарою.
 func (a *App) shareLockErr(kind, refID string) error {
+	if err := cloudLockErr(kind, refID); err != nil {
+		return err
+	}
+	if err := variantJobErr(refID); err != nil {
+		return err
+	}
 	shareMu.Lock()
 	defer shareMu.Unlock()
 	return shareLockErrLocked(kind, refID)

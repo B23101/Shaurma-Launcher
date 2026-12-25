@@ -115,6 +115,12 @@ func (a *App) DuplicatePack(req DuplicatePackRequest) (DuplicatePackResult, erro
 	if src.IsShaurma {
 		return DuplicatePackResult{}, fmt.Errorf("дублювання офіційних Shaurma-збірок заборонено")
 	}
+	if err := a.packSourceErr(req.SourcePackID); err != nil {
+		return DuplicatePackResult{}, err
+	}
+	if _, err := a.assembleVariant(req.SourcePackID, nil); err != nil {
+		return DuplicatePackResult{}, err
+	}
 	gameDir := a.packRootDir(req.SourcePackID)
 	if gameDir == "" {
 		return DuplicatePackResult{}, fmt.Errorf("теку збірки не знайдено: %s", req.SourcePackID)

@@ -75,7 +75,7 @@ func searchCacheGet(key string, fetch func() ([]byte, error)) ([]byte, error) {
 	return fl.data, fl.err
 }
 
-// pruneSearchCacheLocked прибирає прострочені записи і.
+// pruneSearchCacheLocked прибирає прострочені записи, а потім найдавніші, доки кеш не вкладеться в ліміт разом із новим.
 func pruneSearchCacheLocked(incoming int) {
 	total := incoming
 	for k, v := range searchCache {

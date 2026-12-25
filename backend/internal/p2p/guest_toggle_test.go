@@ -24,7 +24,7 @@ func TestStopGuestServiceIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestStopGuestServiceAllowsRestart — головна регресія.
+// TestStopGuestServiceAllowsRestart: після зупинки гостьовий сервіс можна запустити знову.
 func TestStopGuestServiceAllowsRestart(t *testing.T) {
 	api := newTestAPI(t)
 	api.mu.Lock()

@@ -172,7 +172,7 @@ func TestWriteServerProperties_NewlineInjectionDoesNotBlockOtherUpdates(t *testi
 	}
 }
 
-// TestWriteServerProperties_ValidateStillAllOrNothing — регресійний тест на пункт 3.4.
+// TestWriteServerProperties_ValidateStillAllOrNothing: за хибного значення не записується нічого.
 func TestWriteServerProperties_ValidateStillAllOrNothing(t *testing.T) {
 	dir := t.TempDir()
 	content := "#Minecraft server properties\nmotd=Hello\nserver-port=25565\n"

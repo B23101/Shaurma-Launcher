@@ -83,18 +83,33 @@
   let err = $state('')
   let installingKeys = $state<Set<string>>(new Set())
 
+  let compareSeq = 0
+
   async function runCompare() {
-    if (!leftPackId || !rightPackId || leftPackId === rightPackId || loading) return
+    if (!leftPackId || !rightPackId || leftPackId === rightPackId) return
+    const seq = ++compareSeq
     loading = true
     err = ''
     report = null
     try {
-      report = await App.CompareModPacks(leftPackId, rightPackId)
+      const next = await App.CompareModPacks(leftPackId, rightPackId)
+      if (seq === compareSeq) report = next
     } catch (e: any) {
-      err = String(e)
+      if (seq === compareSeq) err = String(e)
     } finally {
-      loading = false
+      if (seq === compareSeq) loading = false
     }
+  }
+
+  // Оновлення після встановлення: список не знищується, а рядки лишаються на своїх місцях
+  // (бекенд сортує за статусом, тож встановлений мод інакше «тікав» би в кінець).
+  async function refreshCompare() {
+    const seq = ++compareSeq
+    const next = await App.CompareModPacks(leftPackId, rightPackId)
+    if (seq !== compareSeq) return
+    const pos = new Map((report?.rows ?? []).map((r, i) => [r.key, i]))
+    next.rows.sort((a, b) => (pos.get(a.key) ?? pos.size) - (pos.get(b.key) ?? pos.size))
+    report = next
   }
 
   function pickSide(id: string) {
@@ -135,7 +150,7 @@
       }
       await App.InstallCompareMod(req)
       toast(t('mods.compareInstallDone', { name: row.name }), 'success')
-      await runCompare()
+      await refreshCompare()
     } catch (e: any) {
       toast(t('mods.compareInstallFailed', { name: row.name }) + ': ' + String(e), 'error')
     } finally {
@@ -156,16 +171,6 @@
     return side.status === 'outdated' ? t('mods.compareUpdateBtn') : t('mods.compareInstallBtn')
   }
 
-  let leftListEl = $state<HTMLDivElement | null>(null)
-  let rightListEl = $state<HTMLDivElement | null>(null)
-  let syncingScroll = false
-  function syncScroll(from: 'left' | 'right') {
-    if (syncingScroll || !leftListEl || !rightListEl) return
-    syncingScroll = true
-    if (from === 'left') rightListEl.scrollTop = leftListEl.scrollTop
-    else leftListEl.scrollTop = rightListEl.scrollTop
-    syncingScroll = false
-  }
 </script>
 
 <UiModal
@@ -175,6 +180,7 @@
   subtitle={leftPack && rightPack ? t('mods.compareSubtitle', { left: leftPack.name, right: rightPack.name }) : ''}
   icon="ti-git-compare"
   color="var(--violet-l)"
+  bodyClass="no-scroll"
   onclose={onClose}
 >
   <div class="pcd-body">
@@ -220,23 +226,16 @@
           <span class="pcd-sum onlyright"><i class="ti ti-arrow-right"></i>{t('mods.compareSummaryOnlyRight', { n: report.onlyRight })}</span>
         </div>
 
-        <div class="pcd-cols">
-          <div class="pcd-col">
-            <div class="pcd-col-head"><i class="ti ti-arrow-left"></i>{leftPack?.name ?? ''}</div>
-            <div class="pcd-col-list" bind:this={leftListEl} onscroll={() => syncScroll('left')}>
-              {#each report.rows as row (row.key)}
-                {@render sideWidget(row, 'left', row.left)}
-              {/each}
-            </div>
-          </div>
-          <div class="pcd-col">
-            <div class="pcd-col-head"><i class="ti ti-arrow-right"></i>{rightPack?.name ?? ''}</div>
-            <div class="pcd-col-list" bind:this={rightListEl} onscroll={() => syncScroll('right')}>
-              {#each report.rows as row (row.key)}
-                {@render sideWidget(row, 'right', row.right)}
-              {/each}
-            </div>
-          </div>
+        <div class="pcd-col-heads">
+          <div class="pcd-col-head"><i class="ti ti-arrow-left"></i>{leftPack?.name ?? ''}</div>
+          <div class="pcd-col-head"><i class="ti ti-arrow-right"></i>{rightPack?.name ?? ''}</div>
+        </div>
+        <!-- Один спільний скрол: рядки обох збірок завжди навпроти, без синхронізації з JS. -->
+        <div class="pcd-list">
+          {#each report.rows as row (row.key)}
+            {@render sideWidget(row, 'left', row.left)}
+            {@render sideWidget(row, 'right', row.right)}
+          {/each}
         </div>
       {/if}
     {/if}
@@ -265,7 +264,7 @@
 
     <div class="pcd-mod-row">
       <div class="pcd-mod-ic">
-        {#if row.iconUrl}<img src={row.iconUrl} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLElement).style.display = 'none')} />
+        {#if row.iconUrl}<img src={row.iconUrl} alt="" loading="lazy" decoding="async" onerror={(e) => ((e.currentTarget as HTMLElement).style.display = 'none')} />
         {:else}<i class="ti ti-puzzle"></i>{/if}
       </div>
       <div class="pcd-mod-name">
@@ -330,7 +329,8 @@
 {/if}
 
 <style>
-  .pcd-body { display: flex; flex-direction: column; gap: 14px; min-width: 620px; }
+  .pcd-body { display: flex; flex-direction: column; gap: 14px; min-width: 620px; min-height: 0; padding: 16px 20px; }
+  .pcd-body > :not(.pcd-list) { flex-shrink: 0; }
 
   .pcd-heads { display: flex; align-items: flex-end; gap: 12px; }
   .pcd-vs {
@@ -358,15 +358,17 @@
   .pcd-sum.diff { background: rgba(255,138,0,.12); color: var(--orange); }
   .pcd-sum.onlyleft, .pcd-sum.onlyright { background: rgba(99,102,241,.12); color: var(--violet-l); }
 
-  .pcd-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-height: 0; }
-  .pcd-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .pcd-col-heads, .pcd-list { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 12px; }
+  .pcd-col-heads { margin-bottom: -6px; }
   .pcd-col-head {
     display: flex; align-items: center; gap: 6px;
     font-size: 11px; font-weight: 700; color: var(--text-mute); text-transform: uppercase; letter-spacing: .4px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .pcd-col-head i { font-size: 12px; color: var(--text-dim); flex-shrink: 0; }
-  .pcd-col-list { display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow-y: auto; }
+  .pcd-list {
+    row-gap: 6px; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; align-content: start;
+  }
 
   .pcd-mcard {
     display: flex; flex-direction: column; gap: 6px;

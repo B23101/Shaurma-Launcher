@@ -15,7 +15,7 @@
     srv: ServerView
     kind?: ServerContentKind
     running?: boolean
-    onSearchOnline?: ((serverId: string, kind: ServerContentKind) => void) | null
+    onSearchOnline?: ((serverId: string, kind: ServerContentKind, text?: string) => void) | null
     onOpenModPage?: ((source: string, projectId: string) => void) | null
   } = $props()
 
@@ -44,7 +44,7 @@
     icon={visual.ti}
     color={visual.color}
     {running}
-    onSearchMods={onSearchOnline ? () => onSearchOnline?.(serverId, kind) : null}
+    onSearchMods={onSearchOnline ? (text?: string) => onSearchOnline?.(serverId, kind, text) : null}
     {onOpenModPage}
   />
   {/if}

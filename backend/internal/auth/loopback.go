@@ -50,6 +50,8 @@ type Outcome struct {
 	Nickname   string `json:"nickname,omitempty"`
 	Warning    string `json:"warning,omitempty"`
 	Message    string `json:"message,omitempty"`
+	// Storage — це не вхід в акаунт, а прив'язка хмарного сховища.
+	Storage bool `json:"storage,omitempty"`
 }
 
 // Session — один вхід (одне відкриття браузера).
@@ -81,6 +83,13 @@ func (s *Session) Cancel() {
 	s.Close()
 }
 
+// ForStorage позначає сесію як прив'язку сховища: сторінка покаже свої тексти.
+func (s *Session) ForStorage() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.outcome.Storage = true
+}
+
 // Finish повідомляє підсумок входу сторінці в браузері.
 func (s *Session) Finish(o Outcome) {
 	if s == nil {
@@ -94,6 +103,7 @@ func (s *Session) Finish(o Outcome) {
 	if o.Provider == "" {
 		o.Provider = s.provider
 	}
+	o.Storage = s.outcome.Storage
 	s.outcome = o
 	ttl := doneGrace
 	if o.Phase == "need_nick" {
@@ -251,6 +261,11 @@ func (l *Loopback) handleCallback(w http.ResponseWriter, r *http.Request) {
 			if e := q.Get("error"); e == "access_denied" {
 				msg = "Вхід скасовано."
 			}
+			s.mu.Lock()
+			if s.outcome.Storage {
+				msg = "Google не дав доступ."
+			}
+			s.mu.Unlock()
 			s.Finish(Outcome{Phase: "error", Message: msg})
 		} else {
 			s.mu.Lock()
@@ -419,13 +434,21 @@ const resultPage = `<!DOCTYPE html>
     var key = JSON.stringify(o);
     if (key === lastKey) return;
     lastKey = key;
-    $('foot').textContent = (names[o.provider] || 'OAuth') + ' · вхід';
+    $('foot').textContent = (names[o.provider] || 'OAuth') + (o.storage ? ' · хмарне сховище' : ' · вхід');
     var nick = o.nickname ? ', ' + o.nickname : '';
     $('warn').style.display = o.warning ? 'block' : 'none';
     if (o.warning) $('warn').textContent = o.warning;
     $('perks').style.display = 'none';
 
-    if (o.phase === 'error') {
+    if (o.storage && o.phase === 'error') {
+      stopped = true;
+      set('err', 'Диск не підключено', (o.message || 'Помилка підключення.') + ' Поверніться в лаунчер і спробуйте ще раз.');
+    } else if (o.storage && o.phase === 'done') {
+      stopped = true;
+      set('ok', 'Google Диск підключено', 'Копії зберігатимуться на Диску' + (o.nickname ? ' акаунта ' + o.nickname : '') + '. Цю вкладку можна закрити.');
+    } else if (o.storage) {
+      set('pending', 'Підключаємо Google Диск…', 'Не закривайте цю вкладку кілька секунд.');
+    } else if (o.phase === 'error') {
       stopped = true;
       set('err', 'Не вдалося увійти', (o.message || 'Помилка входу.') + ' Поверніться в лаунчер і спробуйте ще раз.');
     } else if (o.phase === 'need_nick') {

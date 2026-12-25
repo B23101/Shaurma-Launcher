@@ -254,7 +254,7 @@ var remoteStateSeen = struct {
 	m  map[string]string
 }{m: map[string]string{}}
 
-// notifyRemoteBaseline запамʼятовує стани серверів без сповіщень (повний знімок після.
+// notifyRemoteBaseline запамʼятовує стани серверів без сповіщень (повний знімок після підключення).
 func notifyRemoteBaseline(lists []social.RemoteOwnerList) {
 	remoteStateSeen.mu.Lock()
 	defer remoteStateSeen.mu.Unlock()

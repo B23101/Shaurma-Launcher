@@ -34,11 +34,27 @@ func webviewUserDataPath() string {
 var launchPackID string
 var launchAccountID string
 var launchAutoJoinServer string
+var launchWorld string
 
 var openPackFilePath string
 
 // openFriendLink — посилання-запрошення в друзі.
 var openFriendLink string
+
+// openLaunchLink — посилання shaurma://launch/… (збірка, світ чи сервер). Запуск підтверджує гравець.
+var openLaunchLink string
+
+const launchLinkScheme = "shaurma://launch/"
+
+func parseLaunchLinkArg(args []string) string {
+	for i := 1; i < len(args); i++ {
+		a := strings.TrimSpace(args[i])
+		if len(a) > len(launchLinkScheme) && len(a) <= 2048 && strings.EqualFold(a[:len(launchLinkScheme)], launchLinkScheme) {
+			return a
+		}
+	}
+	return ""
+}
 
 // friendLinkScheme — префікс схеми запрошення в друзі (порівняння без регістру).
 const friendLinkScheme = "shaurma://friend/"
@@ -60,8 +76,13 @@ func parseFriendLinkArg(args []string) string {
 	return ""
 }
 
-// dispatchFriendLinkToBackend передає посилання-запрошення у backend (подія friend:open).
+// dispatchFriendLinkToBackend передає посилання shaurma:// у backend (події friend:open і launch:link).
 func dispatchFriendLinkToBackend() {
+	if openLaunchLink != "" {
+		b, _ := json.Marshal(map[string]string{"url": openLaunchLink})
+		openLaunchLink = ""
+		backendDispatch("launch:link", string(b))
+	}
 	if openFriendLink == "" {
 		return
 	}
@@ -111,8 +132,28 @@ func hasArg(args []string, flag string) bool {
 	return false
 }
 
+// joinLaunchID збирає ID збірки з кількох слів: ярлики старих версій писали його без лапок.
+func joinLaunchID(args []string) []string {
+	for i, a := range args {
+		if a != "--launch" {
+			continue
+		}
+		end := i + 1
+		for end < len(args) && !strings.HasPrefix(args[end], "--") {
+			end++
+		}
+		if end > i+2 {
+			out := append([]string{}, args[:i+1]...)
+			return append(append(out, strings.Join(args[i+1:end], " ")), args[end:]...)
+		}
+		break
+	}
+	return args
+}
+
 // parseLaunchArg витягує значення --launch / --account / --server з os.Args.
 func parseLaunchArg(args []string) string {
+	args = joinLaunchID(args)
 	for i := 0; i < len(args)-1; i++ {
 		switch args[i] {
 		case "--launch":
@@ -127,6 +168,8 @@ func parseLaunchArg(args []string) string {
 			if args[i+1] != "" {
 				launchAutoJoinServer = args[i+1]
 			}
+		case "--world":
+			launchWorld = args[i+1]
 		}
 	}
 	return launchPackID
@@ -156,7 +199,7 @@ func isPackFileArg(arg string) bool {
 func parsePackFilePathArg(args []string) string {
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
-		case "--launch", "--account", "--server", "--open", waitPIDFlag:
+		case "--launch", "--account", "--server", "--world", "--open", waitPIDFlag:
 			i++
 		default:
 			if !isPackFileArg(args[i]) {
@@ -198,20 +241,23 @@ func dispatchLaunchToBackend() {
 		PackID         string `json:"packId"`
 		AccountID      string `json:"accountId,omitempty"`
 		AutoJoinServer string `json:"autoJoinServer,omitempty"`
+		World          string `json:"world,omitempty"`
 	}{
-		PackID: launchPackID, AccountID: launchAccountID, AutoJoinServer: launchAutoJoinServer,
+		PackID: launchPackID, AccountID: launchAccountID, AutoJoinServer: launchAutoJoinServer, World: launchWorld,
 	}
 	launchPackID = ""
 	launchAccountID = ""
 	launchAutoJoinServer = ""
+	launchWorld = ""
 	b, _ := json.Marshal(payload)
 	backendDispatch("shortcut:launch", string(b))
 }
 
-// main — життєвий цикл:.
+// main запускає службові режими або відкриває лаунчер.
 func main() {
 	gameprocess.HandleHelper()
 	handleP2PFirewallCommand()
+	handleSandboxSetupCommand()
 	handleAIStartCommand()
 	initCrashLog()
 
@@ -244,6 +290,7 @@ func main() {
 	launchPackID = parseLaunchArg(os.Args)
 	openPackFilePath = parsePackFilePathArg(os.Args)
 	openFriendLink = parseFriendLinkArg(os.Args)
+	openLaunchLink = parseLaunchLinkArg(os.Args)
 	go ensureURLProtocol()
 	startBackground = hasArg(os.Args[1:], "--background") && launchPackID == ""
 	setWindowHiddenMarker(startBackground)
@@ -266,6 +313,7 @@ func main() {
 			ProgramName: exeBaseName(),
 		},
 		Services: []application.Service{
+			application.NewService(&flatpakIDService{}),
 			application.NewService(bridgeSvc),
 		},
 		SingleInstance: &application.SingleInstanceOptions{
@@ -285,14 +333,18 @@ func main() {
 				if fl := parseFriendLinkArg(data.Args); fl != "" {
 					openFriendLink = fl
 				}
-				if pid == "" && pfp == "" && openFriendLink == "" && !hasArg(data.Args, "--autostart") {
+				if ll := parseLaunchLinkArg(data.Args); ll != "" {
+					openLaunchLink = ll
+				}
+				hasLink := openFriendLink != "" || openLaunchLink != ""
+				if pid == "" && pfp == "" && !hasLink && !hasArg(data.Args, "--autostart") {
 					application.InvokeAsync(revealFromSecondInstance)
 				}
-				if pid != "" && pfp == "" && openFriendLink == "" {
+				if pid != "" && pfp == "" && !hasLink {
 					application.InvokeAsync(dispatchLaunchToBackend)
 					return
 				}
-				if pid != "" || pfp != "" || openFriendLink != "" {
+				if pid != "" || pfp != "" || hasLink {
 					application.InvokeAsync(func() {
 						windowOp("main", "show")
 						windowOp("main", "focus")
@@ -319,8 +371,6 @@ func main() {
 		},
 		OnShutdown: shutdownShell,
 	})
-
-	applyFlatpakAppID()
 
 	applyAppIcon(app)
 

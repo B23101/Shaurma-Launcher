@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { untrack } from 'svelte'
   import { formatBytes } from '../ui/format'
   import { tip as launcherTip } from '../friends/tooltip'
@@ -441,7 +442,7 @@
   </div>
 
   {#if loading && !listing}
-    <div class="card"><div style="padding:24px;text-align:center;color:var(--text-mute);font-size:12px"><i class="ti ti-loader spin"></i> {t('files.loading')}</div></div>
+    <SkeletonRows count={9} height={40} gap={4} icon={22} label={t('files.loading')} />
   {:else if loadError}
     <div class="card"><div style="padding:24px;text-align:center;color:var(--text-mute);font-size:12px;line-height:1.6">{t('files.notFound')}<br><span style="font-family:var(--font-mono);font-size:11px;opacity:.7">{loadError}</span></div></div>
   {:else if listing && listing.entries.length > 0 && visibleEntries.length === 0}

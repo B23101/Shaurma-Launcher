@@ -2,7 +2,6 @@ package launchermigrate
 
 import (
 	"bufio"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,7 +19,7 @@ type mmcPackJSON struct {
 	Components    []mmcComponent `json:"components"`
 }
 
-// prismInstanceCfg — розібраний instance.cfg (INI).
+// Розібраний instance.cfg (INI).
 type prismInstanceCfg struct {
 	Name          string
 	IconKey       string
@@ -52,7 +51,7 @@ func parseINI(data string) map[string]string {
 	return out
 }
 
-// parsePrismInstanceCfg розбирає instance.cfg інстансу Prism.
+// Розбирає instance.cfg збірки.
 func parsePrismInstanceCfg(data string) prismInstanceCfg {
 	kv := parseINI(data)
 	var cfg prismInstanceCfg
@@ -75,7 +74,7 @@ func atoiSafe(s string) int {
 	return n
 }
 
-// prismDataDir визначає теку даних Prism Launcher так само.
+// Визначає теку даних: змінна середовища, портативна установка, стандартні місця.
 func prismDataDir() string {
 	if env := os.Getenv("PRISMLAUNCHER_DATA_DIR"); env != "" {
 		return env
@@ -89,8 +88,8 @@ func prismDataDir() string {
 	return ""
 }
 
-// prismPortableDataDir шукає portable-установку Prism.
-func prismPortableDataDir() string {
+// exeDirsFromShortcuts — теки програми exeName (малими літерами), на які ведуть ярлики стільниці й меню «Пуск».
+func exeDirsFromShortcuts(exeName string) map[string]bool {
 	exeDirs := map[string]bool{}
 	for _, dir := range knownShortcutDirs() {
 		entries, err := os.ReadDir(dir)
@@ -106,7 +105,7 @@ func prismPortableDataDir() string {
 				continue
 			}
 			s := strings.ToLower(string(data))
-			idx := strings.Index(s, "prismlauncher.exe")
+			idx := strings.Index(s, exeName)
 			if idx < 0 {
 				continue
 			}
@@ -123,12 +122,18 @@ func prismPortableDataDir() string {
 				}
 				start--
 			}
-			exePath := string(data[start : idx+len("PrismLauncher.exe")])
+			exePath := string(data[start : idx+len(exeName)])
 			if strings.ContainsAny(exePath, ":\\/") {
 				exeDirs[filepath.Dir(exePath)] = true
 			}
 		}
 	}
+	return exeDirs
+}
+
+// Шукає портативну установку за ярликами.
+func prismPortableDataDir() string {
+	exeDirs := exeDirsFromShortcuts("prismlauncher.exe")
 	for exeDir := range exeDirs {
 		if dirExists(filepath.Join(exeDir, "UserData")) {
 			return filepath.Join(exeDir, "UserData")
@@ -153,7 +158,7 @@ func knownShortcutDirs() []string {
 	return out
 }
 
-// scanPrism сканує Prism Launcher у стандартній теці даних.
+// Сканує збірки в теці даних.
 func scanPrism() Launcher {
 	l := Launcher{Kind: LauncherPrism, Name: "Prism Launcher", Packs: []Pack{}}
 	dir := prismDataDir()
@@ -164,82 +169,11 @@ func scanPrism() Launcher {
 	l.DataDir = dir
 	l.Found = true
 
-	instancesDir := filepath.Join(dir, "instances")
-	entries, err := os.ReadDir(instancesDir)
-	if err != nil {
-		return l
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		instDir := filepath.Join(instancesDir, e.Name())
-		packPath := filepath.Join(instDir, "mmc-pack.json")
-		cfgPath := filepath.Join(instDir, "instance.cfg")
-		packData, err := os.ReadFile(packPath)
-		if err != nil {
-			continue
-		}
-		cfgData, err := os.ReadFile(cfgPath)
-		if err != nil {
-			continue
-		}
-		var mj mmcPackJSON
-		if json.Unmarshal(packData, &mj) != nil || len(mj.Components) == 0 {
-			continue
-		}
-		cfg := parsePrismInstanceCfg(string(cfgData))
-
-		gameDir := filepath.Join(instDir, ".minecraft")
-		if !dirExists(gameDir) {
-			alt := filepath.Join(instDir, "minecraft")
-			if dirExists(alt) {
-				gameDir = alt
-			} else {
-				continue
-			}
-		}
-
-		p := Pack{
-			Kind:      LauncherPrism,
-			ID:        e.Name(),
-			Name:      firstNonEmpty(cfg.Name, e.Name()),
-			GameDir:   gameDir,
-			JavaPath:  cfg.JavaPath,
-			JvmArgs:   cfg.JvmArgs,
-			MaxRAMMB:  cfg.MaxMemAllocMB,
-			MinRAMMB:  cfg.MinMemAllocMB,
-			HasConfig: cfg.JavaPath != "" || cfg.JvmArgs != "" || cfg.MaxMemAllocMB > 0 || cfg.MinMemAllocMB > 0,
-			SizeBytes: dirSize(gameDir),
-			Loader:    "vanilla",
-			MCVersion: "",
-			IconPath:  "",
-		}
-		for _, c := range mj.Components {
-			switch c.UID {
-			case "net.minecraft":
-				p.MCVersion = c.Version
-			case "net.fabricmc.fabric-loader":
-				p.Loader, p.LoaderVersion = "fabric", c.Version
-			case "net.minecraftforge":
-				p.Loader, p.LoaderVersion = "forge", c.Version
-			case "net.neoforged":
-				p.Loader, p.LoaderVersion = "neoforge", c.Version
-			case "org.quiltmc.quilt-loader":
-				p.Loader, p.LoaderVersion = "quilt", c.Version
-			}
-		}
-		if cfg.IconKey != "" {
-			if icon := findPrismIcon(dir, cfg.IconKey); icon != "" {
-				p.IconPath = icon
-			}
-		}
-		l.Packs = append(l.Packs, p)
-	}
+	l.Packs = scanMMCInstances(LauncherPrism, dir, mmcInstancesDir(dir, "prismlauncher.cfg"))
 	return l
 }
 
-// findPrismIcon шукає файл іконки за iconKey у теці icons/ даних Prism.
+// Шукає файл іконки за iconKey у теці icons/.
 func findPrismIcon(dataDir, iconKey string) string {
 	if iconKey == "" {
 		return ""

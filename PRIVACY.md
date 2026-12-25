@@ -18,6 +18,7 @@ The launcher has no ads and no usage statistics; data is not sold.
 | Playing with friends directly (P2P) | Shaurma servers | when you play over P2P | Settings → P2P connection → "Direct P2P connection by IP" |
 | Friends' access to your server | your friend, through Shaurma servers | only after you allow it | server page → "Friend access" |
 | Shaurma skins in the game | Shaurma servers (skins and profiles only) | while playing | installer option or Settings |
+| Cloud copies | your Google Drive | only after you sign in with Google, when you send or update | Settings → Storage → Cloud → Disconnect |
 | AI helpers | Groq, Google Gemini | when you press the button | Settings → AI crash analysis; others: do not press |
 | Log sharing | mclo.gs | when you press the button | do not press |
 | Private modpacks | Shaurma servers | only if you added a certificate | Settings → Access → "Unlink this device" |
@@ -52,11 +53,9 @@ once. Without a certificate this section does not appear at all.
 ## Shaurma account: friends, chat, play time
 
 - **Friends and chat:** your account ID, nickname, friend list and messages go to Shaurma servers, which deliver them to
-  your friends and keep the history so it is available on each of your computers. Messages in private chats and groups are
-  not end-to-end encrypted: the connection to the server is protected, but the Shaurma server itself can read the text.
-  This is so that your conversations are available on any of your devices and accounts in the launcher: with end-to-end
-  encryption the history is tied to one device and is lost when you sign in elsewhere. Do not send passwords or other
-  secrets in chat.
+  your friends and keep the history so it is available on each of your computers. The connection to the server is
+  protected (HTTPS), but the message text is stored on the Shaurma server: this keeps the history available on any of
+  your devices and accounts in the launcher. Do not send passwords or other secrets in chat.
 - **Cloud play time:** turned on together with the Shaurma account, so your total play time is shown on your profile on any
   computer. Only daily totals are sent (seconds and number of sessions for the last 14–80 days; older history once as
   monthly totals) and how many modpacks have play time. Modpack names, mod lists and time per modpack stay on your
@@ -117,13 +116,26 @@ Its SHA-256 is fixed to the value published in the official authlib-injector rel
 **How to turn off:** untick the skin service during installation or turn off the Shaurma skin service in Settings. Then
 nothing is attached to the game and skin previews are not loaded automatically.
 
+## Cloud copies (Google Drive)
+
+If you sign in with Google in the Cloud section, the builds, servers and world copies you choose go straight from your
+computer to your own Google Drive, not through Shaurma servers. The launcher gets your email address and access only to
+the files it created on Drive. The sign-in token is stored encrypted on your computer. Passwords and secrets from server
+settings are not uploaded. Each version stores the name of the PC and the pack it was sent from.
+**How to turn off:** Settings → Storage → Cloud → Disconnect. Copies stay on your Drive: remove them under “Everything in
+the cloud” or in Google Drive itself.
+
+A world copy also carries its description: name, icon, the pack or server it came from, game and launcher versions, the mod list
+and the computer name. It lets you recognise the world even after the pack is gone.
+
 ## AI helpers, logs, Discord
 
 - **AI helpers (translation, review, crash analysis):** the text you submit is sent to Groq or Google Gemini. Before a crash
   log is sent, the launcher removes tokens, session IDs, launch arguments, your nickname, Windows user name, computer name
   and server addresses from it.
   **How to turn off:** crash analysis — Settings → AI crash analysis. The other helpers run only when you press their button.
-- **Log sharing:** a game log goes to mclo.gs only when you press the button.
+- **Log sharing:** a game log goes to mclo.gs only when you press the button. Nicknames, UUIDs, tokens, server addresses and
+  the PC user name are removed from it first.
 - **Discord Rich Presence:** passes the modpack name to the Discord app on your computer, and Discord shows it to your
   friends. **How to turn off:** Settings → Discord Rich Presence.
 

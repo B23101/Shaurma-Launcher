@@ -29,12 +29,15 @@ func TestParseFlatpakInfo(t *testing.T) {
 	if err != nil || info.AppID != "com.shaurma.Launcher" || info.System || info.Commit != testCommit {
 		t.Fatalf("user: %+v %v", info, err)
 	}
-	want := []string{"--host", "flatpak", "install", "--user", "--noninteractive", "-y", "--reinstall", "--bundle", "/x/a.flatpak"}
-	if got := flatpakInstallArgs(info, "/x/a.flatpak"); !reflect.DeepEqual(got, want) {
+	want := []string{"flatpak", "install", "--user", "--noninteractive", "-y", "--reinstall", "--bundle", "/x/a.flatpak"}
+	if got := flatpakInstallArgs(info, "/x/a.flatpak", false); !reflect.DeepEqual(got, want) {
 		t.Fatalf("args: %v", got)
 	}
+	if got := strings.Join(flatpakInstallArgs(info, "/x/a.flatpak", true), " "); !strings.Contains(got, "--no-deps --no-related --bundle") {
+		t.Fatalf("швидке оновлення не має чіпати рантайм: %s", got)
+	}
 	sys := "[Application]\nname=com.shaurma.Launcher\n[Instance]\napp-path=/var/lib/flatpak/app/com.shaurma.Launcher/x86_64/master/abc/files\napp-commit=../../etc\n"
-	if info, _ := parseFlatpakInfo(sys); !info.System || info.Commit != "" || flatpakInstallArgs(info, "b")[3] != "--system" {
+	if info, _ := parseFlatpakInfo(sys); !info.System || info.Commit != "" || flatpakInstallArgs(info, "b", false)[2] != "--system" {
 		t.Fatalf("system: %+v", info)
 	}
 	if _, err := parseFlatpakInfo("[Application]\nname=x; rm -rf /\n"); err == nil {
@@ -86,6 +89,18 @@ func withHost(t *testing.T, h *fakeHost) {
 	prev, prevDelay := hostCommand, flatpakRetryDelay
 	hostCommand, flatpakRetryDelay = h.run, time.Millisecond
 	t.Cleanup(func() { hostCommand, flatpakRetryDelay = prev, prevDelay })
+	installThroughHostCommand(t)
+}
+
+// installThroughHostCommand спрямовує встановлення в підмінений hostCommand.
+func installThroughHostCommand(t *testing.T) {
+	t.Helper()
+	prev := hostInstall
+	hostInstall = func(ctx context.Context, _ string, args []string) error {
+		_, err := hostCommand(ctx, args...)
+		return err
+	}
+	t.Cleanup(func() { hostInstall = prev })
 }
 
 func testInfo() flatpakInfo {
@@ -100,7 +115,7 @@ func testInfo() flatpakInfo {
 func TestInstallFlatpakBundleVerifiesVersion(t *testing.T) {
 	h := &fakeHost{location: "/home/u/.local/share/flatpak/app/com.shaurma.Launcher/x86_64/stable/" + testCommit, installed: "2.9.0", newCommit: strings.Repeat("b", 64), installErrs: 1}
 	withHost(t, h)
-	info, got, err := installFlatpakBundleAs(context.Background(), testInfo(), "/d/ShaurmaLauncher.flatpak", "2.9.0", "2.8.10")
+	info, got, err := installFlatpakBundleAs(context.Background(), t.TempDir(), testInfo(), "/d/ShaurmaLauncher.flatpak", "2.9.0", "2.8.10")
 	if err != nil || got != "2.9.0" || info.System {
 		t.Fatalf("очікувалось успішне встановлення в --user: info=%+v got=%q err=%v\n%v", info, got, err, h.calls)
 	}
@@ -110,10 +125,10 @@ func TestInstallFlatpakBundleVerifiesVersion(t *testing.T) {
 }
 
 func TestInstallFlatpakBundleDetectsStaleInstall(t *testing.T) {
-	// flatpak відзвітував успіх, але розгорнута стара збірка — саме цей випадок раніше записував нову версію.
+	// flatpak відзвітував успіх, але розгорнута стара збірка: нова версія не записується.
 	h := &fakeHost{location: "/home/u/.local/share/flatpak/app/com.shaurma.Launcher/x86_64/stable/" + testCommit, installed: "2.8.10", newCommit: testCommit}
 	withHost(t, h)
-	if _, _, err := installFlatpakBundleAs(context.Background(), testInfo(), "/d/b.flatpak", "2.9.0", "2.8.10"); err == nil || !strings.Contains(err.Error(), "2.8.10") {
+	if _, _, err := installFlatpakBundleAs(context.Background(), t.TempDir(), testInfo(), "/d/b.flatpak", "2.9.0", "2.8.10"); err == nil || !strings.Contains(err.Error(), "2.8.10") {
 		t.Fatalf("очікувалась помилка про стару версію, отримано %v", err)
 	}
 }
@@ -174,6 +189,7 @@ func TestInstallFlatpakBundleFallsBackToUserWhenSystemDenied(t *testing.T) {
 	prev, prevDelay := hostCommand, flatpakRetryDelay
 	flatpakRetryDelay = time.Millisecond
 	t.Cleanup(func() { hostCommand, flatpakRetryDelay = prev, prevDelay })
+	installThroughHostCommand(t)
 	hostCommand = func(_ context.Context, args ...string) ([]byte, error) {
 		line := strings.Join(args, " ")
 		calls = append(calls, line)
@@ -200,7 +216,7 @@ func TestInstallFlatpakBundleFallsBackToUserWhenSystemDenied(t *testing.T) {
 		return nil, errors.New("unexpected: " + line)
 	}
 	info := flatpakInfo{AppID: "com.shaurma.Launcher", Commit: testCommit, AppPath: systemLoc + "/files", System: true}
-	got, ver, err := installFlatpakBundleAs(context.Background(), info, "/d/ShaurmaLauncher.flatpak", "2.9.0", "2.8.10")
+	got, ver, err := installFlatpakBundleAs(context.Background(), t.TempDir(), info, "/d/ShaurmaLauncher.flatpak", "2.9.0", "2.8.10")
 	if err != nil || ver != "2.9.0" {
 		t.Fatalf("очікувалось успішне встановлення в --user: ver=%q err=%v\n%s", ver, err, strings.Join(calls, "\n"))
 	}

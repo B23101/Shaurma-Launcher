@@ -8,6 +8,9 @@ export interface PackRules { values?: ValueRule[]; files?: FileRule[]; folders?:
 
 export interface PackRulesView { rules: PackRules; options: string[]; configs: string[]; folders: string[] }
 
+/** Правило, що діє при кожному запуску і яке гравець може вимкнути. */
+export interface LockedRule { id: string; file: string; key?: string; value?: string; mode: RuleMode; off: boolean }
+
 export const MODES: RuleMode[] = ['default', 'once', 'force', 'remove']
 export const MODE_ICON: Record<RuleMode, string> = {
   default: 'ti-hand-click', once: 'ti-bolt', force: 'ti-lock', remove: 'ti-eraser',

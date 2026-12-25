@@ -63,7 +63,7 @@ const compatEnvMarker = "SHAURMA_COMPAT_ENV"
 // hasWorkingGPU — чи є в цьому оточенні реальний GPU, доступний для рендерингу.
 var hasWorkingGPU = sync.OnceValue(detectWorkingGPU)
 
-// detectWorkingGPU — сама перевірка.
+// detectWorkingGPU перевіряє змінні середовища, WSL і пристрої рендерингу.
 func detectWorkingGPU() bool {
 	if envFlagTrue("SHAURMA_FORCE_GPU") {
 		return true

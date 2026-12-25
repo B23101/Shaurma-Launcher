@@ -215,7 +215,7 @@ function move(dir: Dir) {
   if (target) {
     if (target !== cur) playPadSound('move')
     focusEl(target)
-    // Як у Steam: верхні розділи й вкладки відкриваються самим рухом хрестика, без A.
+    // Верхні розділи й вкладки відкриваються самим рухом хрестика, без A.
     if (cur && target !== cur) {
       const c = tabContainer(target)
       if (c && c === tabContainer(cur)) target.click()

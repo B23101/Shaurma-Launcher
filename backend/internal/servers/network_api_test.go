@@ -88,7 +88,7 @@ func TestNetworkSaveGeneratesConfig(t *testing.T) {
 		t.Errorf("velocity.toml містить зламану секцію forced-defauls:\n%s", txt)
 	}
 
-	if !strings.Contains(txt, `player-info-forwarding-mode = "modern"`) || !strings.Contains(txt, `config-version = "2.7"`) {
+	if !strings.Contains(txt, `player-info-forwarding-mode = "modern"`) || !strings.Contains(txt, `config-version = "2.8"`) {
 		t.Errorf("velocity.toml не містить modern forwarding:\n%s", txt)
 	}
 	secretBytes, err := os.ReadFile(filepath.Join(proxy.Dir, "forwarding.secret"))

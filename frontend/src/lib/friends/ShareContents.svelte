@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { formatBytes } from '../ui/format'
   import { tip as launcherTip } from './tooltip'
 
@@ -32,7 +33,7 @@
 
 <div class="sc">
   {#if !st || st.loading}
-    <div class="sc-state"><i class="ti ti-loader-2 sc-spin"></i> {t('share.contents.loading')}</div>
+    <SkeletonRows count={5} height={48} icon={28} label={t('share.contents.loading')} />
   {:else if st.error}
     <div class="sc-state bad">
       <i class="ti ti-alert-triangle"></i><span>{st.error}</span>

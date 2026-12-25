@@ -181,3 +181,48 @@ func TestRoundTripReal(t *testing.T) {
 	}
 	t.Logf("перевірено файлів: %d, зіпсовано: %d", n, bad)
 }
+
+// Гравець не втрачає теку-виняток через іншу велику літеру в правилі.
+func TestCleanFoldersKeepsExceptionAnyCase(t *testing.T) {
+	dir := t.TempDir()
+	for _, rel := range []string{"config/journeymap/map.dat", "config/keep.toml", "config/pack.toml", "config/foreign.toml"} {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := Normalize(Rules{Folders: []FolderRule{
+		{Path: "config", Clean: CleanMirror},
+		{Path: "config/JourneyMap", Clean: CleanKeep},
+		{Path: "config/keep.toml", Clean: CleanKeep},
+	}})
+	removed := CleanFolders(dir, r, map[string]bool{"config/pack.toml": true})
+	if len(removed) != 1 || removed[0] != "config/foreign.toml" {
+		t.Fatalf("прибрано не те: %v", removed)
+	}
+}
+
+// Примусовий ресурспак збірки вмикається поверх, а вибір самого гравця лишається.
+func TestForcedPacksKeepPlayersOwn(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, OptionsFile)
+	if err := os.WriteFile(file, []byte("resourcePacks:[\"vanilla\",\"file/Мій.zip\"]\nlang:uk_ua\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := Rules{Values: []ValueRule{{Key: "resourcePacks", Value: `["vanilla","file/Збірка"]`, Mode: ModeForce}, {Key: "lang", Mode: "omit"}}}
+	if res := Apply(dir, r); len(res.Changed) != 1 || len(res.Errors) != 0 {
+		t.Fatalf("%+v", res)
+	}
+	data, _ := os.ReadFile(file)
+	for _, want := range []string{`resourcePacks:["vanilla","file/Мій.zip","file/Збірка"]`, `incompatibleResourcePacks:["file/Збірка"]`, "lang:uk_ua"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("немає %s:\n%s", want, data)
+		}
+	}
+	if res := Apply(dir, r); len(res.Changed) != 0 {
+		t.Errorf("повторне застосування щось змінило: %+v", res)
+	}
+}

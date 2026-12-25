@@ -4,7 +4,7 @@ export type SectionId =
   | 'general' | 'appearance' | 'notifications' | 'account'
   | 'game' | 'java' | 'defaults' | 'console'
   | 'downloads' | 'privacy' | 'aiagent'
-  | 'folders' | 'storage' | 'about'
+  | 'folders' | 'storage' | 'cloud' | 'about'
 
 export interface SectionDef {
   id: SectionId
@@ -56,6 +56,7 @@ export const navGroups: NavGroup[] = [
     sections: [
       sec('folders', 'ti-folder', 'data'),
       sec('storage', 'ti-database', 'data'),
+      sec('cloud', 'ti-cloud', 'data'),
       sec('about', 'ti-info-circle', 'data'),
     ],
   },
@@ -203,7 +204,7 @@ export const searchItems: SearchItem[] = [
   ...I('defaults', 'defaultServers', [['x:defaultServers', 'сервери за замовчуванням нові збірки servers default версії діапазон']]),
   ...I('defaults', 'mcOptions', [['x:mcOptions', 'options.txt мова звук клавіші керування fov fps sensitivity чутливість гучність']]),
   ...I('defaults', 'autopacks', [['x:autopacks', 'auto-vanilla auto-snapshot снапшот реліз автоматичні']]),
-  ...I('defaults', 'import', [['x:import', 'prism modrinth curseforge atlauncher ftb technic міграція імпорт інші лаунчери']]),
+  ...I('defaults', 'import', [['x:import', 'prism multimc gdlauncher modrinth curseforge atlauncher ftb technic міграція імпорт інші лаунчери']]),
 
   ...I('console', 'show', [
     ['showConsoleOnLaunch', 'консоль при запуску'],
@@ -232,6 +233,7 @@ export const searchItems: SearchItem[] = [
     ['maxRetries', 'повтори помилка retry'],
     ['httpTimeoutSec', 'таймаут timeout очікування'],
   ]),
+  ...I('console', 'installLog', [['x:installLog', 'журнал встановлень помилка завантаження повторити звіт підтримка install log report retry']]),
   ...I('downloads', 'mods', [
     ['allowAlphaBetaModUpdates', 'alpha beta оновлення модів'],
     ['useModrinthForBlocked', 'заблоковані моди curseforge modrinth'],
@@ -246,6 +248,15 @@ export const searchItems: SearchItem[] = [
     ['proxyPassword', 'проксі пароль password'],
   ]),
 
+  ...I('privacy', 'modSafety', [
+    ['warnUnknownFiles', 'невідомі файли моди підозрілі вірус попередження безпека unknown files warning'],
+    ['x:trustedMods', 'довірені моди теки проєктів свої моди gradle build libs trusted'],
+    ['sandboxMode', 'пісочниця sandbox ізоляція захист віруси appcontainer bubblewrap'],
+    ['sandboxNetwork', 'пісочниця інтернет мережа sandbox network'],
+    ['sandboxDownloads', 'пісочниця завантаження downloads'],
+    ['sandboxDocuments', 'пісочниця документи documents'],
+    ['sandboxFolders', 'пісочниця теки доступ folders'],
+  ]),
   ...I('privacy', 'skins', [['disableSkins', 'скіни офлайн skins'], ['disableMojangSkinFallback', 'скіни mojang']]),
   ...I('privacy', 'p2p', [['disableP2P', 'p2p lan через інтернет мережа гра з друзями']]),
   ...I('privacy', 'discord', [
@@ -273,6 +284,7 @@ export const searchItems: SearchItem[] = [
     ['x:aiPermDeleteOwn', 'видалення видаляти власні збірки агента прибрати'],
     ['x:aiPermStyle', 'оформлення назва опис колір іконка сортування закріплення папки порядок збірок стиль'],
     ['x:aiPermLaunch', 'запуск запускати зупиняти гру тест у світі world test краш'],
+    ['x:aiPermWorlds', 'зміни у світах блоки гравці параметри world edit'],
     ['x:aiPermSnapshots', 'знімки світів бекап резервна копія світ снапшот'],
     ['x:aiPermServers', 'сервери проксі velocity paper команди консоль server мережа'],
     ['x:aiPermGameControl', 'керування грою скріншот клавіші миша камера чат fps гра бот агент game control screenshot'],
@@ -294,7 +306,9 @@ export const searchItems: SearchItem[] = [
     ['x:aiPort', 'порт сервер mcp 47615 адреса'],
   ]),
 
+  ...I('cloud', 'cloud', [['x:cloud', 'хмара google диск drive cloud синхронізація відправити збірку на інший пк резервна копія']]),
   ...I('storage', 'usage', [['x:storageUsage', 'місце на диску кеш очистити розмір']]),
+  ...I('storage', 'worldCopies', [['x:worldCopies', 'копії світів бекап backup тека світ відновити']]),
   ...I('storage', 'storagePacks', [['x:storagePacks', 'встановлені збірки розмір видалити']]),
   ...I('storage', 'cleanup', [
     ['x:cleanup', 'очищення зайві версії java бібліотеки асети сироти'],

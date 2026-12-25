@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -255,7 +254,7 @@ func (a *App) AnalyzeCrash(instanceID string) model.AIDiagnosis {
 	s := a.cfg.GetSettings()
 
 	a.consoleDiagMu.Lock()
-	if at, ok := a.consoleDiagAt[instanceID]; ok && time.Since(at) < 30*time.Second {
+	if at, ok := a.consoleDiagAt[instanceID]; ok && time.Since(at) < crashDiagTTL {
 		if d, ok2 := a.consoleDiag[instanceID]; ok2 {
 			cp := d
 			a.consoleDiagMu.Unlock()
@@ -267,7 +266,7 @@ func (a *App) AnalyzeCrash(instanceID string) model.AIDiagnosis {
 	buf := a.buildConsoleBuf(instanceID)
 	var recent []model.ConsoleLine
 	if buf != nil {
-		recent = buf.Recent(400)
+		recent = buf.Recent(1500)
 	}
 
 	res := model.AIDiagnosis{
@@ -277,38 +276,28 @@ func (a *App) AnalyzeCrash(instanceID string) model.AIDiagnosis {
 		CrashReportFile: findCrashReportFile(recent),
 	}
 
-	logWindow := a.logWindowForAI(instanceID, res.CrashReportFile)
-	res.RawLogText = logWindow
-
-	if !s.ConsoleAI {
-		a.storeConsoleDiag(instanceID, res)
-		return res
+	report := readCrashReport(res.CrashReportFile)
+	texts := make([]string, len(recent))
+	for i, l := range recent {
+		texts[i] = l.Text
+	}
+	res.RawLogText = report
+	if report == "" {
+		res.RawLogText = ai.CrashWindow("", texts)
 	}
 
 	_, mcVersion, loader, loaderVersion := a.packDeepMeta(instanceID)
-	ctx := ai.CrashContext{
-		LogWindow:        logWindow,
+	a.explainCrash(&res, a.packCrashFindings(instanceID), ai.CrashContext{
+		LogWindow:        ai.CrashWindow(report, texts),
 		MCVersion:        mcVersion,
 		Loader:           loader,
 		LoaderVersion:    loaderVersion,
+		RAMMB:            res.CurrentRAMMB,
 		Mods:             a.instanceMods(instanceID),
 		AvailableActions: []string{"increase_ram", "disable_mod", "download_dependency", "repair", "none"},
-		HasCrashReport:   res.CrashReportFile != "",
+		HasCrashReport:   report != "",
 		HasErrorLines:    consoleHasErrors(recent),
-		Private:          a.aiPrivateValues(),
-	}
-
-	aiRes, aiModel, err := a.analyzeCrashFirst(context.Background(), s.Language, ctx)
-	if err != nil {
-		res.AIAvailable = false
-		res.AIError = err.Error()
-		a.storeConsoleDiag(instanceID, res)
-		return res
-	}
-	res.AIAvailable = true
-	aiRes.Model = aiModel
-	res.AIResult = &aiRes
-	res.Kind = sanitizeAIKind(aiRes.Kind)
+	})
 	a.storeConsoleDiag(instanceID, res)
 	return res
 }
@@ -338,20 +327,6 @@ func (a *App) storeConsoleDiag(instanceID string, d model.AIDiagnosis) {
 	a.consoleDiagAt[instanceID] = time.Now()
 	a.consoleDiagMu.Unlock()
 	a.emit("console:ai", model.ConsoleAIEvent{BuildID: instanceID, Diagnosis: d})
-}
-
-// logWindowForAI готує дані для Gemini за правилом «є краш → crash report, немає → останні 50 рядків консолі».
-func (a *App) logWindowForAI(instanceID, crashReportFile string) string {
-	if crashReportFile != "" {
-		if data, err := os.ReadFile(crashReportFile); err == nil && len(data) <= 1_000_000 {
-			return string(data)
-		}
-	}
-	buf := a.buildConsoleBuf(instanceID)
-	if buf == nil {
-		return ""
-	}
-	return lastNWarnError(buf.Recent(400), 50)
 }
 
 // instanceMods повертає список файлів модів (.jar) з теки mods/ збірки.
@@ -396,37 +371,6 @@ func consoleHasErrors(lines []model.ConsoleLine) bool {
 		}
 	}
 	return false
-}
-
-// lastNWarnError повертає останні до n унікальних рядків рівня WARN/ERROR.
-func lastNWarnError(lines []model.ConsoleLine, n int) string {
-	var out []string
-	seen := make(map[string]struct{})
-	for i := len(lines) - 1; i >= 0 && len(out) < n; i-- {
-		l := lines[i]
-		if l.Level != console.LevelWarn && l.Level != console.LevelError {
-			continue
-		}
-		text := strings.TrimSpace(l.Text)
-		if text == "" {
-			continue
-		}
-		key := consoleLineDedupKey(text)
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, text)
-	}
-	slices.Reverse(out)
-	return strings.Join(out, "\n")
-}
-
-var consoleTS = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\]\s*`)
-
-// consoleLineDedupKey нормалізує рядок логу для порівняння при дедупі.
-func consoleLineDedupKey(text string) string {
-	return consoleTS.ReplaceAllString(text, "")
 }
 
 // Маркери, за якими Minecraft пише у stdout/stderr шлях до crash-report файлу.
@@ -539,9 +483,9 @@ func (a *App) ApplyAIFix(instanceID string, action model.AIRecommendedAction) mo
 	}
 }
 
-// UploadConsoleLog вивантажує лог на mclo.gs.
+// UploadConsoleLog вивантажує лог на mclo.gs, прибравши ніки, токени, адреси й ім'я користувача ПК.
 func (a *App) UploadConsoleLog(text string) (string, error) {
-	body := "content=" + url.QueryEscape(text)
+	body := "content=" + url.QueryEscape(ai.ForSharing(text, a.aiPrivateValues()))
 	req, err := http.NewRequest("POST", "https://api.mclo.gs/1/log", strings.NewReader(body))
 	if err != nil {
 		return "", err

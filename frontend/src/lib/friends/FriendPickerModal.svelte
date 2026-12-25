@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { onMount } from 'svelte'
   import UiModal from '../ui/UiModal.svelte'
   import '../settings/settings.css'
@@ -130,7 +131,7 @@
       </button>
     {/each}
     {#if loading}
-      <div class="fp-state"><i class="ti ti-loader-2 spin"></i></div>
+      <SkeletonRows count={5} height={54} icon={34} />
     {:else if !loggedIn}
       <div class="fp-state">{t('friendPicker.loginNeeded')}</div>
     {:else if friends.length === 0}

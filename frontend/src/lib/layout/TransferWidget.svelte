@@ -9,12 +9,15 @@
   import Portal from '../ui/Portal.svelte'
   import '../settings/settings.css'
   import { activityState, initActivity, activityIcon, type ActivityItem } from './activityStore.svelte'
+  import { cancelCloudJob } from '../cloud/cloudStore.svelte'
   import { shareIn, shareOut, shareUi, openTransfer, friendName, errText, setOpenMod } from '../friends/shareStore.svelte'
   import { fmtEta, pctOf, inReasonText, IN_ACTIVE, IN_FINAL, REC_FINAL } from '../friends/shareMsg'
   import ShareTransferModal from '../friends/ShareTransferModal.svelte'
   import ShareOfferModal from '../friends/ShareOfferModal.svelte'
   import ShareRecoveryModal from '../friends/ShareRecoveryModal.svelte'
   import ShareContentsModal from '../friends/ShareContentsModal.svelte'
+  import UiModal from '../ui/UiModal.svelte'
+  import InstallJournal from './InstallJournal.svelte'
 
   let { onOpenMod = null }: { onOpenMod?: ((source: string, projectId: string) => void) | null } = $props()
   $effect(() => {
@@ -49,6 +52,12 @@
   })
 
   let open = $state(false)
+  let journalOpen = $state(false)
+  const openJournal = () => { journalOpen = true; open = false }
+  $effect(() => {
+    window.addEventListener('install-journal:open', openJournal)
+    return () => window.removeEventListener('install-journal:open', openJournal)
+  })
   let btn = $state<HTMLButtonElement | null>(null)
   let pop = $state<HTMLDivElement | null>(null)
   let pos = $state({ top: 0, right: 0 })
@@ -197,7 +206,8 @@
   {#if open && count > 0}
     <div bind:this={pop} class="st-menu act-pop" role="region" aria-label={t('activity.title')}
          style="top:{pos.top}px;right:{pos.right}px">
-      <div class="act-head"><span>{t('activity.title')}</span><span class="st-tag">{count}</span></div>
+      <div class="act-head"><span>{t('activity.title')}</span><span class="st-tag">{count}</span>
+        <button class="st-iconbtn act-journal" aria-label={t('ij.title')} use:launcherTip={t('ij.title')} onclick={openJournal}><i class="ti ti-history"></i></button></div>
       {#if hiddenOffer}
         {@render card({
           tone: 'offer', icon: 'ti-gift', kind: 'in', title: hiddenOffer.card.n,
@@ -246,11 +256,17 @@
           label: a.state === 'running' && a.percent >= 0 ? a.percent + '%' : undefined,
           pct: a.state === 'running' || a.state === 'paused' ? a.percent : null,
           paused: a.state === 'paused',
+          onopen: a.state === 'error' && !a.kind.startsWith('cloud-') ? openJournal : null,
+          ctl: a.kind.startsWith('cloud-') && (a.state === 'running' || a.state === 'waiting')
+            ? { icon: 'ti-x', label: t('cancel'), run: () => cancelCloudJob(a) } : null,
         })}
       {/each}
     </div>
   {/if}
 
+  {#if journalOpen}
+    <UiModal open title={t('ij.title')} icon="ti-history" size="lg" onclose={() => (journalOpen = false)}><InstallJournal /></UiModal>
+  {/if}
   <ShareRecoveryModal />
   <ShareTransferModal />
   <ShareOfferModal />
@@ -258,6 +274,7 @@
 </Portal>
 
 <style>
+  .act-journal { margin-left: auto; }
   .act-btn { display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 10px; border-radius: 12px;
     background: var(--hover); border: 1px solid var(--border); color: var(--text); cursor: pointer; font: 600 12px var(--font-ui);
     transition: border-color .15s, background .15s; flex: none; --wails-draggable: no-drag; }

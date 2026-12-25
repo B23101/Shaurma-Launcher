@@ -2,4 +2,5 @@
 
 package main
 
-func applyFlatpakAppID() {}
+// flatpakIDService потрібна лише Linux-збірці.
+type flatpakIDService struct{}

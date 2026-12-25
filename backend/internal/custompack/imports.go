@@ -1,4 +1,4 @@
-// Імпорт готового модпаку у кастомну збірку — за зразком того, як це робить Prism Launcher.
+// Імпорт готового модпаку у кастомну збірку.
 package custompack
 
 import (
@@ -11,11 +11,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"shaurma-launcher-backend/internal/atomicfile"
 	"shaurma-launcher-backend/internal/crashguard"
 	"shaurma-launcher-backend/internal/netproxy"
 	"strings"
@@ -247,7 +249,7 @@ func findZipDir(zr *zip.Reader, prefix string) bool {
 	return false
 }
 
-// embeddedIconCandidates — типові імена іконки модпаку (конвенція Modrinth/Prism).
+// embeddedIconCandidates — типові імена іконки модпаку.
 var embeddedIconCandidates = []string{"icon.png", "pack.png", "modpack.png"}
 
 // findEmbeddedIconFile шукає вбудовану іконку модпаку в архіві.
@@ -863,7 +865,7 @@ func tryModrinthBlockedFallback(ctx context.Context, sha1hex string) (*ModrinthM
 	return modrinthResolver(ctx, sha1hex)
 }
 
-// resolveBlockedMods застосовує рішення по заблокованих модах (діалог як у Prism).
+// resolveBlockedMods застосовує рішення по заблокованих модах.
 func resolveBlockedMods(ctx context.Context, handler BlockedHandlerFunc, useModrinthForBlocked bool, blocked []BlockedCFMod, tasks []importTask, report func(ImportProgress)) ([]importTask, []BlockedModInfo, error) {
 	if len(blocked) == 0 {
 		return tasks, nil, nil
@@ -1081,7 +1083,7 @@ func extractOverrides(ctx context.Context, zr *zip.Reader, prefixes []string, ga
 				continue
 			}
 		}
-		if fi, err := os.Stat(dest); err == nil && !fi.IsDir() && fi.Size() == int64(e.f.UncompressedSize64) {
+		if fi, err := os.Stat(dest); err == nil && !fi.IsDir() && fi.Size() == int64(e.f.UncompressedSize64) && fileMatchesCRC32(dest, e.f.CRC32) {
 			continue
 		}
 		if report != nil {
@@ -1103,7 +1105,7 @@ func extractOverrides(ctx context.Context, zr *zip.Reader, prefixes []string, ga
 }
 
 // UpdatePackFromSource оновлює «інтернет-збірку» новою версією модпаку з джерела.
-func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string, p Pack, archivePath string, detected *DetectedPack, newVersionID string, maxConcurrent int, blockedHandler BlockedHandlerFunc, useModrinthForBlocked bool, onProgress ImportProgressFunc) (Pack, error) {
+func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string, p Pack, archivePath string, detected *DetectedPack, newVersionID string, maxConcurrent int, blockedHandler BlockedHandlerFunc, useModrinthForBlocked bool, onProgress ImportProgressFunc) (result Pack, retErr error) {
 	id := p.ID
 	if id == "" {
 		return Pack{}, fmt.Errorf("порожній ID збірки")
@@ -1170,9 +1172,26 @@ func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string,
 	newManifestFiles := collectManifestPaths(tasks, overridesPrefixes, &zr.Reader, detected.Format)
 
 	report(ImportProgress{Stage: StageExtracting, CurrentFile: "diff"})
+	guard, err := beginUpdate(packDir, gameDir, p, append(append([]string{}, p.SourceFiles...), newManifestFiles...))
+	if err != nil {
+		report(ImportProgress{Stage: "", Done: true, Error: err})
+		return Pack{}, fmt.Errorf("не вдалося зберегти поточну версію, оновлення скасовано: %w", err)
+	}
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		if rerr := guard.restore(store); rerr != nil {
+			launchlog.Info("Sync", "[%s] відкат оновлення не завершено, повторю після перезапуску: %v", id, rerr)
+			retErr = fmt.Errorf("%w (попередню версію буде відновлено після перезапуску лаунчера)", retErr)
+			return
+		}
+		retErr = &RolledBackError{retErr}
+	}()
+
 	removed := 0
 	for _, oldPath := range p.SourceFiles {
-		if containsPath(newManifestFiles, oldPath) {
+		if containsPath(newManifestFiles, oldPath) || shsync.ValidateRelPath(oldPath) != nil {
 			continue
 		}
 		oldAbs := filepath.Join(gameDir, filepath.FromSlash(oldPath))
@@ -1222,6 +1241,8 @@ func UpdatePackFromSource(ctx context.Context, store *Store, instanceDir string,
 		report(ImportProgress{Stage: "", Done: true, Error: err})
 		return Pack{}, err
 	}
+
+	guard.commit()
 
 	report(ImportProgress{Stage: StageComplete, Done: true, SkippedPaths: skippedPaths})
 	return updated, nil
@@ -1332,13 +1353,32 @@ func extractZipEntryTo(f *zip.File, destRoot, relPath string) error {
 		return err
 	}
 	defer rc.Close()
-	out, err := os.Create(destPath)
-	if err != nil {
+	// Через тимчасовий файл: обірваний запис не псує наявний, а жорсткі посилання копії не змінюються.
+	return atomicfile.WriteVia(destPath, func(tmp string) error {
+		out, err := os.Create(tmp)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(out, io.LimitReader(rc, 2<<30))
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
 		return err
+	})
+}
+
+// fileMatchesCRC32 — чи вміст файлу збігається із записом архіву (однаковий розмір ще не означає той самий файл).
+func fileMatchesCRC32(path string, want uint32) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
 	}
-	defer out.Close()
-	_, err = io.Copy(out, io.LimitReader(rc, 2<<30))
-	return err
+	defer f.Close()
+	h := crc32.NewIEEE()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return h.Sum32() == want
 }
 
 // findExtractedIcon шукає типове ім'я іконки модпаку в розпакованому gameDir.

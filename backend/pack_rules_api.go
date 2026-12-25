@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"shaurma-launcher-backend/internal/atomicfile"
 	"shaurma-launcher-backend/internal/console"
 	"shaurma-launcher-backend/internal/packrules"
 	"shaurma-launcher-backend/internal/sync"
@@ -34,6 +37,7 @@ func (a *App) applyPackRulesBeforeLaunch(packID string, buf *console.Buffer) {
 		}
 		return
 	}
+	r = packrules.Without(r, a.packRulesOff(packID))
 	if r.Empty() {
 		return
 	}
@@ -47,6 +51,36 @@ func (a *App) applyPackRulesBeforeLaunch(packID string, buf *console.Buffer) {
 	for _, e := range res.Errors {
 		buf.AppendLevel(console.LevelWarn, "Правило збірки не застосовано: "+e)
 	}
+}
+
+func (a *App) packRulesOffPath(packID string) string {
+	return filepath.Join(packrules.Dir(a.gameDir(packID)), packrules.OffFileName)
+}
+
+func (a *App) packRulesOff(packID string) []string {
+	var off []string
+	if data, err := os.ReadFile(a.packRulesOffPath(packID)); err == nil {
+		_ = json.Unmarshal(data, &off)
+	}
+	return off
+}
+
+// GetPackLockedRules — що збірка packID повертає при кожному запуску.
+func (a *App) GetPackLockedRules(packID string) ([]packrules.Locked, error) {
+	r, err := packrules.Load(a.packRulesPath(packID))
+	if err != nil {
+		return []packrules.Locked{}, err
+	}
+	return packrules.LockedList(r, a.packRulesOff(packID)), nil
+}
+
+// SetPackLockedRules вимикає (off) або повертає правила за їхніми ID.
+func (a *App) SetPackLockedRules(packID string, ids []string, off bool) error {
+	list := slices.DeleteFunc(a.packRulesOff(packID), func(id string) bool { return slices.Contains(ids, id) })
+	if off {
+		list = append(list, ids...)
+	}
+	return atomicfile.WriteJSONAtomic(a.packRulesOffPath(packID), list)
 }
 
 // storeManifestRules зберігає правила з маніфесту Shaurma-збірки й чистить теки з правилом «прибирати зайве».
@@ -63,6 +97,8 @@ func (a *App) storeManifestRules(packID string, m *sync.PackManifest, st *sync.I
 		return
 	}
 	known, roots := st.KnownPaths()
+	maps.Copy(known, m.ListedPaths())
+	roots = append(roots, m.FullRoots()...)
 	// Чистимо лише всередині тек, повний вміст яких відомий з архівів збірки: інакше зникли б файли гравця.
 	var safe []packrules.FolderRule
 	for _, d := range r.Folders {
@@ -187,7 +223,7 @@ func listGameFiles(gameDir string) (configs, folders []string) {
 }
 
 // exportRulesFiles — що вбудувати в експорт: правила «для друзів» (діють у лаунчері Shaurma) і options.txt,
-// уже підправлений цими правилами (для інших лаунчерів). Свій options.txt автора не змінюється.
+// уже підправлений цими правилами (діє й без файлу правил). Свій options.txt автора не змінюється.
 func (a *App) exportRulesFiles(packID string) map[string][]byte {
 	r, err := packrules.Load(a.exportRulesPath(packID))
 	if err != nil || r.Empty() {

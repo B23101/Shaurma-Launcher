@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
+  import { recallCount, rememberCount } from '../ui/listMemory'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import { t } from '../i18n.svelte'
@@ -100,6 +102,7 @@
     loadError = ''
     try {
       servers = dedupeServers((await App.ListPackServers(packId)) ?? [])
+      rememberCount('servers:' + packId, servers.length)
     } catch (e) {
       loadError = String(e)
     }
@@ -430,7 +433,7 @@
 
 <div class="server-list" aria-busy={loading}>
 {#if loading}
-  <div class="srv-empty" role="status"><i class="ti ti-loader spin"></i><div>{t('loading')}</div></div>
+  <SkeletonRows count={recallCount('servers:' + packId, 3)} height={74} />
 {:else if loadError}
   <EmptyState icon="ti-alert-circle" color="var(--red)" title={loadError}>
     {#snippet actions()}<button class="btn btn-secondary" onclick={load}>{t('pack.servers.retry')}</button>{/snippet}

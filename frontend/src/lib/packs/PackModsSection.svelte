@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { fitMenu } from '../ui/dropdown'
+  import { confirmMods } from './unknownFiles.svelte'
+  import ModGroupsBar from './ModGroupsBar.svelte'
+  import { modKey as groupKey } from './modGroups'
   import { formatDate } from '../ui/format'
   import { tip as launcherTip } from '../friends/tooltip'
 
@@ -9,6 +13,8 @@
   import { App, on } from '../wails'
   import { modIcon } from './modIcon'
   import { VirtualWindow } from '../ui/virtualWindow.svelte'
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
+  import { recallCount, recallList, rememberList } from '../ui/listMemory'
   import { toast, confirmDialog } from '../ui/toast.svelte'
   import ModMigrationDialog from './ModMigrationDialog.svelte'
   import PackCompareDialog from './PackCompareDialog.svelte'
@@ -17,12 +23,12 @@
   import ModDependencyDialog from './ModDependencyDialog.svelte'
   import { isServerModTarget, isPluginModTarget, withMigrationTargets } from './modTarget'
   import SelectField from '../ui/SelectField.svelte'
-  import { tip } from '../friends/tooltip'
   import modrinthIcon from '../../assets/images/Modrinth_icon.png'
   import curseforgeIcon from '../../assets/images/curseforge_icon.png'
-  import type { ModEntry, ModVersionOption, ModBackupEntry, SuggestedMod, TempModInfo, MigrationPack } from '../types'
+  import type { ModEntry, ModGroup, ModVersionOption, ModBackupEntry, SuggestedMod, TempModInfo, MigrationPack } from '../types'
   import type { PackPickerItem, PackRow, PackFolderRow } from './PackPicker.svelte'
   import SearchField from '../ui/SearchField.svelte'
+  import { fileDrop } from '../ui/fileDrop'
 
   let {
     packId,
@@ -32,7 +38,7 @@
     iconUrl = '',
     icon = '',
     color = '',
-    onSearchMods = null as null | (() => void),
+    onSearchMods = null as null | ((text?: string) => void),
     onOpenModPage = null as null | ((source: string, projectId: string) => void),
     dupFocusSignal = 0,
     running = false,
@@ -50,7 +56,7 @@
     iconUrl?: string
     icon?: string
     color?: string
-    onSearchMods?: null | (() => void)
+    onSearchMods?: null | ((text?: string) => void)
     onOpenModPage?: null | ((source: string, projectId: string) => void)
     dupFocusSignal?: number
     running?: boolean
@@ -73,6 +79,8 @@
 
   const isServer = $derived(isServerModTarget(packId))
   const isPlugins = $derived(isPluginModTarget(packId))
+  // Проксі Velocity не має версії гри, але плагіни в нього оновлюються так само.
+  const canCheckUpdates = $derived(!!loader && (!!mcVersion || loader === 'velocity'))
 
   let mods = $state.raw<ModEntry[]>([])
   let tempMods = $state<Record<string, TempModInfo>>({})
@@ -94,6 +102,7 @@
   }
 
   let scanning = $state(true)
+  let expected = $state(5) // рядків, поки список читається
   let err = $state('')
   let search = $state('')
   let filter = $state<'all' | 'updates' | 'enabled' | 'disabled'>('all')
@@ -132,6 +141,24 @@
   let selected = $state<Set<string>>(new Set())
   const selectMode = $derived(selected.size > 0)
   let bulkWorking = $state(false)
+
+  let modGroups = $state<ModGroup[]>([])
+  let activeGroup = $state('')
+  let groupsBar = $state<ReturnType<typeof ModGroupsBar> | undefined>()
+  const groupOf = $derived(new Map(modGroups.flatMap((g) => g.mods.map((k) => [k, g] as const))))
+  async function toggleGroup(files: string[], enable: boolean) {
+    const touched = mods.filter((m) => files.includes(m.fileName) && m.enabled !== enable)
+    if (bulkWorking || touched.length === 0 || !guardNotRunning(touched)) return
+    bulkWorking = true
+    try {
+      for (const m of touched) await App.ToggleMod(packId, m.fileName, enable)
+    } catch (e: any) {
+      toast(t('error.withMessage', { message: e }), 'error')
+    } finally {
+      bulkWorking = false
+      await loadMods()
+    }
+  }
 
   function toggleSelect(fileName: string, e?: Event) {
     e?.stopPropagation()
@@ -195,11 +222,25 @@
   }
 
   let menuFor = $state('')
+  let groupPickOpen = $state(false)
   function toggleRowMenu(fileName: string, e?: Event) {
     e?.stopPropagation()
     menuFor = menuFor === fileName ? '' : fileName
+    groupPickOpen = false
   }
   function closeRowMenu() { menuFor = '' }
+
+  // Меню «Ще» з рідше потрібними інструментами.
+  let toolsOpen = $state(false)
+  let toolsEl = $state<HTMLElement | null>(null)
+  $effect(() => {
+    if (!toolsOpen) return
+    const away = (e: PointerEvent) => { if (!toolsEl?.contains(e.target as Node)) toolsOpen = false }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); toolsOpen = false } }
+    window.addEventListener('pointerdown', away, true)
+    window.addEventListener('keydown', esc, true)
+    return () => { window.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', esc, true) }
+  })
 
   // Клік по іконці/назві мода → сторінка мода в Браузері контенту. Якщо фонова перевірка ще не знайшла проєкт — шукаємо його зараз (як «Отримати посилання»).
   let openingPage = $state('')
@@ -218,7 +259,7 @@
     try {
       const ref = await App.GetModProjectRef(packId, m.fileName, mcVersion, loader)
       if (ref?.projectId && ref.source) onOpenModPage(ref.source, ref.projectId)
-      else toast(t('mods.pageNotFound'), 'info')
+      else toast(t('mods.pageNotFound'), 'info', 7000, onSearchMods ? { label: t('mods.findByName'), onClick: () => onSearchMods?.(m.name) } : undefined)
     } catch (e: any) {
       toast(t('error.withMessage', { message: e }), 'error')
     } finally {
@@ -231,7 +272,6 @@
   }
 
   let importing = $state(false)
-  let dragOver = $state(false)
 
   // Новий jar запущений сервер не підхопить до рестарту — на сервер додавати можна завжди; у збірки гра тримає теку модів.
   async function pickAndImportFiles() {
@@ -250,6 +290,7 @@
     if (!isServer && !guardNotRunning()) return
     importing = true
     try {
+      if (!(await confirmMods(paths))) return
       const res = await App.ImportModFiles(packId, paths)
       const imported = res?.imported ?? []
       const skipped = res?.skipped ?? []
@@ -265,19 +306,19 @@
     }
   }
 
-  function onModsDrop(e: DragEvent) {
-    e.preventDefault()
-    dragOver = false
-    const files = [...(e.dataTransfer?.files ?? [])] as any[]
-    const paths = files.map(f => f.path).filter((p): p is string => !!p && p.toLowerCase().endsWith('.jar'))
-    if (paths.length > 0) importFiles(paths)
+  function onModsDrop(paths: string[]) {
+    const jars = paths.filter((p) => p.toLowerCase().endsWith('.jar'))
+    if (jars.length > 0) importFiles(jars)
+    else toast(t('mods.dropOnlyJar'), 'info')
   }
 
   const updatesCount = $derived(mods.filter(m => m.hasUpdate).length)
   const disabledCount = $derived(mods.filter(m => !m.enabled).length)
   const incompatibleCount = $derived(mods.filter(m => m.incompatible).length)
 
-  let dupExpanded = $state(true)
+  // Дублікати й потрібні моди відкриває сам гравець: самі вони з'являються лише кнопкою в рядку стану й нічого не зсувають.
+  let notice = $state<'' | 'dups' | 'missing'>('')
+  const toggleNotice = (what: 'dups' | 'missing') => { notice = notice === what ? '' : what }
   const dupGroups = $derived.by(() => {
     const byId = new Map<string, ModEntry[]>()
     for (const m of mods) {
@@ -308,12 +349,8 @@
   })
   const filteredDupCount = $derived(filteredDupGroups.reduce((n, g) => n + g.length, 0))
   $effect(() => {
-    if (dupSearch.trim()) dupExpanded = true
-  })
-
-  $effect(() => {
     if (dupFocusSignal <= 0) return
-    dupExpanded = true
+    notice = 'dups'
     dupSearch = ''
     setTimeout(() => {
       const el = document.querySelector('.dup-widget') as HTMLElement | null
@@ -393,7 +430,7 @@
     return d
   }
 
-  // Замість `mods = list` (усі рядки нові об'єкти → перемальовується весь список) повторно використовуємо старі об'єкти для модів, що.
+  // Чи однакові два записи мода: незмінені рядки списку не перемальовуються.
   function sameMod(a: ModEntry, b: ModEntry): boolean {
     const ka = Object.keys(a) as (keyof ModEntry)[]
     if (ka.length !== Object.keys(b).length) return false
@@ -423,6 +460,13 @@
     }
   })
 
+  // Порядок рядків після першого показу міняє лише гравець: відповіді каталогів не пересувають їх під курсором.
+  let heldOrder = $state.raw<Map<string, number> | null>(null)
+  const orderKeys = (m: ModEntry) => (m.id ? ['id:' + m.id, m.fileName] : [m.fileName])
+  function heldAt(m: ModEntry): number {
+    // Оновлений мод має нову назву файлу, тож його місце шукаємо ще й за id; щойно доданий стає першим.
+    return heldOrder!.get(m.fileName) ?? (m.id ? heldOrder!.get('id:' + m.id) : undefined) ?? -1
+  }
   const visibleMods = $derived.by(() => {
     let list = mods
     if (search.trim()) {
@@ -438,7 +482,10 @@
       case 'enabled': list = list.filter(m => m.enabled); break
       case 'disabled': list = list.filter(m => !m.enabled); break
     }
+    if (activeGroup === '-') list = list.filter(m => !groupOf.has(groupKey(m)))
+    else if (activeGroup) list = list.filter(m => groupOf.get(groupKey(m))?.id === activeGroup)
     const arr = [...list]
+    if (heldOrder) return arr.sort((a, b) => heldAt(a) - heldAt(b))
     if (sort === 'name') arr.sort((a, b) => a.name.localeCompare(b.name))
     else if (sort === 'update') arr.sort((a, b) => Number(b.hasUpdate) - Number(a.hasUpdate) || a.name.localeCompare(b.name))
     else arr.sort((a, b) => stableDate(b).localeCompare(stableDate(a)))
@@ -454,7 +501,20 @@
     vw.attach(el)
     return () => vw.detach()
   })
-  $effect(() => { vw.setTotal(visibleMods.length) })
+  $effect(() => { vw.setKeys(visibleMods.map((m) => m.fileName)) })
+  $effect(() => {
+    void sort; void search; void filter; void activeGroup; void packId // новий порядок просить сам гравець
+    const ready = mods.length > 0
+    // «Спершу оновлення» має сенс лише тоді, коли перевірка закінчилась.
+    if (sort === 'update') void updateChecking
+    untrack(() => {
+      heldOrder = null
+      if (!ready) return
+      const order = new Map<string, number>()
+      visibleMods.forEach((m, i) => { for (const k of orderKeys(m)) if (!order.has(k)) order.set(k, i) })
+      heldOrder = order
+    })
+  })
   const virtual = $derived(vw.active)
   const renderedMods = $derived(virtual ? visibleMods.slice(vw.start, vw.end) : visibleMods)
 
@@ -509,7 +569,7 @@
     const forThisPack = scanId === packId
     if (forThisPack) { if (mods.length === 0) scanning = true; err = '' }
     try {
-      const raw = mcVersion && loader
+      const raw = canCheckUpdates
         ? await App.ScanModsWithCachedUpdates(scanId, mcVersion, loader)
         : await App.ScanModsFull(scanId)
       const list = raw ?? []
@@ -575,7 +635,7 @@
   })
 
   async function checkUpdates(force = false, scanId = packId) {
-    if (!mcVersion || !loader || updateChecking) return
+    if (!canCheckUpdates || updateChecking) return
     if (!force && haveCheckedOnce) return
     if (mods.length === 0) {
       haveCheckedOnce = true
@@ -607,16 +667,24 @@
   })
 
   let lastCyclePack = ''
+  $effect(() => { if (mods.length || !scanning) rememberList('mods:' + lastCyclePack, mods) })
   function startScanCycle(id: string) {
     currentScanId = id
     const samePack = id === lastCyclePack
     lastCyclePack = id
     if (!samePack) {
-      mods = []
+      const known = recallList<ModEntry>('mods:' + id)
+      mods = known ?? []
+      if (!known) {
+        expected = recallCount('mods:' + id)
+        App.CountContent(id, 'mods').then((n) => { if (currentScanId === id) expected = n }).catch(() => {})
+      }
       dateMemo.clear()
       animateRows = true
       clearTimeout(animateTimer); animateTimer = undefined
       dismissedSuggestIds = new Set()
+      suggestedMods = []
+      notice = ''
     }
     haveCheckedOnce = false
     tempMods = {}
@@ -624,7 +692,7 @@
     loadMods(id).then(list => {
       if (currentScanId !== id) return
       const allKnown = list.length === 0 || list.every(m => m.status === 'done')
-      if (mcVersion && loader && !allKnown) checkUpdates(true, id)
+      if (canCheckUpdates && !allKnown) checkUpdates(true, id)
       verifyIncompatible(id)
     })
     loadSuggestedMods(id)
@@ -684,7 +752,7 @@
       const prevFiles = new Set(mods.map(m => m.fileName))
       const list = await loadMods()
       const added = list.filter(m => !prevFiles.has(m.fileName))
-      if (added.length > 0 && mcVersion && loader) {
+      if (added.length > 0 && canCheckUpdates) {
         checkUpdates(true)
       }
     })
@@ -765,6 +833,13 @@
     } finally {
       updateOneRunning = false
     }
+  }
+
+  async function inheritedAction(m: ModEntry) {
+    try {
+      await App.SetInheritedMod(packId, m.fileName, 'mine')
+      await loadMods()
+    } catch (e: any) { toast(String(e?.message ?? e), 'error', 6000) }
   }
 
   async function deleteMod(m: ModEntry) {
@@ -1003,32 +1078,40 @@
       />
     </div>
     <div class="mt-group mt-group-actions">
-      <div class="tool-cluster" role="toolbar" aria-label={t('mods.tools')}>
-        <button onclick={() => loadMods()} use:tip={t('mods.refresh')} aria-label={t('mods.refresh')}><i class="ti ti-refresh"></i></button>
-        <button onclick={openModsFolder} use:tip={t('mods.openFolder')} aria-label={t('mods.openFolder')}><i class="ti ti-folder"></i></button>
-        <span class="tc-sep"></span>
-        <button onclick={() => sourcesOpen = true} use:tip={t('modsrc.title')} aria-label={t('modsrc.title')}><i class="ti ti-link"></i></button>
-        {#if !isPlugins}
-          <button onclick={() => graphOpen = true} use:tip={t('modgraph.title')} aria-label={t('modgraph.title')}><i class="ti ti-hierarchy-3"></i></button>
-        {/if}
-        <button onclick={openBackups} use:tip={t('mods.backups')} aria-label={t('mods.backups')}><i class="ti ti-archive"></i></button>
-        <button onclick={() => migrateOpen = true} use:tip={t('mods.migrate')} aria-label={t('mods.migrate')}><i class="ti ti-arrows-right-left"></i></button>
-        {#if isServer && !isPlugins}
-          <button onclick={() => portOpen = true} use:tip={t('mods.port.title')} aria-label={t('mods.port.title')}><i class="ti ti-server-bolt"></i></button>
-        {/if}
-        {#if comparePicker.items.length > 0}
-          <button onclick={() => compareOpen = true} use:tip={t('mods.compare')} aria-label={t('mods.compare')}><i class="ti ti-git-compare"></i></button>
-        {/if}
-        <button onclick={() => { exportSelectedFiles = [...selected]; exportOpen = true }} use:tip={t('mods.export.title')} aria-label={t('mods.export.title')}><i class="ti ti-list-details"></i></button>
-      </div>
       {#if onSearchMods}
-        <button class="btn btn-ghost btn-sm" onclick={onSearchMods} use:launcherTip={t('mods.searchOnline')}>
+        <button class="btn btn-ghost btn-sm" onclick={() => onSearchMods?.()} use:launcherTip={t('mods.searchOnline')}>
           <i class="ti ti-world-search"></i> {t('mods.searchOnline')}
         </button>
       {/if}
       <button class="btn btn-ghost btn-sm" onclick={pickAndImportFiles} disabled={importing} use:launcherTip={t('mods.addMod')}>
         {#if importing}<i class="ti ti-loader spin"></i>{:else}<i class="ti ti-file-plus"></i>{/if} {t('mods.addMod')}
       </button>
+      <span class="mt-spacer"></span>
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="row-menu-wrap" bind:this={toolsEl} onclick={(e) => { if ((e.target as Element).closest('.row-menu button')) toolsOpen = false }}>
+        <button class="btn btn-ghost btn-sm" aria-haspopup="true" aria-expanded={toolsOpen} onclick={() => (toolsOpen = !toolsOpen)}>
+          <i class="ti ti-tools"></i> {t('mods.tools')} <i class="ti ti-chevron-{toolsOpen ? 'up' : 'down'}"></i>
+        </button>
+        {#if toolsOpen}
+          <div use:fitMenu class="row-menu tools-menu">
+            <button onclick={() => loadMods()}><i class="ti ti-refresh"></i> {t('mods.rescan')}</button>
+            <button onclick={openModsFolder}><i class="ti ti-folder"></i> {t('mods.openFolder')}</button>
+            <button onclick={() => sourcesOpen = true}><i class="ti ti-link"></i> {t('modsrc.title')}</button>
+            {#if !isPlugins}
+              <button onclick={() => graphOpen = true}><i class="ti ti-hierarchy-3"></i> {t('modgraph.title')}</button>
+            {/if}
+            <button onclick={openBackups}><i class="ti ti-archive"></i> {t('mods.backups')}</button>
+            <button onclick={() => migrateOpen = true}><i class="ti ti-arrows-right-left"></i> {t('mods.migrate')}</button>
+            {#if isServer && !isPlugins}
+              <button onclick={() => portOpen = true}><i class="ti ti-server-bolt"></i> {t('mods.port.title')}</button>
+            {/if}
+            {#if comparePicker.items.length > 0}
+              <button onclick={() => compareOpen = true}><i class="ti ti-git-compare"></i> {t('mods.compare')}</button>
+            {/if}
+            <button onclick={() => { exportSelectedFiles = [...selected]; exportOpen = true }}><i class="ti ti-list-details"></i> {t('mods.export.title')}</button>
+          </div>
+        {/if}
+      </div>
       <button class="btn btn-primary btn-sm" onclick={() => updateAllOpen = true}
               disabled={updatesCount === 0 || updateChecking || updateAllRunning}
               use:launcherTip={t('mods.updateAll')}>
@@ -1045,6 +1128,17 @@
       <span class="ms-item">{isPlugins ? t('servers.content.countPlugins', { n: mods.length }) : t('mods.count', { n: mods.length })}</span>
       {#if updatesCount > 0}<span class="ms-item acc"><i class="ti ti-arrow-up"></i> {t('mods.withUpdates', { n: updatesCount })}</span>{/if}
       {#if disabledCount > 0}<span class="ms-item dim">{t('mods.disabledCount', { n: disabledCount })}</span>{/if}
+      {#if dupGroups.length > 0}
+        <button type="button" class="ms-chip err" aria-expanded={notice === 'dups'} onclick={() => toggleNotice('dups')}
+          use:launcherTip={t('mods.dupGroupsExtra', { n: dupGroupExtra })}>
+          <i class="ti ti-copy"></i> {t('mods.dupGroupsTitle', { n: dupGroups.length, m: dupGroupCount })} <i class="ti {notice === 'dups' ? 'ti-chevron-up' : 'ti-chevron-down'}"></i>
+        </button>
+      {/if}
+      {#if visibleSuggestedMods.length > 0}
+        <button type="button" class="ms-chip" aria-expanded={notice === 'missing'} onclick={() => toggleNotice('missing')}>
+          <i class="ti ti-sparkles"></i> {t('mods.suggested.title')}: {visibleSuggestedMods.length} <i class="ti {notice === 'missing' ? 'ti-chevron-up' : 'ti-chevron-down'}"></i>
+        </button>
+      {/if}
       {#if incompatibleCount > 0}<span class="ms-item err"><i class="ti ti-alert-triangle"></i> {t('mods.incompatibleCount', { n: incompatibleCount })}</span>{/if}
     {/if}
     {#if updateChecking}
@@ -1054,13 +1148,14 @@
   </div>
 
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="mods-dropzone" class:drag={dragOver}
-       ondragover={(e: DragEvent) => { e.preventDefault(); dragOver = true }}
-       ondragleave={() => dragOver = false}
-       ondrop={onModsDrop}
+  <div class="mods-dropzone" use:fileDrop={{ onfiles: onModsDrop }}
        onclick={closeRowMenu}>
+    {#if scanning || mods.length > 0}
+      <ModGroupsBar bind:this={groupsBar} {packId} {mods} bind:groups={modGroups} bind:active={activeGroup} {selected}
+                    onAssigned={clearSelection} onToggle={toggleGroup} busy={bulkWorking} />
+    {/if}
     {#if scanning && mods.length === 0}
-      <div class="mods-empty"><i class="ti ti-loader spin"></i> {t('mods.scanning')}</div>
+      <SkeletonRows count={expected} label={t('mods.scanning')} />
     {:else if mods.length === 0}
       <EmptyState icon="ti-box" title={t('mods.emptyFolderTitle')} hint={t('mods.emptyFolderHint')}>
         {#snippet actions()}
@@ -1069,22 +1164,14 @@
           </button>
           <button class="btn btn-ghost" onclick={openModsFolder}><i class="ti ti-folder"></i> {t('mods.openFolder')}</button>
           {#if onSearchMods}
-            <button class="btn btn-ghost" onclick={onSearchMods}><i class="ti ti-world-search"></i> {t('mods.searchOnline')}</button>
+            <button class="btn btn-ghost" onclick={() => onSearchMods?.()}><i class="ti ti-world-search"></i> {t('mods.searchOnline')}</button>
           {/if}
         {/snippet}
         {#snippet footnote()}<i class="ti ti-download"></i> {t('mods.emptyDropHint')}{/snippet}
       </EmptyState>
     {:else}
-      {#if dupGroups.length > 0}
-        <div class="dup-widget" class:expanded={dupExpanded}>
-          <div class="dup-widget-head" onclick={() => dupExpanded = !dupExpanded} role="button" tabindex="0"
-               onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dupExpanded = !dupExpanded } }}>
-            <div class="dup-widget-ic"><i class="ti ti-copy"></i></div>
-            <span class="dup-widget-title">{t('mods.dupGroupsTitle', { n: dupGroups.length, m: dupGroupCount })}</span>
-            <span class="dup-widget-sub">{t('mods.dupGroupsExtra', { n: dupGroupExtra })}</span>
-            <span class="dup-widget-chev"><i class="ti ti-chevron-down"></i></span>
-          </div>
-          {#if dupExpanded}
+      {#if notice === 'dups' && dupGroups.length > 0}
+        <div class="dup-widget">
             <div class="dup-search">
               <i class="ti ti-search"></i>
               <input value={dupSearch} placeholder={t('mods.dupSearch')}
@@ -1142,16 +1229,11 @@
               {/each}
             </div>
             {/if}
-          {/if}
         </div>
       {/if}
 
-      {#if visibleSuggestedMods.length > 0}
+      {#if notice === 'missing' && visibleSuggestedMods.length > 0}
         <div class="suggest-mods">
-          <div class="suggest-mods-head">
-            <i class="ti ti-sparkles"></i>
-            <span>{t('mods.suggested.title')}</span>
-          </div>
           <div class="suggest-mods-list">
             {#each visibleSuggestedMods as s (s.depId)}
               <div class="suggest-mod-card rise-in">
@@ -1189,9 +1271,10 @@
           {t('mods.noMatches')}
         </div>
       {:else}
-      <div class="mods-list" bind:this={listEl} style={vw.style}>
+      <div class="mods-list" class:virt={virtual} bind:this={listEl} style={vw.style}>
         {#each renderedMods as m, i (m.fileName)}
-          <div class="mod-row" class:rise-in={!virtual && animateRows} class:disabled={!m.enabled} class:upd={m.hasUpdate} class:dup={m.isDuplicate}
+          {@const tint = groupOf.get(groupKey(m))}
+          <div class="mod-row" class:grouped={!!tint} style:--gc={tint ? tint.color || 'var(--orange)' : null} class:rise-in={!virtual && animateRows} class:disabled={!m.enabled} class:upd={m.hasUpdate} class:dup={m.isDuplicate}
                class:incompat={m.incompatible} class:selected={selected.has(m.fileName)} class:menu-open={menuFor === m.fileName}
                style={virtual ? '' : `animation-delay:${Math.min(i,14)*24}ms`}>
             <button type="button" role="checkbox" aria-checked={selected.has(m.fileName)}
@@ -1232,11 +1315,22 @@
                 {:else}
                   <span use:launcherTip={m.description || m.name}>{m.name}</span>
                 {/if}
+                {#if m.inheritedFrom}
+                  <span class="src-badge" use:launcherTip={t('multi.modLockedHint')}>
+                    <i class="ti ti-lock"></i> {t('multi.from', { name: m.inheritedFrom })}
+                  </span>
+                  <button type="button" class="icon-btn" aria-label={t('multi.modMine')} use:launcherTip={t('multi.modMine')}
+                          onclick={() => inheritedAction(m)}><i class="ti ti-lock-open"></i></button>
+                {/if}
                 {#if m.sourceKind}
                   <span class="src-badge" class:gone={m.sourceMissing}
                         use:launcherTip={m.sourceMissing ? t('modsrc.sourceGone') : m.sourcePath}>
                     <i class="ti ti-link"></i> {m.sourceKind === 'folder' ? t('modsrc.fromFolder') : t('modsrc.fromFile')}
                   </span>
+                {/if}
+                {#if !activeGroup && groupOf.get(groupKey(m))}
+                  {@const g = groupOf.get(groupKey(m))!}
+                  <span class="mod-group" style="--gc:{g.color || 'var(--orange)'}">{g.name}</span>
                 {/if}
                 {#if m.status === 'checking'}
                   <i class="ti ti-loader spin mod-checking" use:launcherTip={t('mods.checkingOne')}></i>
@@ -1295,7 +1389,7 @@
                    onclick={() => toggleMod(m)}
                    onkeydown={(e: any) => { if (e.key === 'Enter' || e.key === ' ') toggleMod(m) }}
                    use:launcherTip={m.enabled ? t('mods.disable') : t('mods.enable')}></div>
-              <button aria-label={t('mods.changeVersion')} class="icon-btn" onclick={() => openVersion(m)} disabled={!!m.sourceKind} use:launcherTip={t('mods.changeVersion')}>
+              <button aria-label={t('mods.changeVersion')} class="icon-btn" onclick={() => openVersion(m)} disabled={!!m.sourceKind || !!m.inheritedFrom} use:launcherTip={t(m.inheritedFrom ? 'multi.modLockedHint' : 'mods.changeVersion')}>
                 <i class="ti ti-versions"></i>
               </button>
               <button class="icon-btn del" onclick={() => deleteMod(m)} disabled={deleting === m.fileName || m.sourceKind === 'folder'} use:launcherTip={m.sourceKind === 'file' ? t('modsrc.detach') : t('mods.delete')}>
@@ -1307,13 +1401,37 @@
                 </button>
                 {#if menuFor === m.fileName}
                   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-                  <div class="row-menu" onclick={(e: any) => e.stopPropagation()}>
+                  <div use:fitMenu class="row-menu" onclick={(e: any) => e.stopPropagation()}>
                     <button onclick={() => { closeRowMenu(); revealMod(m.fileName) }}>
                       <i class="ti ti-folder"></i> {t('mods.revealInFolder')}
                     </button>
                     <button onclick={() => { closeRowMenu(); copyModLink(m) }} disabled={copyingLink === m.fileName}>
                       {#if copyingLink === m.fileName}<i class="ti ti-loader spin"></i>{:else}<i class="ti ti-link"></i>{/if} {t('mods.copyLink')}
                     </button>
+                    <button aria-expanded={groupPickOpen} onclick={() => (groupPickOpen = !groupPickOpen)}>
+                      <i class="ti ti-tags"></i> {t('mg.addTo')}
+                      <i class="ti ti-chevron-{groupPickOpen ? 'up' : 'down'} rm-end"></i>
+                    </button>
+                    {#if groupPickOpen}
+                      {@const cur = groupOf.get(groupKey(m))}
+                      <div class="rm-groups">
+                        {#each modGroups as g (g.id)}
+                          <button aria-pressed={cur?.id === g.id} onclick={() => { closeRowMenu(); void groupsBar?.assign(g.id, [groupKey(m)]) }}>
+                            <span class="rm-dot" style="background:{g.color || 'var(--orange)'}"></span>
+                            <span class="rm-name">{g.name}</span>
+                            {#if cur?.id === g.id}<i class="ti ti-check rm-end"></i>{/if}
+                          </button>
+                        {/each}
+                        {#if cur}
+                          <button onclick={() => { closeRowMenu(); void groupsBar?.assign('-', [groupKey(m)]) }}>
+                            <i class="ti ti-x"></i> {t('mg.none')}
+                          </button>
+                        {/if}
+                        <button onclick={() => { closeRowMenu(); groupsBar?.createWith([groupKey(m)]) }}>
+                          <i class="ti ti-plus"></i> {t('mg.new')}
+                        </button>
+                      </div>
+                    {/if}
                     {#if tempModFor(m.fileName)}
                       <button onclick={() => { closeRowMenu(); openTempModDialog(m) }}>
                         <i class="ti ti-clock-edit"></i> {t('mods.temp.editMenu')}
@@ -1356,6 +1474,9 @@
       <button class="btn btn-ghost btn-sm" onclick={() => bulkEnable(false)} disabled={bulkWorking}>
         <i class="ti ti-power"></i> {t('mods.disable')}
       </button>
+      <SelectField value="" minWidth="130px" ariaLabel={t('mg.move')}
+        options={[{ value: '', label: t('mg.move') }, ...modGroups.map((g) => ({ value: g.id, label: g.name })), { value: '-', label: t('mg.none') }, { value: '+', label: t('mg.new') }]}
+        onchange={(v: string) => { if (v === '+') groupsBar?.createFromSelection(); else if (v) void groupsBar?.assign(v) }} />
       <button class="btn btn-ghost btn-sm" onclick={selectAllVisible} disabled={bulkWorking} use:launcherTip={t('mods.selectAllVisible')}>
         <i class="ti ti-square-check"></i> {t('mods.selectAllVisible')}
       </button>
@@ -1398,7 +1519,7 @@
   <UiModal open title={t('mods.versionTitle', { name: vm.name })} icon="ti-versions" color="var(--orange)" width="720px" onclose={() => { if (!installingVersion) versionMod = null }} locked={installingVersion} bodyClass="ver-modal-body">
       <div class="ver-modal-inner">
         {#if versionLoading}
-          <div class="mods-empty"><i class="ti ti-loader spin"></i> {t('mods.loadingVersions')}</div>
+          <SkeletonRows count={6} height={56} icon={0} label={t('mods.loadingVersions')} />
         {:else if versionOpts.length === 0}
           <div class="mods-empty"><i class="ti ti-puzzle"></i> {t('mods.noVersions')}</div>
         {:else}
@@ -1697,8 +1818,9 @@
 <style>
   .mods { display: flex; flex-direction: column; gap: 12px; }
 
+  /* Завжди два рядки: пошук із фільтрами й кнопки. Висота не залежить від того, що вже завантажилось. */
   .mods-toolbar {
-    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px;
+    display: flex; flex-direction: column; gap: 8px;
     position: sticky; top: var(--mt-top, 0px); z-index: 18;
     margin: -4px -4px 8px; padding: 8px 4px 10px;
     background: linear-gradient(180deg,
@@ -1708,17 +1830,27 @@
     border-radius: 0 0 var(--r-lg) var(--r-lg);
   }
   .mt-group { display: flex; align-items: center; gap: 8px; }
-  .mt-group-main { flex: 1 1 360px; min-width: 0; }
-  .mt-group-actions { flex: 0 1 auto; margin-left: auto; justify-content: flex-end; flex-wrap: wrap; }
+  .mt-group-main { min-width: 0; }
+  .mt-group-actions { flex-wrap: wrap; }
   .mt-group-actions .btn { height: 36px; white-space: nowrap; }
+  .mt-group-actions .btn:has(.upd-badge) { overflow: visible; }
   .mt-spacer { flex: 1; }
+  .row-menu.tools-menu { min-width: 270px; }
+  .tools-menu i { font-size: 16px; color: var(--text-mute); }
+  /* Лежить на куті кнопки й не міняє її ширини: сусідні кнопки не зсуваються, коли знайдено оновлення. */
   .upd-badge {
+    position: absolute; top: -7px; right: -5px; box-sizing: border-box;
     display: inline-flex; align-items: center; justify-content: center;
-    min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
-    background: rgba(255,255,255,.22); font-size: var(--fs-min); font-weight: 800; margin-left: 2px;
+    min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; border: 2px solid var(--orange);
+    background: var(--bg-card); color: var(--orange); font-size: var(--fs-min); font-weight: 800;
   }
 
-  .mods-status { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-mute); min-height: 16px; }
+  .mods-status { display: flex; align-items: center; gap: 12px; height: 28px; overflow-x: auto; scrollbar-width: none; white-space: nowrap; font-size: 11.5px; color: var(--text-mute); }
+  .mods-status > * { flex: none; }
+  .ms-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 1px solid rgba(var(--orange-rgb), .35); border-radius: 8px; background: rgba(var(--orange-rgb), .1); color: var(--orange); font: 700 11.5px var(--font-ui); cursor: pointer; }
+  .ms-chip:hover { background: rgba(var(--orange-rgb), .18); }
+  .ms-chip.err { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, transparent); background: color-mix(in srgb, var(--red) 10%, transparent); }
+  .ms-chip.err:hover { background: color-mix(in srgb, var(--red) 18%, transparent); }
 
   .dup-widget {
     margin: 6px 0 12px; border: 1px solid rgba(239,68,68,.35); border-radius: var(--r-lg);
@@ -1726,22 +1858,8 @@
     overflow: hidden;
     box-shadow: 0 4px 18px -8px rgba(239,68,68,.25);
   }
-  .dup-widget-head {
-    display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer;
-    user-select: none; transition: background .18s;
-  }
-  .dup-widget-head:hover { background: rgba(239,68,68,.07); }
-  .dup-widget-ic {
-    width: 30px; height: 30px; min-width: 30px; border-radius: 8px;
-    background: rgba(239,68,68,.14); display: flex; align-items: center; justify-content: center;
-  }
-  .dup-widget-ic .ti-copy { color: #ef4444; font-size: 15px; }
-  .dup-widget-title { font-size: 12.5px; font-weight: 800; color: #ef4444; }
-  .dup-widget-sub { font-size: 11px; color: var(--text-mute); }
-  .dup-widget-chev { margin-left: auto; color: var(--text-mute); font-size: 15px; transition: transform .25s cubic-bezier(.34,1.56,.64,1); }
-  .dup-widget.expanded .dup-widget-chev { transform: rotate(180deg); }
   .dup-search {
-    display: flex; align-items: center; gap: 8px; margin: 0 14px 12px;
+    display: flex; align-items: center; gap: 8px; margin: 12px 14px;
     background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--r-sm);
     padding: 0 11px; height: 30px; transition: border-color .15s;
   }
@@ -1812,6 +1930,9 @@
 
   .mods-list { display: flex; flex-direction: column; gap: 8px; }
   .mod-row { content-visibility: auto; contain-intrinsic-size: auto 70px; }
+  /* Поза екраном тут лише кілька рядків, а їхня справжня висота потрібна для точної прокрутки. */
+  .mods-list.virt { overflow-anchor: none; }
+  .mods-list.virt .mod-row { content-visibility: visible; }
   .mod-row {
     display: flex; align-items: center; gap: 14px;
     padding: 12px 16px; border-radius: var(--r-md);
@@ -1822,15 +1943,15 @@
   .mod-row:hover { border-color: var(--border-hi); }
   .mod-row.upd { border-color: rgba(var(--orange-rgb), .4); }
   .mod-row.disabled { opacity: .55; }
-  .mod-row.dup { border-color: rgba(239,68,68,.5); animation: dup-blink 1.6s ease-in-out infinite; }
+  .mod-row.dup { border-color: rgba(239,68,68,.5); --ring: rgba(239,68,68,.25); }
   .mod-row.menu-open {
     z-index: 50;
     content-visibility: visible;
     contain: none;
   }
-  @keyframes dup-blink {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); }
-    50% { box-shadow: 0 0 0 3px rgba(239,68,68,.25); }
+  .mod-row.dup::after, .mod-row.incompat::after {
+    content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+    box-shadow: 0 0 0 3px var(--ring); animation: soft-pulse 1.5s ease-in-out infinite;
   }
   .badge.hashed { background: rgba(99,102,241,.15); color: #818cf8; }
   .badge.dup { background: rgba(239,68,68,.15); color: #ef4444; }
@@ -1859,8 +1980,10 @@
   .mod-info { flex: 1; min-width: 0; }
   .mod-name {
     font-size: 13px; font-weight: 700; color: var(--text);
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    display: flex; align-items: center; gap: 8px; height: 22px; overflow: hidden; white-space: nowrap;
   }
+  .mod-name > * { flex: none; }
+  .mod-name > .mod-name-btn, .mod-name > span:first-child { flex: 0 1 auto; min-width: 90px; overflow: hidden; text-overflow: ellipsis; }
   .mod-name-btn {
     padding: 0; margin: 0; border: none; background: transparent; cursor: pointer;
     font: inherit; font-weight: 700; color: var(--text); text-align: left;
@@ -1911,15 +2034,8 @@
     padding: 64px 10px; color: var(--text-mute); font-size: 13.5px; text-align: center;
   }
   .mods-empty i { font-size: 64px; color: var(--text-dim); }
-  .mods-empty i.spin { font-size: 30px; }
 
   .suggest-mods { margin: 0 0 14px; }
-  .suggest-mods-head {
-    display: flex; align-items: center; gap: 8px;
-    font-size: 12.5px; font-weight: 700; color: var(--text-mute);
-    text-transform: uppercase; letter-spacing: .3px; margin: 0 2px 8px;
-  }
-  .suggest-mods-head i { color: var(--accent); font-size: 15px; }
   .suggest-mods-list { display: flex; flex-direction: column; gap: 8px; }
   .suggest-mod-card { content-visibility: auto; contain-intrinsic-size: auto 56px; }
   .suggest-mod-card {
@@ -2016,11 +2132,7 @@
   .bk-name { font-size: 12.5px; font-weight: 700; color: var(--text); }
   .bk-sub { font-size: 11px; color: var(--text-mute); font-family: var(--font-mono); margin-top: 2px; }
 
-  .mod-row.incompat { border-color: rgba(239,68,68,.55); animation: incompat-blink 1.4s ease-in-out infinite; }
-  @keyframes incompat-blink {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); }
-    50% { box-shadow: 0 0 0 3px rgba(239,68,68,.3); }
-  }
+  .mod-row.incompat { border-color: rgba(239,68,68,.55); --ring: rgba(239,68,68,.3); }
   .badge.incompat { background: rgba(239,68,68,.15); color: #ef4444; }
   .badge.connector { background: rgba(14,165,233,.15); color: #0ea5e9; }
   .badge.client { background: rgba(245, 158, 11, .15); color: var(--yellow); }
@@ -2077,6 +2189,16 @@
   .mod-check.checked:hover { background: color-mix(in srgb, var(--orange) 85%, #fff); }
   .mod-row.selected { border-color: rgba(255,138,0,.5); background: rgba(255,138,0,.05); }
 
+  .mod-row.grouped { box-shadow: inset 4px 0 0 var(--gc); }
+  .mod-row.grouped:not(.selected) { background: color-mix(in srgb, var(--gc) 10%, var(--bg-panel)); }
+  .mod-row.grouped:not(.selected, .dup, .incompat) { border-color: color-mix(in srgb, var(--gc) 45%, var(--border)); }
+  .rm-groups { display: flex; flex-direction: column; flex-shrink: 0; max-height: 200px; overflow-y: auto; margin-left: 10px; border-left: 1px solid var(--border); padding-left: 4px; }
+  .rm-groups button { flex-shrink: 0; }
+  .rm-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .rm-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rm-end { margin-left: auto; }
+  .mod-group { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 7px; font-size: 11px; font-weight: 600; color: var(--text-mute); border: 1px solid var(--border); }
+  .mod-group::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--gc); }
   .bulk-bar {
     position: sticky; bottom: 8px; z-index: 15;
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
@@ -2120,10 +2242,6 @@
   
 
   .mods-dropzone { position: relative; border-radius: var(--r-md); transition: background .15s; }
-  .mods-dropzone.drag {
-    background: rgba(255,138,0,.06); outline: 2px solid rgba(255,138,0,.5); outline-offset: 4px;
-  }
-
   :global(.ui-body.ver-modal-body) {
     padding: 0; overflow: hidden; display: flex; flex-direction: column; min-height: 0;
   }
@@ -2165,5 +2283,4 @@
     border-radius: 999px; font-size: 11px; font-weight: 600; vertical-align: middle;
     background: color-mix(in srgb, var(--violet) 22%, transparent); color: var(--violet); }
   .src-badge.gone { background: color-mix(in srgb, var(--orange) 25%, transparent); color: var(--orange); }
-  .toggle.locked { opacity: .5; cursor: not-allowed; }
 </style>

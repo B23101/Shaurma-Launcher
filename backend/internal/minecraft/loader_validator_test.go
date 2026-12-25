@@ -301,12 +301,12 @@ func TestLoaderValidatorForge1201(t *testing.T) {
 
 	err := validator.ValidateLoaderVersion("forge", "1.20.1", "47.4.10")
 	if err != nil {
-		t.Errorf("Forge 47.4.10 для 1.20.1 має бути валідним (recommended у Prism-meta), отримали: %v", err)
+		t.Errorf("Forge 47.4.10 для 1.20.1 має бути валідним (recommended на мета-сервері), отримали: %v", err)
 	}
 
 	err = validator.ValidateLoaderVersion("forge", "1.20.1", "47.2.0")
 	if err != nil {
-		t.Errorf("Forge 47.2.0 для 1.20.1 існує у Prism-meta, отримали: %v", err)
+		t.Errorf("Forge 47.2.0 для 1.20.1 існує на мета-сервері, отримали: %v", err)
 	}
 }
 

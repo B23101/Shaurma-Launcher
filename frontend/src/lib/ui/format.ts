@@ -1,4 +1,4 @@
-import { t } from '../i18n.svelte'
+import { t, getLanguage } from '../i18n.svelte'
 
 const UNITS = ['b', 'kb', 'mb', 'gb', 'tb']
 
@@ -33,4 +33,27 @@ export function formatDate(s?: string): string {
   if (!s) return ''
   const d = new Date(s)
   return isNaN(d.getTime()) ? '' : d.toLocaleDateString()
+}
+
+/** «3 години тому» мовою інтерфейсу; порожньо, якщо дата невідома. */
+export function formatAgo(s?: string): string {
+  const ms = s ? new Date(s).getTime() : NaN
+  if (isNaN(ms)) return ''
+  const seconds = Math.round((ms - Date.now()) / 1000)
+  if (seconds > -60) return t('time.justNow')
+  const units: [Intl.RelativeTimeFormatUnit, number][] = [['year', 31536000], ['month', 2592000], ['day', 86400], ['hour', 3600], ['minute', 60]]
+  const [unit, scale] = units.find(([, sec]) => -seconds >= sec) ?? units[units.length - 1]
+  let format: Intl.RelativeTimeFormat
+  try { format = new Intl.RelativeTimeFormat(getLanguage(), { numeric: 'auto' }) }
+  catch { format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' }) }
+  return format.format(Math.trunc(seconds / scale), unit)
+}
+
+/** День і час, напр. «23 груд., 14:05»; порожньо, якщо дата невідома. */
+export function formatDateTime(s?: string): string {
+  const d = s ? new Date(s) : null
+  if (!d || isNaN(d.getTime())) return ''
+  const options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
+  if (d.getFullYear() !== new Date().getFullYear()) options.year = 'numeric'
+  try { return d.toLocaleString(getLanguage(), options) } catch { return d.toLocaleString(undefined, options) }
 }

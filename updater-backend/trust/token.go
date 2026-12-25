@@ -140,7 +140,7 @@ func (s *Signal) Validate() error {
 	return nil
 }
 
-// SignedSignal — те.
+// SignedSignal — сигнал оновлення разом із каналом і підписом.
 type SignedSignal struct {
 	V        int    `json:"v"`
 	Channel  string `json:"channel"`

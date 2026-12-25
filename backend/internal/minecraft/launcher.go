@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"shaurma-gameprocess/sandbox"
 	"runtime"
 	"shaurma-launcher-backend/internal/crashguard"
 	"strconv"
@@ -27,6 +28,7 @@ type Launcher struct {
 	launchArgs   string
 	onOutput     func(line string)
 	onExit       func(exitCode int)
+	onFinish     func()
 	onPlaytime   func(instanceID string, seconds int64, startedAt time.Time)
 	pendingExit  *procExit
 	gameModePID  int
@@ -39,6 +41,9 @@ func NewLauncher() *Launcher {
 
 func (l *Launcher) SetOutputHandler(f func(string)) { l.onOutput = f }
 func (l *Launcher) SetExitHandler(f func(int))      { l.onExit = f }
+
+// OnFinish — дія після завершення гри незалежно від коду виходу.
+func (l *Launcher) OnFinish(f func()) { l.onFinish = f }
 
 // SetPlaytimeHandler реєструє обробник запису ігрового часу.
 func (l *Launcher) SetPlaytimeHandler(f func(instanceID string, seconds int64, startedAt time.Time)) {
@@ -80,6 +85,9 @@ type LaunchConfig struct {
 
 	// LegacyProxyPort — порт локального проксі для старих версій (скіни, вхід на сервери); 0 — вимкнено.
 	LegacyProxyPort int
+
+	// Sandbox — ізольований запуск; nil — звичайний.
+	Sandbox *sandbox.Spec
 
 	legacyAssetsDir string // заповнює Launch: virtual/resources-тека асетів старих версій
 }
@@ -137,6 +145,16 @@ func (l *Launcher) Launch(cfg LaunchConfig) error {
 	}
 	nativesDir := filepath.Join(mcBase, "versions", versionName, "natives")
 	os.MkdirAll(nativesDir, 0755)
+	if cfg.Sandbox != nil {
+		own, err := sandboxNatives(nativesDir, cfg.Sandbox.Home, versionName)
+		if err != nil {
+			l.mu.Lock()
+			l.running = false
+			l.mu.Unlock()
+			return fmt.Errorf("sandbox natives: %w", err)
+		}
+		nativesDir = own
+	}
 
 	versionForClasspath := ""
 
@@ -336,10 +354,34 @@ func (l *Launcher) Launch(cfg LaunchConfig) error {
 		return nil
 	}
 
-	cmdArgs, cleanupArgs := prepareJavaCommandArgs(javaPath, args)
+	proc, err := startGame(cfg, javaPath, args, env)
+	if err != nil {
+		l.mu.Lock()
+		l.running = false
+		l.mu.Unlock()
+		return err
+	}
+
+	l.finishLaunch(proc, cfg, javaPath, args)
+	return nil
+}
+
+// startGame запускає процес гри: звичайний, через обгортку або в пісочниці.
+func startGame(cfg LaunchConfig, javaPath string, args, env []string) (*os.Process, error) {
+	argDir := ""
+	if cfg.Sandbox != nil { // спільну тимчасову теку пісочниця не бачить
+		argDir = cfg.Sandbox.Home
+		if err := os.MkdirAll(argDir, 0o755); err != nil {
+			return nil, fmt.Errorf("sandbox home: %w", err)
+		}
+	}
+	if cfg.Sandbox != nil {
+		args = append([]string{"-Duser.home=" + argDir}, args...)
+	}
+	cmdArgs, cleanupArgs := prepareJavaCommandArgs(javaPath, args, argDir)
 	var cmd *exec.Cmd
 	if strings.TrimSpace(cfg.WrapperCommand) != "" {
-		cmd = exec.Command(strings.TrimSpace(cfg.WrapperCommand), append([]string{javaPath}, cmdArgs...)...)
+		cmd = wrappedCommand(cfg.WrapperCommand, javaPath, cmdArgs)
 	} else {
 		cmd = exec.Command(javaPath, cmdArgs...)
 	}
@@ -350,25 +392,40 @@ func (l *Launcher) Launch(cfg LaunchConfig) error {
 	logFile, err := attachConsoleLog(cmd, cfg.GameDir)
 	if err != nil {
 		cleanupArgs()
-		l.mu.Lock()
-		l.running = false
-		l.mu.Unlock()
-		return fmt.Errorf("console log: %w", err)
+		return nil, fmt.Errorf("console log: %w", err)
 	}
-	proc, err := gameprocess.Start(cmd, nil, logFile)
+	defer logFile.Close()
+	var proc *os.Process
+	if cfg.Sandbox != nil {
+		spec := *cfg.Sandbox
+		spec.Exe, spec.Args, spec.Dir, spec.Log = javaPath, cmdArgs, cfg.GameDir, logFile
+		spec.Env = sandbox.FilterEnv(env, ownEnvNames(env))
+		spec.ReadOnly = append(append([]string{}, spec.ReadOnly...), filepath.Dir(filepath.Dir(javaPath)))
+		proc, err = sandbox.Start(spec)
+	} else {
+		proc, err = gameprocess.Start(cmd, nil, logFile)
+	}
 	if err != nil {
 		cleanupArgs()
-		logFile.Close()
-		l.mu.Lock()
-		l.running = false
-		l.mu.Unlock()
-		return fmt.Errorf("start failed: %w", err)
+		return nil, fmt.Errorf("start failed: %w", err)
 	}
-	logFile.Close()
 	cleanupArgFileLater(cleanupArgs)
+	return proc, nil
+}
 
-	l.finishLaunch(proc, cfg, javaPath, args)
-	return nil
+// ownEnvNames — змінні, які додав лаунчер або гравець; системних серед них немає.
+func ownEnvNames(env []string) map[string]bool {
+	system := map[string]bool{}
+	for _, kv := range os.Environ() {
+		system[kv] = true
+	}
+	own := map[string]bool{}
+	for _, kv := range env {
+		if k, _, ok := strings.Cut(kv, "="); ok && !system[kv] {
+			own[k] = true
+		}
+	}
+	return own
 }
 
 // attachConsoleLog створює консольний лог-файл збірки і підключає його як stdout+stderr дочірнього процесу.
@@ -447,37 +504,16 @@ func (l *Launcher) tailConsole(cfg LaunchConfig, stop <-chan struct{}) {
 	})
 }
 
-// startWithRetry запускає JVM-процес Forge/NeoForge і.
+// startWithRetry запускає Forge/NeoForge і, якщо JVM одразу завершилась через невідомий аргумент, пробує без нього.
 func (l *Launcher) startWithRetry(javaPath string, args []string, cfg LaunchConfig, perfEnv []string, retriesLeft int) (*os.Process, error) {
 	if retriesLeft <= 0 {
 		return nil, fmt.Errorf("JVM не змогла запуститись після кількох спроб — несумісні JVM аргументи")
 	}
 
-	var cmd *exec.Cmd
-	env := gameEnv(cfg, javaPath, args, perfEnv)
-	cmdArgs, cleanupArgs := prepareJavaCommandArgs(javaPath, args)
-	if strings.TrimSpace(cfg.WrapperCommand) != "" {
-		cmd = exec.Command(strings.TrimSpace(cfg.WrapperCommand), append([]string{javaPath}, cmdArgs...)...)
-	} else {
-		cmd = exec.Command(javaPath, cmdArgs...)
-	}
-	cmd.Dir = cfg.GameDir
-	cmd.Env = env
-	hideConsoleWindow(cmd)
-
-	logFile, err := attachConsoleLog(cmd, cfg.GameDir)
+	proc, err := startGame(cfg, javaPath, args, gameEnv(cfg, javaPath, args, perfEnv))
 	if err != nil {
-		cleanupArgs()
-		return nil, fmt.Errorf("console log: %w", err)
+		return nil, err
 	}
-	proc, err := gameprocess.Start(cmd, nil, logFile)
-	if err != nil {
-		cleanupArgs()
-		logFile.Close()
-		return nil, fmt.Errorf("start failed: %w", err)
-	}
-	logFile.Close()
-	cleanupArgFileLater(cleanupArgs)
 
 	pe := newProcExit(proc)
 
@@ -529,6 +565,9 @@ func (l *Launcher) log(msg string) {
 func (l *Launcher) waitExit(pe *procExit, cfg LaunchConfig, tailStop chan struct{}, tailDone <-chan struct{}) {
 	<-pe.done
 	exitCode := pe.code
+	if l.onFinish != nil {
+		l.onFinish()
+	}
 	l.mu.Lock()
 	gmPID := l.gameModePID
 	l.gameModePID = 0
@@ -793,7 +832,7 @@ func expandJsonArgs(raw interface{}) []string {
 	return nil
 }
 
-// rulesMatch оцінює набір rules version.json проти поточної ОС (та сама семантика, що у Mojang/Prism).
+// rulesMatch оцінює набір rules version.json проти поточної ОС (семантика Mojang).
 func rulesMatch(rules []interface{}) bool {
 	matched := false
 	include := false
@@ -984,12 +1023,6 @@ func (l *Launcher) IsRunning() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.running
-}
-
-func (l *Launcher) RunningInstance() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.instance
 }
 
 // PID повертає ідентифікатор процесу гри (0, якщо гра не запущена або процес ще не стартував).

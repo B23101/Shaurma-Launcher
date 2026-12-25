@@ -115,7 +115,7 @@ func TestAnalyzeStorageVersionsNeoForgeProfile(t *testing.T) {
 	}
 }
 
-// TestDeletePackAutoCleanup перевіряє регресію, яку знайшло рев'ю.
+// TestDeletePackAutoCleanup перевіряє автоочищення спільних тек після видалення збірки.
 func TestDeletePackAutoCleanup(t *testing.T) {
 	tmp := t.TempDir()
 	mcDir := filepath.Join(tmp, "minecraft")

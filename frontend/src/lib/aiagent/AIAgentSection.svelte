@@ -39,7 +39,7 @@
 
   const permIcon: Record<string, string> = {
     mods: 'ti-package', buildSettings: 'ti-adjustments', create: 'ti-sparkles', deleteOwn: 'ti-trash',
-    style: 'ti-palette', launch: 'ti-player-play', snapshots: 'ti-shield-check', servers: 'ti-server', launcherSettings: 'ti-settings',
+    style: 'ti-palette', launch: 'ti-player-play', snapshots: 'ti-shield-check', worlds: 'ti-world', servers: 'ti-server', launcherSettings: 'ti-settings',
     gameControl: 'ti-device-gamepad-2',
   }
   const permKey = (id: string) => `aiPerm${id[0].toUpperCase()}${id.slice(1)}`

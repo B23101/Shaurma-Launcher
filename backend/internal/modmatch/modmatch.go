@@ -383,3 +383,10 @@ var pctRunRe = regexp.MustCompile(`(?:%[0-9A-Fa-f]{2})+`)
 
 // versionLoaderSuffixes — текстові суфікси, які автори додають до номера версії, щоб позначити лоадер.
 var versionLoaderSuffixes = []string{"-neoforge", "-forge", "-fabric", "-quilt", "-fml", "-legacyfabric"}
+
+// SameProject — чи це той самий мод: повна назва однакова, а автор із каталогу є серед авторів із файлу.
+func SameProject(name, authors, catalogName, catalogAuthor string) bool {
+	title, by := NormalizeDepName(name), NormalizeDepName(catalogAuthor)
+	return len(title) > 2 && title == NormalizeDepName(catalogName) &&
+		len(by) > 2 && strings.Contains(NormalizeDepName(authors), by)
+}

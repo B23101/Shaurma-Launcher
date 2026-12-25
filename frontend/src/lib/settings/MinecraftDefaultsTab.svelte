@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { keyEventToMc, formatKeyName } from '../packs/keybinds'
   import { tip as launcherTip } from '../friends/tooltip'
 
@@ -130,7 +131,7 @@
   }
 
 
-  // Людяна назва бінда мода — options.txt не містить перекладу, лише технічний ідентифікатор з lang-файлу мода; орієнтовна назва, а.
+  // Читабельна назва клавіші мода з її технічного ID: перекладу в options.txt немає.
   function formatModBindLabel(bind: string): string {
     const parts = bind.split('.')
     const mod = parts[1] ?? ''
@@ -241,7 +242,9 @@
   }
 </script>
 
-{#if loaded}
+{#if !loaded}
+  <SkeletonRows count={6} height={64} />
+{:else}
   <div class="card">
     <div class="card-head">
       <div class="ci violet"><i class="ti ti-settings"></i></div>

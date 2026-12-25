@@ -67,17 +67,9 @@ var (
 	modSha1Cache   = map[jarCacheKey]string{}
 )
 
-// scanWorkers — скільки jar-ів обробляти паралельно під час скану (SHA1 + розбір метаданих).
-var scanWorkers = func() int {
-	n := runtime.NumCPU() * 2
-	if n < 8 {
-		n = 8
-	}
-	if n > 16 {
-		n = 16
-	}
-	return n
-}()
+// scanWorkers — скільки jar-ів обробляти паралельно під час скану (SHA1 + розбір метаданих). Половина ядер
+// лишається інтерфейсу та іншим програмам.
+var scanWorkers = min(max(runtime.NumCPU()/2, 2), 8)
 
 func cacheKey(path string) (jarCacheKey, bool) {
 	info, err := os.Stat(path)
@@ -493,6 +485,9 @@ func parseJar(jarPath string) *jarMeta {
 		}
 	}
 	if primary == nil {
+		primary = jarJarModMeta(zr.File, jarPath)
+	}
+	if primary == nil {
 		return &jarMeta{ID: baseNameNoExt(jarPath), Name: baseNameNoExt(jarPath), Version: "unknown", LoaderType: "unknown"}
 	}
 	return primary
@@ -617,23 +612,47 @@ func embeddedModFiles(files []*zip.File) []*zip.File {
 		return nil
 	}
 	for _, f := range files {
-		if f.Name != nestedPath || f.UncompressedSize64 > maxEmbeddedModJar {
+		if f.Name == nestedPath {
+			return nestedJarFiles(f)
+		}
+	}
+	return nil
+}
+
+// nestedJarFiles — вміст jar, вкладеного в інший jar.
+func nestedJarFiles(f *zip.File) []*zip.File {
+	if f.UncompressedSize64 > maxEmbeddedModJar {
+		return nil
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, maxEmbeddedModJar))
+	if err != nil {
+		return nil
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil
+	}
+	return zr.File
+}
+
+// jarJarModMeta — метадані обгортки, у якої сам мод лежить у META-INF/jarjar (Sinytra Connector, Kotlin for Forge).
+// Беремо лише вкладений jar, названий модом: інакше бібліотека видавала б себе за мод, який просто несе з собою.
+func jarJarModMeta(files []*zip.File, jarPath string) *jarMeta {
+	for _, f := range files {
+		name := strings.ToLower(f.Name)
+		if !strings.HasPrefix(name, "meta-inf/jarjar/") || !strings.HasSuffix(name, ".jar") || !strings.Contains(name[len("meta-inf/jarjar/"):], "mod") {
 			continue
 		}
-		rc, err := f.Open()
-		if err != nil {
-			return nil
+		if nested := nestedJarFiles(f); nested != nil {
+			if meta := parseZipMeta(nested, jarPath); meta != nil {
+				return meta
+			}
 		}
-		data, err := io.ReadAll(io.LimitReader(rc, maxEmbeddedModJar))
-		rc.Close()
-		if err != nil {
-			return nil
-		}
-		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-		if err != nil {
-			return nil
-		}
-		return zr.File
 	}
 	return nil
 }
@@ -1109,10 +1128,6 @@ func (m *Manager) ToggleMod(modsDir, fileName string, enabled bool) error {
 
 func (m *Manager) DisableMod(modsDir, fileName string) error {
 	return m.ToggleMod(modsDir, fileName, false)
-}
-
-func (m *Manager) EnableMod(modsDir, fileName string) error {
-	return m.ToggleMod(modsDir, fileName, true)
 }
 
 func (m *Manager) ResolveJarPath(modsDir, fileName string) string {

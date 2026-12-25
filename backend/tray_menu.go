@@ -123,10 +123,10 @@ func (a *App) onMainWindowClosing() string {
 		return `{"action":"hide"}`
 	}
 
-	if a.syncMgr != nil && a.syncMgr.HasActive() && !forceQuitConfirmed {
+	if ids := a.unfinishedPacks(); len(ids) > 0 && !forceQuitConfirmed {
 		logHideToTray("window-close:sync-active")
 		a.ensureTray()
-		a.emit("sync:quit-warning", a.syncMgr.ActivePackIDs())
+		a.emit("sync:quit-warning", ids)
 		return `{"action":"hide"}`
 	}
 

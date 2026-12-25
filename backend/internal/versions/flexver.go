@@ -1,9 +1,9 @@
-// Пакет versions містить порт алгоритму FlexVer порівняння версій із Prism Launcher.
+// Пакет versions порівнює версії за алгоритмом FlexVer.
 package versions
 
 import "sort"
 
-// SectionType — тип секції, як Section::Type у Prism.
+// SectionType — тип секції версії.
 type SectionType uint8
 
 const (
@@ -20,7 +20,7 @@ type section struct {
 
 func isDigit(r rune) bool { return r >= '0' && r <= '9' }
 
-// parse розбиває рядок версії на секції — точний порт Version::parse().
+// parse розбиває рядок версії на секції.
 func parse(s string) []section {
 	var out []section
 	i := 0
@@ -72,7 +72,7 @@ func trimLeadingZeros(s string) string {
 
 var nullSection = section{t: SectionNull}
 
-// compareSections — порт Section::operator<=>.
+// compareSections порівнює дві секції; відсутня секція старша лише за передреліз.
 func compareSections(a, b section) int {
 	if a.t == SectionNumeric && b.t == SectionNumeric {
 		if len(a.v) != len(b.v) {
@@ -98,7 +98,7 @@ func compareSections(a, b section) int {
 	return compareBytes(a.v, b.v)
 }
 
-// compareBytes порівнює рядки послідовно за кодопойнтами (як QChar.unicode у Prism для ASCII ідентично).
+// compareBytes порівнює рядки послідовно за кодопойнтами.
 func compareBytes(a, b string) int {
 	minLen := len(a)
 	if len(b) < minLen {
@@ -121,7 +121,7 @@ func compareBytes(a, b string) int {
 	return 0
 }
 
-// Compare порівнює дві версії за FlexVer (порт Version::operator<=>).
+// Compare порівнює дві версії за FlexVer.
 func Compare(a, b string) int {
 	sa := parse(a)
 	sb := parse(b)

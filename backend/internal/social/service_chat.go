@@ -24,7 +24,7 @@ type ChatEvent struct {
 // ErrChatDisabled — у збірці немає ключів чату (KeyDir не задано).
 var ErrChatDisabled = ErrNotSupported
 
-// onIncomingMessage викликається з WS-горутини: розшифровує (локально) текст і віддає в UI подію.
+// onIncomingMessage викликається з WS-горутини: готує текст і віддає в UI подію.
 func (s *Service) onIncomingMessage(m IncomingMessage) {
 	ev := ChatEvent{ChatID: m.ChatID, From: m.From, ID: m.ID, TS: m.TS, BodyType: m.BodyType, ReplyToID: m.ReplyToID}
 	s.mu.Lock()
@@ -225,7 +225,7 @@ func (s *Service) MarkRead(peerID string, upToMessageID int64) error {
 	return nil
 }
 
-// ChatHistory читає сторінку історії й розшифровує її локально.
+// ChatHistory читає сторінку історії й готує тексти повідомлень.
 func (s *Service) ChatHistory(peerID string, before int64, limit int) (ChatPage, error) {
 	return s.chatHistory(peerID, before, 0, limit)
 }
@@ -278,7 +278,7 @@ func (s *Service) chatHistory(peerID string, before, after int64, limit int) (Ch
 	return page, nil
 }
 
-// decryptMessages розшифровує повідомлення діалогу me↔peer на місці.
+// decryptMessages заповнює тексти повідомлень діалогу me↔peer на місці.
 func (s *Service) decryptMessages(me, peerID string, msgs []ChatMessage) {
 	if s.crypto == nil {
 		return
@@ -380,7 +380,7 @@ func (s *Service) onMessageDeleted(e DeletedEvent) {
 	s.d.Emit("chat:deleted", e)
 }
 
-// onMessageEdited розшифровує нову версію тексту й віддає її в UI (подія chat:edited).
+// onMessageEdited готує нову версію тексту й віддає її в UI (подія chat:edited).
 func (s *Service) onMessageEdited(e EditedEvent) {
 	s.mu.Lock()
 	me := s.meLocked()
@@ -399,7 +399,7 @@ func (s *Service) onMessageEdited(e EditedEvent) {
 	s.d.Emit("chat:edited", e)
 }
 
-// onPinsUpdated розшифровує закріплені й віддає в UI повний актуальний список.
+// onPinsUpdated готує закріплені й віддає в UI повний актуальний список.
 func (s *Service) onPinsUpdated(e PinsEvent) {
 	s.mu.Lock()
 	me := s.meLocked()

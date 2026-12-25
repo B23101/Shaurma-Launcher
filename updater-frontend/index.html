@@ -555,8 +555,7 @@ import { Call, Events } from '/wails/runtime.js';
 
   /* ─── Прогрес: один наскрізний шлях без стрибків назад ──────────────
      Перевірка 0→CHECK_MAX (повільно наповзає, поки чекаємо сервер), завантаження
-     DL_FROM→DL_TO (реальні байти), встановлення/запуск → 100. Раніше перевірка за
-     секунду злітала до 90% і стояла там, а завантаження відкочувало кільце на 0%. */
+     DL_FROM→DL_TO (реальні байти), встановлення/запуск → 100. */
   const CHECK_MAX = 30, DL_FROM = 32, DL_TO = 92;
   let animTimer = null;
   let currentPct = 0;
@@ -642,7 +641,7 @@ import { Call, Events } from '/wails/runtime.js';
   setStep(1);
 
   /* ─── Wails-події від Go-бекенду ─────────────────────────────────── */
-  Events.On('updater:status', (event) => {
+  function onStatus(event) {
     const payload = event.data || {};
     const { status, message } = payload;
     if (message) setStatus(message);
@@ -680,7 +679,8 @@ import { Call, Events } from '/wails/runtime.js';
     }
     if (status === 'installing') {
       setStep(4);
-      animateTo(100, markDone, 0.2);
+      /* Скільки триватиме встановлення, невідомо: кільце підходить до кінця, а галочка — після запуску. */
+      animateTo(98, null, 0.02);
       return;
     }
     if (status === 'up_to_date') {
@@ -706,9 +706,9 @@ import { Call, Events } from '/wails/runtime.js';
     /* checking / інше — повільно наповзаємо до CHECK_MAX, поки сервер відповідає */
     setStep(1);
     animateTo(CHECK_MAX, null, 0.03);
-  });
+  }
 
-  Events.On('updater:progress', (event) => {
+  function onProgress(event) {
     const p = event.data || {};
     const total = p.totalBytesTotal || p.bytesTotal || 0;
     const done  = p.totalBytesDone  || p.bytesDone  || 0;
@@ -725,14 +725,13 @@ import { Call, Events } from '/wails/runtime.js';
        валідним референсом, applyPct() і далі оновлюватиме відсоток. */
     $('metaDetail').textContent = meta;
     $('metaSep').style.display = meta ? '' : 'none';
-  });
+  }
 
   /* ─── Pill «з якої версії на яку» ───────────────────────────────────
      Показується ТІЛЬКИ коли реально є оновлення (updater:update приніс
      remote, і він відрізняється від поточного). Коли оновлення немає
      (up_to_date / автооновлення вимкнене / CDN недоступний) — pill
-     ховається: раніше він висів порожнім («&nbsp;») і виглядав як
-     битий елемент. Поточна версія (updater:version) лише запам'ятовується,
+     ховається. Поточна версія (updater:version) лише запам'ятовується,
      remote приходить окремо у updater:update. */
   let currentVersion = null;
   let remoteVersion = null;
@@ -747,7 +746,7 @@ import { Call, Events } from '/wails/runtime.js';
     }
   }
 
-  Events.On('updater:update', (event) => {
+  function onUpdate(event) {
     const payload = event.data || {};
     const dict = I18N[lang] || I18N.uk;
     if (payload.version) {
@@ -761,16 +760,20 @@ import { Call, Events } from '/wails/runtime.js';
       void info.offsetWidth;
       info.classList.add('pop');
     }
-  });
+  }
 
   Events.On('updater:shown', () => { window.shaurmaWinter && window.shaurmaWinter.replay(); });
-  Events.On('updater:version', (event) => {
+  function onVersion(event) {
     const payload = event.data || {};
     if (payload && payload.current) {
       currentVersion = payload.current;
       renderVersionPill();
     }
-  });
+  }
+
+  /* Порядок важливий: спершу версії, потім стан, і лише тоді байти. */
+  const HANDLERS = [['updater:version', onVersion], ['updater:update', onUpdate], ['updater:status', onStatus], ['updater:progress', onProgress]];
+  for (const [name, fn] of HANDLERS) Events.On(name, fn);
 
   /* ─── Кнопки ─────────────────────────────────────────────────────── */
   $('retryBtn').addEventListener('click', () => {
@@ -820,6 +823,15 @@ import { Call, Events } from '/wails/runtime.js';
   /* Стартовий рух — щоб splash одразу «жив»: повільно, як перевірка, не стрибком до кінця. */
   applyPct(0);
   animateTo(CHECK_MAX, null, 0.03);
+
+  /* Події, що сталися до появи вікна: показуємо поточний стан, а не «перевірку». */
+  call('GetState').then((st) => {
+    if (!st) return;
+    const status = st['updater:status'] && st['updater:status'].status;
+    for (const [name, fn] of HANDLERS) {
+      if (st[name] && (name !== 'updater:progress' || status === 'downloading')) fn({ data: st[name] });
+    }
+  }).catch(() => {});
 </script>
 </body>
 </html>

@@ -378,7 +378,7 @@ func (p *PresenceClient) takeOut() []byte {
 	return b
 }
 
-// SendChatMessage ставить зашифроване повідомлення в чергу.
+// SendChatMessage ставить повідомлення чату в чергу.
 func (p *PresenceClient) SendChatMessage(chatID, ciphertext, nonce, clientMsgID string) error {
 	return p.SendChatMessageReply(chatID, ciphertext, nonce, clientMsgID, 0)
 }
@@ -669,7 +669,7 @@ type histWire struct {
 	} `json:"reads"`
 }
 
-// wireToChat перетворює кадрові повідомлення в ChatMessage (ще зашифровані).
+// wireToChat перетворює кадрові повідомлення в ChatMessage (текст ще не готовий).
 func wireToChat(in []histWireMsg) []ChatMessage {
 	out := make([]ChatMessage, 0, len(in))
 	for _, m := range in {

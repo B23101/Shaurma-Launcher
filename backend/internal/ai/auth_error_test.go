@@ -104,7 +104,7 @@ func TestGroq401FriendlyMessage(t *testing.T) {
 	}
 }
 
-// TestGroqDecommissionedModelFallsBackToNext — захист від регресу.
+// TestGroqDecommissionedModelFallsBackToNext: якщо модель вимкнено, береться наступна.
 func TestGroqDecommissionedModelFallsBackToNext(t *testing.T) {
 	var calledModels []string
 	c := &GroqClient{

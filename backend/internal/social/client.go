@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+
+	"shaurma-launcher-backend/internal/outage"
 )
 
 // Requester виконує авторизований запит до Worker.
@@ -41,6 +43,15 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string { return "social:" + e.Code }
+
+// OutageError — збій зв'язку або сервера у вигляді, який розуміє інтерфейс.
+func OutageError(code outage.Code) error { return errors.New("social:" + string(code)) }
+
+// IsNetworkError — запит не дійшов до сервера, тож його варто повторити.
+func IsNetworkError(err error) bool {
+	code, ok := strings.CutPrefix(err.Error(), "social:")
+	return ok && outage.Code(code).Network()
+}
 
 // knownCodes — коди з worker/friends.js, які UI вміє показати.
 var knownCodes = map[string]bool{
@@ -100,7 +111,7 @@ func (c *Client) call(method, path string, in any, out any) error {
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
 	if err != nil {
-		return fmt.Errorf("social:network")
+		return OutageError(outage.OfRequest(err))
 	}
 	if len(data) > maxHTTPBody {
 		return fmt.Errorf("social:response_too_large")
@@ -124,6 +135,9 @@ func parseAPIError(status int, data []byte) error {
 	code := "unknown"
 	if json.Unmarshal(data, &e) == nil && knownCodes[e.Error] {
 		code = e.Error
+	}
+	if outageCode, failed := outage.OfResponse(status, data); failed && code == "unknown" {
+		code = string(outageCode)
 	}
 	if status == http.StatusUnauthorized {
 		if code == "device_revoked" {

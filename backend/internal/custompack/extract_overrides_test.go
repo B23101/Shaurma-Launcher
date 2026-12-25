@@ -183,7 +183,7 @@ func TestPlanImportCurseForgeOverridesPrefix(t *testing.T) {
 	}
 }
 
-// TestExtractOverridesUpdateProtectsPlayerFiles — баг.
+// TestExtractOverridesUpdateProtectsPlayerFiles: оновлення не перезаписує файли гравця.
 func TestExtractOverridesUpdateProtectsPlayerFiles(t *testing.T) {
 	path := buildTestZip(t, map[string]string{
 		"overrides/config/foo.cfg": "NEW-from-archive",

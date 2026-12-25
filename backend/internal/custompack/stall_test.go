@@ -184,7 +184,7 @@ func TestDownloadOneFileFatalOn404(t *testing.T) {
 	}
 }
 
-// TestDownloadOneFile416CompletePartSkipsRedownload — сценарій рев'юера.
+// TestDownloadOneFile416CompletePartSkipsRedownload: повний .part-файл не качається знову, якщо сервер відповів 416.
 func TestDownloadOneFile416CompletePartSkipsRedownload(t *testing.T) {
 	content := bytes.Repeat([]byte("0123456789abcdef"), 512)
 	var fullReqs atomic.Int64

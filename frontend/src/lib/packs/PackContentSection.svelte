@@ -1,4 +1,7 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
+  import { fileDrop } from '../ui/fileDrop'
+  import { recallCount, recallList, rememberList } from '../ui/listMemory'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import { t } from '../i18n.svelte'
@@ -10,7 +13,6 @@
   import PackModsSection from './PackModsSection.svelte'
   import SelectField from '../ui/SelectField.svelte'
   import { slideTabs, smoothTabsWheel } from '../ui/slideTabs'
-  import { tip } from '../friends/tooltip'
   import modrinthIcon from '../../assets/images/Modrinth_icon.png'
   import curseforgeIcon from '../../assets/images/curseforge_icon.png'
   import { getPackUI, setPackUI, readContentScroll, restoreContentScroll } from '../layout/uiState'
@@ -24,7 +26,7 @@
     mcVersion = '',
     loader = '',
     canMods = true,
-    onSearchContent = null as null | ((projectType: string) => void),
+    onSearchContent = null as null | ((projectType: string, text?: string) => void),
     onOpenModPage = null as null | ((source: string, projectId: string) => void),
     dupFocusSignal = 0,
     allBuilds = [] as BuildView[],
@@ -41,7 +43,7 @@
     mcVersion?: string
     loader?: string
     canMods?: boolean
-    onSearchContent?: null | ((projectType: string) => void)
+    onSearchContent?: null | ((projectType: string, text?: string) => void)
     onOpenModPage?: null | ((source: string, projectId: string) => void)
     dupFocusSignal?: number
     allBuilds?: BuildView[]
@@ -65,8 +67,10 @@
 
   let entries    = $state<ContentFileEntry[]>([])
   let scanning   = $state(false)
+  let expected   = $state(5) // рядків, поки список читається
+  let shownKey   = ''
+  let loadRun    = 0
   let importing  = $state(false)
-  let dragOver   = $state(false)
   let err        = $state('')
   let search     = $state('')
   let filter     = $state<'all' | 'enabled' | 'disabled'>('all')
@@ -158,18 +162,42 @@
 
   // Завантаження списку.
   async function loadEntries() {
+    const run = ++loadRun
     if (activeTab.mods) return
+    const id = packId, dir = activeTab.contentDir, key = dir + ':' + id
+    const current = () => run === loadRun && id === packId
+    if (key !== shownKey) {
+      shownKey = key
+      const known = recallList<ContentFileEntry>(key)
+      entries = known ?? []
+      if (!known) {
+        expected = recallCount(key)
+        App.CountContent(id, dir).then((n) => { if (current()) expected = n }).catch(() => {})
+      }
+    }
     scanning = true
     err = ''
     try {
-      entries = (await App.RefreshContentUpdates(packId, activeTab.contentDir, mcVersion)) ?? []
+      // Файли на диску видно одразу, а перевірка оновлень у мережі доповнює вже показаний список.
+      if (!entries.length) {
+        const local = (await App.ScanContentFiles(id, dir)) ?? []
+        if (!current()) return
+        entries = local
+      }
+      if (entries.length) scanning = false
+      const list = (await App.RefreshContentUpdates(id, dir, mcVersion)) ?? []
+      if (!current()) return
+      entries = list
+      rememberList(key, list)
     } catch (e: any) {
+      if (!current()) return
       err = String(e)
       entries = []
     } finally {
-      scanning = false
+      if (current()) scanning = false
     }
-  }	  async function checkUpdates() {
+  }
+	  async function checkUpdates() {
 	    if (activeTab.mods) return
 	    await loadEntries()
 	    toast(t('content.updatesChecked'), 'success')
@@ -288,7 +316,7 @@
     try {
       const ref = await App.GetContentProjectRef(packId, activeTab.contentDir, e.fileName, mcVersion)
       if (ref?.projectId && ref.source) onOpenModPage(ref.source, ref.projectId)
-      else toast(t('content.noLink'), 'info')
+      else toast(t('content.noLink'), 'info', 7000, onSearchContent ? { label: t('mods.findByName'), onClick: () => onSearchContent?.(activeTab.projectType, e.fileName.replace(/\.(zip|jar)(\.disabled)?$/i, '').replace(/[-_ ]+v?\d.*$/, '')) } : undefined)
     } catch (ex: any) {
       toast(t('error.withMessage', { message: ex }), 'error')
     } finally {
@@ -326,14 +354,6 @@
     } finally {
       importing = false
     }
-  }
-
-  function onDrop(e: DragEvent) {
-    e.preventDefault()
-    dragOver = false
-    const files = [...(e.dataTransfer?.files ?? [])] as any[]
-    const paths = files.map(f => f.path).filter((p): p is string => !!p)
-    if (paths.length > 0) importFiles(paths)
   }
 
   // Масові дії.
@@ -517,7 +537,7 @@
       iconUrl={currentIconUrl}
       icon={currentIcon}
       color={currentColor}
-      onSearchMods={onSearchContent ? () => onSearchContent('mod') : null}
+      onSearchMods={onSearchContent ? (text?: string) => onSearchContent('mod', text) : null}
       {onOpenModPage}
       {dupFocusSignal}
       {running}
@@ -541,12 +561,6 @@
 	        />
 	      </div>
 	      <div class="ct-toolbar-actions">
-	        <div class="tool-cluster" role="toolbar" aria-label={t('mods.tools')}>
-	          <button onclick={checkUpdates} disabled={scanning} use:tip={t('content.checkUpdates')} aria-label={t('content.checkUpdates')}>
-	            <i class="ti {scanning ? 'ti-loader spin' : 'ti-refresh'}"></i>
-	          </button>
-	          <button onclick={openFolder} use:tip={t('content.openFolder')} aria-label={t('content.openFolder')}><i class="ti ti-folder-open"></i></button>
-	        </div>
 	        {#if onSearchContent}
 	          <button class="btn btn-ghost btn-sm" onclick={() => onSearchContent(activeTab.projectType)} use:launcherTip={t('content.addFromBrowser')}>
 	            <i class="ti ti-world-search"></i> {t('content.addFromBrowser')}
@@ -554,6 +568,13 @@
 	        {/if}
 	        <button class="btn btn-ghost btn-sm" onclick={pickAndImportFiles} disabled={importing} use:launcherTip={t('content.addFile')}>
 	          {#if importing}<i class="ti ti-loader spin"></i>{:else}<i class="ti ti-file-plus"></i>{/if} {t('content.addFile')}
+	        </button>
+	        <span class="ct-spacer"></span>
+	        <button class="btn btn-ghost btn-sm" onclick={openFolder}>
+	          <i class="ti ti-folder-open"></i> {t('content.openFolder')}
+	        </button>
+	        <button class="btn btn-ghost btn-sm" onclick={checkUpdates} disabled={scanning}>
+	          <i class="ti {scanning ? 'ti-loader spin' : 'ti-refresh'}"></i> {t('content.checkUpdates')}
 	        </button>
 	        <button class="btn btn-primary btn-sm" onclick={updateAllNow}
 	                disabled={updatingAll || updatableCount === 0 || scanning}
@@ -583,16 +604,11 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="ct-dropzone"
-      class:drag={dragOver}
       style="--ct-c:{activeTab.color}"
-      ondragover={(e: DragEvent) => { e.preventDefault(); dragOver = true }}
-      ondragleave={() => dragOver = false}
-      ondrop={onDrop}
+      use:fileDrop={{ onfiles: importFiles }}
     >
       {#if scanning && entries.length === 0}
-        <div class="ct-scanning">
-          <i class="ti ti-loader spin"></i> {t('content.loading')}
-        </div>
+        <SkeletonRows count={expected} label={t('content.loading')} />
 
       {:else if err}
         <EmptyState icon="ti-alert-triangle" color="var(--red)" title={err} />
@@ -860,7 +876,7 @@
     <div class="ct-modal-hint" style="margin-bottom:10px">{t('content.changeVersionHint', { name: verEntry.name })}</div>
     <div class="ct-verlist">
       {#if verLoading}
-        <div class="ct-ver-note"><i class="ti ti-loader spin"></i> {t('content.loadingVersions')}</div>
+        <SkeletonRows count={6} height={56} icon={0} label={t('content.loadingVersions')} />
       {:else if verErr}
         <div class="ct-ver-note" style="color:var(--red)">{verErr}</div>
       {:else if verVersions.length === 0}
@@ -912,8 +928,9 @@
   .ct-subtabs.tabbar::after { bottom: 4px; }
   .ct-subtabs .ct-subtab.tab-btn { padding: 7px 14px; font-size: 12.5px; }
 
+	  /* Рядок пошуку й під ним рядок кнопок. */
 	  .ct-toolbar {
-	    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px;
+	    display: flex; flex-direction: column; gap: 8px;
 	    position: sticky; top: var(--mt-top, 0px); z-index: 18;
 	    margin: -4px -4px 4px; padding: 8px 4px 10px;
 	    background: linear-gradient(180deg,
@@ -922,13 +939,17 @@
 	    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
 	    border-radius: 0 0 var(--r-lg) var(--r-lg);
 	  }
-	  .ct-toolbar-main    { display: flex; align-items: center; gap: 8px; flex: 1 1 320px; min-width: 0; }
-	  .ct-toolbar-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; flex-wrap: wrap; margin-left: auto; justify-content: flex-end; }
+	  .ct-toolbar-main    { display: flex; align-items: center; gap: 8px; min-width: 0; }
+	  .ct-toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+	  .ct-spacer { flex: 1; }
 	  .ct-toolbar-actions .btn { height: 36px; white-space: nowrap; }
+	  .ct-toolbar-actions .btn:has(.upd-badge) { overflow: visible; }
+	  /* Лежить на куті кнопки й не міняє її ширини. */
 	  .ct-toolbar-actions .upd-badge {
+	    position: absolute; top: -7px; right: -5px; box-sizing: border-box;
 	    display: inline-flex; align-items: center; justify-content: center;
-	    min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
-	    background: rgba(255,255,255,.22); font-size: var(--fs-min); font-weight: 800; margin-left: 2px;
+	    min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; border: 2px solid var(--orange);
+	    background: var(--bg-card); color: var(--orange); font-size: var(--fs-min); font-weight: 800;
 	  }
 	  .ct-addbtn { white-space: nowrap; }
 
@@ -940,16 +961,6 @@
 
 
   .ct-dropzone { position: relative; border-radius: var(--r-md); transition: background .15s; }
-  .ct-dropzone.drag {
-    background: color-mix(in srgb, var(--ct-c) 6%, transparent);
-    outline: 2px solid color-mix(in srgb, var(--ct-c) 50%, transparent);
-    outline-offset: 4px;
-  }
-
-  .ct-scanning {
-    padding: 28px; text-align: center; color: var(--text-mute);
-    font-size: 12px; display: flex; align-items: center; justify-content: center; gap: 8px;
-  }
 
   .ct-list { display: flex; flex-direction: column; gap: 8px; }
 

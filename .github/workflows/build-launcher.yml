@@ -132,7 +132,7 @@ jobs:
           if (-not $have) { choco install mingw --version=13.2.0 -y --no-progress }
 
       # Single launcher: no channel tokens. Client API keys (CurseForge, Google sign-in)
-      # stay embedded as before, like in other launchers.
+      # are embedded in the build.
       - name: Build components (unsigned)
         shell: pwsh
         env:

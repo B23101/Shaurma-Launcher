@@ -33,7 +33,7 @@ type metaLoaderResult struct {
 	err error
 }
 
-// TestInstallMetaLoaderNoSelfDeadlock — регресійний тест на вічний дедлок встановлення Fabric/Quilt.
+// TestInstallMetaLoaderNoSelfDeadlock — встановлення Fabric/Quilt не блокує саме себе.
 func TestInstallMetaLoaderNoSelfDeadlock(t *testing.T) {
 	inst := NewInstaller(t.TempDir())
 	writeOfflineVanilla(t, inst.baseDir, "1.20.1")

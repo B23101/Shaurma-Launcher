@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import UiModal from '../ui/UiModal.svelte'
@@ -398,7 +399,7 @@
 <UiModal open={true} width="min(1120px, 96vw)" title={t('modgraph.title')} subtitle={packName} icon="ti-hierarchy-3" color="var(--violet-l)" {onclose}>
   <div class="mg-body">
     {#if loading && !graph}
-      <div class="mg-empty"><i class="ti ti-loader spin"></i> {t('modgraph.loading')}</div>
+      <SkeletonRows count={7} height={52} icon={30} label={t('modgraph.loading')} />
     {:else if err}
       <div class="mg-empty mg-bad"><i class="ti ti-alert-circle"></i> {err}</div>
     {:else if nodes.length === 0}

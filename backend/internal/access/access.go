@@ -118,7 +118,7 @@ func (m *Manager) notify() {
 	}
 }
 
-// keyset — найновіший чинний.
+// keyset — найновіший чинний набір ключів.
 func (m *Manager) keyset() (*trust.Keyset, error) {
 	roots := trust.ParsePublicKeys(RootKeys)
 	var best *trust.Keyset
@@ -144,6 +144,9 @@ func (m *Manager) keyset() (*trust.Keyset, error) {
 	}
 	return best, nil
 }
+
+// Keyset — чинний набір ключів і джерел оновлень.
+func (m *Manager) Keyset() (*trust.Keyset, error) { return m.keyset() }
 
 // ServerURL — адреса сервера доступу з чинного keyset (там же й збірки).
 func (m *Manager) ServerURL() string {
@@ -403,7 +406,7 @@ func (m *Manager) ActivateFromFile(ctx context.Context, path string) (Status, er
 	return m.Activate(ctx, data, local)
 }
 
-// AutoActivate — старт лаунчера.
+// AutoActivate активує доступ під час старту лаунчера.
 func (m *Manager) AutoActivate(ctx context.Context) {
 	if !Enabled() {
 		return

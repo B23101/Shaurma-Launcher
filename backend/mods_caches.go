@@ -114,13 +114,18 @@ func (a *App) invalidateModResolveCache() {
 	a.caches().resolve.Clear()
 }
 
-func (a *App) getModResolveCache(sha1 string) (modResolveEntry, bool) {
-	return a.caches().resolve.Get(sha1)
+func (a *App) getModResolveCache(key string) (modResolveEntry, bool) {
+	return a.caches().resolve.Get(key)
 }
 
-// setModResolveCache запам'ятовує результат мережевого пошуку мода за sha1 файлу.
-func (a *App) setModResolveCache(sha1 string, m *model.ModEntry) {
-	a.caches().resolve.Set(sha1, modResolveEntry{
+// modResolveKey: оновлення залежить від версії гри й лоадера, тож той самий файл у двох збірках — два записи.
+func modResolveKey(sha1, mcVersion, loader string) string {
+	return sha1 + "|" + mcVersion + "|" + strings.ToLower(loader)
+}
+
+// setModResolveCache запам'ятовує результат мережевого пошуку мода (ключ — modResolveKey).
+func (a *App) setModResolveCache(key string, m *model.ModEntry) {
+	a.caches().resolve.Set(key, modResolveEntry{
 		source: m.Source, projectID: m.ProjectID, projectSlug: m.ProjectSlug,
 		iconURL: m.IconURL, hasUpdate: m.HasUpdate,
 		latestVersion: m.LatestVersion, latestURL: m.LatestURL,

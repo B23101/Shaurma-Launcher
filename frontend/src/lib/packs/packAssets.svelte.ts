@@ -87,7 +87,7 @@ export function isGifAsset(url: string | undefined | null): boolean {
   return url.startsWith('data:image/gif') || url.startsWith('data:image/webp') || /[.?&_]?\.(gif|webp)($|\?)/i.test(url)
 }
 
-// Забуває закешовані локальні асети (іконки/фони кастомних збірок), щоб щойно збережена чи прибрана картинка з'явилась одразу, без.
+// Забуває закешовані іконки й фони збірок, щоб нова картинка з'явилась одразу.
 export function forgetLocalAssets() {
   for (const k of Object.keys(packAssets)) if (k.startsWith('local-file://')) delete packAssets[k]
   for (const k of [...inflight]) if (k.startsWith('local-file://')) inflight.delete(k)

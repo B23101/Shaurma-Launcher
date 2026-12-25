@@ -18,7 +18,7 @@ var aiProtectExempt = map[string]bool{
 }
 
 // Категорії, у яких інструменти змінюють уже наявні збірки/сервери.
-var aiProtectedCats = map[string]bool{"mods": true, "buildSettings": true, "servers": true}
+var aiProtectedCats = map[string]bool{"mods": true, "buildSettings": true, "servers": true, "worlds": true}
 
 func aiToolProtected(name string) bool {
 	if aiProtectExempt[name] {
@@ -116,7 +116,7 @@ var aiAskWhat = map[string]string{
 // aiAskKeyFor — до якого перемикача належить виклик ("" — питати не треба).
 func aiAskKeyFor(tool string, args map[string]any) string {
 	switch tool {
-	case "update_mods", "update_server_content", "update_pack_from_source":
+	case "update_mods", "update_server_content", "update_pack_from_source", "replace_world_blocks":
 		return "bulk"
 	case "migrate_mods":
 		if d, ok := args["dry_run"].(bool); ok && !d {
@@ -140,7 +140,7 @@ func aiAskKeyFor(tool string, args map[string]any) string {
 			return ""
 		}
 		return "commands"
-	case "create_build", "create_modpack_from_project", "duplicate_build":
+	case "create_build", "create_modpack_from_project", "duplicate_build", "create_variant":
 		return "createBuild"
 	}
 	return ""

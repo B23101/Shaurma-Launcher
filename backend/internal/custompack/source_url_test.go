@@ -32,7 +32,7 @@ func makeTestMrpack(t *testing.T, name string) string {
 	return path
 }
 
-// TestImportArchiveKeepsSourceArchiveURL — регресійний тест головного бага «Завантажити не працює».
+// TestImportArchiveKeepsSourceArchiveURL: імпорт зберігає адресу архіву, з якого поставлено збірку.
 func TestImportArchiveKeepsSourceArchiveURL(t *testing.T) {
 	archivePath := makeTestMrpack(t, "TestPack")
 	detected, err := DetectArchive(archivePath)

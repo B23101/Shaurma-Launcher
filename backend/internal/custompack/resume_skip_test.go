@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// TestDownloadOneFileSkipsCompleted перевіряє резюме-фікс «пауза→продовження не перекачує вже скачане».
+// TestDownloadOneFileSkipsCompleted перевіряє, що після паузи вже завантажений файл не качається знову.
 func TestDownloadOneFileSkipsCompleted(t *testing.T) {
 	content := []byte("already downloaded mod jar content for resume-skip test")
 	dir := t.TempDir()

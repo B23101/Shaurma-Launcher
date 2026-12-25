@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SkeletonRows from '../ui/SkeletonRows.svelte'
+  import { recallCount, rememberCount } from '../ui/listMemory'
   import { tip as launcherTip } from '../friends/tooltip'
 
   import Portal from '../ui/Portal.svelte'
@@ -27,6 +29,7 @@
   async function load() {
     try {
       entries = await App.ListScreenshots(packId)
+      rememberCount('shots:' + packId, entries?.length ?? 0)
     } catch {
       entries = []
     }
@@ -288,7 +291,7 @@
 </script>
 
 {#if loading && entries.length === 0}
-  <div class="card"><div style="padding:24px;text-align:center;color:var(--text-mute);font-size:12px"><i class="ti ti-loader spin"></i> {t('gallery.loading')}</div></div>
+  <SkeletonRows count={recallCount('shots:' + packId, 6)} grid={200} height={180} gap={14} icon={0} label={t('gallery.loading')} />
 {:else if entries.length === 0}
   <div class="card">
     <div style="padding:36px 24px;text-align:center;color:var(--text-mute)">

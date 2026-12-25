@@ -10,7 +10,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// theseusDBFileName — ім'я файлу бази.
+// Можливі імена файлу бази.
 const (
 	theseusDBFileName       = "app.db"
 	theseusLegacyDBFileName = "theseus_profiles.db"
@@ -26,7 +26,7 @@ type modrinthInstance struct {
 	LoaderVersion string
 }
 
-// scanModrinth сканує Modrinth App.
+// Збірки з бази SQLite в теці даних.
 func scanModrinth() Launcher {
 	l := Launcher{Kind: LauncherModrinth, Name: "Modrinth App", Packs: []Pack{}}
 	settingsDir := modrinthSettingsDir()
@@ -85,7 +85,7 @@ func scanModrinth() Launcher {
 	return l
 }
 
-// modrinthSettingsDir повертає теку даних Modrinth App (або "").
+// Повертає теку з файлом бази (або "").
 func modrinthSettingsDir() string {
 	if env := os.Getenv("THESEUS_CONFIG_DIR"); env != "" && dirExists(env) {
 		return env
@@ -101,7 +101,7 @@ func modrinthSettingsDir() string {
 	return ""
 }
 
-// readTheseusInstances читає інстанси з app.db (лише читання).
+// Читає збірки з app.db (лише читання).
 func readTheseusInstances(dbPath string) ([]modrinthInstance, bool) {
 	if dbPath == "" || !fileExists(dbPath) {
 		return nil, false
@@ -119,7 +119,7 @@ func readTheseusInstances(dbPath string) ([]modrinthInstance, bool) {
 	return queryTheseusLegacy(db)
 }
 
-// queryTheseusCurrent читає поточну схему (instances + instance_content_sets).
+// Читає схему з таблицею instances.
 func queryTheseusCurrent(db *sql.DB) ([]modrinthInstance, bool) {
 	q := `SELECT i.path, i.name, COALESCE(i.icon_path, ''),
 		COALESCE(cs.game_version, ''), COALESCE(cs.loader, ''), COALESCE(cs.loader_version, '')
@@ -145,7 +145,7 @@ func queryTheseusCurrent(db *sql.DB) ([]modrinthInstance, bool) {
 	return out, true
 }
 
-// queryTheseusLegacy читає стару схему.
+// Читає схему з таблицею profiles.
 func queryTheseusLegacy(db *sql.DB) ([]modrinthInstance, bool) {
 	q := `SELECT path, name, COALESCE(icon_path, ''), COALESCE(game_version, ''),
 		COALESCE(mod_loader, ''), COALESCE(mod_loader_version, '')
@@ -170,7 +170,7 @@ func queryTheseusLegacy(db *sql.DB) ([]modrinthInstance, bool) {
 	return out, true
 }
 
-// readTheseusCustomDir читає custom_dir з таблиці settings (перенесена тека інстансів Modrinth App).
+// Читає custom_dir з таблиці settings: тека збірок, перенесена користувачем.
 func readTheseusCustomDir(dbPath string) string {
 	if dbPath == "" || !fileExists(dbPath) {
 		return ""

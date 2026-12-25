@@ -31,7 +31,7 @@ func TestFlatpakE2E(t *testing.T) {
 	running := runningFlatpakVersion()
 	t.Logf("працює %s, ставимо %s", running, want)
 	if os.Getenv("SHAURMA_E2E_NO_RELAUNCH") != "" {
-		info, got, err := installFlatpakBundle(context.Background(), bundle, want)
+		info, got, err := installFlatpakBundle(context.Background(), dir, bundle, want)
 		t.Logf("scope=%s встановлено=%q err=%v", info.scope(), got, err)
 		if err != nil {
 			t.Fatal(err)
