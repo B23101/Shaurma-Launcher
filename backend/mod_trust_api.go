@@ -226,7 +226,7 @@ func (a *App) unknownPackMods(packID string) modtrust.Result {
 func fromTrustedSource(trust *modtrust.Store, cfg modsource.Config, f modtrust.File) bool {
 	var orig string
 	if s := cfg.FileSource(f.Name); s != nil && trust.HasSource(s.Path) {
-		orig = s.Path
+		orig = s.Original(f.Name)
 	} else if s := cfg.FolderSource(); s != nil && trust.HasSource(s.Path) {
 		orig = filepath.Join(s.Path, f.Name)
 	} else {

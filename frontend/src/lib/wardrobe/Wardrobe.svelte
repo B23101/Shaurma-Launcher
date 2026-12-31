@@ -52,6 +52,8 @@
 
   let defaultPresetIds = $state<Record<string, string>>({})
   let defaultBusy = $state('')
+  // Усталений скін, який лише приміряють: пресет із нього з'явиться аж після «Застосувати».
+  let tryOn = $state<string | null>(null)
 
   let dragPresetId = $state<string | null>(null)
   let dragOverPresetId = $state<string | null>(null)
@@ -234,7 +236,8 @@
     const p = selectedPreset()
     const v = viewer
     if (!v) return
-    if (!p && loading) return
+    const d = trying
+    if (!p && !d && loading) return
     const sc = shaurmaCapes
     let alive = true
     const show = (look: { skin: string | null; cape: string | null; slim: boolean }) => {
@@ -247,6 +250,11 @@
         shaurmaCape !== undefined ? Promise.resolve(shaurmaCape)
           : p.capePath ? App.GetWardrobeTextureDataURL(p.capePath).catch(() => null) : Promise.resolve(null),
       ]).then(([skin, cape]) => show({ skin, cape, slim: p.slimArms })).catch(() => {})
+      return () => { alive = false }
+    }
+    if (d) {
+      const cape = sc && !sc.licensed ? sc.capes.find((x) => x.id === sc.active)?.texture || null : null
+      show({ skin: d.tex, cape, slim: d.slim })
       return () => { alive = false }
     }
     const acc = activeAccount
@@ -564,6 +572,7 @@
     { name: 'Kai', slim: false, tex: kaiSkin },
     { name: 'Efe', slim: true, tex: efeSkin },
   ]
+  const trying = $derived(selectedPresetId ? undefined : DEFAULT_SKINS.find((d) => d.name === tryOn))
 
   let presetsSeq = 0
   let presetsOwner: string | null = null
@@ -605,6 +614,7 @@
 
   $effect(() => {
     selectedPresetId = null
+    tryOn = null
     loadPresets(activeAccount?.id ?? '')
   })
 
@@ -615,6 +625,7 @@
   // Клік по картці пресета = лише вибір: виділяємо пресет у 3D-сцені й показуємо кнопку «Застосувати», якщо він.
   function selectPreset(id: string) {
     if (applying) return
+    tryOn = null
     selectedPresetId = id
   }
 
@@ -629,7 +640,7 @@
     try {
       await App.DeleteWardrobePreset(activeAccount?.id ?? '', p.id)
       presets = presets.filter((x) => x.id !== p.id)
-      if (selectedPresetId === p.id) selectedPresetId = null
+      if (selectedPresetId === p.id) selectedPresetId = tryOn = null
       toast(t('wardrobe.deleted'), 'success')
     } catch (e) {
       toast(String(e), 'error')
@@ -637,6 +648,7 @@
   }
 
   async function applyToAccount() {
+    if (trying) { await applyDefaultSkin(trying); return }
     const p = selectedPreset()
     if (!p || applying) return
     applying = true
@@ -667,8 +679,18 @@
     })
   }
 
-  async function pickDefaultSkin(d: (typeof DEFAULT_SKINS)[number]) {
-    if (defaultBusy || !activeAccount?.id) return
+  // Клік по усталеному скіну, як і по збереженому, лише показує його в 3D-сцені.
+  function pickDefaultSkin(d: (typeof DEFAULT_SKINS)[number]) {
+    if (applying) return
+    const saved = defaultPresetIds[d.name]
+    if (saved && presets.some((p) => p.id === saved)) { selectPreset(saved); return }
+    selectedPresetId = null
+    tryOn = d.name
+  }
+
+  async function applyDefaultSkin(d: (typeof DEFAULT_SKINS)[number]) {
+    if (applying || !activeAccount?.id) return
+    applying = true
     defaultBusy = d.name
     try {
       const base64 = await assetToBase64(d.tex)
@@ -676,12 +698,14 @@
       presets = [preset, ...presets.filter((p) => p.id !== preset.id)]
       defaultPresetIds[d.name] = preset.id
       selectedPresetId = preset.id
+      tryOn = null
       await App.ApplyWardrobePreset(activeAccount.id, preset.id)
       activePresetId = preset.id
       toast(t('wardrobe.applied'), 'success')
     } catch (e) {
       toast(t('wardrobe.applyError') + ': ' + friendlyErr(e), 'error')
     } finally {
+      applying = false
       defaultBusy = ''
     }
   }
@@ -801,7 +825,34 @@
   async function onEditSkinClick() {
     const p = selectedPreset()
     if (p) { openEditor(p); return }
+    if (trying) {
+      const d = trying
+      try {
+        const skin = 'data:image/png;base64,' + (await assetToBase64(d.tex))
+        void openEditor(null)
+        editorName = uniquePresetName(d.name)
+        editorSlim = d.slim
+        editorPendingSkin = skin
+        editorPendingSkinName = d.name
+      } catch (e) { toast(friendlyErr(e), 'error') }
+      return
+    }
     if (!activeAccount?.isLicensed) { openEditor(null); return }
+    // Перед пропозицією створити пресет перевіряємо, чи такого вигляду справді немає серед збережених.
+    try {
+      const accId = activeAccount.id
+      const id = await App.GetWardrobeActivePresetID(accId)
+      if (activeAccount?.id !== accId) return
+      const found = presets.find((x) => x.id === id)
+      if (found) {
+        activePresetId = selectedPresetId = found.id
+        openEditor(found)
+        return
+      }
+    } catch (e) {
+      toast(friendlyErr(e), 'error')
+      return
+    }
     const ok = await confirmDialog(
       t('wardrobe.createFromActiveTitle'),
       t('wardrobe.createFromActiveMsg'),
@@ -841,7 +892,8 @@
       toast(t('wardrobe.editor.noSkin'), 'error')
       return
     }
-    if (editorCapeSystem === 'mojang') await saveEditorCape()
+    const worn = !!origin?.id && origin.id === activePresetId
+    if (worn && editorCapeSystem === 'mojang') await saveEditorCape()
     const capeUrl = editorCapeSystem === 'mojang' && editorCapeTouched
       ? (editorSelectedCapeId === '' ? '' : (editorCapeGrid.find((c) => c.id === editorSelectedCapeId)?.url ?? ''))
       : (origin?.capeUrl ?? '')
@@ -865,20 +917,13 @@
       if (capeSysChanged) {
         updated = await App.SetWardrobePresetCape(accId, updated.id, editorCapeSystem, capeId)
       }
-      if (shaurmaCapes) {
-        try {
-          await App.SelectShaurmaCapeFor(accId, editorCapeSystem, capeId)
-          await loadShaurmaCapes()
-        } catch (e) {
-          toast(t('capes.saveFailed', { error: String(e) }), 'error')
-        }
-      }
       presets = [updated, ...presets.filter((x) => x.id !== savedBase.id && x.id !== updated.id)]
       selectedPresetId = updated.id
-      const lookChanged = !!origin?.id && (pending != null || editorSlim !== origin!.slimArms || capeUrl !== (origin!.capeUrl ?? '') || capeSysChanged)
+      const lookChanged = worn && (pending != null || editorSlim !== origin!.slimArms || capeUrl !== (origin!.capeUrl ?? '') || capeSysChanged)
       if (lookChanged) {
         try { await App.ApplyWardrobePreset(accId, updated.id); activePresetId = updated.id }
-        catch (e) { toast(String(e), 'error'); editorOpen = false; return }
+        catch (e) { activePresetId = null; toast(String(e), 'error'); editorOpen = false; return }
+        loadShaurmaCapes()
       }
     } catch (e) {
       toast(String(e), 'error'); return
@@ -896,7 +941,7 @@
     await deletePreset(p, new Event('click'))
   }
 
-  const hasChanges = $derived(!!selectedPreset() && selectedPresetId !== activePresetId)
+  const hasChanges = $derived(!!activeAccount?.id && !!trying || !!selectedPreset() && selectedPresetId !== activePresetId)
 
   const skinsCount = $derived(presets.length + DEFAULT_SKINS.length)
 
@@ -1070,7 +1115,7 @@
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <div
               class="wr2-card wr2-card-compact
-                {selectedPresetId === defaultPresetIds[d.name] ? 'active' : ''}
+                {trying?.name === d.name || (selectedPresetId && selectedPresetId === defaultPresetIds[d.name]) ? 'active' : ''}
                 {defaultBusy === d.name ? 'busy' : ''}"
               onclick={() => pickDefaultSkin(d)}
               role="button"
@@ -1274,7 +1319,22 @@
             <!-- svelte-ignore a11y_label_has_associated_control -->
             <label class="wm-label">{t('capes.system')}</label>
           {/if}
-          <div class="wm-cape-grid wm-cape-grid-sm">
+          {#if redeemOpen}
+            <form class="wm-redeem" onsubmit={(e) => { e.preventDefault(); redeemCape() }}>
+              <!-- svelte-ignore a11y_autofocus -->
+              <input class="wm-redeem-input" bind:value={redeemCode} maxlength="80" autocomplete="off" spellcheck="false" autofocus
+                placeholder={t('capes.redeem.placeholder')} aria-label={t('capes.redeem.placeholder')} />
+              <button type="submit" class="wr2-btn wr2-btn-ghost" disabled={redeemBusy || !redeemCode.trim()}>
+                <i class="ti {redeemBusy ? 'ti-loader spin' : 'ti-key'}"></i> {t('capes.redeem.button')}
+              </button>
+            </form>
+          {:else}
+            <button class="wm-redeem-link" onclick={() => (redeemOpen = true)}><i class="ti ti-key"></i> {t('capes.redeem.have')}</button>
+          {/if}
+          {#if redeemMsg}
+            <div class="wm-redeem-msg {redeemMsg.tone}" role="status">{redeemMsg.text}</div>
+          {/if}
+          <div class="wm-cape-grid">
             <button aria-label={t('wardrobe.editor.noCape')}
               class="wm-cape wm-cape-none {editorShaurmaCapeId === '' ? 'sel' : ''}"
               onclick={() => { editorShaurmaCapeId = ''; editorCapeSystemTouched = true }}
@@ -1294,24 +1354,11 @@
               </button>
             {/each}
           </div>
-          {#if redeemOpen}
-            <form class="wm-redeem" onsubmit={(e) => { e.preventDefault(); redeemCape() }}>
-              <!-- svelte-ignore a11y_autofocus -->
-              <input class="wm-redeem-input" bind:value={redeemCode} maxlength="80" autocomplete="off" spellcheck="false" autofocus
-                placeholder={t('capes.redeem.placeholder')} aria-label={t('capes.redeem.placeholder')} />
-              <button type="submit" class="wr2-btn wr2-btn-ghost" disabled={redeemBusy || !redeemCode.trim()}>
-                <i class="ti {redeemBusy ? 'ti-loader spin' : 'ti-key'}"></i> {t('capes.redeem.button')}
-              </button>
-            </form>
           {:else}
-            <button class="wm-redeem-link" onclick={() => (redeemOpen = true)}><i class="ti ti-key"></i> {t('capes.redeem.have')}</button>
+          {#if !(shaurmaCapes && editorLicensed)}
+            <!-- svelte-ignore a11y_label_has_associated_control -->
+            <label class="wm-label">{t('wardrobe.editor.capeLabel')}</label>
           {/if}
-          {#if redeemMsg}
-            <div class="wm-redeem-msg {redeemMsg.tone}" role="status">{redeemMsg.text}</div>
-          {/if}
-          {:else}
-          <!-- svelte-ignore a11y_label_has_associated_control -->
-          <label class="wm-label">{t('wardrobe.editor.capeLabel')}</label>
           <div class="wm-cape-grid">
             <button aria-label={t('wardrobe.editor.noCape')}
               class="wm-cape wm-cape-none {editorSelectedCapeId === '' ? 'sel' : ''}"
@@ -1351,7 +1398,7 @@
       {t('wardrobe.editor.cancel')}
     </button>
     <button class="wr2-btn wr2-btn-primary" onclick={saveEditor}>
-      <i class="ti ti-device-floppy"></i> {t('wardrobe.editor.save')}
+      <i class="ti ti-device-floppy"></i> {t(editorPreset && editorPreset.id === activePresetId ? 'wardrobe.editor.saveApply' : 'wardrobe.editor.save')}
     </button>
   {/snippet}
 </WardrobeModal>
@@ -1920,9 +1967,9 @@
     display: grid;
     grid-template-columns: minmax(280px, 1.05fr) minmax(0, 1fr);
     gap: 18px;
-    flex: 1;
+    flex: 0 1 min(620px, calc(88vh - 140px));
     min-height: 0;
-    height: 100%;
+    grid-template-rows: minmax(0, 1fr);
     padding: 16px 20px;
   }
   .wm-editor-left { display: flex; min-height: 0; }
@@ -1944,8 +1991,8 @@
     display: flex; flex-direction: column; gap: 14px;
     min-height: 0;
     overflow-y: auto;
-    padding-right: 4px;
-   
+    padding-right: 6px;
+    scrollbar-gutter: stable;
   }
   .wm-editor-right::-webkit-scrollbar { width: 6px; }
   .wm-editor-right::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--wr2-white) 10%, transparent); border-radius: 3px; }
@@ -2032,40 +2079,33 @@
   .wm-cape-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
   .wm-cape-head .wm-label { margin: 0; }
   .wm-cape-head .wm-seg { width: 210px; }
-  .wm-cape-grid-sm { grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 6px; max-height: 172px; }
   .wm-redeem-link {
-    align-self: flex-start; margin-top: 8px; padding: 4px 0; border: 0; background: none; cursor: pointer;
+    align-self: flex-start; margin-bottom: 6px; padding: 4px 0; border: 0; background: none; cursor: pointer;
     color: var(--text-mute); font: 600 12px var(--font-ui); display: inline-flex; align-items: center; gap: 6px;
   }
   .wm-redeem-link:hover { color: var(--orange); }
   .wm-cape-src { margin-bottom: 10px; }
-  .wm-redeem { display: flex; gap: 8px; margin-top: 10px; }
+  .wm-redeem { display: flex; gap: 8px; margin-bottom: 8px; }
   .wm-redeem-input {
     flex: 1; min-width: 0; padding: 8px 11px; border-radius: 9px;
     font: 600 12.5px var(--font-mono); letter-spacing: .5px; text-transform: uppercase;
     color: var(--text); background: var(--bg-input); border: 1px solid var(--wr2-border);
   }
   .wm-redeem-input:focus { outline: none; border-color: var(--orange); }
-  .wm-redeem-msg { margin-top: 6px; font-size: 12px; }
+  .wm-redeem-msg { margin-bottom: 8px; font-size: 12px; }
   .wm-redeem-msg.good { color: var(--green); }
   .wm-redeem-msg.bad { color: var(--red); }
 
   .wm-editor-capes {
-    flex: 1; min-height: 0;
     display: flex; flex-direction: column;
-    overflow: hidden;
   }
   .wm-cape-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
     gap: 8px;
-    flex: 1; min-height: 0;
-    overflow-y: auto;
-    padding-right: 4px; padding-top: 4px;
+    padding: 4px 2px;
     align-content: start;
   }
-  .wm-cape-grid::-webkit-scrollbar { width: 6px; }
-  .wm-cape-grid::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--wr2-white) 10%, transparent); border-radius: 3px; }
   .wm-cape {
     position: relative;
     padding: 0; padding-bottom: 160%;
@@ -2116,7 +2156,10 @@
     .wr2-shell { grid-template-columns: 1fr; grid-template-rows: minmax(340px, 46%) 1fr; }
     .wr2-scene { grid-column: 1 / 2; grid-row: 1 / 2; }
     .wr2-grid-wrap { grid-column: 1 / 2; grid-row: 2 / 3; }
-    .wm-editor { grid-template-columns: 1fr; grid-template-rows: minmax(280px, 42%) 1fr; }
+    .wm-editor { grid-template-columns: minmax(200px, .8fr) minmax(0, 1fr); }
+  }
+  @media (max-width: 640px) {
+    .wm-editor { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 34%) minmax(0, 1fr); }
   }
   @media (prefers-reduced-motion: reduce) {
     .wr2-copy-shine { animation: none; }

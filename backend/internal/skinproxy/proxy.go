@@ -636,11 +636,16 @@ func (p *Proxy) handleProfile(w http.ResponseWriter, rawUUID string) {
 	switch capeMode {
 	case "mojang":
 		delete(merged.Textures, "CAPE")
+		// На сервері без перевірки ліцензії гравець має офлайн-UUID, тому його профіль Mojang шукається за ніком.
+		var md *Textures
 		if !isOfflineUUIDShape(uuidHex) {
-			if md := p.mojangTexturesByUUID(uuidHex); md != nil {
-				if c, ok := md.Textures["CAPE"]; ok {
-					merged.Textures["CAPE"] = c
-				}
+			md = p.mojangTexturesByUUID(uuidHex)
+		} else if skinNickValid.MatchString(nick) {
+			md = p.mojangTexturesByNick(nick)
+		}
+		if md != nil {
+			if c, ok := md.Textures["CAPE"]; ok {
+				merged.Textures["CAPE"] = c
 			}
 		}
 	case "shaurma", "none":
@@ -719,6 +724,11 @@ func (p *Proxy) mojangTextures(nick string) *Textures {
 	if disabled {
 		return nil
 	}
+	return p.mojangTexturesByNick(nick)
+}
+
+// mojangTexturesByNick — текстури за перевіреним ніком, незалежно від налаштування disableMojangFallback.
+func (p *Proxy) mojangTexturesByNick(nick string) *Textures {
 	return p.cachedMojang(strings.ToLower(nick), func() (*Textures, time.Duration) {
 		return p.fetchMojang(nick)
 	})
@@ -732,6 +742,17 @@ func (p *Proxy) mojangTexturesByUUID(uuidHex string) *Textures {
 	return p.cachedMojang("uuid:"+uuidHex, func() (*Textures, time.Duration) {
 		return p.fetchMojangProfile(uuidHex)
 	})
+}
+
+// ForgetMojang прибирає з кешу вигляд гравця, щоб гра одразу отримала змінений скін і плащ.
+func (p *Proxy) ForgetMojang(nick, uuid string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.cache, strings.ToLower(strings.TrimSpace(nick)))
+	delete(p.cache, "uuid:"+NormalizeUUID(uuid))
 }
 
 // cachedMojang — кеш + об'єднання одночасних запитів по одному ключу.

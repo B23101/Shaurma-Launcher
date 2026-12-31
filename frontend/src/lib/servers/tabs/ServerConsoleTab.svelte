@@ -7,6 +7,7 @@
   import { t } from '../../i18n.svelte'
   import PagedConsole from '../../launch/PagedConsole.svelte'
   import type { ConsolePage } from '../../launch/consolePage'
+  import { saveLogText, shareLogText } from '../../launch/consoleExport'
   import CrashHelper from '../../launch/CrashHelper.svelte'
   import ConsoleView from '../components/ConsoleView.svelte'
   import ConsoleInput from '../components/ConsoleInput.svelte'
@@ -145,11 +146,23 @@
     untrack(() => { aiState = 'idle'; aiDiag = null; aiDismissed = false; aiActionState = 'idle'; aiActionResult = null })
   })
 
-  async function copyAll() {
+  // Текст для копіювання, файлу й mclo.gs: рядки з урахуванням очищення, фільтра та пошуку.
+  async function logText(): Promise<string> {
     const all = isRemote ? remoteLines : (await App.GetServerConsoleSnapshot(serverId)).filter(l => l.id > clearedAfter)
-    const text = all.map(l => `[${l.time}] [${l.level.toUpperCase()}] ${l.text}`).join('\n')
-    navigator.clipboard.writeText(text).catch(() => {})
-    toast(t('servers.console.copied'), 'success')
+    const q = search.toLowerCase()
+    return all
+      .filter(l => (filter === 'all' || l.level === filter) && (!q || l.text.toLowerCase().includes(q)))
+      .map(l => `[${l.time}] [${l.level.toUpperCase()}] ${l.text}`)
+      .join('\n')
+  }
+
+  async function copyAll() {
+    try {
+      await App.CopyToClipboard(await logText())
+      toast(t('servers.console.copied'), 'success')
+    } catch (e) {
+      toast(t('error.withMessage', { message: String(e) }), 'error')
+    }
   }
 
   // Очищення буфера перегляду — та сама дія, що «Кошик» у консолі збірок.
@@ -200,6 +213,8 @@
         </button>
       {/if}
       <div class="tool-cluster"><button onclick={copyAll} use:launcherTip={t('servers.console.copyLogs')} aria-label={t('servers.console.copyLogs')}><i class="ti ti-copy"></i></button>
+      <button onclick={() => saveLogText(logText)} use:launcherTip={t('console.saveLog')} aria-label={t('console.saveLog')}><i class="ti ti-download"></i></button>
+      <button onclick={() => shareLogText(logText)} use:launcherTip={t('console.shareLog')} aria-label={t('console.shareLog')}><i class="ti ti-cloud-upload"></i></button>
       <button onclick={clearLog} use:launcherTip={t('servers.console.clearView')} aria-label={t('servers.console.clearView')}><i class="ti ti-trash"></i></button></div>
     </div>
   </div>

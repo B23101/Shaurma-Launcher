@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { windowVisibility } from '../ui/visible.svelte'
 import { windowActive } from '../ui/windowActive.svelte'
+import { frameTimer } from '../ui/frames'
 import { createWardrobeFx } from './wardrobeFx'
 import classicModelUrl from '../../assets/models/skin-model-launcher.glb'
 import slimModelUrl from '../../assets/models/skin-model-launcher-slim.glb'
@@ -301,21 +302,49 @@ export function acquireRenderer(): THREE.WebGLRenderer {
     rendererIdleTimers.delete(pooled)
     return pooled
   }
-  return new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' })
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' })
+  renderer.debug.checkShaderErrors = false
+  return renderer
+}
+
+// Рендерер видаляє шейдер разом з останнім матеріалом, що ним користується, а нова збірка шейдера спиняє інтерфейс.
+// Матеріали останньої сцени лишаються живими, доки рендерер чекає в пулі.
+const warmMaterials = new Map<THREE.WebGLRenderer, THREE.Material[]>()
+
+function keepWarm(renderer: THREE.WebGLRenderer, mats: THREE.Material[]) {
+  dropWarm(renderer)
+  warmMaterials.set(renderer, mats)
+}
+
+function dropWarm(renderer: THREE.WebGLRenderer) {
+  for (const m of warmMaterials.get(renderer) ?? []) m.dispose()
+  warmMaterials.delete(renderer)
+}
+
+function materialsOf(root: THREE.Object3D): THREE.Material[] {
+  const out = new Set<THREE.Material>()
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material
+    for (const mat of Array.isArray(m) ? m : m ? [m] : []) out.add(mat)
+  })
+  return [...out]
 }
 
 export function releaseRenderer(renderer: THREE.WebGLRenderer) {
   renderer.domElement.remove()
+  // Полотно зберігає останній кадр: без очищення його видно в наступній сцені, доки та вантажиться.
+  renderer.setSize(1, 1, false)
   renderer.renderLists.dispose()
   if (rendererPool.length < RENDERER_POOL_MAX) {
     rendererPool.push(renderer)
     rendererIdleTimers.set(renderer, setTimeout(() => {
       rendererIdleTimers.delete(renderer)
-      renderer.setSize(1, 1, false)
+      dropWarm(renderer)
       renderer.renderLists.dispose()
     }, RESOURCE_IDLE_MS))
     return
   }
+  dropWarm(renderer)
   renderer.dispose()
   renderer.forceContextLoss()
 }
@@ -417,7 +446,7 @@ export function createWardrobeViewer(container: HTMLElement, startYaw = Math.PI 
   let textureSeq = 0
   let capeSeq = 0
 
-  function disposeObject(root: THREE.Object3D) {
+  function disposeObject(root: THREE.Object3D, keepMaterials = false) {
     root.traverse((o) => {
       const mesh = o as THREE.Mesh
       if (!mesh.isMesh) return
@@ -426,7 +455,7 @@ export function createWardrobeViewer(container: HTMLElement, startYaw = Math.PI 
       for (const mat of mats) {
         if (!mat) continue
         if ('map' in mat) (mat.map as THREE.Texture | null)?.dispose()
-        mat.dispose()
+        if (!keepMaterials) mat.dispose()
       }
     })
   }
@@ -914,19 +943,18 @@ export function createWardrobeViewer(container: HTMLElement, startYaw = Math.PI 
   resizeObserver.observe(container)
 
   const clock = new THREE.Clock()
-  let rafId = 0
+  const frames = frameTimer(30)
   // Сцена поза екраном не малюється; без взаємодії — до 30 кадрів/с, щоб гардероб не гальмував увесь лаунчер.
   let onScreen = true
   const io = typeof IntersectionObserver === 'function'
     ? new IntersectionObserver((es) => { for (const e of es) onScreen = e.isIntersecting })
     : null
   io?.observe(container)
-  const IDLE_FRAME = 1 / 30
   let acc = 0
 
   function tick() {
     if (disposed) return
-    rafId = requestAnimationFrame(tick)
+    frames.next(tick, dragging || hitT >= 0)
     if (!windowVisibility.visible || !onScreen || (!windowActive.active && windowActive.freezeEnabled)) {
       clock.getDelta()
       return
@@ -936,7 +964,6 @@ export function createWardrobeViewer(container: HTMLElement, startYaw = Math.PI 
       return
     }
     acc += clock.getDelta()
-    if (!dragging && hitT < 0 && acc < IDLE_FRAME) return
     const dt = Math.min(acc, 0.1)
     acc = 0
     mixer?.update(dt)
@@ -1012,20 +1039,21 @@ export function createWardrobeViewer(container: HTMLElement, startYaw = Math.PI 
       disposed = true
       clearTimeout(revealTimer)
       hideLoading()
-      cancelAnimationFrame(rafId)
+      frames.cancel()
       resizeObserver.disconnect()
       io?.disconnect()
       container.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('mousemove', onPointerMove)
       window.removeEventListener('mouseup', onPointerUp)
       mixer?.stopAllAction()
+      if (firstShown) keepWarm(renderer, materialsOf(scene))
       if (model) {
         group.remove(model)
-        disposeObject(model)
+        disposeObject(model, firstShown)
       }
       currentTexture?.dispose()
       currentCapeTexture?.dispose()
-      fx.dispose()
+      fx.dispose(firstShown)
       releaseRenderer(renderer)
     },
   }))
@@ -1046,6 +1074,7 @@ interface ThumbEnv {
   scene: THREE.Scene
   camera: THREE.PerspectiveCamera
   group: THREE.Group
+  warm: THREE.Material[]
 }
 
 let thumbEnv: ThumbEnv | null = null
@@ -1063,6 +1092,8 @@ function scheduleThumbCleanup() {
     if (thumbJobs !== 0) return
     thumbEnv?.renderer.setSize(1, 1, false)
     thumbEnv?.renderer.renderLists.dispose()
+    for (const m of thumbEnv?.warm ?? []) m.dispose()
+    if (thumbEnv) thumbEnv.warm = []
     for (const model of thumbModelCache.values()) {
       void model.then(root => root.traverse(obj => {
         const mesh = obj as THREE.Mesh
@@ -1104,6 +1135,7 @@ function getThumbBaseModel(slim: boolean): Promise<THREE.Object3D> {
 function ensureThumbEnv(): ThumbEnv {
   if (thumbEnv) return thumbEnv
   const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, preserveDrawingBuffer: true })
+  renderer.debug.checkShaderErrors = false
   renderer.setPixelRatio(1)
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100)
   camera.position.set(0, 1.55, 5.5)
@@ -1114,7 +1146,7 @@ function ensureThumbEnv(): ThumbEnv {
   scene.add(dir)
   const group = new THREE.Group()
   scene.add(group)
-  thumbEnv = { renderer, scene, camera, group }
+  thumbEnv = { renderer, scene, camera, group, warm: [] }
   return thumbEnv
 }
 
@@ -1151,7 +1183,8 @@ function frameThumbCameraCropLegs(camera: THREE.PerspectiveCamera, box: THREE.Bo
 async function renderThumbOnce(opts: SkinThumbOptions): Promise<Blob> {
   const width = opts.width ?? 150
   const height = opts.height ?? 210
-  const { renderer, scene, camera, group } = ensureThumbEnv()
+  const env = ensureThumbEnv()
+  const { renderer, scene, camera, group } = env
   camera.aspect = width / height
   camera.updateProjectionMatrix()
   renderer.getSize(_thumbSize)
@@ -1236,10 +1269,14 @@ async function renderThumbOnce(opts: SkinThumbOptions): Promise<Blob> {
   model.rotation.y = THUMB_YAW
   fitThumbModel(model, capeSet, 3.1)
   frameThumbCameraCropLegs(camera, modelBoxExcludingCape(model, capeSet), camera.aspect)
+  // Шейдери збираються у фоні: синхронна збірка при першому кадрі спинила б інтерфейс.
+  await renderer.compileAsync(scene, camera)
   renderer.render(scene, camera)
   const blob = await canvasToBlob(renderer.domElement)
   group.remove(model)
-  for (const m of matCopies) m.dispose()
+  // Перший набір матеріалів тримає шейдер живим для наступних мініатюр.
+  if (env.warm.length === 0) env.warm = matCopies
+  else for (const m of matCopies) m.dispose()
   tex?.dispose()
   capeTex?.dispose()
   return blob

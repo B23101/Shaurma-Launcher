@@ -4,11 +4,14 @@
   import { tip as launcherTip } from '../friends/tooltip'
   import ModePick from './ModePick.svelte'
   import ModeTree from './ModeTree.svelte'
+  import { modIcon } from '../packs/modIcon'
   import type { ModeNode } from './variantFiles'
   import type { InheritMode } from '../types'
 
-  let { nodes, isOpen, onmode, onopen, onagain }: {
+  let { nodes, packId = '', isOpen, onmode, onopen, onagain }: {
     nodes: ModeNode[]
+    /** Збірка, з якої беруться іконки модів. */
+    packId?: string
     isOpen: (path: string) => boolean
     onmode: (node: ModeNode, mode: InheritMode) => void
     onopen: (path: string) => void
@@ -28,6 +31,11 @@
         <i class="ti ti-chevron-right" class:open={isOpen(n.path)}></i><i class="ti {isOpen(n.path) ? 'ti-folder-open' : 'ti-folder'}"></i>
         <span use:launcherTip={n.path}>{n.name}</span>
       </button>
+    {:else if n.mod}
+      <span class="mt-name mod">
+        <span class="mt-ic"><i class="ti ti-puzzle"></i>{#if n.mod.icon && packId}<img use:modIcon={{ packId, fileName: n.name, rev: n.size }} alt="" />{/if}</span>
+        <span class="mt-tx" use:launcherTip={n.path}><b>{n.mod.title}</b><em>{n.mod.version ? n.mod.version + ' · ' : ''}{n.name}</em></span>
+      </span>
     {:else}
       <span class="mt-name"><i class="ti ti-file"></i><span use:launcherTip={n.path}>{n.name}</span></span>
     {/if}
@@ -38,7 +46,7 @@
     <ModePick value={n.mode} label={n.name} onchange={(m) => onmode(n, m)} />
   </div>
   {#if n.dir && isOpen(n.path)}
-    <div class="mt-in"><ModeTree nodes={n.children} {isOpen} {onmode} {onopen} {onagain} /></div>
+    <div class="mt-in"><ModeTree nodes={n.children} {packId} {isOpen} {onmode} {onopen} {onagain} /></div>
   {/if}
 {/each}
 {#if nodes.length > shown}
@@ -52,6 +60,13 @@
   .mt-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
   .mt-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mt-name > i { flex: none; font-size: 15px; color: var(--text-dim); }
+  .mt-row:has(.mod) { min-height: 44px; }
+  .mt-ic { position: relative; flex: none; width: 32px; height: 32px; display: grid; place-items: center; overflow: hidden; border-radius: 8px; background: var(--bg-input); color: var(--violet); font-size: 16px; }
+  .mt-ic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--bg-input); }
+  .mt-tx { display: flex; flex-direction: column; gap: 1px; }
+  .mt-tx b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
+  .mt-tx em { font: 500 11px var(--font-mono); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; }
+  .mt-row.off .mt-ic { opacity: .45; }
   .dir { align-self: stretch; cursor: pointer; font-weight: 650; }
   .dir > i:nth-child(2) { color: var(--orange); }
   .dir .ti-chevron-right { font-size: 12px; transition: transform .15s; }

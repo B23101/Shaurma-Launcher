@@ -910,7 +910,7 @@ func (s *Store) SetMeta(key, value string) error {
 	return s.setEntry(&s.data.Meta, key, value)
 }
 
-// CleanupStaleFields видаляє застарілі поля з shaurma.json.
+// CleanupStaleFields прибирає поля, які лаунчер не використовує, з shaurma.json.
 func (s *Store) CleanupStaleFields() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1165,7 +1165,7 @@ func (s *Store) migrateLayoutFromSettings() {
 	}
 }
 
-// migrateAssetPaths копіює іконки/фони зі старих шляхів custom_packs поруч із instance.json.
+// migrateAssetPaths копіює іконки/фони з custom_packs у теку поруч із instance.json.
 func (s *Store) migrateAssetPaths(db *sql.DB) {
 	if s.instancesDir == "" {
 		return
@@ -1461,7 +1461,7 @@ func (s *Store) RefreshKnownShaurmaIDs() {
 	}
 }
 
-// ScanAndRegisterInstances сканує instancesDir та shaurma_packs/ на наявність папок з .minecraft/.
+// ScanAndRegisterInstances сканує instancesDir та shaurma_packs/ на наявність збірок: власних з instance.json і збірок Шаурми з .minecraft.
 func (s *Store) ScanAndRegisterInstances() int {
 	if s.instancesDir == "" {
 		return 0
@@ -1504,6 +1504,10 @@ func (s *Store) ScanAndRegisterInstances() int {
 			hasMC := dirExists(mcDir)
 
 			if !hasInstanceJSON && !hasMC {
+				continue
+			}
+			// Власна збірка без конфігурації — просто тека гравця.
+			if !hasInstanceJSON && scanDir == s.instancesDir && !s.knownShaurmaIDs[id] {
 				continue
 			}
 

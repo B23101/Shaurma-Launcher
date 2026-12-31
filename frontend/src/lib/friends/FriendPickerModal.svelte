@@ -6,6 +6,7 @@
   import FriendAvatar from './FriendAvatar.svelte'
   import { App, on } from '../wails'
   import { t } from '../i18n.svelte'
+  import { socialIssue } from './socialIssue'
   import { friendColor } from './friendHead'
   import type { SocialFriend, SocialStatus } from '../types'
 
@@ -61,6 +62,7 @@
   // svelte-ignore state_referenced_locally
   let loading = $state(!given)
   let loggedIn = $state(true)
+  let issue = $state('')
   let query = $state('')
   let chosen = $state<Set<string>>(new Set())
 
@@ -69,8 +71,9 @@
     try {
       const st = await App.GetFriendsState()
       loggedIn = !!st?.loggedIn
+      issue = socialIssue(st, t('friendPicker.loginNeeded'))
       friends = Array.isArray(st?.friends) ? st.friends : []
-    } catch { loggedIn = false; friends = [] }
+    } catch { loggedIn = false; issue = t('social.err.unknown'); friends = [] }
     finally { loading = false }
   })
 
@@ -133,7 +136,7 @@
     {#if loading}
       <SkeletonRows count={5} height={54} icon={34} />
     {:else if !loggedIn}
-      <div class="fp-state">{t('friendPicker.loginNeeded')}</div>
+      <div class="fp-state">{issue}</div>
     {:else if friends.length === 0}
       <div class="fp-state">{t('friendPicker.empty')}</div>
     {:else if list.length === 0}

@@ -155,6 +155,20 @@
     </div>
   </div>
 
+  {#if config.cloud && hasCloudAccount()}
+    <div class="st-row">
+      <div class="st-row-text">
+        <div class="st-row-name">{t('wb.extra')}</div>
+        {#if config.cloudPurge}<div class="st-row-hint">{t('wb.extra.purgeHint')}</div>{/if}
+      </div>
+      <div class="st-row-ctl">
+        <StSelect ariaLabel={t('wb.extra')} value={config.cloudPurge ? 'purge' : 'trash'}
+                  options={['trash', 'purge'].map((v) => ({ value: v, label: t('wb.extra.' + v) }))}
+                  onchange={(v) => void set({ cloudPurge: v === 'purge' })} />
+      </div>
+    </div>
+  {/if}
+
   {#if pickAccount}
     <div class="st-row">
       <div class="st-row-text"><div class="st-row-name">{t('cloud.account')}</div></div>

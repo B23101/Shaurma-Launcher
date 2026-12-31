@@ -110,7 +110,7 @@
     <i class="ti ti-users-group"></i><span>{t('groups.members.title')}<small>{t('groups.members', { n: group.members.length })}</small></span><i class="ti ti-chevron-right"></i>
   </button>
 
-  <p class="gs-sec2"><i class="ti ti-lock-exclamation"></i> {t('groups.settings.notE2e')}</p>
+  <p class="gs-sec2"><i class="ti ti-database"></i> {t('groups.settings.history')}</p>
 
   {#snippet footer()}
     {#if admin}<button class="btn btn-danger" disabled={g.busy} onclick={del}><i class="ti ti-trash"></i> {t('groups.delete.go')}</button>{/if}

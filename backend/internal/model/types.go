@@ -686,7 +686,10 @@ type ModEntry struct {
 	SourceKind     string   `json:"sourceKind,omitempty"`
 	SourcePath     string   `json:"sourcePath,omitempty"`
 	SourceMissing  bool     `json:"sourceMissing,omitempty"`
+	PendingAction  string   `json:"pendingAction,omitempty"` // дія після зупинки гри: remove або disable
 	InheritedFrom  string   `json:"inheritedFrom,omitempty"` // мод приходить від батьківського варіанта
+	OriginPath     string   `json:"originPath,omitempty"`   // локальний файл, з якого походить успадкований мод
+	OriginExact    bool     `json:"originExact,omitempty"`  // OriginPath — файл-джерело: клік одразу показує його
 	Status         string   `json:"status,omitempty"`
 	IsDuplicate    bool     `json:"isDuplicate"`
 	Error          string   `json:"error,omitempty"`

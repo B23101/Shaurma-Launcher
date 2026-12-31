@@ -133,7 +133,7 @@ func isASCII(s string) bool {
 	return true
 }
 
-// argFileEncode — кодування рядка для @file; підміняється в тестах.
+// argFileEncode — кодування рядка для @file; заміняється в тестах.
 var argFileEncode = argFileNativeBytes
 
 // prepareJavaCommandArgs ховає аргументи запуску (разом із токеном) у тимчасовий @file, доступний лише

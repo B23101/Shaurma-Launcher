@@ -70,7 +70,7 @@ if (-not $Repository) { throw "Не вдалось визначити репоз
 Write-Host "Репозиторій: $Repository"
 
 # 3) gh: лише ваш власний вхід (gh auth login). Токен із файлу не використовується:
-#    усе, що може читати файли, бачило б його (план «Єдиний лаунчер», §17).
+#    усе, що може читати файли, бачило б його.
 $gh = Get-Command gh -ErrorAction SilentlyContinue
 if (-not $gh) { throw "GitHub CLI (gh) не знайдено. Встанови: https://cli.github.com/" }
 $prevToken = $env:GH_TOKEN

@@ -29,7 +29,7 @@ var ghReleaseBase = ""
 // ghAssetHosts — куди GitHub дозволено перенаправляти ассети релізу.
 var ghAssetHosts = []string{"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 
-// githubBase — підміняється в тестах.
+// githubBase — заміняється в тестах.
 var githubBase = "https://github.com"
 
 func ghClient(timeout time.Duration) *http.Client {

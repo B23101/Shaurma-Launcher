@@ -44,7 +44,7 @@ type WorldImportProgress struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// Назви, які в теці сервера вже зайняті чимось іншим: світ з такою назвою зламав би сервер.
+// Назви, які в теці сервера вже зайняті чимось іншим: світу потрібна інша назва.
 var reservedWorldNames = map[string]bool{
 	"mods": true, "plugins": true, "config": true, "configs": true, "logs": true,
 	"libraries": true, "versions": true, "crash-reports": true, "cache": true,

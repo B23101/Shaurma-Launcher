@@ -27,6 +27,10 @@ export interface MascotSettings {
   offsetX: number
   offsetY: number
   flip: boolean
+  roam: boolean
+  roamSize: number
+  talk: 'off' | 'rare' | 'normal' | 'often'
+  ai: boolean
 }
 
 export interface MascotView {

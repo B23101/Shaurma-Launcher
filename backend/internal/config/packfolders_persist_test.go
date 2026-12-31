@@ -6,7 +6,6 @@ import (
 	"shaurma-launcher-backend/internal/model"
 )
 
-// TestPackFolderDeletePersists перевіряє.
 func TestPackFolderDeletePersists(t *testing.T) {
 	dir := t.TempDir()
 

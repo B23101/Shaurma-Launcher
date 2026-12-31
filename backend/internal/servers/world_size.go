@@ -11,7 +11,7 @@ import (
 
 var sizeGate = make(chan struct{}, max(4, runtime.NumCPU()))
 
-// MeasureDirs — розмір тек і час останньої зміни файлу в них. Теки верхнього рівня обходяться паралельно, а розмір
+// MeasureDirs — розмір тек і час останньої зміни файлу в них. Теки верхнього рівня проходяться паралельно, а розмір
 // береться з переліку теки, без окремого звернення до кожного файлу.
 func MeasureDirs(dirs ...string) (size int64, newest time.Time) {
 	var mu sync.Mutex

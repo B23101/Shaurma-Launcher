@@ -26,7 +26,7 @@ export interface PadHandlers {
 let handlers: PadHandlers = {}
 export function setPadHandlers(h: PadHandlers) { handlers = h }
 
-// Перехоплення кнопок (екранна клавіатура): true — кнопку оброблено, стандартна дія не потрібна.
+// Обробка кнопок (екранна клавіатура): true — кнопку оброблено, стандартна дія не потрібна.
 let buttonHook: ((btn: number) => boolean) | null = null
 export function setPadButtonHook(fn: ((btn: number) => boolean) | null) { buttonHook = fn }
 

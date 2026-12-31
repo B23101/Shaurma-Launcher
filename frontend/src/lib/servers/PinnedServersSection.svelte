@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Те саме налаштування, що в списку серверів збірки: адреси приховані, доки користувач їх не покаже.
+  // Те саме налаштування, що в списку серверів збірки: адреси закриті крапками, доки користувач їх не покаже.
   const showAddresses = typeof localStorage !== 'undefined' && localStorage.getItem('packServers.showAddresses') === '1'
   import { tip as launcherTip } from '../friends/tooltip'
 

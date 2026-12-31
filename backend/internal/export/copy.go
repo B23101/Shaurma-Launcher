@@ -36,7 +36,7 @@ func CopySelected(srcDir, dstDir string, included, excluded []string, progress P
 	return copied, nil
 }
 
-// collectCopyFiles обходить srcDir і повертає файли, що входять у selection.
+// collectCopyFiles проходить srcDir і повертає файли, що входять у selection.
 func collectCopyFiles(srcDir string, sel *exportSelection) ([]string, error) {
 	var out []string
 	err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {

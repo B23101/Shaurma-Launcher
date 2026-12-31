@@ -143,7 +143,6 @@
   }
   const ramWarn = $derived(totalGB > 0 && ramGB > Math.max(2, totalGB - 2))
 
-  // Старт.
   async function start() {
     const [saved, defaults, si, dir0, settings] = await Promise.all([
       App.GetSetupProgress(), App.GetWizardDefaults(), App.GetSystemInfo(), App.GetAppDir(), App.GetSettings(),
@@ -253,7 +252,6 @@
   function pickLang(v: string) { wiz.language = v; setLanguage(v); persist() }
   function pickAccent(v: string) { wiz.accent = v; applyAccent(v); persist() }
 
-  // Папка даних.
   async function browseAppDir() {
     const p = await App.BrowseFolder()
     if (p) await applyAppDir(p)
@@ -274,7 +272,6 @@
   }
   function joinDir(...parts: string[]) { return parts.join('\\').replace(/\\+/g, '\\') }
 
-  // Завершення.
   async function finish(createPack = false) {
     if (finishing) return
     finishing = true
@@ -318,7 +315,6 @@
     if (ok) Application.Quit()
   }
 
-  // Підсумок.
   const onOff = (v: boolean) => t(v ? 'wz.on' : 'wz.off')
   const langName = (v: string) => t(v === 'uk' ? 'language.uk' : v === 'en' ? 'language.en' : 'language.auto')
   const summary = $derived([

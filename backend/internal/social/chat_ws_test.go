@@ -104,7 +104,7 @@ func TestChatOverSameSocket(t *testing.T) {
 	send(`{"type":"new_message","chatId":"` + chatID + `","from":"` + friend + `","bodyType":"text","ciphertext":"c","nonce":"nn","ts":5,"id":7}`)
 	select {
 	case m := <-gotMsg:
-		if m.ChatID != chatID || m.From != friend || m.ID != 7 || m.Ciphertext != "c" {
+		if m.ChatID != chatID || m.From != friend || m.ID != 7 || m.Body != "c" {
 			t.Fatalf("OnMessage отримав %+v", m)
 		}
 	case <-time.After(2 * time.Second):
@@ -155,7 +155,7 @@ func TestSendChatValidation(t *testing.T) {
 		t.Fatalf("невалідний chatId: %v", err)
 	}
 	if err := pc.SendChatMessage("aaaa1111_bbbb2222", "", "n", ""); err != ErrBadInput {
-		t.Fatalf("порожній ciphertext: %v", err)
+		t.Fatalf("порожній body: %v", err)
 	}
 	if err := pc.SendServerInvite("aaaa1111_bbbb2222", "bad addr!!", "", "", 0); err != ErrBadInput {
 		t.Fatalf("невалідна адреса: %v", err)

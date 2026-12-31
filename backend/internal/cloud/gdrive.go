@@ -33,7 +33,7 @@ type TokenSource func(ctx context.Context, force bool) (string, error)
 type GDrive struct {
 	Token  TokenSource
 	Client *http.Client
-	// API і UploadAPI підмінюються в тестах.
+	// API і UploadAPI замінюються в тестах.
 	API, UploadAPI string
 	// Journal — файл з адресами незавершених заливок (продовжуються після перезапуску).
 	Journal string
@@ -340,6 +340,11 @@ func (g *GDrive) Download(ctx context.Context, id string, offset, length int64) 
 func (g *GDrive) Trash(ctx context.Context, id string) error {
 	return g.json(ctx, request{method: "PATCH", url: g.API + "/files/" + url.PathEscape(id), body: []byte(`{"trashed":true}`),
 		header: map[string]string{"Content-Type": "application/json"}}, nil)
+}
+
+// Delete видаляє файл назавжди: відновити його з кошика не можна.
+func (g *GDrive) Delete(ctx context.Context, id string) error {
+	return g.json(ctx, request{method: "DELETE", url: g.API + "/files/" + url.PathEscape(id)}, nil)
 }
 
 // Quota — місце на Диску.

@@ -324,6 +324,17 @@ func (t *httpTimings) String() string {
 // maxClockSkew — більший розсинхрон годинника ламає TLS і WireGuard-хендшейк.
 const maxClockSkew = 90 * time.Second
 
+// clockSkew — наскільки годинник ПК розійшовся із сервером за останньою відповіддю, нс.
+var clockSkew atomic.Int64
+
+// ClockSkew — розбіжність годинника, якщо вона заважає з'єднанню; 0 — годинник у нормі.
+func ClockSkew() time.Duration {
+	if skew := time.Duration(clockSkew.Load()); skew > maxClockSkew {
+		return skew
+	}
+	return 0
+}
+
 // checkClockSkew порівнює заголовок Date відповіді сервера з годинником ПК.
 func checkClockSkew(h http.Header, rid string) {
 	d := h.Get("Date")
@@ -338,6 +349,7 @@ func checkClockSkew(h http.Header, rid string) {
 	if skew < 0 {
 		skew = -skew
 	}
+	clockSkew.Store(int64(skew))
 	if skew > maxClockSkew {
 		launchlog.Warn(compLobby, "[%s] ГОДИННИК ПК розходиться із сервером на %s (сервер: %s) — TLS/WireGuard можуть не працювати; синхронізуйте час у ОС",
 			rid, fmtDur(skew), d)
@@ -392,6 +404,18 @@ func logP2PEnvironment(controlURL, lobbyURL, playSuffix string) {
 		}
 		launchlog.Info(compNet, "═══════════════════════")
 	})
+}
+
+// VirtualAdapters — увімкнені мережі VPN і віртуальних машин: вони бувають причиною невдалих входів.
+func VirtualAdapters() []string {
+	var out []string
+	ifaces, _ := net.Interfaces()
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp != 0 && looksLikeVPN(ifc.Name) {
+			out = append(out, ifc.Name)
+		}
+	}
+	return out
 }
 
 func looksLikeVPN(name string) bool {

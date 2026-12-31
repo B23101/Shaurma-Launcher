@@ -273,7 +273,7 @@ func (a *App) worldMods(kind, id string) []WorldMod {
 type WorldCheck struct {
 	From WorldSide `json:"from"`
 	To   WorldSide `json:"to"`
-	// Version: "" — та сама, "older" — світ оновиться, "newer" — світ новіший за гру (небезпечно), "unknown".
+	// Version: "" — та сама, "older" — світ оновиться, "newer" — світ новіший за гру (може не відкритись), "unknown".
 	Version string `json:"version"`
 	// Loader — світ із модами, а ціль на іншому лоадері.
 	Loader  bool       `json:"loader"`

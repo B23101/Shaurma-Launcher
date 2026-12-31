@@ -1,11 +1,10 @@
 
 import * as THREE from 'three'
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 
 const SHINE = {
   roughness: 0.62,
   metalness: 0.02,
-  envIntensity: 0.42,
+  roomLight: 0.42,
 }
 
 const DRESS = {
@@ -47,7 +46,7 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a)
 // Ефекти вимкнені?
 function effectsSuppressed(): boolean {
   const el = document.documentElement
-  return el.getAttribute('data-performance-mode') === 'on' || el.getAttribute('data-animations') === 'off'
+  return el.dataset.load === 'high' || el.getAttribute('data-performance-mode') === 'on' || el.getAttribute('data-animations') === 'off'
 }
 
 
@@ -84,18 +83,14 @@ function makeRingTex(): THREE.CanvasTexture {
   return tex
 }
 
-const envCache = new WeakMap<THREE.WebGLRenderer, THREE.WebGLRenderTarget>()
-function getEnv(renderer: THREE.WebGLRenderer): THREE.Texture {
-  let rt = envCache.get(renderer)
-  if (!rt) {
-    const pmrem = new THREE.PMREMGenerator(renderer)
-    const room = new RoomEnvironment()
-    rt = pmrem.fromScene(room, 0.04)
-    room.dispose()
-    pmrem.dispose()
-    envCache.set(renderer, rt)
-  }
-  return rt.texture
+// Розсіяне світло кімнати у сферичних гармоніках (сірі значення, порядок THREE.LightProbe).
+// Готові числа замінюють карту оточення: її розрахунок спиняв би інтерфейс при відкритті гардероба.
+const ROOM_LIGHT = [3.8128, 1.7629, 1.6363, 0.279, 0.2171, 1.0862, 1.2138, -0.3469, -0.6342]
+
+function makeRoomLight(): THREE.LightProbe {
+  const probe = new THREE.LightProbe(undefined, SHINE.roomLight)
+  probe.sh.coefficients.forEach((c, i) => c.setScalar(ROOM_LIGHT[i]))
+  return probe
 }
 
 type PKind = 'firefly' | 'mote'
@@ -121,14 +116,15 @@ export interface WardrobeFx {
   setGlint(on: boolean): void
   setMotes(on: boolean): void
   update(dt: number): void
-  dispose(): void
+  dispose(keepMaterials?: boolean): void
 }
 
 export function createWardrobeFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene): WardrobeFx {
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = 0.95
 
-  const env = getEnv(renderer)
+  const roomLight = makeRoomLight()
+  scene.add(roomLight)
   const glow = makeSoftGlow()
   const ringTex = makeRingTex()
 
@@ -285,8 +281,6 @@ export function createWardrobeFx(renderer: THREE.WebGLRenderer, scene: THREE.Sce
       for (const m of standardMaterials(root)) {
         m.roughness = SHINE.roughness
         m.metalness = SHINE.metalness
-        m.envMap = env
-        m.envMapIntensity = SHINE.envIntensity
         m.needsUpdate = true
       }
     },
@@ -411,14 +405,15 @@ export function createWardrobeFx(renderer: THREE.WebGLRenderer, scene: THREE.Sce
       }
     },
 
-    dispose() {
+    dispose(keepMaterials = false) {
       restoreFlash()
       scene.remove(fxGroup)
       scene.remove(glintLight)
+      scene.remove(roomLight)
       glintLight.dispose()
-      for (const p of pool) (p.sprite.material as THREE.SpriteMaterial).dispose()
+      if (!keepMaterials) for (const p of pool) (p.sprite.material as THREE.SpriteMaterial).dispose()
       ring.geometry.dispose()
-      ringMat.dispose()
+      if (!keepMaterials) ringMat.dispose()
       glow.dispose()
       ringTex.dispose()
     },

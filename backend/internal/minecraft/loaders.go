@@ -72,7 +72,6 @@ func LoaderVersionID(loader, mcVersion, loaderVersion string) string {
 	}
 }
 
-// neoforgeUsesForgeArtifact визначає.
 func neoforgeUsesForgeArtifact(mcVersion, loaderVersion string) bool {
 	if strings.HasPrefix(strings.TrimSpace(loaderVersion), "47.") {
 		return true
@@ -430,7 +429,7 @@ func (inst *Installer) checkForgeInstalled(mcVersion, loaderVersion string, neof
 	return profileID, true
 }
 
-// isOldForgeProfileID — чи ID профілю належить старому формату Forge (1.8.9/1.7.10).
+// isOldForgeProfileID — чи це профіль Forge для 1.8.9 або 1.7.10.
 func isOldForgeProfileID(name, mcVersion, loaderVersion string) bool {
 	if name == "" || loaderVersion == "" {
 		return false
@@ -697,7 +696,6 @@ type forgeDatum struct {
 	Server string `json:"server"`
 }
 
-// resolveForgeLibraryPathURL повертає.
 func resolveForgeLibraryPathURL(lib forgeLibrary) (path, url string, ok bool) {
 	if lib.Name == "" {
 		return "", "", false
@@ -965,7 +963,7 @@ func (inst *Installer) runForgeProcessors(zr *zip.ReadCloser, installerPath stri
 	return nil
 }
 
-// interceptDownloadMojmaps перехоплює DOWNLOAD_MOJMAPS-processor.
+// interceptDownloadMojmaps виконує крок DOWNLOAD_MOJMAPS засобами лаунчера.
 func (inst *Installer) interceptDownloadMojmaps(args []string) (bool, error) {
 	task := extractArgValue(args, "--task")
 	if task != "DOWNLOAD_MOJMAPS" {
@@ -1042,7 +1040,6 @@ func extractArgValue(args []string, flag string) string {
 	return ""
 }
 
-// processorOutputsValid перевіряє.
 func (inst *Installer) processorOutputsValid(outputs map[string]string, vars map[string]string) (bool, string) {
 	if len(outputs) == 0 {
 		return true, ""

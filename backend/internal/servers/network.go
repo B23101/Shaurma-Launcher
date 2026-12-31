@@ -127,6 +127,8 @@ type Network struct {
 	// TryOrder — порядок входу (імена в мережі); хто саме приймає вхід, каже InTry.
 	TryOrder []string      `json:"tryOrder,omitempty"`
 	Hosts    []NetworkHost `json:"hosts,omitempty"`
+	// IgnoredIssues — ключі попереджень діагностики, які власник мережі приховав.
+	IgnoredIssues []string `json:"ignoredIssues,omitempty"`
 }
 
 // ExternalServer — запис [servers] поза лаунчером.
@@ -282,7 +284,7 @@ func LoadNetwork(dir string) (*Network, error) {
 		data, _ := os.ReadFile(filepath.Join(dir, "velocity.toml"))
 		d := parseTOMLDoc(string(data))
 		net.Proxy = withNewProxyKeys(net.Proxy, readProxySettings(d))
-		// Є і ключ, і секція — файл дописав старий лаунчер, тоді правда в network.json.
+		// Є і ключ, і секція — тоді діє network.json.
 		if mode, ok := pingPassthroughSection(d); ok && d.keyIndex("", "ping-passthrough") < 0 {
 			net.Proxy.PingPassthrough = mode
 		}

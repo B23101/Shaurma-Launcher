@@ -139,6 +139,40 @@ func (a *App) GetShaurmaCapesFor(accountID string) (ShaurmaCapes, error) {
 	return out, nil
 }
 
+// GetNewShaurmaCapes — плащі, які видали активному акаунту, а лаунчер ще не показав.
+func (a *App) GetNewShaurmaCapes() ([]ShaurmaCape, error) {
+	var in struct {
+		Capes []struct {
+			ID          string `json:"id"`
+			Title       string `json:"title"`
+			Kind        string `json:"kind"`
+			TextureHash string `json:"textureHash"`
+		} `json:"capes"`
+	}
+	_, e, err := a.capesCallFor("", http.MethodGet, "/api/capes/new", nil, &in)
+	if err != nil {
+		return nil, err
+	}
+	if !e.OK {
+		return nil, capeErr(e)
+	}
+	out := make([]ShaurmaCape, 0, len(in.Capes))
+	for _, c := range in.Capes {
+		out = append(out, ShaurmaCape{ID: c.ID, Title: c.Title, Kind: c.Kind, Texture: a.capeTextureDataURL(c.TextureHash)})
+	}
+	return out, nil
+}
+
+// MarkShaurmaCapesSeen — гравець побачив нові плащі: більше про них не сповіщати на жодному його ПК.
+func (a *App) MarkShaurmaCapesSeen(ids []string) error {
+	var out map[string]any
+	_, e, err := a.capesCallFor("", http.MethodPost, "/api/capes/seen", map[string][]string{"ids": ids}, &out)
+	if err == nil && !e.OK {
+		err = capeErr(e)
+	}
+	return err
+}
+
 // SelectShaurmaCape — що показувати в грі: source mojang|shaurma, capeID "" = без плаща Шаурми.
 func (a *App) SelectShaurmaCape(source, capeID string) error {
 	return a.SelectShaurmaCapeFor("", source, capeID)
@@ -352,13 +386,23 @@ func (a *App) presetCapeMatcher(accountID string) wardrobe.CapeMatcher {
 	if err != nil || !e.OK {
 		return nil
 	}
+	return capeMatcherFor(a.accountByID(accountID).IsLicensed, in.Source, in.Active)
+}
+
+// capeMatcherFor порівнює тип плаща пресету (Mojang чи Шаурма) і вибраний плащ Шаурми.
+// Пресет ліцензійного акаунта без записаного типу має плащ Mojang.
+func capeMatcherFor(licensed bool, source, active string) wardrobe.CapeMatcher {
 	return func(p model.SkinPreset) (bool, bool) {
-		if p.CapeSystem == "" {
-			return false, false
+		system := p.CapeSystem
+		if system == "" {
+			if !licensed {
+				return false, false
+			}
+			system = "mojang"
 		}
-		if in.Source != p.CapeSystem {
+		if source != system {
 			return true, false
 		}
-		return true, p.CapeSystem != "shaurma" || in.Active == p.ShaurmaCapeID
+		return true, system != "shaurma" || active == p.ShaurmaCapeID
 	}
 }

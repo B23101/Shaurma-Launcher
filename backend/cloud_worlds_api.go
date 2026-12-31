@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -194,6 +196,13 @@ func (a *App) pushWorldCopy(kind, id, world string, keep bool) (err error) {
 		w.Copies = map[string]string{}
 	}
 	w.Copies[copies[0].ID] = snap.ID
+	// «Скільки копій лишати» діє й у хмарі. Копія вже відправлена, тож невдале прибирання лише пишеться в журнал.
+	rules := t.Config(world)
+	removed, err := repo.Trim(ctx, w.CloudID, rules.KeepCount, rules.KeepDays, rules.CloudPurge)
+	if err != nil {
+		log.Printf("[cloud] старі копії світу «%s» не прибрано: %v", world, err)
+	}
+	maps.DeleteFunc(w.Copies, func(_, snapshot string) bool { return slices.Contains(removed, snapshot) })
 	worlds = loadCloudWorlds(t.Settings)
 	worlds[world] = w
 	a.cloudProgress(kind, id, "done", 1, 1)

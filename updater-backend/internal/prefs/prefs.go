@@ -69,7 +69,7 @@ func Raw(installDir string) (string, bool) {
 	return doc.Settings, true
 }
 
-// rawFromDB — фолбек: читає settings зі старого shaurma.db (сумісність).
+// rawFromDB — читає налаштування з shaurma.db, якщо JSON-файлу немає.
 func rawFromDB(installDir string) (string, bool) {
 	dbPath := filepath.Join(installDir, "shaurma.db")
 	if _, err := os.Stat(dbPath); err != nil {

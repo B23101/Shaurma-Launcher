@@ -68,7 +68,7 @@ type plannedFile struct {
 	err  error
 }
 
-// collectCandidates обходить gameDir і повертає файли, що пройшли фільтри.
+// collectCandidates проходить gameDir і повертає файли, що пройшли фільтри.
 func collectCandidates(gameDir string, filter *export.PathFilter) []candidate {
 	var out []candidate
 	_ = filepath.Walk(gameDir, func(path string, info os.FileInfo, err error) error {

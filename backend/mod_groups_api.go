@@ -15,7 +15,7 @@ func (a *App) SaveModGroups(packID string, groups []modstore.Group) ([]modstore.
 	return modstore.WriteGroups(a.gameDir(packID), groups)
 }
 
-// GetHiddenPacks — ID збірок, прихованих зі списку.
+// GetHiddenPacks — ID збірок, яких немає в списку за вибором гравця.
 func (a *App) GetHiddenPacks() []string {
 	if ids := a.migrateLayoutFromSettingsOnce().PackHidden; ids != nil {
 		return ids

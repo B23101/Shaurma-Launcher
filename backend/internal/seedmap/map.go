@@ -258,7 +258,6 @@ func New(seed, dataVersion int64, large bool) *Map {
 	return m
 }
 
-// Виміри.
 const (
 	Overworld = "minecraft:overworld"
 	Nether    = "minecraft:the_nether"

@@ -11,7 +11,7 @@ import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
 
 /**
- * Вплітає виклики хука в LWJGL/GLFW та в мережеві класи. Хук знаходиться через
+ * Вплітає виклики обробника в LWJGL/GLFW та в мережеві класи. Обробник знаходиться через
  * {@code System.getProperties().get("shaurma.agent.hook")} і викликається через інтерфейси JDK
  * ({@link java.util.function.Consumer}/{@link java.util.function.Function}), тож модульна ізоляція
  * та різні класлоадери лоадерів (Fabric Knot, Forge, NeoForge) не заважають: усі типи з java.base.
@@ -60,7 +60,7 @@ final class Weaver implements ClassFileTransformer {
     private static final class Plan {
         final String tag;
         final boolean atReturn;
-        final boolean replaceArg2; // повернути підміну callback у слот 2 (лише focus)
+        final boolean replaceArg2; // повернути заміну callback у слот 2 (лише focus)
 
         Plan(String tag, boolean atReturn, boolean replaceArg2) {
             this.tag = tag;

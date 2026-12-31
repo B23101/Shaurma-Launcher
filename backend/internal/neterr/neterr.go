@@ -9,7 +9,6 @@ import (
 	"net"
 )
 
-// IsNetwork повідомляє.
 func IsNetwork(err error) bool {
 	if err == nil {
 		return false

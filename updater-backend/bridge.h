@@ -12,7 +12,7 @@
 //
 // Версія 2 (struct_version = 2): додано dialog_open_files, dialog_save_file,
 // phase_complete, run_updater — всі поля додані В КІНЕЦЬ структури
-// BridgeCallbacks, тож ABI старих DLL, зібраних з v1, лишається сумісним
+// BridgeCallbacks, тож DLL, зібрані з v1, працюють і далі
 // (вони просто не читають нові поля, якщо перевіряють struct_version).
 
 #ifndef SHAURMA_BRIDGE_H
@@ -37,7 +37,7 @@ extern "C" {
 // існує — no-op). options_json: {"title":..,"width":..,"height":..,
 // "minWidth":..,"minHeight":..,"frameless":..,"url":..} — той самий
 // набір полів, що зараз WebviewWindowOptions у Wails. closable=false
-// означає "хук WindowClosing підписаний, реальне закриття підтверджує
+// означає "обробник WindowClosing підписаний, реальне закриття підтверджує
 // backend" (замість Cancel — shell шле подію назад, див. нижче).
 typedef void (*bridge_window_create_fn)(const char* id, const char* options_json);
 
@@ -113,8 +113,8 @@ typedef void (*bridge_phase_complete_fn)(void);
 typedef void (*bridge_run_updater_fn)(void);
 
 // Набір усіх колбеків, передається одним блоком у backend_init —
-// додавання нового колбеку в майбутньому не ламає ABI старих DLL
-// (нове поле в кінці структури, старі DLL його просто не читають,
+// додавання нового колбеку в майбутньому не впливає на вже зібрані DLL
+// (нове поле в кінці структури, вони його просто не читають,
 // якщо перевіряють struct_version).
 typedef struct {
     uint32_t                     struct_version; // = BRIDGE_CALLBACKS_VERSION

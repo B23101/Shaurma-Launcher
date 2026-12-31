@@ -42,7 +42,7 @@ func (c *contentCaches) prune() {
 	c.installed.Prune()
 }
 
-// startModsCachePruner періодично вичищає застарілі записи з кешів модів.
+// startModsCachePruner періодично вичищає прострочені записи з кешів модів.
 func (a *App) startModsCachePruner() {
 	go func() {
 		defer crashguard.Recover("startModsCachePruner")

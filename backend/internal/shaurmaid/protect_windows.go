@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// DPAPI: ключ шифрування керує сама Windows (прив'язка до користувача), ми його не бачимо.
+// DPAPI: ключ шифрування керує сама Windows (прив'язка до користувача), лаунчер його не отримує.
 type dpapi struct{}
 
 func newProtector(string, HWIDGenerator) (protector, error) { return dpapi{}, nil }

@@ -111,7 +111,7 @@ class ControlTest {
         post(TOKEN, "not json", null, o);
         assertEquals(Boolean.FALSE, Json.parseObject(o.toString()).get("ok"));
 
-        // без готових хуків вводу — зрозуміла помилка, а не зависання
+        // без готових обробників вводу — зрозуміла помилка, а не зависання
         o.setLength(0);
         post(TOKEN, "{\"cmd\":\"key\",\"key\":\"w\"}", null, o);
         r = Json.parseObject(o.toString());

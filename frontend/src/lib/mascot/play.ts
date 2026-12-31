@@ -20,16 +20,24 @@ export interface Board { x: number; y: number; size: number; cells: Cells; line:
 const shuffle = <T>(list: T[]): T[] => list.map((v) => [Math.random(), v] as const).sort((a, b) => a[0] - b[0]).map(([, v]) => v)
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
+// Скіни друзів, які вже заходили: гості бувають часто, тож удруге їх не завантажують.
+const known = new Map<string, Friend>()
+
 /** Випадковий друг, чий скін вдалося отримати; null — друзів чи скінів немає. */
 export async function callFriend(): Promise<Friend | null> {
   try {
     const st = await App.GetFriendsState()
     if (!st?.loggedIn) return null
     for (const f of shuffle(st.friends ?? []).slice(0, 3)) {
+      const same = known.get(f.nickname)
+      if (same) return same
       try {
         const p = await App.LookupWardrobePlayer(f.nickname)
         const [skin, cape] = await Promise.all([App.GetWardrobeRemoteSkinDataURL(p.skinUrl), p.capeUrl ? App.GetWardrobeCapeDataURL(p.capeUrl).catch(() => '') : ''])
-        if (skin) return { name: f.nickname, skin, cape: cape || undefined, slim: p.slimArms }
+        if (!skin) continue
+        const friend = { name: f.nickname, skin, cape: cape || undefined, slim: p.slimArms }
+        known.set(f.nickname, friend)
+        return friend
       } catch { /* у цього друга скіна немає: спробуємо іншого */ }
     }
   } catch { /* друзі недоступні */ }
@@ -68,16 +76,23 @@ export async function playTogether(host: Actor, guest: Actor, width: number, hom
   }
   const meet = async () => { await settle(); const x = host.body.at()?.x ?? home; await go(guest, x + side * gap) }
 
+  // Гість іде зі сторінки. Кого дорогою схопили, той лишається, доки його не відпустять, а тоді йде далі.
+  const depart = async (motion: 'walk' | 'run', pace: number) => {
+    while (alive()) {
+      if (!guest.body.free()) { await sleep(200); continue }
+      guest.look(side); guest.act(motion)
+      if (await guest.body.walk(outside, { pace, beyond: true })) return
+      guest.look(0); guest.act(null)
+      await sleep(300)
+      if (motion === 'walk' && guest.upset?.()) { await flee(); return }
+    }
+  }
+
   // Образився: щойно підведеться, щодуху біжить геть, а господар лишається винуватим.
   const flee = async () => {
     onboard(null)
     host.look(side * 0.5); host.act('sorry')
-    for (let i = 0; i < 40 && alive(); i++) {
-      if (!guest.body.free()) { await sleep(200); continue }
-      guest.look(side); guest.act('run')
-      if (await guest.body.walk(outside, { pace: 4, beyond: true })) break
-      await sleep(300)
-    }
+    await depart('run', 4)
     if (alive()) await sleep(900)
   }
 
@@ -153,6 +168,5 @@ export async function playTogether(host: Actor, guest: Actor, width: number, hom
   await both('wave', 1800)
   if (guest.upset?.()) { await flee(); return }
   guest.act(null)
-  await Promise.all([go(guest, outside, false, true), go(host, home)])
-  if (alive() && guest.upset?.()) await flee()
+  await Promise.all([depart('walk', 1.6), go(host, home)])
 }

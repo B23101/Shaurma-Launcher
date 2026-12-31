@@ -76,7 +76,7 @@ func isResolvableCandidate(rel string) bool {
 	return false
 }
 
-// collectFiles обходить gameDir і повертає всі файли.
+// collectFiles проходить gameDir і повертає всі файли.
 func collectFiles(gameDir string, sel *exportSelection) ([]string, error) {
 	var out []string
 	err := filepath.WalkDir(gameDir, func(path string, d fs.DirEntry, err error) error {
@@ -209,7 +209,7 @@ func exportCore(gameDir, outDir string, req ExportRequest, progress ProgressFn) 
 				break
 			}
 		}
-		// Нові файли додаємо лише службові (.shaurma/); решта лише підміняє те, що автор і так експортує.
+		// Нові файли додаємо лише службові (.shaurma/); решта лише заміняє те, що автор і так експортує.
 		if !found && strings.HasPrefix(p, ".shaurma/") {
 			allFiles = append(allFiles, p)
 		}

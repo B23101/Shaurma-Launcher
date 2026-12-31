@@ -1,4 +1,4 @@
-// Package newupdate — нова система оновлень лаунчера (план §5, §5А, §8).
+// Package newupdate — система оновлень лаунчера.
 package newupdate
 
 import (
@@ -28,13 +28,13 @@ const (
 // DefaultAssetHosts — куди GitHub перенаправляє завантаження ассетів релізу.
 var DefaultAssetHosts = []string{"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 
-// CertFileName — куди розпаковується сертифікат (тека лаунчера, §3.2).
+// CertFileName — куди розпаковується сертифікат (тека лаунчера).
 const CertFileName = "master.cert"
 
-// StateFileName — стан нової системи в теці лаунчера (§13 п.7).
+// StateFileName — стан оновлень у теці лаунчера.
 const StateFileName = "update-state.json"
 
-// HealthFileName — backend пише сюди версію після успішного старту (§8.3).
+// HealthFileName — backend пише сюди версію після успішного старту.
 const HealthFileName = "update-health.json"
 
 // AccessFileName — backend пише сюди дані активованого пристрою (без приватного ключа).
@@ -67,5 +67,5 @@ func embeddedCert() []byte {
 	return b
 }
 
-// now — підміняється в тестах.
+// now — заміняється в тестах.
 var now = func() time.Time { return time.Now().UTC() }

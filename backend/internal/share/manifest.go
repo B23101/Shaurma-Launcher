@@ -35,7 +35,7 @@ var skipNames = map[string]bool{
 	".ds_store": true, "thumbs.db": true, "desktop.ini": true, "session.lock": true,
 }
 
-// BuildManifest обходить root і рахує sha256 кожного файлу.
+// BuildManifest проходить root і рахує sha256 кожного файлу.
 func BuildManifest(ctx context.Context, root, kind, name string, meta map[string]string, opt BuildOptions) (*Manifest, []string, error) {
 	if kind != KindBuild && kind != KindServer {
 		return nil, nil, fmt.Errorf("невідомий тип %q", kind)

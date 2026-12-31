@@ -11,18 +11,18 @@ import (
 
 // ChatMessage — одне повідомлення.
 type ChatMessage struct {
-	ID            int64         `json:"id"`
-	From          string        `json:"from"`
-	BodyType      string        `json:"bodyType"`
-	Ciphertext    string        `json:"ciphertext"`
-	Nonce         string        `json:"nonce"`
-	CreatedAt     int64         `json:"createdAt"`
-	Plaintext     string        `json:"plaintext,omitempty"`
-	DecryptFailed bool          `json:"decryptFailed,omitempty"`
-	Invite        *ServerInvite `json:"invite,omitempty"`
-	ReplyToID     int64         `json:"replyToId,omitempty"`
-	EditedAt      int64         `json:"editedAt,omitempty"`
-	Reactions     []Reaction    `json:"reactions,omitempty"`
+	ID         int64         `json:"id"`
+	From       string        `json:"from"`
+	BodyType   string        `json:"bodyType"`
+	Body       string        `json:"ciphertext"`
+	Format     string        `json:"nonce"`
+	CreatedAt  int64         `json:"createdAt"`
+	Plaintext  string        `json:"plaintext,omitempty"`
+	Unreadable bool          `json:"unreadable,omitempty"`
+	Invite     *ServerInvite `json:"invite,omitempty"`
+	ReplyToID  int64         `json:"replyToId,omitempty"`
+	EditedAt   int64         `json:"editedAt,omitempty"`
+	Reactions  []Reaction    `json:"reactions,omitempty"`
 }
 
 // Reaction — одна реакція на повідомлення (By = accountId того, хто відреагував).
@@ -108,8 +108,8 @@ func (c *Client) ChatHistory(chatID string, before int64, limit int) (ChatPage, 
 			ID          int64  `json:"id"`
 			FromAccount string `json:"fromAccountId"`
 			BodyType    string `json:"bodyType"`
-			Ciphertext  string `json:"ciphertext"`
-			Nonce       string `json:"nonce"`
+			Body        string `json:"ciphertext"`
+			Format      string `json:"nonce"`
 			CreatedAt   int64  `json:"createdAt"`
 			ReplyToID   int64  `json:"replyToId"`
 			EditedAt    int64  `json:"editedAt"`
@@ -149,7 +149,7 @@ func (c *Client) ChatHistory(chatID string, before int64, limit int) (ChatPage, 
 		}
 		msg := ChatMessage{
 			ID: m.ID, From: m.FromAccount, BodyType: bt,
-			Ciphertext: m.Ciphertext, Nonce: m.Nonce, CreatedAt: m.CreatedAt, ReplyToID: m.ReplyToID, EditedAt: m.EditedAt,
+			Body: m.Body, Format: m.Format, CreatedAt: m.CreatedAt, ReplyToID: m.ReplyToID, EditedAt: m.EditedAt,
 		}
 		for _, rw := range m.Reactions {
 			if ValidAccountID(rw.By) && rw.Emoji != "" {
@@ -179,63 +179,6 @@ func (c *Client) ChatHistory(chatID string, before int64, limit int) (ChatPage, 
 	return out, nil
 }
 
-// RegisterOwnPublicKey публікує/ротує публічний ключ на Worker.
-func (c *Client) RegisterOwnPublicKey(publicKeyB64 string) error {
-	if _, err := DecodePublicKey(publicKeyB64); err != nil {
-		return ErrBadInput
-	}
-	return c.call(http.MethodPost, "/friends/key", map[string]string{"publicKey": publicKeyB64}, nil)
-}
-
-// FetchPeerPublicKey читає публічний ключ друга (404 → ErrKeyNotFound).
-func (c *Client) FetchPeerPublicKey(accountID string) (PublicKey, error) {
-	if !ValidAccountID(accountID) {
-		return PublicKey{}, ErrBadInput
-	}
-	var r struct {
-		PublicKey string `json:"publicKey"`
-	}
-	err := c.call(http.MethodGet, "/friends/key/"+url.PathEscape(accountID), nil, &r)
-	if err != nil {
-		var ae *APIError
-		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
-			return PublicKey{}, ErrKeyNotFound
-		}
-		return PublicKey{}, err
-	}
-	return DecodePublicKey(r.PublicKey)
-}
-
-// FetchPeerKeyHistory читає всі опубліковані публічні ключі акаунта (нові першими).
-func (c *Client) FetchPeerKeyHistory(accountID string) ([]PublicKey, error) {
-	if !ValidAccountID(accountID) {
-		return nil, ErrBadInput
-	}
-	var r struct {
-		Keys []struct {
-			PublicKey string `json:"publicKey"`
-		} `json:"keys"`
-	}
-	err := c.call(http.MethodGet, "/friends/keys/"+url.PathEscape(accountID), nil, &r)
-	if err != nil {
-		var ae *APIError
-		if errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	out := make([]PublicKey, 0, len(r.Keys))
-	for _, k := range r.Keys {
-		if pk, err := DecodePublicKey(k.PublicKey); err == nil {
-			out = append(out, pk)
-		}
-	}
-	return out, nil
-}
-
-// ErrKeyNotFound — у друга ще немає опублікованого ключа чату.
-var ErrKeyNotFound = errors.New("social:key_not_found")
-
 // splitChatID перевіряє, що chatId — рівно "A_B" з двома валідними accountId.
 func splitChatID(chatID string) (string, error) {
 	i := strings.IndexByte(chatID, '_')
@@ -254,17 +197,17 @@ func itoa64(n int64) string { return fmt.Sprintf("%d", n) }
 
 // IncomingMessage — нове повідомлення з WS.
 type IncomingMessage struct {
-	ChatID     string
-	From       string
-	BodyType   string
-	Ciphertext string
-	Nonce      string
-	TS         int64
-	ID         int64
-	ReplyToID  int64
+	ChatID    string
+	From      string
+	BodyType  string
+	Body      string
+	Format    string
+	TS        int64
+	ID        int64
+	ReplyToID int64
 }
 
-// MessageAck — підтвердження, що наше повідомлення лягло в D1 (з id/часом).
+// MessageAck — підтвердження, що наше повідомлення збережено на сервері (з id/часом).
 type MessageAck struct {
 	ClientMessageID string `json:"clientMessageId"`
 	ChatID          string `json:"chatId"`
@@ -291,14 +234,14 @@ type DeletedEvent struct {
 
 // EditedEvent — автор змінив текст повідомлення (серіалізується в подію chat:edited).
 type EditedEvent struct {
-	ChatID        string `json:"chatId"`
-	MessageID     int64  `json:"messageId"`
-	By            string `json:"by"`
-	EditedAt      int64  `json:"editedAt"`
-	Plaintext     string `json:"plaintext,omitempty"`
-	DecryptFailed bool   `json:"decryptFailed,omitempty"`
-	Ciphertext    string `json:"-"`
-	Nonce         string `json:"-"`
+	ChatID     string `json:"chatId"`
+	MessageID  int64  `json:"messageId"`
+	By         string `json:"by"`
+	EditedAt   int64  `json:"editedAt"`
+	Plaintext  string `json:"plaintext,omitempty"`
+	Unreadable bool   `json:"unreadable,omitempty"`
+	Body       string `json:"-"`
+	Format     string `json:"-"`
 }
 
 // PinsEvent — актуальний повний список закріплених діалогу (подія chat:pins).

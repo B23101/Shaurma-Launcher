@@ -13,7 +13,7 @@ import (
 // modsManager — один спільний екземпляр на весь процес.
 var modsManager = mods.NewManager()
 
-// ServerModInfo лишається для сумісності зі старим форматом плагінів (plugins.go).
+// ServerModInfo — мод або плагін сервера (список плагінів — у plugins.go).
 type ServerModInfo struct {
 	Name          string  `json:"name"`
 	Version       string  `json:"version"`

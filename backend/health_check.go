@@ -179,7 +179,7 @@ func (a *App) packJavaMajor(packID string) int {
 	return 21
 }
 
-// RunHealthCheckFix виконує один автоматичний виправник (fix action).
+// RunHealthCheckFix виконує одну дію, запропоновану перевіркою збірки.
 func (a *App) RunHealthCheckFix(packID, actionID string) error {
 	switch actionID {
 	case "cleanup_storage":

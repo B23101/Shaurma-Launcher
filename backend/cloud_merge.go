@@ -28,7 +28,7 @@ func (l *cloudLink) includes(snapshot string) bool {
 	return snapshot == l.Base || slices.Contains(l.Merged, snapshot) || slices.Contains(l.Line, snapshot)
 }
 
-// moveBase — збірка тепер стоїть на версії snap.
+// moveBase — позначає, що збірка стоїть на версії snap.
 func (l *cloudLink) moveBase(snap *cloud.Snapshot) {
 	if l.Base != snap.ID {
 		l.Line = snap.Line

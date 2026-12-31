@@ -103,6 +103,13 @@ func (m *memDrive) Trash(_ context.Context, id string) error {
 	return nil
 }
 
+func (m *memDrive) Delete(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.files, id)
+	return nil
+}
+
 func (m *memDrive) Quota(context.Context) (Quota, error) { return Quota{Limit: m.limit}, nil }
 
 func items(t *testing.T, files map[string]string) []Item {
@@ -364,5 +371,47 @@ func TestGDriveResumesAndRetries(t *testing.T) {
 	o, err := g.Upload(context.Background(), "p", "n", "", bytes.NewReader(data), int64(len(data)))
 	if err != nil || o.ID != "x" || !bytes.Equal(got, data) {
 		t.Fatal(err, o, len(got))
+	}
+}
+
+// Trim із purge стирає дані прибраних версій і лишає все потрібне рештою.
+func TestTrimPurge(t *testing.T) {
+	ctx, mem := context.Background(), newMem()
+	r := openRepo(t, mem)
+	id := NewCloudID()
+	for _, data := range []string{"first", "second"} {
+		list := items(t, map[string]string{"W/level.dat": data})
+		if _, err := r.Push(ctx, PushRequest{CloudID: id, Kind: KindWorld, Name: "W", Device: "d",
+			Selection: Selection{Included: []string{"W"}}, Items: list}, func(int64, int64) {}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	// Свіжі об'єкти не чіпаються, тому час їх зміни відсувається в минуле.
+	mem.mu.Lock()
+	before := 0
+	for _, f := range mem.files {
+		f.Modified = time.Now().Add(-100 * time.Hour)
+		before++
+	}
+	mem.mu.Unlock()
+	removed, err := r.Trim(ctx, id, 1, 0, true)
+	if err != nil || len(removed) != 1 {
+		t.Fatal(removed, err)
+	}
+	// Знімок, пакет і його індекс зникають без кошика.
+	if got := before - len(mem.files); got != 3 {
+		t.Fatalf("видалено %d файлів", got)
+	}
+	h, err := r.History(ctx, id)
+	if err != nil || len(h) != 1 {
+		t.Fatal(h, err)
+	}
+	s, err := r.Snapshot(ctx, id, h[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Fetch(ctx, s.Files[0], filepath.Join(t.TempDir(), "level.dat")); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -838,7 +838,7 @@ export interface PackWikiDoc {
 }
 
 // Прикріплене до збірки/сервера джерело: окремий jar або уся тека модів.
-export type ModSourceKind = 'file' | 'folder'
+export type ModSourceKind = 'file' | 'folder' | 'pick'
 
 export interface ModSourceView {
   id: string
@@ -847,12 +847,47 @@ export interface ModSourceView {
   fileName?: string
   addedAt: number
   missing: boolean
+  title?: string
+  version?: string
+  icon?: string
+  loaders?: string[]
+  problem?: 'sources' | 'broken'
+  starred?: boolean
+  files?: string[]
+}
+
+/** Джерело, позначене зіркою: спільне для всіх збірок. */
+export interface SavedModSource {
+  id: string
+  kind: ModSourceKind
+  path: string
+  title: string
+  version?: string
+  icon?: string
+  count: number
+  missing: boolean
+}
+
+/** Перевірений jar із теки-джерела. */
+export interface ModFolderFile {
+  fileName: string
+  key: string
+  name: string
+  version?: string
+  loaders: string[]
+  status: 'mod' | 'unknown' | 'sources' | 'broken'
+  older: boolean
+  wrongLoader: boolean
+  use: boolean
+  size: number
+  icon?: string
 }
 
 export interface ModSourcesView {
   sources: ModSourceView[]
   locked: boolean
   folderPath?: string
+  removing?: string[]
 }
 
 export interface ModSourcesProgress {
@@ -866,6 +901,8 @@ export interface ModSourcesProgress {
 
 export interface ModEntry {
   inheritedFrom?: string
+  originPath?: string
+  originExact?: boolean
   id: string
   fileName: string
   name: string
@@ -903,6 +940,7 @@ export interface ModEntry {
   viaConnector?: boolean
   loaders?: string[]
   environment?: string
+  pendingAction?: 'remove' | 'disable'
 }
 
 export interface ModVersionOption {
@@ -1426,6 +1464,20 @@ export interface LaunchProgress {
   done: boolean
   error?: string
   warning?: string
+  issues?: LaunchIssue[]
+}
+
+/** Чого бракує збірці під час запуску: зникле джерело мода, невдале оновлення, файл з основи або інтернет. */
+export interface LaunchIssue {
+  kind: 'file' | 'pick' | 'folder' | 'error' | 'base' | 'offline'
+  packId?: string
+  sourceId?: string
+  path?: string
+  name?: string
+  version?: string
+  icon?: string
+  copies: number
+  detail?: string
 }
 
 export interface BuildStartEvent {
@@ -1590,6 +1642,23 @@ export interface CapeRedeemResult {
   result: 'granted' | 'invalid' | 'already_owned' | 'already_redeemed' | 'too_many_attempts' | 'bad_format'
   retryAfterSec?: number
   cape?: ShaurmaCape
+}
+
+// Вікно «З'єднання» (App.GetConnectionState).
+export interface JoinAttempt {
+  id: string; at: number; address: string; state: 'trying' | 'ok' | 'failed'; reason?: string
+  local?: boolean; tookMs: number; details?: string[]
+}
+export interface NetHost {
+  subdomain: string; localPort: string; guests: number; pingMs?: number; relayed: number; disabled?: boolean; problem?: 'publish' | 'closed'
+}
+export interface NetRoom { address: string; pingMs?: number; route?: 'direct' | 'relay' }
+export interface ConnectionState {
+  server: { state: 'unknown' | 'good' | 'fair' | 'poor' | 'down'; pingMs: number; jitterMs: number; lossPct: number; samples: number[] }
+  serverIssue?: string
+  p2p: { state: '' | 'ok' | 'idle' | 'off' | 'broken'; reason?: string; detail?: string; ip?: string; hosts: NetHost[]; rooms: NetRoom[]; joins: JoinAttempt[] }
+  firewallBlocked: boolean
+  account: boolean
 }
 
 // Перевірка своєї Java (App.InspectJava).
@@ -2136,7 +2205,7 @@ export interface ServerBackupConfig {
   backupOnStart?: boolean
 }
 
-// Дзеркало backend/internal/servers/preflight.go: перелік того, що заважає або зламає старт (порт/RAM/Java/EULA/диск/ядро/минулий краш).
+// Дзеркало backend/internal/servers/preflight.go: перелік того, що заважає старту (порт/RAM/Java/EULA/диск/ядро/минулий краш).
 export interface ServerWarning {
   kind: string
   level: 'error' | 'warn' | 'info'
@@ -2459,6 +2528,7 @@ export interface WorldBackupConfig {
   dir: string
   cloud: boolean
   cloudOnly?: boolean
+  cloudPurge?: boolean
   usedDirs?: string[]
 }
 
@@ -2892,6 +2962,8 @@ export interface NetworkIssue {
   title: string
   detail?: string
   fixable?: boolean
+  key: string
+  ignored?: boolean
 }
 
 export type SocialStatus = 'online' | 'away' | 'in_game' | 'offline'
@@ -3041,11 +3113,9 @@ export interface SocialChatMessage {
   id: number
   from: string
   bodyType: 'text' | 'server_invite' | 'system' | 'build_offer'
-  ciphertext: string
-  nonce: string
   createdAt: number
   plaintext?: string
-  decryptFailed?: boolean
+  unreadable?: boolean
   invite?: SocialChatInvite
   replyToId?: number
   editedAt?: number
@@ -3075,7 +3145,7 @@ export interface SocialEditedEvent {
   by: string
   editedAt: number
   plaintext?: string
-  decryptFailed?: boolean
+  unreadable?: boolean
 }
 // chat:pins — повний актуальний список закріплених діалогу.
 export interface SocialPinsEvent {
@@ -3091,7 +3161,7 @@ export interface SocialChatEvent {
   id: number
   ts: number
   plaintext?: string
-  decryptFailed?: boolean
+  unreadable?: boolean
   bodyType?: string
   mine?: boolean
   replyToId?: number
@@ -3133,7 +3203,7 @@ export type SocialNotifyKind = 'chat' | 'invite' | 'group' | 'info' | 'event'
 
 // Семантичний тип багатого сповіщення.
 export type NotifyEventKind =
-  | 'download_done' | 'install_failed' | 'action_needed'
+  | 'download_done' | 'install_failed' | 'action_needed' | 'cape_granted'
   | 'friend_request'
   | 'share_build' | 'share_server' | 'share_mod'
   | 'invite_temp' | 'invite_perm'
@@ -3157,6 +3227,7 @@ export interface SocialNotifyPayload {
   color?: string
   packId?: string
   ref?: string
+  messageId?: number
 }
 
 
@@ -3409,7 +3480,14 @@ export interface VariantInfo {
   id: string; name: string; label: string; root: boolean; parent?: string; copiedFrom?: string
   mcVersion: string; loader: string; loaderVersion?: string; running: boolean
   modes?: Record<string, InheritMode>; launchInherit: boolean
-  conflicts?: string[]; missing?: string[]; canRollback: boolean; sidebar?: boolean
+  conflicts?: string[]; missing?: string[]; problems?: VariantProblem[]; canRollback: boolean; sidebar?: boolean
+}
+/** Файл основи, якого варіант не отримав: зник із теки, поступився власному моду або його не вдалося поставити. */
+export interface VariantProblem {
+  kind: 'missing' | 'skipped' | 'failed'
+  path?: string; name?: string; version?: string; hasIcon?: boolean
+  own?: string; ownVersion?: string
+  reason?: 'busy' | 'denied' | 'virus' | 'full' | 'gone' | 'changed' | 'other'; detail?: string
 }
 export interface SharedFileInfo { path: string; level: string; members: string[]; conflicts: number; canUndo: boolean }
 export interface MultiView { root: string; name: string; variants: VariantInfo[]; shared: SharedFileInfo[]; exportId?: string; shareId?: string }
@@ -3417,7 +3495,7 @@ export interface VariantReport {
   added: number; updated: number; removed: number
   conflicts?: string[]; missing?: string[]; skipped?: string[]; copied?: boolean; paths?: string[]
 }
-export interface VariantFile { path: string; size: number; modId?: string }
+export interface VariantFile { path: string; size: number; modId?: string; name?: string; version?: string; hasIcon?: boolean }
 export interface VariantPreview {
   categories: { id: string; files: number; bytes: number }[]
   files: VariantFile[]; worlds: string[]; sharedStorage: boolean
@@ -3468,4 +3546,29 @@ export interface InstallJob {
   error?: string
   rolledBack?: boolean
   canRetry: boolean
+}
+
+/** Налаштування твінків збірки; у nick {num} замінюється номером. */
+export interface TwinSettings {
+  count: number
+  ramMb: number
+  nick: string
+  server: string
+  showWindow: boolean
+  delaySec: number
+}
+
+export interface TwinView {
+  num: number
+  nick: string
+  status: 'stopped' | 'waiting' | 'starting' | 'loading' | 'connecting' | 'online' | 'kicked' | 'stopping' | 'failed'
+  message?: string
+  visible: boolean
+  startedAt?: number
+}
+
+export interface TwinsView {
+  settings: TwinSettings
+  twins: TwinView[]
+  windowControl: boolean
 }

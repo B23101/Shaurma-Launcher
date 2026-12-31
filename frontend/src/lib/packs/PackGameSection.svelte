@@ -14,6 +14,7 @@
   import { App, on } from '../wails'
   import StSelect, { type StOption } from '../ui/StSelect.svelte'
   import ServerAddressPicker from '../servers/ServerAddressPicker.svelte'
+  import PackTwinsCard from './PackTwinsCard.svelte'
   import PackServerLinkCard from '../servers/components/PackServerLinkCard.svelte'
   import steveHead from '../../assets/images/steve-head.png'
   import { toast } from '../ui/toast.svelte'
@@ -850,6 +851,8 @@
   </SCard>
 
   {#if packId}<PackServerLinkCard {packId} />{/if}
+
+  {#if packId}<PackTwinsCard {packId} {packServers} {mcVersion} />{/if}
 
   <SCard icon="ti-shield-lock" tone="green" title={t('pack.sandbox')}>
     <div class="st-row">

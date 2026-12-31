@@ -29,7 +29,7 @@ var (
 	storageSizeCacheMu sync.Mutex
 )
 
-// dirScanSem обмежує сумарну кількість одночасних обходів тек по всьому лаунчеру.
+// dirScanSem обмежує сумарну кількість одночасних проходів тек по всьому лаунчеру.
 var dirScanSem = make(chan struct{}, 3)
 
 func CachedDirSize(dir string) int64 {
@@ -412,7 +412,6 @@ func (s *Scanner) collectUsedLibraryPaths() (map[string]bool, error) {
 	return paths, nil
 }
 
-// AnalyzeOrphanLibraries рахує.
 func (s *Scanner) AnalyzeOrphanLibraries() LibrariesInfo {
 	out := LibrariesInfo{}
 	used, err := s.collectUsedLibraryPaths()

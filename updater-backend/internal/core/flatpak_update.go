@@ -117,7 +117,7 @@ func flatpakInstallArgs(info flatpakInfo, bundle string, appOnly bool) []string 
 	return append(args, "--bundle", bundle)
 }
 
-// hostCommand запускає команду на хості (поза пісочницею). Змінна — щоб тести могли підмінити хост.
+// hostCommand запускає команду на хості (поза пісочницею). Змінна — щоб тести могли замінити хост.
 var hostCommand = func(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "flatpak-spawn", append([]string{"--host"}, args...)...)
 	var stderr strings.Builder

@@ -340,7 +340,7 @@ func TestSyncOfficialServer(t *testing.T) {
 	}
 }
 
-// TestOfficialServerHiddenByQuickPlay — прихований запис офіційного сервера стає видимим без дубліката.
+// TestOfficialServerHiddenByQuickPlay — невидимий у списку запис офіційного сервера стає видимим без дубліката.
 func TestOfficialServerHiddenByQuickPlay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "servers.dat")
 	const ip = "snipers.example.org"

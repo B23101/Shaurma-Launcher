@@ -82,6 +82,7 @@ func (d *fakeDrive) Trash(_ context.Context, id string) error {
 	d.at(id).gone = true
 	return nil
 }
+func (d *fakeDrive) Delete(ctx context.Context, id string) error { return d.Trash(ctx, id) }
 func (d *fakeDrive) Quota(context.Context) (cloud.Quota, error) { return cloud.Quota{}, nil }
 
 func put(t *testing.T, path, data string) {
@@ -329,5 +330,44 @@ func TestPackWorldBackupWaitsForGame(t *testing.T) {
 	view, err := a.GetWorldBackups("pack", "x")
 	if err != nil || len(view.Worlds) != 1 || view.Worlds[0].Count != 1 {
 		t.Fatalf("%+v %v", view, err)
+	}
+}
+
+// Хмара лишає стільки копій світу, скільки задано, і завжди найновішу.
+func TestCloudTrimKeepsNewest(t *testing.T) {
+	drive := &fakeDrive{}
+	old := cloudDrive
+	cloudDrive = func(*App, string) cloud.Drive { return drive }
+	defer func() { cloudDrive = old }()
+	cloudState.repos = nil
+	defer func() { cloudState.repos = nil }()
+	pc := newCloudTestApp(t)
+	ctx := context.Background()
+	repo, _, err := pc.cloudRepo(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := cloud.NewCloudID()
+	var ids []string
+	for i := range 7 {
+		items := []cloud.Item{{Path: "W/level.dat", Data: []byte{byte('a' + i)}}}
+		if err := cloud.Hash(ctx, items); err != nil {
+			t.Fatal(err)
+		}
+		s, err := repo.Push(ctx, cloud.PushRequest{CloudID: id, Kind: cloud.KindWorld, Name: "W", Device: "d",
+			Selection: cloud.Selection{Included: []string{"W"}}, Items: items}, func(int64, int64) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, s.ID)
+		time.Sleep(2 * time.Millisecond)
+	}
+	removed, err := repo.Trim(ctx, id, 5, 30, false)
+	if err != nil || len(removed) != 2 {
+		t.Fatal(removed, err)
+	}
+	h, err := repo.History(ctx, id)
+	if err != nil || len(h) != 5 || h[0].ID != ids[6] || h[4].ID != ids[2] {
+		t.Fatal(h, err)
 	}
 }

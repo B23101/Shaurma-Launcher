@@ -153,7 +153,7 @@ func (a *App) SetConsoleCollapsed(buildID string, collapsed bool) {
 	}
 }
 
-// ShowConsoleWindow показує вікно консолі для поточної активної збірки (сумісність: старий виклик без buildID).
+// ShowConsoleWindow показує вікно консолі для поточної активної збірки.
 func (a *App) ShowConsoleWindow() {
 	a.ShowConsoleWindowFor(a.currentConsoleBuildID())
 }

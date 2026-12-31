@@ -242,6 +242,8 @@ func (s *Service) ApplyPreset(accountID string, presetID string) error {
 				}
 			}
 		}
+	} else if preset.CapeSystem == "mojang" {
+		_ = s.mojang.SetActiveCape(account.AccessToken, "")
 	}
 
 	return nil
@@ -264,7 +266,7 @@ func (s *Service) ActiveMatchingPresetIDWith(accountID string, capeMatch CapeMat
 		return "", nil
 	}
 
-	skinURL, capeURL, _, err := s.mojang.FetchOwnActiveTextures(account.AccessToken)
+	skinURL, capeURL, slim, err := s.mojang.FetchOwnActiveTextures(account.AccessToken)
 	if err != nil {
 		return "", err
 	}
@@ -276,51 +278,13 @@ func (s *Service) ActiveMatchingPresetIDWith(accountID string, capeMatch CapeMat
 	if err != nil {
 		return "", err
 	}
-	remoteSkinHash := sha256.Sum256(remoteSkin)
-
-	var remoteCapeHash [32]byte
-	hasRemoteCape := false
+	look := currentLook{Skin: remoteSkin, CapeURL: capeURL, Slim: slim}
 	if capeURL != "" {
-		remoteCape, err := s.mojang.DownloadTexture(capeURL)
-		if err == nil {
-			remoteCapeHash = sha256.Sum256(remoteCape)
-			hasRemoteCape = true
+		if cape, err := s.mojang.DownloadTexture(capeURL); err == nil {
+			look.Cape = cape
 		}
 	}
-
-	for _, p := range s.store.List(account.Username) {
-		localSkin, err := os.ReadFile(p.SkinPath)
-		if err != nil {
-			continue
-		}
-		if sha256.Sum256(localSkin) != remoteSkinHash {
-			continue
-		}
-
-		if capeMatch != nil {
-			if decided, ok := capeMatch(p); decided {
-				if ok {
-					return p.ID, nil
-				}
-				continue
-			}
-		}
-
-		presetHasCape := p.CapePath != ""
-		if presetHasCape != hasRemoteCape {
-			continue
-		}
-		if presetHasCape {
-			localCape, err := os.ReadFile(p.CapePath)
-			if err != nil || sha256.Sum256(localCape) != remoteCapeHash {
-				continue
-			}
-		}
-
-		return p.ID, nil
-	}
-
-	return "", nil
+	return matchPreset(s.store.List(account.Username), look, capeMatch), nil
 }
 
 func (s *Service) FetchOwnedCapes(accountID string) ([]model.CapeInfo, error) {

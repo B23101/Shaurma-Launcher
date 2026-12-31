@@ -8,7 +8,7 @@ import (
 	"shaurma-launcher-backend/internal/shaurmaid"
 )
 
-// newSealer — точка підміни в тестах.
+// newSealer — точка заміни в тестах.
 var newSealer = func(dir string) *shaurmaid.Sealer {
 	sl, err := shaurmaid.NewSealer(dir, shaurmaid.NewHWIDGenerator())
 	if err != nil {

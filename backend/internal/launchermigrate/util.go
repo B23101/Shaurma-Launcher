@@ -90,7 +90,7 @@ var cacheFileNames = map[string]bool{
 	"launcher_accounts.json": true,
 	"launcher_profiles.json": true,
 	"servers.dat.bak":        true,
-	"minecraftinstance.json": true, // опис збірки CurseForge App: у нашій збірці він зайвий
+	"minecraftinstance.json": true, // файл опису збірки: у нашій збірці він зайвий
 	".curseclient":           true,
 }
 

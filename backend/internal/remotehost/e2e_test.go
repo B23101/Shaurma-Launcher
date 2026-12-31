@@ -19,22 +19,18 @@ const (
 	srvID    = "srv1"
 )
 
-type pairCrypto struct {
+type pairTexts struct {
 	peerID string
-	shared social.SharedKey
 }
 
-func (c pairCrypto) EncryptFor(id, text string) (string, string, error) {
+func (c pairTexts) PackText(id, text string) (string, string, error) {
 	if id != c.peerID {
 		return "", "", fmt.Errorf("unexpected peer %s", id)
 	}
-	return social.Encrypt(c.shared, []byte(text))
+	return base64.StdEncoding.EncodeToString([]byte(text)), "n", nil
 }
-func (c pairCrypto) DecryptFrom(id, ct, n string) (string, error) {
-	if id != c.peerID {
-		return "", fmt.Errorf("unexpected peer %s", id)
-	}
-	b, err := social.Decrypt(c.shared, ct, n)
+func (c pairTexts) ReadText(body, _ string) (string, error) {
+	b, err := base64.StdEncoding.DecodeString(body)
 	return string(b), err
 }
 
@@ -99,12 +95,12 @@ type fakeVPS struct {
 
 type clientNet struct{ v *fakeVPS }
 
-func (n clientNet) SendCmd(reqID, owner, srv, op, sid, ct, nonce string) error {
+func (n clientNet) SendCmd(reqID, owner, srv, op, sid, body, format string) error {
 	v := n.v
 	md := social.RemoteMandate{V: 1, Owner: owner, Friend: friendID, Srv: srv, Op: op, Req: reqID, Caps: v.caps,
-		CT: social.EnvelopeHash(ct, nonce), SID: sid, IAT: v.nowFn().UnixMilli(), EXP: v.nowFn().Add(time.Minute).UnixMilli()}
+		CT: social.EnvelopeHash(body, format), SID: sid, IAT: v.nowFn().UnixMilli(), EXP: v.nowFn().Add(time.Minute).UnixMilli()}
 	md.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(v.priv, md.SigningBytes()))
-	in := social.RemoteIncoming{ReqID: reqID, From: friendID, ServerID: srv, Op: op, SID: sid, Ciphertext: ct, Nonce: nonce, Mandate: &md}
+	in := social.RemoteIncoming{ReqID: reqID, From: friendID, ServerID: srv, Op: op, SID: sid, Body: body, Format: format, Mandate: &md}
 	if v.tamper != nil {
 		v.tamper(&in)
 	}
@@ -119,12 +115,12 @@ func (clientNet) SendStream(string, string, string, string) error { return nil }
 // hostNet з доставкою до клієнта.
 type deliverNet struct{ v *fakeVPS }
 
-func (n deliverNet) SendReply(reqID, to, ct, nonce string) error {
-	n.v.client.HandleResult(social.RemoteResultFrame{ReqID: reqID, From: ownerID, Ciphertext: ct, Nonce: nonce})
+func (n deliverNet) SendReply(reqID, to, body, format string) error {
+	n.v.client.HandleResult(social.RemoteResultFrame{ReqID: reqID, From: ownerID, Body: body, Format: format})
 	return nil
 }
-func (n deliverNet) SendStream(sid, to, ct, nonce string) error {
-	n.v.client.HandleStream(social.RemoteStreamFrame{SID: sid, From: ownerID, Ciphertext: ct, Nonce: nonce})
+func (n deliverNet) SendStream(sid, to, body, format string) error {
+	n.v.client.HandleStream(social.RemoteStreamFrame{SID: sid, From: ownerID, Body: body, Format: format})
 	return nil
 }
 func (deliverNet) SendCmd(string, string, string, string, string, string, string) error { return nil }
@@ -190,8 +186,6 @@ type rig struct {
 
 func newRig(t *testing.T, rights remotectl.Rights, caps string) *rig {
 	t.Helper()
-	pubO, secO, _ := social.GenerateIdentity()
-	pubF, secF, _ := social.GenerateIdentity()
 	vpsPub, vpsPriv, _ := ed25519.GenerateKey(nil)
 	r := &rig{t: t, now: time.Now(), ev: &events{}, srv: &fakeServers{state: "stopped"}, frs: &fakeFriends{friend: true}}
 	r.store = remotectl.Open(t.TempDir())
@@ -203,11 +197,11 @@ func newRig(t *testing.T, rights remotectl.Rights, caps string) *rig {
 	r.vps = &fakeVPS{priv: vpsPriv, caps: caps, times: 1, nowFn: func() time.Time { return r.now }}
 	r.host = NewHost(HostDeps{
 		Self: func() string { return ownerID }, VPSKey: func() ed25519.PublicKey { return vpsPub },
-		Crypto: pairCrypto{friendID, social.Precompute(pubF, secO)}, Net: deliverNet{r.vps},
+		Texts: pairTexts{friendID}, Net: deliverNet{r.vps},
 		Servers: r.srv, Friends: r.frs, Store: r.store, Now: func() time.Time { return r.now },
 		Async: func(f func()) { f() },
 	})
-	r.client = NewClient(pairCrypto{ownerID, social.Precompute(pubO, secF)}, clientNet{r.vps}, r.ev.emit)
+	r.client = NewClient(pairTexts{ownerID}, clientNet{r.vps}, r.ev.emit)
 	r.client.Now = func() time.Time { return r.now }
 	r.vps.host, r.vps.client = r.host, r.client
 	return r
@@ -241,7 +235,7 @@ func TestWithoutValidMandateNothingRuns(t *testing.T) {
 		"підроблені права": func(in *social.RemoteIncoming) { in.Mandate.Caps = "sxce" },
 		"інший відправник": func(in *social.RemoteIncoming) { in.From = "cccccccc-0000-0000-0000-000000000003" },
 		"підмінений конверт": func(in *social.RemoteIncoming) {
-			in.Ciphertext = base64.StdEncoding.EncodeToString([]byte("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"))
+			in.Body = base64.StdEncoding.EncodeToString([]byte("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"))
 		},
 	} {
 		r := newRig(t, remotectl.Rights{Start: true}, "s")
@@ -465,10 +459,10 @@ func TestClientIgnoresForeignStreamsAndResults(t *testing.T) {
 	r := newRig(t, remotectl.Rights{Console: true}, "c")
 	sid := openConsole(t, r)
 	before := len(r.ev.lines())
-	r.client.HandleStream(social.RemoteStreamFrame{SID: sid, From: "cccccccc-0000-0000-0000-000000000003", Ciphertext: "AAAA", Nonce: "AAAA"})
-	r.client.HandleStream(social.RemoteStreamFrame{SID: "sid-unknown-1", From: ownerID, Ciphertext: "AAAA", Nonce: "AAAA"})
-	r.client.HandleStream(social.RemoteStreamFrame{SID: sid, From: ownerID, Ciphertext: "AAAA", Nonce: "AAAA"})
-	r.client.HandleResult(social.RemoteResultFrame{ReqID: "r-unknown-1", From: ownerID, Ciphertext: "AAAA", Nonce: "AAAA"})
+	r.client.HandleStream(social.RemoteStreamFrame{SID: sid, From: "cccccccc-0000-0000-0000-000000000003", Body: "AAAA", Format: "AAAA"})
+	r.client.HandleStream(social.RemoteStreamFrame{SID: "sid-unknown-1", From: ownerID, Body: "AAAA", Format: "AAAA"})
+	r.client.HandleStream(social.RemoteStreamFrame{SID: sid, From: ownerID, Body: "AAAA", Format: "AAAA"})
+	r.client.HandleResult(social.RemoteResultFrame{ReqID: "r-unknown-1", From: ownerID, Body: "AAAA", Format: "AAAA"})
 	if len(r.ev.lines()) != before {
 		t.Fatal("сторонні кадри не мають показуватись")
 	}

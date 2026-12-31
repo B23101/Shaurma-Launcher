@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"shaurma-launcher-backend/internal/atomicfile"
+	"shaurma-launcher-backend/internal/mods"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -20,7 +22,8 @@ import (
 
 const (
 	KindFile   = "file"
-	KindFolder = "folder"
+	KindFolder = "folder" // уся тека модів — дзеркало цієї теки
+	KindPick   = "pick"   // вибрані моди теки, решта модів збірки не змінюється
 
 	NameMods    = "mods"
 	NamePlugins = "plugins"
@@ -35,7 +38,13 @@ type Source struct {
 	Path     string `json:"path"`
 	FileName string `json:"fileName,omitempty"`
 	AddedAt  int64  `json:"addedAt"`
+	// Лише для KindPick: зняті з вибору моди, вибрані файли без метаданих і копії, які джерело вже поставило.
+	Skip  []string `json:"skip,omitempty"`
+	Extra []string `json:"extra,omitempty"`
+	Files []string `json:"files,omitempty"`
 }
+
+var errNoSource = errors.New("джерело не знайдено")
 
 // Config — усі джерела однієї цілі (збірки/сервера) для однієї теки.
 type Config struct {
@@ -122,11 +131,11 @@ func (c Config) FolderSource() *Source {
 	return nil
 }
 
-// FileSource шукає файлове джерело за іменем копії у mods/.
+// FileSource шукає джерело окремого мода (файл або вибране з теки) за іменем копії у mods/.
 func (c Config) FileSource(fileName string) *Source {
 	want := strings.ToLower(strings.TrimSuffix(fileName, disabledSuffix))
 	for i := range c.Sources {
-		if c.Sources[i].Kind == KindFile && strings.ToLower(c.Sources[i].FileName) == want {
+		if src := &c.Sources[i]; src.Kind == KindFile && strings.ToLower(src.FileName) == want || src.Kind == KindPick && src.has(want) {
 			return &c.Sources[i]
 		}
 	}
@@ -227,6 +236,21 @@ func (s Store) Add(kind, path, modsDir string) (Source, error) {
 		if cfg.FileSource(base) != nil {
 			return Source{}, fmt.Errorf("мод %s уже прикріплений до джерела", base)
 		}
+	case KindPick:
+		if !info.IsDir() {
+			return Source{}, errors.New("оберіть теку, а не файл")
+		}
+		if cfg.FolderSource() != nil {
+			return Source{}, errors.New("уся тека модів уже є джерелом — окремі моди додавати не можна")
+		}
+		if sameDir(abs, modsDir) || isInside(abs, modsDir) {
+			return Source{}, errors.New("джерело не може лежати в теці модів цієї ж збірки")
+		}
+		for _, x := range cfg.Sources {
+			if x.Kind == KindPick && sameDir(x.Path, abs) {
+				return Source{}, errors.New("цю теку вже прикріплено: змініть вибір модів у ній")
+			}
+		}
 	case KindFolder:
 		if !info.IsDir() {
 			return Source{}, errors.New("оберіть теку, а не файл")
@@ -249,7 +273,10 @@ func (s Store) Add(kind, path, modsDir string) (Source, error) {
 }
 
 // Remove відкріплює джерело.
-func (s Store) Remove(id, modsDir string) error {
+func (s Store) Remove(id, modsDir string) error { return s.Detach(id, modsDir, false) }
+
+// Detach відкріплює джерело. live — гра чи сервер працює: копія файлового джерела видалиться після зупинки.
+func (s Store) Detach(id, modsDir string, live bool) error {
 	cfg, err := s.Load()
 	if err != nil {
 		return err
@@ -263,8 +290,14 @@ func (s Store) Remove(id, modsDir string) error {
 			case KindFolder:
 				_ = os.Remove(s.statePath())
 			case KindFile:
-				if err := removeCopy(modsDir, x.FileName); err != nil {
+				if err := s.dropCopy(modsDir, x.FileName, live); err != nil {
 					return err
+				}
+			case KindPick:
+				for _, n := range x.Files {
+					if err := s.dropCopy(modsDir, n, live); err != nil {
+						return err
+					}
 				}
 			}
 			forget(x)
@@ -273,7 +306,7 @@ func (s Store) Remove(id, modsDir string) error {
 		out = append(out, x)
 	}
 	if !found {
-		return errors.New("джерело не знайдено")
+		return errNoSource
 	}
 	cfg.Sources = out
 	return s.save(cfg)
@@ -317,6 +350,7 @@ type Result struct {
 	Restored int       `json:"restored"`
 	Removed  int       `json:"removed"`
 	Moved    int       `json:"moved"`
+	Deferred int       `json:"deferred"` // зміни, що чекають зупинки гри
 	Missing  []Missing `json:"missing"`
 	Errors   []string  `json:"errors"`
 }
@@ -363,6 +397,16 @@ type item struct {
 
 // Sync приводить modsDir у відповідність до джерел.
 func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
+	return s.sync(modsDir, progress, false)
+}
+
+// SyncLive — синхронізація під час роботи гри чи сервера: лише додає нові файли.
+// Наявні файли відкриті процесом, тож їх оновить і прибере наступний Sync.
+func (s Store) SyncLive(modsDir string, progress func(Progress)) (Result, error) {
+	return s.sync(modsDir, progress, true)
+}
+
+func (s Store) sync(modsDir string, progress func(Progress), live bool) (Result, error) {
 	res := Result{Missing: []Missing{}, Errors: []string{}}
 	cfg, err := s.Load()
 	if err != nil {
@@ -378,6 +422,7 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 	var items []item
 	var removals []string
 	var folder *Source
+	picked := map[string][]string{}
 
 	for i := range cfg.Sources {
 		src := cfg.Sources[i]
@@ -392,6 +437,41 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 			}
 			forget(src)
 			items = append(items, item{name: src.FileName, src: src.Path})
+		case KindPick:
+			m := Missing{SourceID: src.ID, Kind: src.Kind, Path: src.Path}
+			list, err := Candidates(src.Path, src.Skip, src.Extra)
+			if err != nil {
+				if firstReport(m) {
+					res.Missing = append(res.Missing, m)
+				}
+				continue
+			}
+			forget(src)
+			names := []string{}
+			for _, c := range list {
+				// Файл саме перезаписується збиранням мода: наявна копія лишається до наступного разу.
+				if c.Status == mods.JarBroken && src.has(c.FileName) {
+					names = append(names, c.FileName)
+					continue
+				}
+				if c.Use {
+					names = append(names, c.FileName)
+					items = append(items, item{name: c.FileName, src: filepath.Join(src.Path, c.FileName)})
+				}
+			}
+			for _, old := range src.Files {
+				if !(Source{Files: names}).has(old) {
+					if live { // копію тримає гра: зникне після зупинки
+						if err := s.Postpone(modsDir, old, PendingRemove); err != nil {
+							return res, err
+						}
+						res.Deferred++
+					} else {
+						removals = append(removals, old)
+					}
+				}
+			}
+			picked[src.ID] = names
 		case KindFolder:
 			m := Missing{SourceID: src.ID, Kind: src.Kind, Path: src.Path}
 			entries, err := os.ReadDir(src.Path)
@@ -417,7 +497,12 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 		}
 	}
 
-	if folder != nil {
+	if err := s.keepWanted(items); err != nil {
+		return res, err
+	}
+
+	// Під час гри стан дзеркала не змінюється: за ним Sync знайде файли, які треба прибрати.
+	if folder != nil && !live {
 		want := map[string]bool{}
 		for _, it := range items {
 			want[strings.ToLower(it.name)] = true
@@ -438,6 +523,22 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 		}(namesOf(items))
 	}
 
+	// Файл, який дає інше джерело, не прибирається.
+	if folder == nil && len(removals) > 0 {
+		wanted := Source{Files: namesOf(items)}
+		removals = slices.DeleteFunc(removals, wanted.has)
+	}
+	if len(picked) > 0 {
+		for i := range cfg.Sources {
+			if names, ok := picked[cfg.Sources[i].ID]; ok {
+				cfg.Sources[i].Files = names
+			}
+		}
+		if err := s.save(cfg); err != nil {
+			return res, err
+		}
+	}
+
 	total := len(items) + len(removals)
 	done := 0
 	report := func(file, action string) {
@@ -455,7 +556,7 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 	for _, it := range items {
 		res.Checked++
 		dst := filepath.Join(modsDir, it.name)
-		action, err := syncOne(it.src, dst, modsDir, it.name, report)
+		action, err := syncOne(it.src, dst, it.name, live, report)
 		if err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.name, err))
 		} else {
@@ -464,6 +565,8 @@ func (s Store) Sync(modsDir string, progress func(Progress)) (Result, error) {
 				res.Copied++
 			case actRestored:
 				res.Restored++
+			case actDeferred:
+				res.Deferred++
 			}
 		}
 		done++
@@ -494,11 +597,25 @@ func (s Store) Wanted() (fresh map[string]string, gone []string) {
 	low := map[string]bool{}
 	add := func(name, src string) { fresh[name], low[strings.ToLower(name)] = src, true }
 	folder := false
+	var picked []string
 	for _, src := range cfg.Sources {
 		if src.Kind == KindFile {
 			if st, err := os.Stat(src.Path); err == nil && st.Mode().IsRegular() {
 				add(src.FileName, src.Path)
 			}
+			continue
+		}
+		if src.Kind == KindPick {
+			list, err := Candidates(src.Path, src.Skip, src.Extra)
+			if err != nil {
+				continue
+			}
+			for _, c := range list {
+				if c.Use {
+					add(c.FileName, filepath.Join(src.Path, c.FileName))
+				}
+			}
+			picked = append(picked, src.Files...)
 			continue
 		}
 		entries, err := os.ReadDir(src.Path)
@@ -518,6 +635,11 @@ func (s Store) Wanted() (fresh map[string]string, gone []string) {
 			if !low[strings.ToLower(n)] {
 				gone = append(gone, n)
 			}
+		}
+	}
+	for _, n := range picked {
+		if !low[strings.ToLower(n)] {
+			gone = append(gone, n)
 		}
 	}
 	return fresh, gone
@@ -566,15 +688,18 @@ const (
 	actNone     = 0
 	actUpdated  = 1
 	actRestored = 2
+	actDeferred = 3
 )
 
-func syncOne(src, dst, modsDir, name string, report func(string, string)) (int, error) {
+func syncOne(src, dst, name string, live bool, report func(string, string)) (int, error) {
 	// Гравець тимчасово вимкнув мод із джерела: оновлюємо вимкнену копію і лишаємо її вимкненою.
 	disabled := dst + disabledSuffix
 	if !strings.HasSuffix(strings.ToLower(name), disabledSuffix) {
 		if _, err := os.Stat(disabled); err == nil {
 			if _, err := os.Stat(dst); err == nil {
-				_ = os.Remove(disabled)
+				if !live {
+					_ = os.Remove(disabled)
+				}
 			} else {
 				dst = disabled
 			}
@@ -597,6 +722,9 @@ func syncOne(src, dst, modsDir, name string, report func(string, string)) (int, 
 				return actNone, nil
 			}
 		}
+	}
+	if live && !missing {
+		return actDeferred, nil
 	}
 	report(name, "copy")
 	if err := copyAtomic(src, dst); err != nil {
@@ -706,12 +834,19 @@ func moveFile(src, dst string) error {
 // SourceView — джерело + чи існує воно зараз на диску.
 type SourceView struct {
 	Source
-	Missing bool `json:"missing"`
+	Missing bool     `json:"missing"`
+	Title   string   `json:"title,omitempty"`
+	Version string   `json:"version,omitempty"`
+	Icon    string   `json:"icon,omitempty"`
+	Problem string   `json:"problem,omitempty"` // файл є, але гра його не запустить: sources або broken
+	Starred bool     `json:"starred"`
+	Loaders []string `json:"loaders,omitempty"`
 }
 
 // View — усе, що потрібно UI менеджера модів.
 type View struct {
 	Sources    []SourceView `json:"sources"`
+	Removing   []string     `json:"removing"` // файли, що видаляться після зупинки гри
 	Locked     bool         `json:"locked"`
 	FolderPath string       `json:"folderPath,omitempty"`
 }
@@ -719,13 +854,26 @@ type View struct {
 // View читає конфіг і перевіряє наявність джерел.
 func (s Store) View() (View, error) {
 	cfg, err := s.Load()
-	v := View{Sources: []SourceView{}}
+	v := View{Sources: []SourceView{}, Removing: []string{}}
+	for _, x := range s.loadPending() {
+		if x.Action == PendingRemove {
+			v.Removing = append(v.Removing, x.Name)
+		}
+	}
 	if err != nil {
 		return v, err
 	}
 	for _, src := range cfg.Sources {
 		_, statErr := os.Stat(src.Path)
-		v.Sources = append(v.Sources, SourceView{Source: src, Missing: statErr != nil})
+		sv := SourceView{Source: src, Missing: statErr != nil}
+		if src.Kind == KindFile && statErr == nil {
+			info := mods.InspectJar(src.Path)
+			sv.Title, sv.Version, sv.Icon, sv.Loaders = info.Name, info.Version, info.Icon, info.Loaders
+			if info.Status == mods.JarSources || info.Status == mods.JarBroken {
+				sv.Problem = info.Status
+			}
+		}
+		v.Sources = append(v.Sources, sv)
 	}
 	if f := cfg.FolderSource(); f != nil {
 		v.Locked = true
@@ -747,14 +895,14 @@ func (s Store) LockedErr(fileName string) error {
 		return nil
 	}
 	if src := cfg.FileSource(fileName); src != nil {
-		return fmt.Errorf("мод %s походить з джерела %s — його оновлює джерело; кнопка видалення відкріпить його", src.FileName, src.Path)
+		return fmt.Errorf("мод %s походить з джерела %s — його оновлює джерело; кнопка видалення відкріпить його", baseName(fileName), src.Path)
 	}
 	return nil
 }
 
 // UnlinkByFile відкріплює файлове джерело, чия копія в modsDir має ім'я fileName (і прибирає копію).
 // Повертає false, якщо такого джерела немає.
-func (s Store) UnlinkByFile(fileName, modsDir string) (bool, error) {
+func (s Store) UnlinkByFile(fileName, modsDir string, live bool) (bool, error) {
 	cfg, err := s.Load()
 	if err != nil {
 		return false, err
@@ -763,7 +911,10 @@ func (s Store) UnlinkByFile(fileName, modsDir string) (bool, error) {
 	if src == nil {
 		return false, nil
 	}
-	return true, s.Remove(src.ID, modsDir)
+	if src.Kind == KindPick {
+		return true, s.dropPicked(*src, fileName, modsDir, live)
+	}
+	return true, s.Detach(src.ID, modsDir, live)
 }
 
 // Annotation — позначка для рядка списку модів.
@@ -779,8 +930,13 @@ func (s Store) Annotate(cfg Config, fileName string) *Annotation {
 	if !ok {
 		return nil
 	}
-	_, err := os.Stat(src.Path)
-	return &Annotation{Kind: src.Kind, Path: src.Path, Missing: err != nil}
+	a := Annotation{Kind: src.Kind, Path: src.Path}
+	if src.Kind == KindPick {
+		a.Kind, a.Path = KindFile, src.Original(fileName)
+	}
+	_, err := os.Stat(a.Path)
+	a.Missing = err != nil
+	return &a
 }
 
 // SamePath — чи два шляхи вказують на одну теку/файл (з урахуванням символічних посилань і регістру на Windows).

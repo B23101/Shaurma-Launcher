@@ -183,7 +183,7 @@ func cmpMCVersion(a, b string) (int, bool) {
 	return 0, true
 }
 
-// PropStatus повідомляє, чи діє ключ у версії гри:.
+// PropStatus повідомляє, чи діє ключ у версії гри: "removed" — уже прибраний, "new" — ще не з'явився, "" — діє.
 func PropStatus(e PropEntry, mcVersion string) string {
 	if e.Until != "" {
 		if c, ok := cmpMCVersion(mcVersion, e.Until); ok && c >= 0 {

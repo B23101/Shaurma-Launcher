@@ -8,7 +8,7 @@ import (
 )
 
 // TestFlatpakBaseDirIsPersistent: у Flatpak тека даних лежить у $XDG_DATA_HOME, а не в тимчасовому $HOME,
-// і старий шлях $HOME/.shaurm з launcher-location.json ігнорується.
+// і шлях $HOME/.shaurm з launcher-location.json ігнорується.
 func TestFlatpakBaseDirIsPersistent(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Flatpak є лише на Linux")

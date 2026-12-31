@@ -8,9 +8,6 @@ import (
 )
 
 var (
-	ErrNoChatKey          = errors.New("shaurmaid: ключа чату на сервері ще немає")
-	ErrChatKeyDisabled    = errors.New("shaurmaid: серверні ключі чату недоступні")
-	ErrChatKeyUnavailable = errors.New("shaurmaid: сервер тимчасово не може видати ключ чату")
 )
 
 // Device — пристрій акаунта (екран «Пристрої»).
@@ -40,13 +37,6 @@ type DeviceList struct {
 	Current      string   `json:"current"`
 	Max          int      `json:"max"`
 	RestoreUntil int64    `json:"restoreUntil"`
-}
-
-// KeyRotation — після «Це не я»/екстреної ротації: клієнт має створити нову версію ключа чату.
-type KeyRotation struct {
-	RotateKey   bool `json:"rotateKey"`
-	NextVersion int  `json:"nextVersion"`
-	Revoked     int  `json:"revoked"`
 }
 
 // RevokeOthersResult — відповідь «Вийти на всіх, крім цього».
@@ -100,16 +90,12 @@ func (m *Manager) RenameDevice(ctx context.Context, id, deviceID, name string) e
 }
 
 // RevokeDevice вилучає пристрій.
-func (m *Manager) RevokeDevice(ctx context.Context, id, deviceID string, notMe bool) (*KeyRotation, error) {
+func (m *Manager) RevokeDevice(ctx context.Context, id, deviceID string, notMe bool) error {
 	path := "/api/account/devices/revoke"
 	if notMe {
 		path = "/api/account/devices/not-me"
 	}
-	var out KeyRotation
-	if err := m.authCall(ctx, id, "POST", path, map[string]string{"deviceId": deviceID}, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return m.authCall(ctx, id, "POST", path, map[string]string{"deviceId": deviceID}, nil)
 }
 
 // RevokeOthers — «Вийти на всіх, крім цього».
@@ -133,12 +119,8 @@ func (m *Manager) RestoreDevices(ctx context.Context, id string) (int, error) {
 }
 
 // EmergencyReset — «Мій акаунт скомпрометовано».
-func (m *Manager) EmergencyReset(ctx context.Context, id string) (*KeyRotation, error) {
-	var out KeyRotation
-	if err := m.authCall(ctx, id, "POST", "/api/account/emergency-reset", map[string]string{}, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
+func (m *Manager) EmergencyReset(ctx context.Context, id string) error {
+	return m.authCall(ctx, id, "POST", "/api/account/emergency-reset", map[string]string{}, nil)
 }
 
 // Audit — журнал подій акаунта (новіші першими).
@@ -171,70 +153,3 @@ func (m *Manager) DeviceID(id string) string {
 	return ""
 }
 
-// ChatKey — одна версія ключа чату.
-type ChatKey struct {
-	Version       int    `json:"version"`
-	ChatPublicKey string `json:"chatPublicKey"`
-	SecretKey     string `json:"secretKey"`
-	CreatedAt     int64  `json:"createdAt"`
-	Current       bool   `json:"current"`
-}
-
-// ChatKeys — усі версії ключа чату акаунта (keyring).
-type ChatKeys struct {
-	Keys    []ChatKey `json:"keys"`
-	Current int       `json:"current"`
-}
-
-// ChatKeysConflict — інший пристрій уже створив цю версію ключа («перший виграє»): усиновіть Keys.
-type ChatKeysConflict struct{ Keys *ChatKeys }
-
-func (e *ChatKeysConflict) Error() string {
-	return "shaurmaid: ключ чату вже створено іншим пристроєм"
-}
-
-func mapChatKeyErr(err error) error {
-	var ae *APIError
-	if !errors.As(err, &ae) {
-		return err
-	}
-	switch {
-	case ae.Status == 404 && ae.Code == "no_chat_key":
-		return ErrNoChatKey
-	case ae.Status == 503 && ae.Code == "chat_key_disabled":
-		return ErrChatKeyDisabled
-	case ae.Status == 503 && ae.Code == "key_unavailable":
-		return ErrChatKeyUnavailable
-	case ae.Status == 404 || ae.Status == 405:
-		return ErrChatKeyDisabled
-	}
-	return err
-}
-
-// GetChatKeys — ключ(і) чату акаунта з сервера.
-func (m *Manager) GetChatKeys(ctx context.Context, id string) (*ChatKeys, error) {
-	var out ChatKeys
-	if err := m.authCall(ctx, id, "GET", "/api/account/chat-key", nil, &out); err != nil {
-		return nil, mapChatKeyErr(err)
-	}
-	return &out, nil
-}
-
-// PutChatKey зберігає нову версію ключа.
-func (m *Manager) PutChatKey(ctx context.Context, id string, version int, chatPublicKey, secretKey string) (*ChatKeys, error) {
-	var out ChatKeys
-	err := m.authCall(ctx, id, "POST", "/api/account/chat-key",
-		map[string]any{"version": version, "chatPublicKey": chatPublicKey, "secretKey": secretKey}, &out)
-	if err == nil {
-		return &out, nil
-	}
-	var ae *APIError
-	if errors.As(err, &ae) && ae.Status == 409 && ae.Code == "key_exists" {
-		keys, gerr := m.GetChatKeys(ctx, id)
-		if gerr != nil {
-			return nil, gerr
-		}
-		return nil, &ChatKeysConflict{Keys: keys}
-	}
-	return nil, mapChatKeyErr(err)
-}

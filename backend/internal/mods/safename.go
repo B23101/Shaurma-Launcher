@@ -21,7 +21,7 @@ var windowsReserved = map[string]bool{"CON": true, "PRN": true, "AUX": true, "NU
 	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true}
 
 // SafeFileName зводить ім'я файлу з мережі до одного безпечного компонента: розкодовує %XX, замінює роздільники шляху
-// й заборонені Windows символи на «_», прибирає крапки й пробіли в кінці та обходить зарезервовані імена (CON, NUL…).
+// й заборонені Windows символи на «_», прибирає крапки й пробіли в кінці та уникає зарезервованих імена (CON, NUL…).
 func SafeFileName(name string) string {
 	if strings.Contains(name, "%") {
 		name = pctRun.ReplaceAllStringFunc(name, func(run string) string {

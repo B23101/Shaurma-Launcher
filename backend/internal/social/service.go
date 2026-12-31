@@ -5,6 +5,7 @@ import (
 	"errors"
 	"shaurma-launcher-backend/internal/crashguard"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -42,9 +43,6 @@ type Deps struct {
 	Emit  func(event string, payload any)
 	Logf  func(string, ...any)
 
-	KeyDir    string
-	KeyServer KeyServer
-
 	PollEvery time.Duration
 
 	Remote *RemoteHooks
@@ -72,9 +70,6 @@ type Service struct {
 	mu              sync.Mutex
 	st              State
 	pc              *PresenceClient
-	crypto          *ChatCrypto
-	keySent         bool
-	keyBusy         bool
 	stop            chan struct{}
 	stopped         chan struct{}
 	games           map[string]gameInfo
@@ -107,16 +102,6 @@ func NewService(d Deps) *Service {
 		games:     map[string]gameInfo{},
 		winActive: true,
 		st:        State{Conn: ConnOff, Friends: []Friend{}, Invites: []Invite{}, Privacy: DefaultPrivacy(), Unread: map[string]int{}},
-	}
-	if d.KeyDir != "" {
-		s.crypto = NewChatCrypto(NewKeyStore(d.KeyDir), s.client)
-		if d.KeyServer != nil {
-			s.crypto.WithKeyServer(d.KeyServer, func() string {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				return s.meLocked()
-			})
-		}
 	}
 	return s
 }
@@ -175,6 +160,7 @@ func (s *Service) Start() error {
 		OnServerInvite:        func(e ServerInviteEvent) { s.d.Emit("chat:server_invite", e) },
 		OnServerInviteRevoked: func(id string) { s.d.Emit("chat:server_invite_revoked", id) },
 		OnP2PHostRevoked:      func(e P2PHostRevokedEvent) { s.d.Emit("p2p:host_revoked", e) },
+		OnCapesGranted:        func() { s.d.Emit("capes:granted", nil) },
 		OnMessageDeleted:      s.onMessageDeleted,
 		OnMessageEdited:       s.onMessageEdited,
 		OnPinsUpdated:         s.onPinsUpdated,
@@ -236,101 +222,7 @@ func (s *Service) Start() error {
 	s.mu.Lock()
 	s.meLocked()
 	s.mu.Unlock()
-	{
-		_f := s.publishOwnKey
-		go func() {
-			defer crashguard.Recover("s.publishOwnKey")
-			_f()
-		}()
-	}
 	return nil
-}
-
-// publishOwnKey готує ключі чату (бере з сервера / створює лише коли це безпечно) і публікує публічну частину.
-func (s *Service) publishOwnKey() {
-	if s.crypto == nil || chatPlainMode {
-		return
-	}
-	s.mu.Lock()
-	if s.keySent || s.keyBusy {
-		s.mu.Unlock()
-		return
-	}
-	s.keyBusy = true
-	stop := s.stop
-	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.keyBusy = false; s.mu.Unlock() }()
-
-	wait := 5 * time.Second
-	for {
-		err := s.crypto.PublishOwnKey()
-		s.emitKeyStatus()
-		if err == nil {
-			s.mu.Lock()
-			s.keySent = true
-			s.mu.Unlock()
-			return
-		}
-		if errors.Is(err, ErrDeviceRevoked) {
-			s.onDeviceRevoked("revoked")
-			return
-		}
-		s.d.Logf("social: ключі чату ще недоступні (%s), повторю", errorCode(err))
-		if stop == nil {
-			return
-		}
-		select {
-		case <-stop:
-			return
-		case <-time.After(wait):
-		}
-		if wait < 5*time.Minute {
-			wait *= 2
-		}
-	}
-}
-
-func (s *Service) emitKeyStatus() {
-	if s.crypto != nil {
-		s.d.Emit("chat:keys", s.ChatKeyStatus())
-	}
-}
-
-// ChatKeyStatus — стан ключів чату для UI (ready | pending | need_recovery).
-func (s *Service) ChatKeyStatus() KeyStatus {
-	if s.crypto == nil || chatPlainMode {
-		return KeyStatus{State: KeysReady}
-	}
-	return s.crypto.Status()
-}
-
-// RotateChatKey створює нову версію ключа чату (після «Це не я»/екстреної ротації).
-func (s *Service) RotateChatKey(version int) error {
-	if s.crypto == nil {
-		return ErrChatDisabled
-	}
-	err := s.crypto.Rotate(version)
-	s.emitKeyStatus()
-	return err
-}
-
-// ResetChatKeys — користувач погодився почати чат з чистого аркуша (стан need_recovery).
-func (s *Service) ResetChatKeys() error {
-	if s.crypto == nil {
-		return ErrChatDisabled
-	}
-	err := s.crypto.ResetKeys()
-	s.emitKeyStatus()
-	if err == nil {
-		{
-			_f := s.publishOwnKey
-			go func() {
-				defer crashguard.Recover("s.publishOwnKey")
-				_f()
-			}()
-		}
-	}
-	return err
 }
 
 // onDeviceRevoked — сервер повідомив: ЦЕ пристрій вилучено.
@@ -543,7 +435,7 @@ func (s *Service) Refresh() {
 	errCode := ""
 	if err := firstErr(ferr, ierr); err != nil {
 		errCode = errorCode(err)
-		if errors.Is(err, ErrNotLoggedIn) || errors.Is(err, ErrDeviceRevoked) {
+		if errors.Is(err, ErrNotLoggedIn) || errors.Is(err, ErrDeviceRevoked) || errCode == "account_disabled" {
 			s.st.LoggedIn = false
 		}
 	} else {
@@ -613,9 +505,6 @@ func firstErr(errs ...error) error {
 	return nil
 }
 
-// chatPlainMode — нові повідомлення йдуть у «простому» режимі (без ключів пристроїв).
-const chatPlainMode = true
-
 // errorCode перетворює помилку в стабільний код для UI.
 func errorCode(err error) string {
 	var ae *APIError
@@ -629,10 +518,6 @@ func errorCode(err error) string {
 		return "storage_unavailable"
 	case errors.Is(err, ErrDeviceRevoked):
 		return "device_revoked"
-	case errors.Is(err, ErrKeysPending):
-		return "keys_pending"
-	case errors.Is(err, ErrKeysNeedRecovery):
-		return "keys_need_recovery"
 	case errors.Is(err, ErrNotLoggedIn):
 		return "not_logged_in"
 	case errors.Is(err, ErrBadInput):
@@ -643,12 +528,14 @@ func errorCode(err error) string {
 		return "budget_exhausted"
 	case errors.Is(err, ErrNotConnected):
 		return "not_connected"
-	case errors.Is(err, ErrKeyNotFound):
-		return "key_not_found"
 	case errors.Is(err, ErrChatSpam):
 		return "chat_spam"
 	case errors.As(err, &ae):
 		return ae.Code
+	}
+	// Збої зв'язку й самого лаунчера вже несуть свій код.
+	if code, ok := strings.CutPrefix(err.Error(), "social:"); ok {
+		return code
 	}
 	return "network"
 }
@@ -810,7 +697,7 @@ func (s *Service) SetPrivacy(p Privacy) error {
 	return nil
 }
 
-// GameStarted / GameExited викликаються з наявних хуків запуску збірки.
+// GameStarted / GameExited викликаються з наявних обробників запуску збірки.
 func (s *Service) GameStarted(buildID, packName, packColor string) {
 	if buildID == "" {
 		return

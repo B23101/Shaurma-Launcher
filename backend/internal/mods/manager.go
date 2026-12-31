@@ -79,7 +79,7 @@ func cacheKey(path string) (jarCacheKey, bool) {
 	return jarCacheKey{path: path, size: info.Size(), mtime: info.ModTime().Unix()}, true
 }
 
-// ListMods: легкий список (для сумісності з консоллю/старими викликами).
+// ListMods — короткий список модів без метаданих.
 func (m *Manager) ListMods(modsDir string) ([]model.ModEntry, error) {
 	if err := os.MkdirAll(modsDir, 0755); err != nil {
 		return nil, err
@@ -856,7 +856,7 @@ func parseQuiltJSON(f *zip.File, jarPath string) *jarMeta {
 	}
 }
 
-// Формат TOML для Forge/NeoForge:.
+// Пари «ключ = значення» з mods.toml (Forge, NeoForge): рядок у подвійних чи одинарних лапках або true/false.
 var tomlKeyReDouble = regexp.MustCompile(`(?m)^\s*([a-zA-Z0-9_]+)\s*=\s*"(.*?)"`)
 var tomlKeyReSingle = regexp.MustCompile(`(?m)^\s*([a-zA-Z0-9_]+)\s*=\s*'(.*?)'`)
 var tomlBoolReDouble = regexp.MustCompile(`(?m)^\s*([a-zA-Z0-9_]+)\s*=\s*(true|false)\s*(?:#.*)?$`)

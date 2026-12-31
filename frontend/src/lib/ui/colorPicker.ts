@@ -1,4 +1,4 @@
-// Власний пікер замість системного діалогу. Перехоплює клік по будь-якому <input type="color">
+// Власний пікер замість системного діалогу. Відкривається після кліку по будь-якому <input type="color">
 // і віддає вибір назад тими самими подіями input/change, тож bind:value та oninput працюють без змін.
 
 const CSS = `
@@ -98,7 +98,7 @@ function open(input: HTMLInputElement) {
   document.body.appendChild(box)
   paint()
 
-  // Прихований input має нульовий розмір, тому рахуємо позицію від його label.
+  // input має нульовий розмір, тому рахуємо позицію від його label.
   const r = (input.closest('label') ?? input).getBoundingClientRect()
   const top = r.bottom + 8 + box.offsetHeight > innerHeight ? r.top - box.offsetHeight - 8 : r.bottom + 8
   box.style.left = `${Math.max(8, Math.min(r.left, innerWidth - box.offsetWidth - 8))}px`

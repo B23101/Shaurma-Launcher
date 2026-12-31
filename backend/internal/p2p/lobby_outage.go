@@ -19,7 +19,7 @@ type noAnswerError struct {
 func (e *noAnswerError) Error() string { return "p2p: " + e.code.Text() }
 func (e *noAnswerError) Unwrap() error { return e.cause }
 
-// lobbyOutage — сервер лобі зламався (5xx). Його власний текст іде лише в журнал.
+// lobbyOutage — сервер лобі відповів збоєм (5xx). Його власний текст іде лише в журнал.
 func lobbyOutage(resp *http.Response, data []byte, code outage.Code, rid, base string) *LobbyError {
 	var reply struct {
 		Error string `json:"error"`

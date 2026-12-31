@@ -28,6 +28,8 @@ var (
 	ErrStorageUnavailable = errors.New("social:storage_unavailable")
 	// ErrWrongDevice — сервер каже, що акаунт прив'язаний до іншого ПК.
 	ErrWrongDevice error = &sessionErr{code: "wrong_device"}
+	// ErrNoHWID — на цьому ПК не вдалося визначити апаратний ідентифікатор.
+	ErrNoHWID error = &sessionErr{code: "no_hwid"}
 )
 
 // sessionErr — сесії немає з відомої причини: для логіки це ErrNotLoggedIn, для UI — свій код.
@@ -55,6 +57,7 @@ func IsNetworkError(err error) bool {
 
 // knownCodes — коди з worker/friends.js, які UI вміє показати.
 var knownCodes = map[string]bool{
+	"account_disabled": true,
 	"gone": true, "not_invited": true, "too_many_guests": true, "invalid_account": true,
 	"account_not_found": true, "invalid_nickname": true, "invalid_recipient": true,
 	"invites_disabled": true, "not_friends_of_friends": true, "rate_limited": true,
@@ -65,7 +68,7 @@ var knownCodes = map[string]bool{
 	"friends_internal_error": true,
 	"key_managed":            true, "device_revoked": true, "key_exists": true, "key_unavailable": true,
 	"blocked": true, "block_limit_reached": true,
-	"no_chat_key": true, "chat_key_disabled": true, "device_limit": true,
+	"device_limit": true,
 	"text_too_long": true, "empty_text": true, "comment_limit": true, "duplicate_comment": true,
 	"comment_not_found": true, "bad_emoji": true,
 }

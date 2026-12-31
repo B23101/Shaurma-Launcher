@@ -41,7 +41,7 @@ func (a *App) startMemoryTrimmer() {
 	}()
 }
 
-// trimNowForHiddenWindow — вікно щойно приховано (трей / старт гри).
+// trimNowForHiddenWindow — вікно щойно згорнуто (трей / старт гри).
 func trimNowForHiddenWindow() {
 	webviewMemoryHidden()
 	go func() {

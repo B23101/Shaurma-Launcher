@@ -131,7 +131,6 @@ func (a *API) AddServerFromFolder(dir string, name string, ramMB int, acceptEULA
 	return a.toView(srv), nil
 }
 
-// validateCoreCompatible перевіряє.
 func (a *API) validateCoreCompatible(core, mcVersion, loaderVer string) error {
 	if !minCoreMCVersionOK(core, mcVersion) {
 		return fmt.Errorf("%s не підтримує Minecraft %s — оберіть іншу версію гри або інше ядро", CoreLabel(core), mcVersion)
@@ -665,7 +664,7 @@ func (a *API) ChangeServerCore(id string, req ChangeCoreRequest) (ServerView, er
 }
 
 // StartServer запускає сервер.
-// SetPreStartHook — див. API.preStart.
+// SetPreStartHook задає дію перед стартом сервера.
 func (a *API) SetPreStartHook(fn func(serverID string)) { a.preStart = fn }
 
 func (a *API) StartServer(id string) error {
@@ -1274,7 +1273,7 @@ func (a *API) withDeletableContent(serverID, kind, fileName string, fn func(dir,
 	if err != nil {
 		return err
 	}
-	if ok, err := sourceStoreFor(srv, kind).UnlinkByFile(fileName, contentDirOf(srv, kind)); ok || err != nil {
+	if ok, err := sourceStoreFor(srv, kind).UnlinkByFile(fileName, contentDirOf(srv, kind), a.manager.IsRunning(serverID)); ok || err != nil {
 		return err
 	}
 	return a.withEditableContent(serverID, kind, fileName, fn)

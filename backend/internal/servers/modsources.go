@@ -44,7 +44,7 @@ func (a *API) GetServerModSources(serverID, name string) (modsource.View, error)
 	return sourceStoreFor(srv, name).View()
 }
 
-// AddServerModSource прикріплює джерело (kind: file|folder) і одразу синхронізує файли, якщо сервер зупинений.
+// AddServerModSource прикріплює джерело (kind: file|folder) і синхронізує файли; зайняті працюючим сервером оновляться перед наступним стартом.
 func (a *API) AddServerModSource(serverID, name, kind, path string) (modsource.View, error) {
 	name, err := contentName(name)
 	if err != nil {
@@ -54,14 +54,15 @@ func (a *API) AddServerModSource(serverID, name, kind, path string) (modsource.V
 	if err != nil {
 		return modsource.View{}, err
 	}
-	if a.manager.IsRunning(serverID) {
-		return modsource.View{}, fmt.Errorf("зупиніть сервер, щоб змінити джерела")
-	}
 	st := sourceStoreFor(srv, name)
 	if _, err := st.Add(kind, path, contentDirOf(srv, name)); err != nil {
 		return modsource.View{}, err
 	}
-	res, err := st.Sync(contentDirOf(srv, name), func(p modsource.Progress) {
+	sync := st.Sync
+	if a.manager.IsRunning(serverID) {
+		sync = st.SyncLive
+	}
+	res, err := sync(contentDirOf(srv, name), func(p modsource.Progress) {
 		a.notifySourceProgress(srv.ID, p)
 	})
 	if err != nil {
@@ -84,14 +85,7 @@ func (a *API) RemoveServerModSource(serverID, name, sourceID string) (modsource.
 		return modsource.View{}, err
 	}
 	st := sourceStoreFor(srv, name)
-	if cfg, err := st.Load(); err == nil {
-		for _, x := range cfg.Sources {
-			if x.ID == sourceID && x.Kind == modsource.KindFile && a.manager.IsRunning(serverID) {
-				return modsource.View{}, fmt.Errorf("зупиніть сервер, щоб відкріпити джерело")
-			}
-		}
-	}
-	if err := st.Remove(sourceID, contentDirOf(srv, name)); err != nil {
+	if err := st.Detach(sourceID, contentDirOf(srv, name), a.manager.IsRunning(serverID)); err != nil {
 		return modsource.View{}, err
 	}
 	return st.View()
@@ -127,6 +121,9 @@ func (a *API) SyncServerSources(srv *Server) []string {
 	var warnings []string
 	for _, name := range []string{modsource.NameMods, modsource.NamePlugins} {
 		st := sourceStoreFor(srv, name)
+		if _, err := st.ApplyPending(contentDirOf(srv, name)); err != nil {
+			warnings = append(warnings, err.Error())
+		}
 		cfg, err := st.Load()
 		if err != nil || len(cfg.Sources) == 0 {
 			continue
@@ -139,7 +136,7 @@ func (a *API) SyncServerSources(srv *Server) []string {
 			continue
 		}
 		for _, m := range res.Missing {
-			warnings = append(warnings, fmt.Sprintf("джерело не знайдено: %s — ви можете його відкріпити", m.Path))
+			warnings = append(warnings, fmt.Sprintf("зникло джерело мода «%s»: %s", filepath.Base(m.Path), m.Path))
 		}
 		for _, e := range res.Errors {
 			warnings = append(warnings, e)

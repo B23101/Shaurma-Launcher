@@ -67,7 +67,6 @@ func TestPNGToICO_Errors(t *testing.T) {
 	}
 }
 
-// TestPNGToICO_RoundTrip переконується.
 func TestPNGToICO_RoundTrip(t *testing.T) {
 	pngData := testPNG(t, 256, 256)
 	ico, err := PNGToICO(pngData)

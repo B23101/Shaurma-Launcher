@@ -75,6 +75,16 @@ func RejectKey(r RejectReason) string {
 	return rejectKeys[r]
 }
 
+// RejectTextByKey — текст за ключем причини; "" — ключ невідомий.
+func RejectTextByKey(key string) string {
+	for r := RejHostOffline; r < rejMax; r++ {
+		if rejectKeys[r] == key {
+			return RejectText(r)
+		}
+	}
+	return ""
+}
+
 // RejectKeys — усі ключі текстів (фронтенд за ними формує переклади).
 func RejectKeys() []string {
 	out := make([]string, 0, int(rejMax)-1)
@@ -487,6 +497,7 @@ type rejectSniffConn struct {
 	net.Conn
 	br       *bufio.Reader
 	onReject func(RejectReason)
+	onAccept func() // перша справжня відповідь сервера; nil — не потрібно
 	checked  bool
 	rejected atomic.Bool
 }
@@ -511,6 +522,8 @@ func (c *rejectSniffConn) Read(p []byte) (int, error) {
 			c.rejected.Store(true)
 			c.onReject(RejHostNoResponse)
 			return 0, io.EOF
+		case err == nil && c.onAccept != nil:
+			c.onAccept()
 		}
 	}
 	return c.br.Read(p)

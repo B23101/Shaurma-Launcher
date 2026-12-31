@@ -36,7 +36,7 @@ func (a *App) accessManager() *access.Manager {
 	return accessMgr
 }
 
-// startAccess — фонова активація при старті (cert біля exe чи в теці, §3.2).
+// startAccess — фонова активація при старті (cert біля exe чи в теці).
 func (a *App) startAccess() {
 	m := a.accessManager()
 	go func() {

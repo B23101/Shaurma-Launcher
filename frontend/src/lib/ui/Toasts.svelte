@@ -99,7 +99,7 @@
     flex-shrink: 0; width: 30px; height: 30px; border-radius: 8px; image-rendering: pixelated;
     animation: toastPop .45s cubic-bezier(.34, 1.56, .64, 1) backwards .1s;
   }
-  .toast .toast-msg { min-width: 0; }
+  .toast .toast-msg { min-width: 0; overflow-wrap: anywhere; }
   .toast .toast-x { margin-left: auto; color: var(--text-dim); font-size: 13px; flex-shrink: 0; }
   .toast-act {
     flex-shrink: 0;

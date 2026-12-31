@@ -35,7 +35,6 @@ type BrowserModpackInstallCheck struct {
 	ExistingPackName string `json:"existingPackName,omitempty"`
 }
 
-// CheckBrowserModpackInstalled перевіряє.
 func (a *App) CheckBrowserModpackInstalled(source, projectID string) BrowserModpackInstallCheck {
 	existing, ok := a.customPacks.FindBySource(source, projectID)
 	if !ok {
@@ -142,7 +141,6 @@ func browserBackgroundURL(detail *BrowserProjectDetail) string {
 	return detail.Gallery[0].URL
 }
 
-// browserVersionArchiveInfo повертає.
 func (a *App) browserVersionArchiveInfo(source, projectID, versionID string) (string, string, string, string, error) {
 	var (
 		archiveURL, fileName string

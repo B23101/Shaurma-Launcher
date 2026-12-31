@@ -62,7 +62,6 @@
     return list
   })
 
-  // Міграція.
   async function runMigration() {
     if (!flow.report || migrating) return
     const toMigrate = flow.selectedItems

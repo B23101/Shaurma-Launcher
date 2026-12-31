@@ -27,12 +27,12 @@ const (
 	swRestore = 9
 )
 
-// allowAnyForeground дозволяє будь-якому процесу вивести своє вікно на передній план.
+// allowAnyForeground дозволяє вже відкритому лаунчеру показати своє вікно.
 func allowAnyForeground() {
 	procAllowSetForegroundWindow.Call(uintptr(asfwAny))
 }
 
-// forceForeground піднімає вікно на передній план і віддає йому фокус, обходячи foreground lock.
+// forceForeground виводить вікно лаунчера на передній план і віддає йому фокус.
 func forceForeground(win *application.WebviewWindow) {
 	if win == nil {
 		return

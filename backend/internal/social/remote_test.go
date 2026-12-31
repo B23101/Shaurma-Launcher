@@ -18,7 +18,7 @@ func TestParseRemoteEnvelope(t *testing.T) {
 		`{"v":1,"k":"cmd","id":"short","op":"start","srv":"a"}`,
 		`{"v":1,"k":"cmd","id":"req_12345678","op":"rm","srv":"a"}`,
 		`{"v":1,"k":"cmd","id":"req_12345678","op":"start","srv":"../x"}`,
-		`{"v":1,"k":"cmd","id":"req_12345678","op":"start","srv":"a","pad":"` + strings.Repeat("x", MaxPlaintextBytes) + `"}`,
+		`{"v":1,"k":"cmd","id":"req_12345678","op":"start","srv":"a","pad":"` + strings.Repeat("x", MaxTextBytes) + `"}`,
 	}
 	for i, b := range bad {
 		if _, good := parseRemoteEnvelope(b, "cmd"); good {
@@ -98,7 +98,7 @@ func TestRemoteFramesRequireFriend(t *testing.T) {
 	})
 	p.SetFriends([]string{friend})
 	for _, from := range []string{friend, stranger} {
-		p.handleRemoteIncoming(inEvent{From: from, ReqID: "req_12345678", Ciphertext: "abc", Nonce: "n"})
+		p.handleRemoteIncoming(inEvent{From: from, ReqID: "req_12345678", Body: "abc", Format: "n"})
 		p.handleRemoteList(inEvent{Owner: from, Online: true, Servers: []rsServerWire{{ID: "s1", Name: "x", CanStart: true}, {ID: "s2"}, {ID: "../bad", CanStop: true}}})
 	}
 	if len(gotCmd) != 1 || gotCmd[0].From != friend {
@@ -107,8 +107,8 @@ func TestRemoteFramesRequireFriend(t *testing.T) {
 	if len(gotList) != 1 || len(gotList[0].Servers) != 1 || gotList[0].Servers[0].ID != "s1" {
 		t.Fatalf("список: %+v", gotList)
 	}
-	p.handleRemoteIncoming(inEvent{From: friend, ReqID: "x", Ciphertext: "abc", Nonce: "n"})
-	p.handleRemoteIncoming(inEvent{From: friend, ReqID: "req_12345678", Nonce: "n"})
+	p.handleRemoteIncoming(inEvent{From: friend, ReqID: "x", Body: "abc", Format: "n"})
+	p.handleRemoteIncoming(inEvent{From: friend, ReqID: "req_12345678", Format: "n"})
 	if len(gotCmd) != 1 {
 		t.Fatal("некоректні кадри прийнято")
 	}

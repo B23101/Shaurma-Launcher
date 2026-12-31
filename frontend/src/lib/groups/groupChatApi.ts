@@ -11,8 +11,6 @@ export function toChatMessage(m: GroupMessage): SocialChatMessage {
     id: m.id,
     from: m.from,
     bodyType: m.kind === 'system' || m.kind === 'build_offer' ? m.kind : 'text',
-    ciphertext: '',
-    nonce: '',
     createdAt: m.ts,
     plaintext: m.body,
     replyToId: m.replyToId || 0,

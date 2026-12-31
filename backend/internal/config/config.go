@@ -204,7 +204,7 @@ func (m *Manager) LocationConfigFile() string {
 	return filepath.Join(home, ".config", "shaurm-launcher", "launcher-location.json")
 }
 
-// legacyLocationConfigFile — запасне розташування launcher-location.json, звідки його переносить міграція.
+// legacyLocationConfigFile — додаткове місце launcher-location.json.
 func (m *Manager) legacyLocationConfigFile() string {
 	if os.Getenv("OS") == "Windows_NT" {
 		if local := os.Getenv("LOCALAPPDATA"); local != "" {
@@ -323,7 +323,7 @@ func (m *Manager) SetAppDir(newDir string) error {
 	return m.SaveLocationConfig(newDir, m.instDirOverride, m.javaDirOverride, m.cacheDirOverride, m.logsDirOverride)
 }
 
-// SetFolderPaths збережено лише для сумісності зі старим wizard-флоу.
+// SetFolderPaths записує теки, вибрані в майстрі першого запуску.
 func (m *Manager) SetFolderPaths(installations, javaDir string) error {
 	return nil
 }

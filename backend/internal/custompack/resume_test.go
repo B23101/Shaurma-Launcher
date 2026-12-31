@@ -73,7 +73,6 @@ func TestDownloadOneFileRangeResume(t *testing.T) {
 	}
 }
 
-// TestDownloadOneFileResumeSha1Verification проверяет.
 func TestDownloadOneFileResumeSha1Verification(t *testing.T) {
 	content := []byte("resume with sha1 check across partial + tail")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

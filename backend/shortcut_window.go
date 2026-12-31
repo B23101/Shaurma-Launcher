@@ -199,7 +199,7 @@ func (a *App) ShortcutWindowReady() {
 	bridgeWindowOp(shortcutWindowID, "focus")
 }
 
-// SetShortcutWindowInfo — приховане головне вікно повідомляє назву, іконку й колір збірки для вікна запуску.
+// SetShortcutWindowInfo — головне вікно повідомляє назву, іконку й колір збірки для вікна запуску.
 func (a *App) SetShortcutWindowInfo(info ShortcutWindowInfo) {
 	shortcutMu.Lock()
 	if !shortcutOpen || shortcutInfo.PackID != info.PackID {

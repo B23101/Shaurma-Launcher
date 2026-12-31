@@ -53,7 +53,7 @@ class WeaverTest {
         public Object apply(Object o) {
             Object[] a = (Object[]) o;
             events.add(a);
-            return new Object[]{"replaced", a[2]}; // не інтерфейс → перевіряємо, що checkcast/store працюють з тим, що повернув хук
+            return new Object[]{"replaced", a[2]}; // не інтерфейс → перевіряємо, що checkcast/store працюють з тим, що повернув обробник
         }
     }
 
@@ -89,7 +89,7 @@ class WeaverTest {
 
         assertEquals("swap", rec.events.get(0)[0]);
         assertEquals(42L, rec.events.get(0)[1]);
-        assertSame(g, rec.events.get(0)[2]); // GLFW.class передано хуку
+        assertSame(g, rec.events.get(0)[2]); // GLFW.class передано обробнику
         assertEquals("poll", rec.events.get(1)[0]);
         assertEquals("mode", rec.events.get(2)[0]);
         assertEquals(0x33001, rec.events.get(2)[2]);
@@ -120,7 +120,7 @@ class WeaverTest {
 
     @Test
     void focusCallbackIsReplacedByHookResult() throws Exception {
-        // Хук-Function повертає не callback → checkcast має кинути ClassCastException; перевіряємо, що з нормальним callback все працює
+        // Обробник-Function повертає не callback → checkcast має кинути ClassCastException; перевіряємо, що з нормальним callback все працює
         final org.lwjgl.glfw.GLFWWindowFocusCallbackI replacement = new org.lwjgl.glfw.GLFWWindowFocusCallbackI() {
             public void invoke(long w, boolean f) {
             }

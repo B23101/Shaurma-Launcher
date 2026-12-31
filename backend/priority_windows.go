@@ -3,128 +3,83 @@
 package main
 
 import (
-	"runtime"
-	"syscall"
+	"os"
+	"slices"
+	"strings"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
-const (
-	priorityClassBelowNormal = 0x00004000
-	priorityClassNormal      = 0x00000020
-	processSetInformation    = 0x0200
-	th32csSnapProcess        = 0x00000002
-)
+// webViewOriginal — пріоритети процесів WebView2, які були до першої зміни: у процесу графіки він від початку вищий.
+// Змінюється лише під замком priorityState.
+var webViewOriginal = map[uint32]uint32{}
 
-// guardGamePriority знижує пріоритет свого процесу та його WebView2-дітей.
-func guardGamePriority() {
-	if runtime.GOOS != "windows" {
+// applyCPUPriority змінює пріоритет процесів інтерфейсу (WebView2), а для гри — ще й самого лаунчера.
+func applyCPUPriority(level cpuPriority) {
+	own := uint32(windows.NORMAL_PRIORITY_CLASS)
+	if level == cpuLow {
+		own = windows.BELOW_NORMAL_PRIORITY_CLASS
+	}
+	_ = windows.SetPriorityClass(windows.CurrentProcess(), own)
+
+	pids := webViewPIDs()
+	for pid := range webViewOriginal {
+		if !slices.Contains(pids, pid) {
+			delete(webViewOriginal, pid)
+		}
+	}
+	for _, pid := range pids {
+		setWebViewPriority(pid, level)
+	}
+}
+
+func setWebViewPriority(pid uint32, level cpuPriority) {
+	h, err := windows.OpenProcess(windows.PROCESS_SET_INFORMATION|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
 		return
 	}
-	setProcessClass(0, priorityClassBelowNormal)
-	setChildWebViewPriority(priorityClassBelowNormal)
-}
-
-// restoreGamePriority повертає NORMAL пріоритет своєму процесу і WebView-дітям.
-func restoreGamePriority() {
-	if runtime.GOOS != "windows" {
-		return
-	}
-	setProcessClass(0, priorityClassNormal)
-	setChildWebViewPriority(priorityClassNormal)
-}
-
-// setProcessClass встановлює пріоритет-клас процесу.
-func setProcessClass(pid uint32, class uint32) {
-	kernel32 := syscall.NewLazyDLL("kernel32.dll")
-	setPrio := kernel32.NewProc("SetPriorityClass")
-	var handle uintptr
-	if pid == 0 {
-		h, _, _ := kernel32.NewProc("GetCurrentProcess").Call()
-		handle = h
-		if handle == 0 {
+	defer windows.CloseHandle(h)
+	class, known := webViewOriginal[pid]
+	if !known {
+		if class, err = windows.GetPriorityClass(h); err != nil {
 			return
 		}
-	} else {
-		openProc := kernel32.NewProc("OpenProcess")
-		h, _, _ := openProc.Call(uintptr(processSetInformation), 0, uintptr(pid))
-		if h == 0 {
-			return
+		webViewOriginal[pid] = class
+	}
+	switch level {
+	case cpuInterface:
+		class = windows.ABOVE_NORMAL_PRIORITY_CLASS
+	case cpuLow:
+		class = windows.BELOW_NORMAL_PRIORITY_CLASS
+	}
+	_ = windows.SetPriorityClass(h, class)
+}
+
+// webViewPIDs — усі процеси WebView2, запущені цим лаунчером, разом із вкладеними.
+func webViewPIDs() []uint32 {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil
+	}
+	defer windows.CloseHandle(snap)
+	children := map[uint32][]uint32{}
+	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		if strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), "msedgewebview2.exe") {
+			children[e.ParentProcessID] = append(children[e.ParentProcessID], e.ProcessID)
 		}
-		defer kernel32.NewProc("CloseHandle").Call(h)
-		handle = h
 	}
-	setPrio.Call(handle, uintptr(class))
-}
-
-// setChildWebViewPriority знаходить серед прямих нащадків нашого процесу WebView2.
-func setChildWebViewPriority(class uint32) {
-	for _, pid := range webViewChildPIDs() {
-		setProcessClass(pid, class)
-	}
-}
-
-// webViewChildPIDs повертає PIDs живих прямих дітей нашого процесу, чия назва модуля.
-func webViewChildPIDs() []uint32 {
 	var out []uint32
-	myPID := uint32(syscall.Getpid())
-
-	kernel32 := syscall.NewLazyDLL("kernel32.dll")
-	h, _, _ := kernel32.NewProc("CreateToolhelp32Snapshot").Call(uintptr(th32csSnapProcess), 0)
-	if h == uintptr(syscall.InvalidHandle) || h == 0 {
-		return out
-	}
-	defer kernel32.NewProc("CloseHandle").Call(h)
-
-	type processEntry32W struct {
-		Size            uint32
-		Usage           uint32
-		ProcessID       uint32
-		DefaultHeapID   uintptr
-		ModuleID        uint32
-		Threads         uint32
-		ParentProcessID uint32
-		PriClassBase    int32
-		Flags           uint32
-		ExeFile         [260]uint16
-	}
-
-	first := kernel32.NewProc("Process32FirstW")
-	next := kernel32.NewProc("Process32NextW")
-
-	var e processEntry32W
-	e.Size = uint32(unsafe.Sizeof(e))
-	ok, _, _ := first.Call(h, uintptr(unsafe.Pointer(&e)))
-	for ok != 0 {
-		if e.ParentProcessID == myPID && exeNameEquals(&e.ExeFile, "msedgewebview2.exe") {
-			out = append(out, e.ProcessID)
+	queue := []uint32{uint32(os.Getpid())}
+	for len(queue) > 0 {
+		for _, pid := range children[queue[0]] {
+			if !slices.Contains(out, pid) {
+				out = append(out, pid)
+				queue = append(queue, pid)
+			}
 		}
-		e.Size = uint32(unsafe.Sizeof(e))
-		ok, _, _ = next.Call(h, uintptr(unsafe.Pointer(&e)))
+		queue = queue[1:]
 	}
 	return out
-}
-
-// exeNameEquals порівнює UTF-16LE (NUL-terminated) ім'я модуля з target (порівняння case-insensitive).
-func exeNameEquals(name *[260]uint16, target string) bool {
-	var i int
-	for ; i < 260; i++ {
-		ch := name[i]
-		if ch == 0 {
-			break
-		}
-		if i >= len(target) {
-			return false
-		}
-		want := uint16(target[i])
-		if ch >= 'A' && ch <= 'Z' {
-			ch += 32
-		}
-		if want >= 'A' && want <= 'Z' {
-			want += 32
-		}
-		if ch != want {
-			return false
-		}
-	}
-	return i == len(target)
 }

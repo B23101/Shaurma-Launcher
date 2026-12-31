@@ -16,7 +16,7 @@ var (
 	webviewTrimSettle    = 2 * time.Second
 )
 
-// Ін'єкція для тестів.
+// Задається в тестах.
 var (
 	webviewMemOp = func(op string) {
 		setGCIdle(op == "memory-low")
@@ -82,7 +82,7 @@ func webviewMemoryWindowActive(active bool) {
 	wvMem.Unlock()
 }
 
-// webviewMemoryHidden — вікно сховане в трей або згорнуте (memtrim.go): одразу рівень Low, без очікування.
+// webviewMemoryHidden — вікно в треї або згорнуте (memtrim.go): одразу рівень Low, без очікування.
 func webviewMemoryHidden() {
 	wvMem.Lock()
 	wvMem.active = false

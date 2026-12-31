@@ -23,6 +23,8 @@ var bridgePathArgs = map[string][]int{
 	"DetectModpackArchive":      {0},
 	"ImportModpackArchive":      {0, 4},
 	"AddModSource":              {2},
+	"AddModFolder":              {1},
+	"InspectModFolder":          {1},
 	"CheckModpackFiles":         {0},
 	"DetectServerCore":          {0},
 	"AddServerFromFolder":       {0},

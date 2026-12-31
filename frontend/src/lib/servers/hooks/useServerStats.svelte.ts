@@ -5,7 +5,7 @@ export interface LiveServerStats {
   readonly stats: ServerLiveStats | null
 }
 
-// getId — поточний serverId, isRunning — чи варто зараз опитувати бекенд (обидва як функції, щоб хук реагував на їхню зміну реактивно).
+// getId — поточний serverId, isRunning — чи варто зараз опитувати бекенд (обидва як функції, щоб обробник реагував на їхню зміну реактивно).
 export function useServerStats(getId: () => string, isRunning: () => boolean): LiveServerStats {
   const state = $state<{ stats: ServerLiveStats | null }>({ stats: null })
 

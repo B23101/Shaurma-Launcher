@@ -371,7 +371,6 @@
   migration.loadPacks('')
   onMount(() => migration.listen())
 
-  // Створення.
   async function submitCreate() {
     if (serverType === 'mc') {
       if (!mcVersion) { toast('Оберіть версію Minecraft', 'error'); return }
@@ -570,7 +569,6 @@
     return 'var(--red)'
   }
 
-  // Прев'ю.
   function previewLabel(): string {
     if (tab === 'folder') return folderName || 'Сервер із папки'
     if (serverType === 'proxy') return effectiveName || 'Velocity'

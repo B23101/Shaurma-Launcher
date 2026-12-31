@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -19,8 +18,8 @@ import (
 
 	"shaurma-launcher-backend/internal/console"
 	"shaurma-launcher-backend/internal/model"
-	"shaurma-launcher-backend/internal/social"
 	"shaurma-launcher-backend/internal/update"
+	"shaurma-launcher-backend/internal/wardrobe"
 )
 
 func (a *App) skinRequest(method, path string, body []byte) (*http.Response, error) {
@@ -42,7 +41,7 @@ func (a *App) skinRequest(method, path string, body []byte) (*http.Response, err
 	})
 }
 
-// Launch hook — викликається з LaunchInstance перед стартом JVM Спільний hook скінів для обох редакцій.
+// Готує скіни перед стартом гри. Викликається з LaunchInstance.
 func (a *App) skinsDisabledFor(buildID string) bool {
 	switch a.cfg.GetInstanceConfig(buildID).SkinSystemOverride {
 	case "shaurma":
@@ -118,7 +117,7 @@ func (a *App) fetchSkinServerLook(nickname string) (png []byte, slim bool, found
 	return data, slim, true, nil
 }
 
-// activeLookFromSkinServer — хук для App.GetWardrobeActiveLook.
+// activeLookFromSkinServer — частина App.GetWardrobeActiveLook.
 func (a *App) activeLookFromSkinServer(accountID string) (look *model.ActiveLook, handled bool, err error) {
 	acc := a.accountByID(accountID)
 	if acc.ID == "" || acc.IsLicensed {
@@ -162,22 +161,24 @@ func (a *App) GetFriendLook(nickname string) (*model.ActiveLook, error) {
 	return look, nil
 }
 
-// activeMatchingPresetFromSkinServer — хук для App.GetWardrobeActivePresetID.
+// activeMatchingPresetFromSkinServer — частина App.GetWardrobeActivePresetID.
 func (a *App) activeMatchingPresetFromSkinServer(accountID string) (id string, handled bool, err error) {
 	acc := a.accountByID(accountID)
 	if acc.ID == "" || acc.IsLicensed {
 		return "", false, nil
 	}
-	png, _, found, ferr := a.fetchSkinServerLook(acc.Username)
+	png, slim, found, ferr := a.fetchSkinServerLook(acc.Username)
 	if ferr != nil {
 		return "", true, ferr
 	}
 	if !found {
 		return "", true, nil
 	}
-	remoteHash := sha256.Sum256(png)
 	capeMatch := a.presetCapeMatcher(accountID)
 	for _, p := range a.wardrobe.ListPresets(acc.Username) {
+		if p.SlimArms != slim {
+			continue
+		}
 		decided, ok := false, false
 		if capeMatch != nil {
 			decided, ok = capeMatch(p)
@@ -192,7 +193,7 @@ func (a *App) activeMatchingPresetFromSkinServer(accountID string) (id string, h
 		if rerr != nil {
 			continue
 		}
-		if sha256.Sum256(localSkin) == remoteHash {
+		if wardrobe.SameTexture(localSkin, png) {
 			return p.ID, true, nil
 		}
 	}
@@ -238,7 +239,7 @@ func skinAPIErr(resp *http.Response) error {
 	return fmt.Errorf("сервер скінів: status %d", resp.StatusCode)
 }
 
-// applyPresetToSkinServer — хук для ApplyWardrobePreset (спільний app.go).
+// applyPresetToSkinServer — частина ApplyWardrobePreset.
 func (a *App) applyPresetToSkinServer(accountID, presetID string) (bool, error) {
 	acc := a.accountByID(accountID)
 	if acc.ID == "" || acc.IsLicensed {
@@ -277,7 +278,7 @@ func (a *App) applyPresetToSkinServer(accountID, presetID string) (bool, error) 
 	return true, a.uploadSkinFor(acc.ID, base64.StdEncoding.EncodeToString(data), skinModel)
 }
 
-// markShaurmaSkinAccounts — хук для App.GetAccounts.
+// markShaurmaSkinAccounts — частина App.GetAccounts.
 func (a *App) markShaurmaSkinAccounts(accounts []model.Account) {
 	for i := range accounts {
 		if accounts[i].IsLicensed {
@@ -325,13 +326,7 @@ func (a *App) uploadSkinFor(launcherID, pngBase64, model string) error {
 	body, _ := json.Marshal(map[string]string{"png": pngBase64, "model": model})
 	resp, err := a.shaurmaRequest(launcherID, http.MethodPost, "/api/skin", body)
 	if err != nil {
-		if errors.Is(err, social.ErrServerRejected) {
-			return fmt.Errorf("сервер Шаурми зараз не приймає вхід (помилка сервера)")
-		}
-		if errors.Is(err, social.ErrNotLoggedIn) {
-			return fmt.Errorf("акаунт Шаурми недоступний на цьому комп'ютері")
-		}
-		return fmt.Errorf("немає зв'язку з сервером скінів")
+		return errors.New(shaurmaIssueText(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests {

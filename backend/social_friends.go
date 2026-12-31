@@ -45,8 +45,6 @@ func (a *App) socialService() *social.Service {
 		Me:        func() string { return a.socialMeFor(id) },
 		HWID:      shaurmaHWID,
 		WSURL:     socialWSURLNow(),
-		KeyDir:    a.socialKeyDirFor(id),
-		KeyServer: a.chatKeyServerFor(id),
 		Emit: func(event string, payload any) {
 			a.emit(event, payload)
 			if ev, ok := payload.(social.P2PHostRevokedEvent); ok && event == "p2p:host_revoked" && a.p2pAPI != nil {
@@ -234,7 +232,7 @@ func (a *App) GetChatSendState(clientMessageID string) social.SendState {
 	return a.socialService().ChatSendState(clientMessageID)
 }
 
-// GetChatHistory повертає сторінку історії (уже розшифровану локально).
+// GetChatHistory повертає сторінку історії з готовими текстами.
 func (a *App) GetChatHistory(peerAccountID string, before int64, limit int) (social.ChatPage, error) {
 	a.startSocialIfLoggedIn()
 	return a.socialService().ChatHistory(peerAccountID, before, limit)
@@ -379,7 +377,7 @@ func (a *App) notifyFromSocial(event string, payload any) {
 		if ev.BodyType != "" && ev.BodyType != "text" {
 			return
 		}
-		if ev.DecryptFailed || ev.Plaintext == "" {
+		if ev.Unreadable || ev.Plaintext == "" {
 			return
 		}
 		if shareIsControlText(ev.Plaintext) {
@@ -411,6 +409,7 @@ func (a *App) notifyFromSocial(event string, payload any) {
 			AccountID: ev.From,
 			TS:        ev.TS,
 			ID:        fmt.Sprintf("chat-%d", ev.ID),
+			MessageID: ev.ID,
 		})
 
 	case "chat:server_invite":
@@ -624,5 +623,5 @@ func (a *App) notifyGroupEvent(payload any) {
 	if sender != "" {
 		body = sender + ": " + body
 	}
-	a.pushNotify(NotifyPayload{Kind: "group", Title: social.CleanText(g.Title, 60), Body: body, AccountID: g.ID, GroupIcon: g.Settings.Icon, GroupColor: g.Settings.Color, TS: m.TS, ID: fmt.Sprintf("group-%s-%d", g.ID, m.ID)})
+	a.pushNotify(NotifyPayload{Kind: "group", Title: social.CleanText(g.Title, 60), Body: body, AccountID: g.ID, GroupIcon: g.Settings.Icon, GroupColor: g.Settings.Color, TS: m.TS, MessageID: m.ID, ID: fmt.Sprintf("group-%s-%d", g.ID, m.ID)})
 }

@@ -517,7 +517,6 @@ var utf8JVMArgs = []string{
 	"-Dsun.stderr.encoding=UTF-8",
 }
 
-// Розділ 2.1.
 func buildCommand(srv *Server) []string {
 	jvmArgs := parseArgs(srv.JvmArgs)
 	if srv.JvmArgs == "" {
@@ -573,7 +572,7 @@ func buildLoaderJarArgs(srv *Server, jarName string) []string {
 	return []string{"-jar", filepath.Join(srv.Dir, jarName), "nogui"}
 }
 
-// buildModdedLoaderArgs — спільний хелпер для Forge й NeoForge (розділ 2.1).
+// buildModdedLoaderArgs — спільний хелпер для Forge й NeoForge.
 func buildModdedLoaderArgs(srv *Server, vendorPath string) []string {
 	cfg, err := resolveLaunchConfig(srv.Dir, srv.Core, srv.LoaderVer)
 	if err != nil {

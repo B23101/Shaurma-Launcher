@@ -113,7 +113,6 @@ func (a *Authenticator) Session() *Session {
 	return a.sess
 }
 
-// AwaitLogin блокується.
 func (a *Authenticator) AwaitLogin() (*model.Account, error) {
 	a.mu.Lock()
 	sess := a.sess

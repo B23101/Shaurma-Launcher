@@ -16,7 +16,7 @@ import java.util.function.Function;
  * Центральний стан агента. Об'єкт лежить у системних властивостях JVM; байткод, вплетений у GLFW і
  * мережеві класи, викликає його через {@link Consumer}/{@link Function}.
  *
- * <p>Усі виклики GLFW/OpenGL робляться ЛИШЕ з потоку рендеру (з хуків swap/poll) — так само, як у гри.
+ * <p>Усі виклики GLFW/OpenGL робляться ЛИШЕ з потоку рендеру (з обробників swap/poll) — так само, як у гри.
  * Вплетені виклики ніколи не кидають винятків (крім навмисного блокування мережі).
  */
 public final class Hooks implements Consumer<Object>, Function<Object, Object> {
@@ -176,7 +176,7 @@ public final class Hooks implements Consumer<Object>, Function<Object, Object> {
 
     // ── API для керування (потоки HTTP) ─────────────────────────────────
 
-    /** Чи готові хуки вводу (гра дійшла до налаштування callbacks і малює кадри). */
+    /** Чи готові обробники вводу (гра дійшла до налаштування callbacks і малює кадри). */
     boolean ready() {
         return window != 0 && cbKey != null && cbMouse != null && framesPublished > 5
                 && System.nanoTime() - lastFrameNanos < TimeUnit.SECONDS.toNanos(5);

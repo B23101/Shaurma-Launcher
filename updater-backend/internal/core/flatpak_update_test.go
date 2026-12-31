@@ -92,7 +92,7 @@ func withHost(t *testing.T, h *fakeHost) {
 	installThroughHostCommand(t)
 }
 
-// installThroughHostCommand спрямовує встановлення в підмінений hostCommand.
+// installThroughHostCommand спрямовує встановлення в замінений hostCommand.
 func installThroughHostCommand(t *testing.T) {
 	t.Helper()
 	prev := hostInstall

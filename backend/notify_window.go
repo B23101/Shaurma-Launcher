@@ -39,6 +39,8 @@ type NotifyPayload struct {
 	Color    string   `json:"color,omitempty"`
 	PackID   string   `json:"packId,omitempty"`
 	Ref      string   `json:"ref,omitempty"`
+	// MessageID — повідомлення, на яке картка дає відповісти чи відреагувати.
+	MessageID int64 `json:"messageId,omitempty"`
 }
 
 // notifyDurationBounds — межі часу показу картки (мс).
@@ -185,6 +187,11 @@ func (a *App) SetNotifyPopupSize(w, h int) {
 	bridgeWindowSetSize(notifyWindowID, w, h)
 	bridgeWindowOp(notifyWindowID, "anchor-bottom-right")
 	bridgeWindowOp(notifyWindowID, "show-inactive")
+}
+
+// FocusNotifyPopup дає вікну сповіщень клавіатуру: саме воно фокус не забирає, а для відповіді треба друкувати.
+func (a *App) FocusNotifyPopup() {
+	bridgeWindowOp(notifyWindowID, "focus")
 }
 
 // TakeNotifyPopup віддає накопичені сповіщення вікну при його монтуванні і чистить чергу.

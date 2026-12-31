@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import TransferWidget from './TransferWidget.svelte'
+  import ConnectionWidget from './ConnectionWidget.svelte'
   import LauncherUpdate from './LauncherUpdate.svelte'
   import WindowButtons from '../ui/WindowButtons.svelte'
 
@@ -20,7 +21,8 @@
     onmin = null as null | (() => void),
     onmax = null as null | (() => void),
     onclose = null as null | (() => void),
-    onopenmod = null as null | ((source: string, projectId: string) => void)
+    onopenmod = null as null | ((source: string, projectId: string) => void),
+    onenablep2p = null as null | (() => void)
   }: {
     icon?: string
     title?: string
@@ -33,6 +35,7 @@
     onmax?: null | (() => void)
     onclose?: null | (() => void)
     onopenmod?: null | ((source: string, projectId: string) => void)
+    onenablep2p?: null | (() => void)
   } = $props()
 </script>
 
@@ -87,6 +90,7 @@
   </div>
   <LauncherUpdate />
   <TransferWidget onOpenMod={onopenmod} />
+  <ConnectionWidget onenable={onenablep2p} />
   <WindowButtons maximized={isMaximized} {onmin} {onmax} {onclose} />
 </div>
 

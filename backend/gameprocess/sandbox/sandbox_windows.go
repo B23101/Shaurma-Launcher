@@ -140,7 +140,7 @@ func mergeGrants(sid *windows.SID, old *windows.ACL, grants []grant) (*windows.A
 }
 
 // sameGrants — чи власні (не успадковані) записи контейнера вже саме такі. Без цього кожен запуск
-// обходив би всю теку збірки, щоб оновити права.
+// проходив би всю теку збірки, щоб оновити права.
 func sameGrants(sid *windows.SID, acl *windows.ACL, want []grant) bool {
 	if acl == nil {
 		return false

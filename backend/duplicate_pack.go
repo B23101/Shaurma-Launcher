@@ -40,7 +40,6 @@ func (a *App) packIDExists(id string) bool {
 	return false
 }
 
-// CheckDuplicatePackID перевіряє.
 func (a *App) CheckDuplicatePackID(id string) DuplicatePackIDCheck {
 	slug := custompack.SlugifyName(id)
 	if slug == "" {

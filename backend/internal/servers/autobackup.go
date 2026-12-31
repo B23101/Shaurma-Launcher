@@ -115,12 +115,19 @@ func (a *API) autoBackupLoop(serverID string) {
 		t := a.worldTarget(srv)
 		var due []string
 		for _, w := range ListWorlds(srv.Dir) {
-			since := last[w.Name]
+			every := time.Duration(t.Config(w.Name).IntervalMin) * time.Minute
+			if every <= 0 {
+				continue
+			}
+			// Відлік іде від останньої автокопії, тож довгий інтервал не обнуляється з перезапуском.
+			since := t.LastAuto(w.Name)
+			if tried := last[w.Name]; tried.After(since) {
+				since = tried
+			}
 			if since.IsZero() {
 				since = started
 			}
-			every := time.Duration(t.Config(w.Name).IntervalMin) * time.Minute
-			if every > 0 && time.Since(since) >= every && t.Wants(w.Name, worldbackup.TriggerInterval) {
+			if time.Since(since) >= every && t.Wants(w.Name, worldbackup.TriggerInterval) {
 				due = append(due, w.Name)
 				last[w.Name] = time.Now()
 			}

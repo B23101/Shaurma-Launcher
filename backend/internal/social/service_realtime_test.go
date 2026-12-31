@@ -88,7 +88,7 @@ func TestUnreadCountsIncomingAndMarkReadResets(t *testing.T) {
 	waitFor(t, "me", func() bool { return e.svc.Snapshot().Me != "" })
 	e.ws.push(t, snapFrame(""))
 	waitFor(t, "друзі", func() bool { return len(e.svc.Snapshot().Friends) == 3 })
-	e.svc.onIncomingMessage(IncomingMessage{ChatID: idMe2 + "_" + idFriend, From: idFriend, BodyType: "text", Ciphertext: "c", Nonce: "n", TS: 1, ID: 11})
+	e.svc.onIncomingMessage(IncomingMessage{ChatID: idMe2 + "_" + idFriend, From: idFriend, BodyType: "text", Body: "c", Format: "n", TS: 1, ID: 11})
 	if got := e.svc.Snapshot().Unread[idFriend]; got != 4 {
 		t.Fatalf("3 зі знімка + 1 нове = 4, є %d", got)
 	}

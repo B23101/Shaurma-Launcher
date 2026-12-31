@@ -20,8 +20,8 @@ import (
 // StoreDirName — тека спільного сховища поруч зі збірками.
 const StoreDirName = ".shaurma-store"
 
-// errChanged — файл змінили між підрахунком хешу й копіюванням (наприклад, основу щойно запустили).
-var errChanged = errors.New("файли основи змінюються просто зараз, спробуйте ще раз")
+// ErrChanged — файл змінили між підрахунком хешу й копіюванням (наприклад, основу щойно запустили).
+var ErrChanged = errors.New("файли основи змінюються просто зараз, спробуйте ще раз")
 
 const tmpSuffix = ".shaurma-tmp"
 
@@ -146,7 +146,7 @@ func (s Store) Read(sha string) ([]byte, error) {
 	return os.ReadFile(s.object(sha))
 }
 
-// Place ставить об'єкт за шляхом dst: посиланням або копією. Підміна атомарна.
+// Place ставить об'єкт за шляхом dst: посиланням або копією. Заміна атомарна.
 // Повертає "copy", якщо посилання неможливе (інший диск, файлова система, ліміт).
 func (s Store) Place(sha, dst, how string) (string, error) {
 	src := s.object(sha)
@@ -260,7 +260,7 @@ func copyTo(src, dst string, h hash.Hash, sha string) error {
 		err = cerr
 	}
 	if err == nil && h != nil && hex.EncodeToString(h.Sum(nil)) != sha { // змінили між підрахунком і копіюванням
-		err = errChanged
+		err = ErrChanged
 	}
 	if err != nil {
 		_ = os.Remove(tmp)

@@ -182,7 +182,7 @@ fabric = "0.15.11"
 		t.Fatalf("наявний імпорт не розпізнав архів: %+v %v", det, err)
 	}
 
-	// Підмінений файл — імпорт зупиняється.
+	// Замінений файл — імпорт зупиняється.
 	files["/p/config/a.cfg"] = "tampered"
 	if err := ConvertPackwizToMrpack(context.Background(), srv.URL+"/p/pack.toml", out, nil, nil); err == nil || !strings.Contains(err.Error(), "хеш") {
 		t.Fatalf("підміну не помічено: %v", err)

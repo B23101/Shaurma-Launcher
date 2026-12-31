@@ -35,6 +35,7 @@ type PresenceConfig struct {
 	OnServerInvite        func(ServerInviteEvent)
 	OnServerInviteRevoked func(inviteID string)
 	OnP2PHostRevoked      func(P2PHostRevokedEvent)
+	OnCapesGranted        func()
 	OnMessageDeleted      func(DeletedEvent)
 	OnMessageEdited       func(EditedEvent)
 	OnPinsUpdated         func(PinsEvent)
@@ -379,16 +380,16 @@ func (p *PresenceClient) takeOut() []byte {
 }
 
 // SendChatMessage ставить повідомлення чату в чергу.
-func (p *PresenceClient) SendChatMessage(chatID, ciphertext, nonce, clientMsgID string) error {
-	return p.SendChatMessageReply(chatID, ciphertext, nonce, clientMsgID, 0)
+func (p *PresenceClient) SendChatMessage(chatID, body, format, clientMsgID string) error {
+	return p.SendChatMessageReply(chatID, body, format, clientMsgID, 0)
 }
 
 // SendChatMessageReply — те саме, але з відповіддю на повідомлення.
-func (p *PresenceClient) SendChatMessageReply(chatID, ciphertext, nonce, clientMsgID string, replyToID int64) error {
+func (p *PresenceClient) SendChatMessageReply(chatID, body, format, clientMsgID string, replyToID int64) error {
 	if _, err := splitChatID(chatID); err != nil {
 		return ErrBadInput
 	}
-	if ciphertext == "" || len(ciphertext) > maxCiphertextB64Len || nonce == "" || len(nonce) > 40 {
+	if body == "" || len(body) > maxBodyLen || format == "" || len(format) > 40 {
 		return ErrBadInput
 	}
 	if clientMsgID != "" && !validClientMsgID(clientMsgID) {
@@ -399,7 +400,7 @@ func (p *PresenceClient) SendChatMessageReply(chatID, ciphertext, nonce, clientM
 	}
 	frame := map[string]any{
 		"type": "send_message", "chatId": chatID,
-		"bodyType": "text", "ciphertext": ciphertext, "nonce": nonce,
+		"bodyType": "text", "ciphertext": body, "nonce": format,
 		"clientMessageId": clientMsgID,
 	}
 	if replyToID > 0 {
@@ -642,8 +643,8 @@ type histWireMsg struct {
 	ID         int64           `json:"id"`
 	From       string          `json:"from"`
 	BodyType   string          `json:"bodyType"`
-	Ciphertext string          `json:"ciphertext"`
-	Nonce      string          `json:"nonce"`
+	Body string          `json:"ciphertext"`
+	Format      string          `json:"nonce"`
 	TS         int64           `json:"ts"`
 	Invite     *histWireInvite `json:"invite"`
 	ReplyToID  int64           `json:"replyToId"`
@@ -680,7 +681,7 @@ func wireToChat(in []histWireMsg) []ChatMessage {
 		if m.BodyType == "server_invite" {
 			bt = "server_invite"
 		}
-		msg := ChatMessage{ID: m.ID, From: m.From, BodyType: bt, Ciphertext: m.Ciphertext, Nonce: m.Nonce, CreatedAt: m.TS, ReplyToID: m.ReplyToID, EditedAt: m.EditedAt}
+		msg := ChatMessage{ID: m.ID, From: m.From, BodyType: bt, Body: m.Body, Format: m.Format, CreatedAt: m.TS, ReplyToID: m.ReplyToID, EditedAt: m.EditedAt}
 		for _, rw := range m.Reactions {
 			if ValidAccountID(rw.By) && rw.Emoji != "" {
 				msg.Reactions = append(msg.Reactions, Reaction{By: rw.By, Emoji: CleanText(rw.Emoji, 64)})
@@ -1033,8 +1034,8 @@ type inEvent struct {
 	ChatID          string         `json:"chatId"`
 	From            string         `json:"from"`
 	BodyType        string         `json:"bodyType"`
-	Ciphertext      string         `json:"ciphertext"`
-	Nonce           string         `json:"nonce"`
+	Body      string         `json:"ciphertext"`
+	Format           string         `json:"nonce"`
 	TS              int64          `json:"ts"`
 	ID              int64          `json:"id"`
 	ClientMessageID string         `json:"clientMessageId"`
@@ -1150,10 +1151,10 @@ func (p *PresenceClient) readLoop(ctx context.Context, conn *websocket.Conn) err
 			}
 		case "message_edited":
 			if p.isFriendChat(ev.ChatID) && p.cfg.OnMessageEdited != nil && ev.MessageID > 0 &&
-				ev.Ciphertext != "" && len(ev.Ciphertext) <= maxCiphertextB64Len && ev.Nonce != "" && len(ev.Nonce) <= 40 {
+				ev.Body != "" && len(ev.Body) <= maxBodyLen && ev.Format != "" && len(ev.Format) <= 40 {
 				p.cfg.OnMessageEdited(EditedEvent{
 					ChatID: ev.ChatID, MessageID: ev.MessageID, By: ev.By, EditedAt: ev.EditedAt,
-					Ciphertext: ev.Ciphertext, Nonce: ev.Nonce,
+					Body: ev.Body, Format: ev.Format,
 				})
 			}
 		case "pins_updated":
@@ -1202,6 +1203,10 @@ func (p *PresenceClient) readLoop(ctx context.Context, conn *websocket.Conn) err
 		case "p2p_host_revoked":
 			if p.cfg.OnP2PHostRevoked != nil && ev.Address != "" {
 				p.cfg.OnP2PHostRevoked(P2PHostRevokedEvent{Address: CleanText(ev.Address, 128), Reason: CleanText(ev.Reason, 64)})
+			}
+		case "capes_granted":
+			if p.cfg.OnCapesGranted != nil {
+				p.cfg.OnCapesGranted()
 			}
 		case "profile_activity":
 			if p.cfg.OnProfileActivity == nil || !p.isFriend(ev.From) || (ev.Kind != "comment" && ev.Kind != "reaction") {
@@ -1334,12 +1339,12 @@ func (p *PresenceClient) dispatchMessage(ev inEvent) {
 		bt = "server_invite"
 	}
 	if bt == "text" {
-		if ev.Ciphertext == "" || len(ev.Ciphertext) > maxCiphertextB64Len || ev.Nonce == "" || len(ev.Nonce) > 40 {
+		if ev.Body == "" || len(ev.Body) > maxBodyLen || ev.Format == "" || len(ev.Format) > 40 {
 			return
 		}
 	}
 	p.cfg.OnMessage(IncomingMessage{
 		ChatID: ev.ChatID, From: ev.From, BodyType: bt,
-		Ciphertext: ev.Ciphertext, Nonce: ev.Nonce, TS: ev.TS, ID: ev.ID, ReplyToID: ev.ReplyToID,
+		Body: ev.Body, Format: ev.Format, TS: ev.TS, ID: ev.ID, ReplyToID: ev.ReplyToID,
 	})
 }

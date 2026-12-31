@@ -8,10 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"shaurma-launcher-backend/internal/crashguard"
 	"shaurma-launcher-backend/internal/creds"
+	"shaurma-launcher-backend/internal/launchlog"
+	"shaurma-launcher-backend/internal/neterr"
+	"shaurma-launcher-backend/internal/nodes"
 	"strings"
 	"sync"
 	"time"
@@ -115,7 +119,7 @@ func (a *App) shaurmaCell(launcherID string) (*shaurmaid.Cell, bool) {
 func (a *App) shaurmaRequest(launcherID, method, path string, body []byte) (*http.Response, error) {
 	hwid := shaurmaHWID()
 	if hwid == "" {
-		return nil, social.ErrNotLoggedIn
+		return nil, social.ErrNoHWID
 	}
 	do := func(token string) (*http.Response, error) {
 		return vpsPool().Do(nodeKeyFor(path, token), func(base string) (*http.Request, error) {
@@ -145,7 +149,7 @@ func (a *App) shaurmaRequest(launcherID, method, path string, body []byte) (*htt
 	}
 	resp, err := do(sess.AccessToken)
 	if err != nil {
-		return nil, social.OutageError(outage.OfRequest(err))
+		return nil, requestFailure(err)
 	}
 	if resp.StatusCode != http.StatusUnauthorized {
 		return resp, nil
@@ -158,7 +162,7 @@ func (a *App) shaurmaRequest(launcherID, method, path string, body []byte) (*htt
 	}
 	resp, err = do(sess.AccessToken)
 	if err != nil {
-		return nil, social.OutageError(outage.OfRequest(err))
+		return nil, requestFailure(err)
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		// Токен щойно виданий сервером, а він знову 401: це збій сервера (напр. немає доступу до БД), а не вихід з акаунта.
@@ -173,6 +177,10 @@ func (a *App) shaurmaRequest(launcherID, method, path string, body []byte) (*htt
 }
 
 func shaurmaSessionErr(err error) error {
+	var local *shaurmaid.LocalError
+	if errors.As(err, &local) {
+		return requestFailure(err)
+	}
 	switch {
 	case errors.Is(err, shaurmaid.ErrDeviceRevoked):
 		return social.ErrDeviceRevoked
@@ -190,15 +198,83 @@ func shaurmaSessionErr(err error) error {
 	}
 	var refusal *shaurmaid.APIError
 	if !errors.As(err, &refusal) {
-		return social.OutageError(outage.OfRequest(err))
+		return requestFailure(err)
 	}
 	if code, failed := serverOutage(refusal); failed {
 		return social.OutageError(code)
+	}
+	if refusal.Code == "account_disabled" {
+		return &social.APIError{Status: refusal.Status, Code: refusal.Code}
 	}
 	if refusal.Status == http.StatusTooManyRequests {
 		return &social.APIError{Status: refusal.Status, Code: "rate_limited"}
 	}
 	return &social.APIError{Status: refusal.Status, Code: "unknown"}
+}
+
+const accountDisabledText = "Акаунт Шаурми заблоковано."
+
+// launcherIssues — збої самого лаунчера: що саме не вийшло, без шляхів, ключів та інших даних гравця.
+var launcherIssues = map[string]string{
+	"launcher_storage_write":   "Помилка лаунчера: не вдалося записати акаунт на диск.",
+	"launcher_storage_corrupt": "Помилка лаунчера: файл збереженого акаунта пошкоджений. Увійдіть знову.",
+	"launcher_hwid":            "Помилка лаунчера: не вдалося визначити цей ПК.",
+	"launcher_key":             "Помилка лаунчера: не вдалося підписати вхід ключем акаунта.",
+	"launcher_response":        "Помилка лаунчера: не вдалося прочитати відповідь сервера.",
+	"launcher_internal":        "Внутрішня помилка лаунчера під час роботи з акаунтом. Подробиці в журналі лаунчера.",
+}
+
+// requestFailure відрізняє збій зв'язку від збою самого лаунчера.
+func requestFailure(err error) error {
+	var (
+		local    *shaurmaid.LocalError
+		sent     *url.Error
+		syntax   *json.SyntaxError
+		mismatch *json.UnmarshalTypeError
+	)
+	code := "launcher_internal"
+	switch {
+	case errors.As(err, &local):
+		code = "launcher_" + local.Part
+	case errors.As(err, &syntax), errors.As(err, &mismatch):
+		code = "launcher_response"
+	case errors.As(err, &sent), errors.Is(err, nodes.ErrNoNodes), errors.Is(err, context.Canceled), neterr.IsNetwork(err):
+		return social.OutageError(outage.OfRequest(err))
+	}
+	launchlog.Warn("АКАУНТ", "%s: %v", code, err)
+	return errors.New("social:" + code)
+}
+
+// shaurmaIssueText пояснює гравцеві, чому запит від його акаунта не виконано, без подробиць сервера.
+func shaurmaIssueText(err error) string {
+	code := social.ErrorCode(err)
+	switch code {
+	case "account_disabled":
+		return accountDisabledText
+	case "device_revoked":
+		return "Цей пристрій вилучено з акаунта. Увійдіть знову."
+	case "wrong_device":
+		return "Цей акаунт Шаурми прив'язаний до іншого ПК."
+	case "clock_skew":
+		return "Дата й час на цьому ПК неправильні. Виправте їх і повторіть."
+	case "storage_unavailable":
+		return "Не вдалося прочитати збережений акаунт на цьому ПК. Перезапустіть лаунчер."
+	case "no_hwid":
+		return "Не вдалося визначити цей ПК, тому вхід неможливий."
+	case "not_logged_in":
+		return "Потрібен вхід в акаунт Шаурми."
+	case "server_rejected":
+		return "Сервер Шаурми не прийняв вхід. Спробуйте пізніше."
+	case "rate_limited":
+		return "Забагато запитів. Зачекайте трохи."
+	}
+	if text := launcherIssues[code]; text != "" {
+		return text
+	}
+	if text := outage.Code(code).Text(); text != "" {
+		return text
+	}
+	return "Сервер Шаурми відхилив запит. Спробуйте пізніше."
 }
 
 // serverOutage — чи відмовив сервер через власний збій, а не через запит гравця.
@@ -419,7 +495,10 @@ func (a *App) DeleteShaurmaAccount() error {
 func (a *App) shaurmaUserError(err error) error {
 	var ae *shaurmaid.APIError
 	var le *oidcLocalError
+	var local *shaurmaid.LocalError
 	switch {
+	case errors.As(err, &local):
+		return errors.New(shaurmaIssueText(requestFailure(err)))
 	case errors.As(err, &le):
 		return errors.New(le.msg)
 	case errors.Is(err, shaurmaid.ErrCellExists):
@@ -442,6 +521,8 @@ func (a *App) shaurmaUserError(err error) error {
 		return errors.New("час очікування входу минув")
 	case errors.As(err, &ae):
 		switch ae.Code {
+		case "account_disabled":
+			return errors.New(accountDisabledText)
 		case "rate_limited":
 			return errors.New("забагато спроб — спробуйте пізніше")
 		case "hwid_limit", "identity_limit":
@@ -504,10 +585,10 @@ func (a *App) shaurmaUserError(err error) error {
 		}
 		return fmt.Errorf("сервер відхилив запит (HTTP %d, %s)", ae.Status, ae.Code)
 	}
-	return errors.New(outage.OfRequest(err).Text())
+	return errors.New(shaurmaIssueText(requestFailure(err)))
 }
 
-// socialDirFor — тека даних комірки (ключі E2E чату).
+// socialDirFor — тека даних акаунта на цьому ПК.
 func (a *App) socialDirFor(launcherID string) string {
 	id := sanitizeIdentityID(launcherID)
 	if id == "" {

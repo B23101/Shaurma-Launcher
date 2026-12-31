@@ -190,7 +190,7 @@ func TestExportCancelled(t *testing.T) {
 	}
 }
 
-// Хешування йде паралельно (>1 воркер одночасно) — через SHA1Of-хук.
+// Хешування йде паралельно (>1 воркер одночасно) — через SHA1Of-обробник.
 func TestExportHashesInParallel(t *testing.T) {
 	gameDir := t.TempDir()
 	files := map[string]string{}
@@ -290,7 +290,7 @@ func TestImportDownloadsSourcedFilesInParallel(t *testing.T) {
 	}
 }
 
-// Старий формат: файл з джерелом дублюється в overrides/.
+// Файл з джерелом дублюється в overrides/.
 func TestImportOldFormatCompat(t *testing.T) {
 	old := filepath.Join(t.TempDir(), "old.shaurmpack")
 	mf := Manifest{

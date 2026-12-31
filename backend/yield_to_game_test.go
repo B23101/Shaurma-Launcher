@@ -2,17 +2,18 @@ package main
 
 import "testing"
 
-// Пріоритет знижено лише під час гри з неактивним вікном лаунчера.
-func TestYieldToGame(t *testing.T) {
-	low := false
-	p := &priorityState{window: true, lower: func() { low = true }, restore: func() { low = false }}
+// Перевага — інтерфейсу, поки вікно активне; гра отримує процесор, щойно гравець повернувся в неї.
+func TestLauncherPriority(t *testing.T) {
+	got := cpuNormal
+	p := &priorityState{apply: func(c cpuPriority) { got = c }}
 	for i, s := range []struct {
-		game, window, want bool
-	}{{true, true, false}, {true, false, true}, {true, true, false}, {true, false, true}, {false, false, false}, {false, true, false}} {
+		game, window bool
+		want         cpuPriority
+	}{{false, true, cpuInterface}, {true, true, cpuInterface}, {true, false, cpuLow}, {true, true, cpuInterface}, {true, false, cpuLow}, {false, false, cpuNormal}, {false, true, cpuInterface}} {
 		p.setGame(s.game)
 		p.setWindow(s.window)
-		if low != s.want {
-			t.Fatal("крок", i, "знижено:", low)
+		if got != s.want {
+			t.Fatal("крок", i, "пріоритет:", got)
 		}
 	}
 }

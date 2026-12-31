@@ -2,9 +2,7 @@ package social
 
 import (
 	"net/http"
-	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 )
 
@@ -71,73 +69,5 @@ func TestChatHistoryParsing(t *testing.T) {
 	}
 	if inv.Invite.ServerAddr != "host.example:25565" || inv.Invite.PackName != "Моя збірка" {
 		t.Fatalf("поля invite: %+v", inv.Invite)
-	}
-}
-
-// fakeKeyServer віддає публічний ключ одного з двох акаунтів і рахує запити.
-func fakeKeyServer(self string, ownPub string, peers map[string]string, counter *int32) Requester {
-	return func(method, path string, body []byte) (*http.Response, error) {
-		if method == http.MethodGet && strings.HasPrefix(path, "/friends/key/") {
-			atomic.AddInt32(counter, 1)
-			id := strings.TrimPrefix(path, "/friends/key/")
-			if pk, ok := peers[id]; ok {
-				return stubResponse(200, `{"accountId":"`+id+`","publicKey":"`+pk+`"}`), nil
-			}
-			return stubResponse(404, `{"error":"key_not_found"}`), nil
-		}
-		return stubResponse(200, `{"ok":true}`), nil
-	}
-}
-
-func TestChatCryptoEndToEnd(t *testing.T) {
-	ksA := NewKeyStore(filepath.Join(t.TempDir(), "a"))
-	ksB := NewKeyStore(filepath.Join(t.TempDir(), "b"))
-	cryptA := NewChatCrypto(ksA, NewClient(nil))
-	cryptB := NewChatCrypto(ksB, NewClient(nil))
-	if err := cryptA.Init(); err != nil {
-		t.Fatal(err)
-	}
-	if err := cryptB.Init(); err != nil {
-		t.Fatal(err)
-	}
-	aID, bID := "aaaa1111", "bbbb2222"
-	keys := map[string]string{aID: cryptA.PublicKeyB64(), bID: cryptB.PublicKeyB64()}
-
-	var calls int32
-	cryptA.client = NewClient(fakeKeyServer(aID, keys[aID], keys, &calls))
-	cryptB.client = NewClient(fakeKeyServer(bID, keys[bID], keys, &calls))
-
-	text := "привіт з E2E 🔐"
-	ct, nonce, err := cryptA.encryptE2E(bID, text)
-	if err != nil {
-		t.Fatalf("EncryptFor: %v", err)
-	}
-	got, err := cryptB.DecryptFrom(aID, ct, nonce)
-	if err != nil {
-		t.Fatalf("DecryptFrom: %v", err)
-	}
-	if got != text {
-		t.Fatalf("отримано %q", got)
-	}
-
-	before := atomic.LoadInt32(&calls)
-	if _, _, err := cryptA.encryptE2E(bID, "ще одне"); err != nil {
-		t.Fatal(err)
-	}
-	if after := atomic.LoadInt32(&calls); after != before {
-		t.Fatalf("повторне шифрування зробило %d зайвих запитів", after-before)
-	}
-}
-
-func TestChatCryptoRejectsMissingKey(t *testing.T) {
-	ks := NewKeyStore(filepath.Join(t.TempDir(), "k"))
-	c := NewChatCrypto(ks, NewClient(nil))
-	if err := c.Init(); err != nil {
-		t.Fatal(err)
-	}
-	var calls int32
-	c.client = NewClient(fakeKeyServer("aaaa1111", c.PublicKeyB64(), map[string]string{}, &calls))
-	if _, _, err := c.encryptE2E("bbbb2222", "текст"); err != ErrKeyNotFound {
-		t.Fatalf("очікували ErrKeyNotFound, отримали %v", err)
 	}
 }

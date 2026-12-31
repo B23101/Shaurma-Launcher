@@ -143,6 +143,12 @@ func (a *App) variantSpace() int64 { return shareFreeSpace(a.cfg.InstancesDir())
 
 // runAssemble оновлює варіант з основи. Якщо це триває довше за мить, прогрес видно на самій збірці.
 func (a *App) runAssemble(id string, v multibuild.Variant) (multibuild.Report, error) {
+	rep, err := a.runAssembleNow(id, v)
+	a.rememberVariantErr(id, err)
+	return rep, err
+}
+
+func (a *App) runAssembleNow(id string, v multibuild.Variant) (multibuild.Report, error) {
 	if v.Progress != nil || variantJobErr(id) != nil || a.dlTransient == nil {
 		return v.Assemble()
 	}

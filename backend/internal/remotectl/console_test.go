@@ -80,7 +80,7 @@ func TestCheckCommand(t *testing.T) {
 	}
 }
 
-// Обгортка execute не має обходити ні право Stop, ні заборону привілейованих команд.
+// Обгортка execute підпорядковується праву Stop і забороні привілейованих команд.
 func TestCheckCommandExecuteWrapper(t *testing.T) {
 	for _, c := range []string{"execute run stop", "minecraft:execute as @a run minecraft:stop", "execute  if entity @p run /restart", "execute run execute run stop", "shutdown", "end"} {
 		cmd, _ := CheckCommand(c, true)

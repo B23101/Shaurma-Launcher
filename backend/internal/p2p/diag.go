@@ -107,6 +107,18 @@ func explainDialErr(err error) string {
 	return ""
 }
 
+// explainJoinErr пояснює збій входу, на якому б кроці він не стався.
+func explainJoinErr(err error) string {
+	if text := explainLobbyErr(err); text != "" {
+		return text
+	}
+	var step *rejectErr
+	if errors.As(err, &step) && step.reason == RejNetworkDown {
+		return explainNodeErr(err)
+	}
+	return explainDialErr(err)
+}
+
 // explainNodeErr пояснює збій підйому гостьової tsnet-ноди.
 func explainNodeErr(err error) string {
 	if err == nil {

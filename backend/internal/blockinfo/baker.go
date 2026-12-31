@@ -48,7 +48,7 @@ func BakerWorld(worldDir string) string {
 	zr, err := zip.OpenReader(filepath.Join(worldDir, bakerNS, "map.sbm"))
 	if err != nil {
 		if _, err := os.Stat(filepath.Join(worldDir, bakerNS, "registry.sbr")); err == nil {
-			return bakerSafeName(filepath.Base(worldDir)) // старий формат не пам'ятав назви
+			return bakerSafeName(filepath.Base(worldDir)) // у цьому файлі кешу назви немає
 		}
 		return ""
 	}

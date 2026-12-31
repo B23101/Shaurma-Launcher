@@ -64,7 +64,6 @@
   const eff = $derived(liveSummary ?? summary)
   const effLoading = $derived(liveLoading && !liveSummary)
 
-  // Масштаб діаграми.
   type ChartMode = 'days' | 'weeks' | 'months' | 'years'
   let mode = $state<ChartMode>('days')
   const modes: { id: ChartMode; label: string }[] = [
@@ -85,7 +84,6 @@
 
   const maxSeconds = $derived(series.reduce((m, p) => Math.max(m, p.seconds), 0))
 
-  // Форматування.
   function hoursLabel(seconds: number): string {
     const h = seconds / 3600
     return `${h.toFixed(1)} ${t('analytics.hoursShort')}`

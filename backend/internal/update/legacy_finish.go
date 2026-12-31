@@ -25,7 +25,7 @@ var legacyManifestKeys = "+G1ryfnOFIzk5EHTytppqR2jFPGiFi1KIjTeuIZrv9k="
 
 const legacyManifestContext = "shaurma-launcher-manifest-v1\n"
 
-// legacyFinishBase — origin старого CDN (у тестах — httptest).
+// legacyFinishBase — адреса CDN (у тестах — httptest).
 var legacyFinishBase = cdnBaseURL
 
 const legacyManifestMax = 2 << 20

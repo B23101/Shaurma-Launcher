@@ -25,7 +25,7 @@ var (
 	updaterModule *dllModule
 )
 
-// shellOldSuffix — суфікс, під яким лишається старий активний exe під час self-update («~»).
+// shellOldSuffix — суфікс, під яким лишається попередній exe під час self-update («~»).
 const shellOldSuffix = "~"
 
 // looksLikeExecutable — дешевий саніті-чек перед swap.

@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -38,7 +39,20 @@ type Lock struct {
 	At          time.Time        `json:"at"`
 	Files       map[string]Entry `json:"files"`
 	Mine        map[string]Mine  `json:"mine,omitempty"`
+	// Skipped — моди основи, яких варіант не взяв, бо має власні з тим самим ID. nil — ще не перевіряли.
+	Skipped []string `json:"skipped"`
 }
+
+// FileError — збирання зупинилося на цьому файлі.
+type FileError struct {
+	Path string
+	Err  error
+}
+
+func (e *FileError) Error() string { return e.Path + ": " + e.Err.Error() }
+func (e *FileError) Unwrap() error { return e.Err }
+
+func fileErr(rel string, err error) error { return &FileError{Path: rel, Err: err} }
 
 func service(gameDir string, parts ...string) string {
 	return filepath.Join(append([]string{gameDir, ServiceDir}, parts...)...)
@@ -146,7 +160,7 @@ func list(gameDir string) (map[string]listed, error) {
 }
 
 func listInto(out map[string]listed, dir, prefix string, depth int) error {
-	// Теку, винесену посиланням на інший диск, обхід сам не відкриває й показав би порожньою.
+	// Теку, винесену посиланням на інший диск, прохід сам не відкриває й показав би порожньою.
 	root := dir
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		root = real
@@ -245,7 +259,7 @@ func hashFiles(ctx context.Context, gameDir string, files map[string]listed, wan
 		f := files[rel]
 		sha, err := HashFile(f.abs)
 		if err != nil {
-			return err
+			return fileErr(rel, err)
 		}
 		h := hashEntry{Size: f.size, Mtime: f.mtime, SHA: sha}
 		if modID != nil && Category(rel) == CatMods && (strings.HasSuffix(rel, ".jar") || strings.HasSuffix(rel, ".jar.disabled")) {
@@ -267,6 +281,19 @@ func hashFiles(ctx context.Context, gameDir string, files map[string]listed, wan
 		_ = writeJSON(service(gameDir, hashesName), next)
 	}
 	return out, nil
+}
+
+// rememberHashes дописує в кеш хеші файлів, які збирання поставило саме.
+func rememberHashes(gameDir string, placed map[string]hashEntry) {
+	if len(placed) == 0 {
+		return
+	}
+	cache := map[string]hashEntry{}
+	_ = readJSON(service(gameDir, hashesName), &cache)
+	for rel, h := range placed {
+		cache[rel] = h
+	}
+	_ = writeJSON(service(gameDir, hashesName), cache)
 }
 
 // each виконує n кроків у кілька потоків і зупиняється на першій помилці чи скасуванні.
@@ -383,10 +410,10 @@ func (l Lock) Problems() (conflicts, missing []string) {
 }
 
 // Assemble приводить варіант у відповідність до батька. Повторний виклик після
-// збою безпечний: кожна підміна атомарна, а вже поставлені файли «усиновлюються».
+// збою безпечний: кожна заміна атомарна, а вже поставлені файли «усиновлюються».
 func (v Variant) Assemble() (Report, error) {
 	rep, err := v.assemble()
-	for try := 0; try < 3 && errors.Is(err, errChanged); try++ {
+	for try := 0; try < 3 && errors.Is(err, ErrChanged); try++ {
 		time.Sleep(200 * time.Millisecond)
 		rep, err = v.assemble()
 	}
@@ -416,8 +443,11 @@ func (v Variant) assemble() (Report, error) {
 	}
 	fp := fingerprint(rules, parentList, localList)
 	heldFP := fingerprint(rules, parentList, nil)
-	if !v.DryRun && (lock.Fingerprint == fp || (lock.Held != "" && lock.Held == heldFP)) {
+	// Власний мод, через який пропущено мод основи, до відбитка не входить: такі варіанти перевіряються щоразу.
+	settled := lock.Fingerprint == fp && lock.Skipped != nil && len(lock.Skipped) == 0
+	if !v.DryRun && (settled || (lock.Held != "" && lock.Held == heldFP)) {
 		rep.Conflicts, rep.Missing = lock.Problems()
+		rep.Skipped = lock.Skipped
 		return rep, nil
 	}
 	if !v.DryRun {
@@ -507,6 +537,17 @@ func (v Variant) assemble() (Report, error) {
 		return rep, nil
 	}
 
+	// Файли, вже зв'язані з тим самим вмістом, не переставляються: інакше кожна синхронізація
+	// проходила б по всіх модах і показувала прогрес без жодної зміни.
+	res.Actions = slices.DeleteFunc(res.Actions, func(a Action) bool {
+		if old, ok := local[a.Path]; !ok || a.Kind != ActUpdate || a.How != "link" || old.SHA != a.SHA {
+			return false
+		}
+		obj := v.Store.object(a.SHA)
+		return sameFile(filepath.Join(v.GameDir, filepath.FromSlash(onDisk(a.Path))), obj) &&
+			(foreign[a.Path] || sameFile(parentList[a.Path].abs, obj))
+	})
+
 	// Спершу все потрібне — у сховище, щоб збій посередині не лишив дірок.
 	// Копії, які нема з чим зливати, йдуть одразу з основи у варіант: тисячі конфігів не пишуться на диск двічі.
 	// Стара версія такого файлу потрапляє у сховище тоді, коли її замінюють (для відкату).
@@ -548,17 +589,17 @@ func (v Variant) assemble() (Report, error) {
 	err = each(v.Ctx, len(hashes), func(i int) error {
 		for _, a := range bySHA[hashes[i]] {
 			src := parentList[a.Path].abs
-			own := !foreign[a.Path] // файл джерела чужий: ні посилань на нього, ні підмін
+			own := !foreign[a.Path] // файл джерела чужий: ні посилань на нього, ні замін
 			if st, err := os.Stat(src); err != nil || st.Size() != parentList[a.Path].size || st.ModTime().UnixNano() != parentList[a.Path].mtime {
-				return fmt.Errorf("%s: %w", a.Path, errChanged)
+				return fileErr(a.Path, ErrChanged)
 			}
 			if err := v.Store.Put(src, a.SHA, own && a.How == "link"); err != nil {
-				return fmt.Errorf("%s: %w", a.Path, err)
+				return fileErr(a.Path, err)
 			}
 			if own && a.How == "link" {
 				// Батько теж посилається на той самий об'єкт — місце не подвоюється.
 				if _, err := v.Store.Place(a.SHA, src, "link"); err != nil {
-					return fmt.Errorf("%s: %w", a.Path, err)
+					return fileErr(a.Path, err)
 				}
 			}
 		}
@@ -572,6 +613,7 @@ func (v Variant) assemble() (Report, error) {
 	placing := phase(650, 1000)
 	stamp := time.Now().Format("20060102-150405")
 	count = 0
+	placed := map[string]hashEntry{}
 	do := func(a Action) error {
 		rel, err := CleanRel(a.Path)
 		if err != nil {
@@ -584,24 +626,24 @@ func (v Variant) assemble() (Report, error) {
 			// Версію, що зникає, зберігаємо для відкату.
 			if e, ok := lock.Files[rel]; ok {
 				if err := v.Store.Put(dst, e.written(), false); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return fmt.Errorf("%s: %w", rel, err)
+					return fileErr(rel, err)
 				}
 			}
 			if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("%s: %w", rel, err)
+				return fileErr(rel, err)
 			}
 			removeEmptyParents(v.GameDir, filepath.Dir(dst))
 			rep.Removed++
 		case ActDetach:
 			if err := Detach(dst); err != nil {
-				return fmt.Errorf("%s: %w", rel, err)
+				return fileErr(rel, err)
 			}
 		case ActMerge:
 			if _, err := v.Store.PutBytes(a.Data); err != nil {
 				return err
 			}
 			if err := atomicfile.WriteFile(dst, a.Data, 0644); err != nil {
-				return fmt.Errorf("%s: %w", rel, err)
+				return fileErr(rel, err)
 			}
 			rep.Updated++
 		default:
@@ -609,16 +651,16 @@ func (v Variant) assemble() (Report, error) {
 			if had && old.SHA != a.SHA {
 				if e, ok := lock.Files[rel]; ok && e.written() == old.SHA {
 					if err := v.Store.Put(dst, old.SHA, false); err != nil {
-						return fmt.Errorf("%s: %w", rel, err)
+						return fileErr(rel, err)
 					}
 				} else if err := backupOwn(v.GameDir, stamp, onDisk(rel)); err != nil { // версію гравця видно в теці замінених
-					return fmt.Errorf("%s: %w", rel, err)
+					return fileErr(rel, err)
 				}
 			} else if !had {
 				// Файл із такою назвою в іншому регістрі або доданий щойно: свій, його не затираємо безслідно.
 				if sha, err := HashFile(dst); err == nil && sha != a.SHA {
 					if err := backupOwn(v.GameDir, stamp, onDisk(rel)); err != nil {
-						return fmt.Errorf("%s: %w", rel, err)
+						return fileErr(rel, err)
 					}
 				}
 			}
@@ -629,10 +671,14 @@ func (v Variant) assemble() (Report, error) {
 				how, err = v.Store.Place(a.SHA, dst, a.How)
 			}
 			if err != nil {
-				return fmt.Errorf("%s: %w", rel, err)
+				return fileErr(rel, err)
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			// Вміст щойно поставленого файлу відомий: наступне збирання не читатиме його з диска.
+			if st, err := os.Stat(dst); err == nil {
+				placed[onDisk(rel)] = hashEntry{Size: st.Size(), Mtime: st.ModTime().UnixNano(), SHA: a.SHA, ModID: parent[rel].ModID}
+			}
 			if how != a.How {
 				rep.Copied = true
 				if e, ok := res.Files[rel]; ok {
@@ -662,7 +708,9 @@ func (v Variant) assemble() (Report, error) {
 		return rep, err
 	}
 
-	next := Lock{Parent: v.ParentID, Generation: lock.Generation, At: time.Now(), Files: res.Files, Mine: res.Mine}
+	rememberHashes(v.GameDir, placed)
+
+	next := Lock{Parent: v.ParentID, Generation: lock.Generation, At: time.Now(), Files: res.Files, Mine: res.Mine, Skipped: append([]string{}, res.Skipped...)}
 	if rep.Changed() {
 		next.Generation++
 		if len(lock.Files) > 0 {
@@ -1074,15 +1122,54 @@ func RenameMember(rootDir, old, next string) error {
 }
 
 // RestoreMissing забуває запис про прибраний вручну файл — збирання поставить його знову.
-func RestoreMissing(gameDir string) error {
+func RestoreMissing(gameDir string, only ...string) error {
 	lock := LoadLock(gameDir)
 	for p, e := range lock.Files {
-		if e.Missing {
+		if e.Missing && (len(only) == 0 || slices.Contains(only, p)) {
 			delete(lock.Files, p)
 		}
 	}
 	lock.Fingerprint, lock.Held = "", ""
 	return saveLock(gameDir, lock)
+}
+
+// OwnTwins — власні файли варіанта з тим самим ID мода, що й успадковані: ID -> шлях.
+func OwnTwins(gameDir string, modID ModIDFunc, ids map[string]bool) map[string][]string {
+	out := map[string][]string{}
+	files, err := list(gameDir)
+	if err != nil || len(ids) == 0 {
+		return out
+	}
+	lock := LoadLock(gameDir)
+	for rel, f := range files {
+		if Category(rel) != CatMods || !(strings.HasSuffix(rel, ".jar") || strings.HasSuffix(rel, ".jar"+offSuffix)) {
+			continue
+		}
+		if e, ok := lock.Files[rel]; ok && !e.Missing {
+			continue
+		}
+		if e, ok := lock.Files[twin(rel)]; ok && !e.Missing {
+			continue
+		}
+		if id := modID(f.abs); id != "" && ids[id] {
+			out[id] = append(out[id], rel)
+		}
+	}
+	return out
+}
+
+// PreferParent ставить мод основи замість власного з тим самим ID. Власний лишається в теці замінених.
+func (v Variant) PreferParent(rel, modID string) error {
+	stamp := time.Now().Format("20060102-150405")
+	for _, own := range OwnTwins(v.GameDir, v.ModID, map[string]bool{modID: true})[modID] {
+		if err := backupOwn(v.GameDir, stamp, own); err != nil {
+			return fileErr(own, err)
+		}
+		if err := os.Remove(filepath.Join(v.GameDir, filepath.FromSlash(own))); err != nil {
+			return fileErr(own, err)
+		}
+	}
+	return RestoreMissing(v.GameDir, rel)
 }
 
 // Invalidate змушує наступне збирання перевірити все заново.

@@ -143,7 +143,7 @@ func TestResolveForgeLibraryPathURLModern(t *testing.T) {
 	}
 }
 
-// TestResolveForgeLibraryPathURLLegacyWithRepo -- старіша форма install_profile.json.
+// TestResolveForgeLibraryPathURLLegacyWithRepo -- install_profile.json з адресою репозиторію.
 func TestResolveForgeLibraryPathURLLegacyWithRepo(t *testing.T) {
 	lib := forgeLibrary{Name: "com.typesafe:config:1.2.1"}
 	lib.URL = "http://files.minecraftforge.net/maven/"
@@ -162,7 +162,7 @@ func TestResolveForgeLibraryPathURLLegacyWithRepo(t *testing.T) {
 	}
 }
 
-// TestResolveForgeLibraryPathURLLegacyNoRepo -- старіша форма без жодного repo url.
+// TestResolveForgeLibraryPathURLLegacyNoRepo -- install_profile.json без адреси репозиторію.
 func TestResolveForgeLibraryPathURLLegacyNoRepo(t *testing.T) {
 	lib := forgeLibrary{Name: "net.sf.jopt-simple:jopt-simple:4.5"}
 

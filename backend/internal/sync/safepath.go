@@ -35,7 +35,7 @@ var blockedExt = map[string]bool{
 	".msix": true, ".application": true, ".jnlp": true,
 }
 
-// ErrUnsafePath — шлях із маніфесту/архіву небезпечний.
+// ErrUnsafePath — шлях із маніфесту чи архіву веде за межі теки.
 var ErrUnsafePath = errors.New("небезпечний шлях у збірці")
 
 // ValidateRelPath перевіряє відносний шлях з маніфесту (без звернення до диска).

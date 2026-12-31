@@ -91,7 +91,7 @@ type RemoteShare struct {
 	Grants   []RemoteShareGrant
 }
 
-// RemoteCommand — розшифрована й перевірена на формат команда друга.
+// RemoteCommand — прочитана й перевірена на формат команда друга.
 type RemoteCommand struct {
 	From     string
 	ReqID    string
@@ -138,10 +138,10 @@ type remoteEnvelope struct {
 	Final bool   `json:"final,omitempty"`
 }
 
-// parseRemoteEnvelope розбирає розшифрований конверт і перевіряє форму.
+// parseRemoteEnvelope розбирає конверт і перевіряє форму.
 func parseRemoteEnvelope(plain, wantKind string) (remoteEnvelope, bool) {
 	var e remoteEnvelope
-	if len(plain) > MaxPlaintextBytes || json.Unmarshal([]byte(plain), &e) != nil {
+	if len(plain) > MaxTextBytes || json.Unmarshal([]byte(plain), &e) != nil {
 		return e, false
 	}
 	if e.V != 1 || e.K != wantKind || !remoteReqRe.MatchString(e.ID) || !remoteIDRe.MatchString(e.Srv) ||
@@ -254,24 +254,24 @@ func (p *PresenceClient) handleRemoteList(ev inEvent) {
 	p.cfg.OnRemoteList(l)
 }
 
-// RemoteIncoming — сирий (ще зашифрований) кадр rs_cmd_incoming.
+// RemoteIncoming — сирий кадр rs_cmd_incoming.
 type RemoteIncoming struct {
-	ReqID, From, ServerID, Op, SID, Ciphertext, Nonce string
+	ReqID, From, ServerID, Op, SID, Body, Format string
 	Mandate                                           *RemoteMandate
 }
 
-// RemoteResultFrame — сирий кадр rs_cmd_result: або Code (відмова VPS), або зашифрована відповідь.
+// RemoteResultFrame — сирий кадр rs_cmd_result: або Code (відмова VPS), або відповідь.
 type RemoteResultFrame struct {
-	ReqID, From, Code, Ciphertext, Nonce string
+	ReqID, From, Code, Body, Format string
 }
 
 func (p *PresenceClient) handleRemoteIncoming(ev inEvent) {
 	if p.cfg.OnRemoteCmd == nil || !p.isFriend(ev.From) || !remoteReqRe.MatchString(ev.ReqID) ||
-		ev.Ciphertext == "" || len(ev.Ciphertext) > maxCiphertextB64Len || ev.Nonce == "" || len(ev.Nonce) > 40 {
+		ev.Body == "" || len(ev.Body) > maxBodyLen || ev.Format == "" || len(ev.Format) > 40 {
 		return
 	}
 	p.cfg.OnRemoteCmd(RemoteIncoming{ReqID: ev.ReqID, From: ev.From, ServerID: ev.ServerID, Op: ev.Op, SID: ev.SID,
-		Ciphertext: ev.Ciphertext, Nonce: ev.Nonce, Mandate: ev.Mandate})
+		Body: ev.Body, Format: ev.Format, Mandate: ev.Mandate})
 }
 
 func (p *PresenceClient) handleRemoteResult(ev inEvent) {
@@ -280,24 +280,24 @@ func (p *PresenceClient) handleRemoteResult(ev inEvent) {
 	}
 	f := RemoteResultFrame{ReqID: ev.ReqID, Code: strings.ToLower(CleanText(ev.Code, 32))}
 	if f.Code == "" {
-		if !p.isFriend(ev.From) || ev.Ciphertext == "" || len(ev.Ciphertext) > maxCiphertextB64Len || ev.Nonce == "" || len(ev.Nonce) > 40 {
+		if !p.isFriend(ev.From) || ev.Body == "" || len(ev.Body) > maxBodyLen || ev.Format == "" || len(ev.Format) > 40 {
 			return
 		}
-		f.From, f.Ciphertext, f.Nonce = ev.From, ev.Ciphertext, ev.Nonce
+		f.From, f.Body, f.Format = ev.From, ev.Body, ev.Format
 	}
 	p.cfg.OnRemoteResult(f)
 }
 
-// SendRemoteCmd ставить E2E-команду в чергу.
-func (p *PresenceClient) SendRemoteCmd(reqID, ownerID, serverID, op, sid, ct, nonce string) error {
+// SendRemoteCmd ставить команду в чергу.
+func (p *PresenceClient) SendRemoteCmd(reqID, ownerID, serverID, op, sid, body, format string) error {
 	console := strings.HasPrefix(op, "console_")
 	if !remoteReqRe.MatchString(reqID) || !ValidAccountID(ownerID) || !remoteIDRe.MatchString(serverID) ||
-		!ValidRemoteOp(op) || (console && !remoteReqRe.MatchString(sid)) || (!console && sid != "") || ct == "" || nonce == "" {
+		!ValidRemoteOp(op) || (console && !remoteReqRe.MatchString(sid)) || (!console && sid != "") || body == "" || format == "" {
 		return ErrBadInput
 	}
 	m := map[string]any{
 		"type": "rs_cmd", "reqId": reqID, "toAccountId": ownerID, "serverId": serverID, "op": op,
-		"ciphertext": ct, "nonce": nonce,
+		"ciphertext": body, "nonce": format,
 	}
 	if console {
 		m["sid"] = sid
@@ -310,13 +310,13 @@ func (p *PresenceClient) SendRemoteCmd(reqID, ownerID, serverID, op, sid, ct, no
 	return nil
 }
 
-// SendRemoteReply ставить E2E-відповідь власника в чергу.
-func (p *PresenceClient) SendRemoteReply(reqID, toID, ct, nonce string) error {
-	if !remoteReqRe.MatchString(reqID) || !ValidAccountID(toID) || ct == "" || nonce == "" {
+// SendRemoteReply ставить відповідь власника в чергу.
+func (p *PresenceClient) SendRemoteReply(reqID, toID, body, format string) error {
+	if !remoteReqRe.MatchString(reqID) || !ValidAccountID(toID) || body == "" || format == "" {
 		return ErrBadInput
 	}
 	frame, _ := json.Marshal(map[string]any{
-		"type": "rs_reply", "reqId": reqID, "toAccountId": toID, "ciphertext": ct, "nonce": nonce,
+		"type": "rs_reply", "reqId": reqID, "toAccountId": toID, "ciphertext": body, "nonce": format,
 	})
 	if !p.enqueue(frame) {
 		return ErrQueueFull
@@ -534,15 +534,15 @@ func ValidRemoteOp(op string) bool {
 	return false
 }
 
-// RemoteStreamFrame — сирий кадр rs_stream_in (E2E-шматок консолі від власника).
-type RemoteStreamFrame struct{ SID, From, Ciphertext, Nonce string }
+// RemoteStreamFrame — сирий кадр rs_stream_in (шматок консолі від власника).
+type RemoteStreamFrame struct{ SID, From, Body, Format string }
 
 func (p *PresenceClient) handleRemoteStreamIn(ev inEvent) {
 	if p.cfg.OnRemoteStream == nil || !p.isFriend(ev.From) || !remoteReqRe.MatchString(ev.SID) ||
-		ev.Ciphertext == "" || len(ev.Ciphertext) > maxCiphertextB64Len || ev.Nonce == "" || len(ev.Nonce) > 40 {
+		ev.Body == "" || len(ev.Body) > maxBodyLen || ev.Format == "" || len(ev.Format) > 40 {
 		return
 	}
-	p.cfg.OnRemoteStream(RemoteStreamFrame{SID: ev.SID, From: ev.From, Ciphertext: ev.Ciphertext, Nonce: ev.Nonce})
+	p.cfg.OnRemoteStream(RemoteStreamFrame{SID: ev.SID, From: ev.From, Body: ev.Body, Format: ev.Format})
 }
 
 func (p *PresenceClient) handleRemoteStreamEnd(ev inEvent) {
@@ -558,12 +558,12 @@ func (p *PresenceClient) handleRemoteKey(ev inEvent) {
 	}
 }
 
-// SendRemoteStream ставить E2E-шматок консолі (власник → друг) у чергу.
-func (p *PresenceClient) SendRemoteStream(sid, toID, ct, nonce string) error {
-	if !remoteReqRe.MatchString(sid) || !ValidAccountID(toID) || ct == "" || nonce == "" {
+// SendRemoteStream ставить шматок консолі (власник → друг) у чергу.
+func (p *PresenceClient) SendRemoteStream(sid, toID, body, format string) error {
+	if !remoteReqRe.MatchString(sid) || !ValidAccountID(toID) || body == "" || format == "" {
 		return ErrBadInput
 	}
-	frame, _ := json.Marshal(map[string]any{"type": "rs_stream", "sid": sid, "toAccountId": toID, "ciphertext": ct, "nonce": nonce})
+	frame, _ := json.Marshal(map[string]any{"type": "rs_stream", "sid": sid, "toAccountId": toID, "ciphertext": body, "nonce": format})
 	if !p.enqueue(frame) {
 		return ErrQueueFull
 	}
@@ -604,7 +604,7 @@ func (p *PresenceClient) SendRemoteP2POpen(reqID, ownerID, serverID, eph string)
 	return nil
 }
 
-// PipeFrame — шматок шифротексту тунелю (rs_pipe_in).
+// PipeFrame — частина даних з'єднання (rs_pipe_in).
 type PipeFrame struct {
 	Tunnel, From string
 	Data         []byte
@@ -630,7 +630,7 @@ func (p *PresenceClient) handleRemotePipeEnd(ev inEvent) {
 	}
 }
 
-// SendRemotePipe ставить шматок шифротексту тунелю в чергу (до VPS → другій стороні).
+// SendRemotePipe ставить частина даних з'єднання в чергу (до VPS → другій стороні).
 func (p *PresenceClient) SendRemotePipe(tunnel, toID string, data []byte) error {
 	if !remoteReqRe.MatchString(tunnel) || !ValidAccountID(toID) || len(data) == 0 || len(data) > MaxPipeChunk+64 {
 		return ErrBadInput

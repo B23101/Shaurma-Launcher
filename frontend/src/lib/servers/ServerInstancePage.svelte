@@ -128,7 +128,6 @@
   function pfProceed() { pfResolve?.(true); pfResolve = null; pfResult = null }
   function pfCancel() { pfResolve?.(false); pfResolve = null; pfResult = null }
 
-  // Дії банера.
   async function startServer() {
     const st = displayStatus
     if (st === 'running' || st === 'starting' || st === 'stopping' || st === 'installing') return

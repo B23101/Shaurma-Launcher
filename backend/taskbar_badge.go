@@ -13,7 +13,7 @@ var taskbarBadge struct {
 	shown  int
 }
 
-// taskbarBadgeOnSocial — хук подій соціального сервісу.
+// taskbarBadgeOnSocial — обробник подій соціального сервісу.
 func (a *App) taskbarBadgeOnSocial(event string, payload any) {
 	if event != "friends:unread" {
 		return

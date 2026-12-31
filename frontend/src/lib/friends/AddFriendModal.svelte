@@ -5,6 +5,7 @@
   import { App } from '../wails'
   import { toast } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
+  import { socialIssue } from './socialIssue'
   import type { FriendLink } from './friendLink'
 
   let {
@@ -23,6 +24,7 @@
   let already = $state(false)
   let self = $state(false)
   let loggedIn = $state(false)
+  let issue = $state('')
   let incoming = $state(false)
   const label = $derived(link ? (link.handle ? '@' + link.handle : link.accountId.slice(0, 8) + '…') : '')
 
@@ -48,6 +50,7 @@
         }
         if (cancelled) return
         loggedIn = !!st?.loggedIn
+        issue = socialIssue(st, t('friends.invite.loginNeeded'))
         let prof: any = null
         try { prof = await App.GetShaurmaProfile() } catch { }
         const mineHandle = (prof?.handle ?? '').toLowerCase()
@@ -62,6 +65,7 @@
       } catch {
         if (cancelled) return
         loggedIn = false
+        issue = t('social.err.unknown')
       }
       if (l.nickname) {
         try {
@@ -130,7 +134,7 @@
     {:else if incoming}
       <div class="af-note warn"><i class="ti ti-mail"></i> {t('friends.invite.incoming')}</div>
     {:else if !loggedIn && !checking}
-      <div class="af-note warn"><i class="ti ti-user-question"></i> {t('friends.invite.loginNeeded')}</div>
+      <div class="af-note warn"><i class="ti ti-user-question"></i> {issue}</div>
     {/if}
   {/if}
   {#snippet footer()}

@@ -45,7 +45,6 @@
   let loadError = $state<string | null>(null)
   let loadSequence = 0
 
-  // Перегляд файлу.
   type Viewer =
     | { kind: 'text'; entry: PackFileEntry; content: PackFileContent; editing: boolean; saving: boolean }
     | { kind: 'image'; entry: PackFileEntry; url: string }
@@ -240,19 +239,16 @@
     }
   }
 
-  // Створення теки.
   function openCreateFolder() {
     promptValue = ''
     prompt = { mode: 'create-folder', title: t('files.createFolder'), label: t('files.newFolderName'), ok: t('files.createFolder') }
   }
 
-  // Створення файлу.
   function openCreateFile() {
     promptValue = ''
     prompt = { mode: 'create-file', title: t('files.createFile'), label: t('files.newFileName'), ok: t('files.createFile') }
   }
 
-  // Перейменування.
   function openRename(entry: PackFileEntry) {
     promptValue = entry.name
     prompt = { mode: 'rename', title: t('files.rename'), label: t('files.renameTo'), ok: t('files.save'), target: entry }

@@ -2,15 +2,24 @@ package main
 
 import "sync"
 
-// yieldToGame поступається процесором грі: лаунчер отримує нижчий пріоритет, лише поки гра працює, а його вікно
-// не активне. Коли гравець повертається в лаунчер, інтерфейс знову відповідає без затримок.
-var yieldToGame = &priorityState{window: true, lower: guardGamePriority, restore: restoreGamePriority}
+type cpuPriority int
+
+const (
+	cpuNormal cpuPriority = iota
+	cpuLow
+	cpuInterface
+)
+
+// launcherPriority ділить процесор між грою та лаунчером. Поки гра працює, а вікно лаунчера неактивне, лаунчер
+// поступається їй. Поки гравець у лаунчері, інтерфейс має перевагу над фоновими програмами й відповідає
+// навіть на завантаженому ПК; фонова робота самого лаунчера переваги не отримує.
+var launcherPriority = &priorityState{window: true, apply: applyCPUPriority}
 
 type priorityState struct {
-	mu             sync.Mutex
-	game, window   bool
-	lowered        bool
-	lower, restore func()
+	mu           sync.Mutex
+	game, window bool
+	current      cpuPriority
+	apply        func(cpuPriority)
 }
 
 func (p *priorityState) setGame(running bool)  { p.update(func() { p.game = running }) }
@@ -20,14 +29,16 @@ func (p *priorityState) update(change func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	change()
-	want := p.game && !p.window
-	if want == p.lowered {
+	want := cpuNormal
+	switch {
+	case p.window:
+		want = cpuInterface
+	case p.game:
+		want = cpuLow
+	}
+	if want == p.current {
 		return
 	}
-	p.lowered = want
-	if want {
-		p.lower()
-	} else {
-		p.restore()
-	}
+	p.current = want
+	p.apply(want)
 }

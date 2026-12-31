@@ -1,4 +1,4 @@
-// Package launchlog — структурований лог лаунчера у стилі:.
+// Package launchlog — журнал лаунчера: рівень, час, компонент і повідомлення одним рядком.
 package launchlog
 
 import (

@@ -15,7 +15,7 @@ The launcher has no ads and no usage statistics; data is not sold.
 | Microsoft sign-in | Microsoft, in your browser | when you add an account | do not add a Microsoft account |
 | Friends, chat | Shaurma servers | with a Shaurma account | sign out of the Shaurma account or do not create one |
 | Cloud play time | Shaurma servers | with a Shaurma account | Settings → "Don't store play time in the cloud" |
-| Playing with friends directly (P2P) | Shaurma servers | when you play over P2P | Settings → P2P connection → "Direct P2P connection by IP" |
+| Playing with friends directly (P2P) | Shaurma servers | when you play over P2P; the P2P state, with a Shaurma account | Settings → P2P connection → "Direct P2P connection by IP" |
 | Friends' access to your server | your friend, through Shaurma servers | only after you allow it | server page → "Friend access" |
 | Shaurma skins in the game | Shaurma servers (skins and profiles only) | while playing | installer option or Settings |
 | Cloud copies | your Google Drive | only after you sign in with Google, when you send or update | Settings → Storage → Cloud → Disconnect |
@@ -68,6 +68,14 @@ once. Without a certificate this section does not appear at all.
 
 Shaurma servers help the two computers find each other and, if a direct connection is not possible, pass the connection
 between them. This happens only when you play with a friend over P2P.
+
+With a Shaurma account the launcher also tells Shaurma servers whether P2P works on your computer: the state (works, ready,
+off, does not work), a code of the last failure reason and your address inside the P2P network. Only the latest state is
+kept. It contains neither the addresses of servers you join nor error texts.
+
+The log of your P2P joins stays on your computer: the "Connection" window at the top of the launcher. You copy and send a
+report from it yourself. The same window shows the ping: for that, the launcher sends an empty request to the Shaurma
+server every 15 seconds while its window is visible.
 
 **How to turn off:** Settings → P2P connection → "Direct P2P connection by IP". For the firewall, see the section below.
 
@@ -134,6 +142,8 @@ and the computer name. It lets you recognise the world even after the pack is go
   log is sent, the launcher removes tokens, session IDs, launch arguments, your nickname, Windows user name, computer name
   and server addresses from it.
   **How to turn off:** crash analysis — Settings → AI crash analysis. The other helpers run only when you press their button.
+- **Mascot chat:** ready-made answers work on your PC. Only if you allow "Free chat through AI" in the mascot settings, the last
+  messages of the chat, the mascot's name and your pack names are sent to Groq. Off by default.
 - **Log sharing:** a game log goes to mclo.gs only when you press the button. Nicknames, UUIDs, tokens, server addresses and
   the PC user name are removed from it first.
 - **Discord Rich Presence:** passes the modpack name to the Discord app on your computer, and Discord shows it to your

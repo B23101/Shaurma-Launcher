@@ -43,7 +43,7 @@ type SyncPlan struct {
 	SkippedOnMissingFolders []string
 }
 
-// BuildPlan обчислює SyncPlan за формулою розділу 3.2 V2-документа:.
+// BuildPlan порівнює маніфест збірки з файлами на диску й вирішує, що завантажити, а що прибрати.
 func BuildPlan(manifest *PackManifest, state *InstallState, localExists func(destRelPath string) bool,
 	localHashMatches func(destRelPath, expectedHash string) bool) *SyncPlan {
 	return buildPlanWithMods(manifest, state, localExists, localHashMatches, nil)

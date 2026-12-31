@@ -312,7 +312,7 @@ func (r *Repo) Push(ctx context.Context, q PushRequest, progress Progress) (*Sna
 	return s, r.writeJSON(ctx, dir, "meta.json", info)
 }
 
-// CDNClient качає файли з Modrinth і CurseForge; підмінюється в тестах.
+// CDNClient качає файли з Modrinth і CurseForge; замінюється в тестах.
 var CDNClient = &http.Client{Timeout: 10 * time.Minute}
 
 // Fetch кладе вміст файлу знімка в dest і перевіряє SHA-256, хоч би що сказав сервер.

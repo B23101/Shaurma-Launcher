@@ -55,7 +55,6 @@
     }
   }
 
-  // Відправник.
   function recStatus(r: ShareRecipientState): { icon: string; tone: string; text: string } {
     if (!REC_FINAL.includes(r.state) && r.offline) return { icon: 'ti-wifi-off', tone: 'warn', text: t('share.out.offline') }
     switch (r.state) {

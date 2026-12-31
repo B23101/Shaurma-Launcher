@@ -302,7 +302,7 @@ func (o *shareOut) snapshot() ShareOutView {
 	return v
 }
 
-// shareOnSocial — хук на події соцсистеми: службові повідомлення передач.
+// shareOnSocial — обробник подій друзів: службові повідомлення передач.
 func (a *App) shareOnSocial(event string, payload any) {
 	if a.shareGroupOnSocial(event, payload) {
 		return
@@ -311,7 +311,7 @@ func (a *App) shareOnSocial(event string, payload any) {
 		return
 	}
 	ev, ok := payload.(social.ChatEvent)
-	if !ok || ev.Mine || ev.DecryptFailed || ev.From == "" || (ev.BodyType != "" && ev.BodyType != "text") {
+	if !ok || ev.Mine || ev.Unreadable || ev.From == "" || (ev.BodyType != "" && ev.BodyType != "text") {
 		return
 	}
 	c, ok := share.ParseControl(ev.Plaintext)

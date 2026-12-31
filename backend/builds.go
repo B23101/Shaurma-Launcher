@@ -58,7 +58,7 @@ func (a *App) GetBuilds() []builds.View {
 	autoHidden := a.autoPacksDisabledSet()
 	if a.customPacks != nil {
 		for _, cp := range a.customPacks.List() {
-			if seen[cp.ID] || autoHidden[cp.ID] {
+			if seen[cp.ID] || autoHidden[cp.ID] || !a.isRealPack(cp) {
 				continue
 			}
 			views = append(views, a.customBuildView(cp, accID))
@@ -79,7 +79,17 @@ func (a *App) GetBuilds() []builds.View {
 	return views
 }
 
-// addOrphanedBuild додає збірку.
+// isRealPack — чи це збірка, а не тека, у якій бракує конфігурації: відома версія гри, джерело чи триває встановлення.
+func (a *App) isRealPack(cp custompack.Pack) bool {
+	if cp.MCVersion != "" || cp.Source != "" || cp.ImportState != nil || cp.Multi != nil || a.isShaurmaRegistered(cp.ID) {
+		return true
+	}
+	a.dlTransientMu.Lock()
+	defer a.dlTransientMu.Unlock()
+	return a.dlTransient[cp.ID] != nil
+}
+
+// addOrphanedBuild додає збірку з реєстру, якої немає серед власних. Без версії гри в instance.json це просто тека, її пропускаємо.
 func (a *App) addOrphanedBuild(views *[]builds.View, packID, accID string) {
 	entryKind := builds.KindCustom
 	if a.isShaurmaRegistered(packID) {
@@ -92,6 +102,9 @@ func (a *App) addOrphanedBuild(views *[]builds.View, packID, accID string) {
 
 	if data, err := os.ReadFile(cfgPath); err == nil {
 		_ = json.Unmarshal(data, &icfg)
+	}
+	if entryKind == builds.KindCustom && icfg.MCVersion == "" {
+		return
 	}
 	if icfg.ID == "" {
 		icfg.ID = packID
@@ -328,6 +341,7 @@ func (a *App) DeletePack(packID string) error {
 	if a.syncMgr != nil {
 		a.syncMgr.Cancel(packID)
 	}
+	a.dropTwins(packID)
 	for _, s := range a.sessionsM.Snapshot() {
 		if s.BuildID == packID {
 			_ = a.sessionsM.Stop(s.AccountID, s.BuildID)

@@ -67,16 +67,21 @@ type API struct {
 	guestStarted bool
 	guestErr     error
 	disabledNote *disabledNotice
+
+	joins   *joinLog
+	netSeen netSeen
 }
 
 // NewAPI створює P2P API.
 func NewAPI(dataDir string, tokenFn, baseURLFn func() string) *API {
-	return &API{
+	a := &API{
 		dataDir: dataDir,
 		token:   tokenFn,
 		baseURL: baseURLFn,
 		hosts:   make(map[string]*HostSession),
 	}
+	a.joins = newJoinLog(a.stateDir())
+	return a
 }
 
 // SetAuth підключає джерело JWT+HWID до всіх запитів лобі (виклик App при старті, до першого запиту).
@@ -850,6 +855,7 @@ func (a *API) ensureGuestLocked() error {
 		},
 		LocalHostPort:    a.LocalHostPort,
 		LocalHostUDPPort: a.LocalHostUDPPort,
+		Joins:            a.joins,
 	})
 	a.guestErr = a.guest.Start()
 	a.guestStarted = true
@@ -892,6 +898,7 @@ func (a *API) startDisabledNoticeLocked() {
 		return
 	}
 	d, err := startDisabledNotice(PlaySuffix, func(address string) {
+		a.joins.begin("off", address).fail(RejP2PDisabled)
 		if cb := a.OnDisabledJoin; cb != nil {
 			cb(address)
 		}

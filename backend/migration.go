@@ -396,7 +396,7 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// ensureNoLegacyFiles — контрольна перевірка після міграції: старі файли не повинні існувати (видалені вище).
+// ensureNoLegacyFiles — перевіряє, що перенесені файли не лишились у двох місцях.
 func (a *App) ensureNoLegacyFiles() []string {
 	var left []string
 	for _, p := range []string{

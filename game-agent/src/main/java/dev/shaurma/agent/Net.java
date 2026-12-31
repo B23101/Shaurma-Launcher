@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Мережева заборона: поки агент завантажений, гра може підключатися ЛИШЕ до локальних адрес
  * (loopback, приватні мережі, link-local, IPv6 ULA). Це захист від зловживання агентом
- * (боти, атаки на публічні сервери). Вимкнути заборону не можна.
+ * (гра на публічних серверах). Вимкнути заборону не можна.
  */
 final class Net {
     static final AtomicLong BLOCKED = new AtomicLong();

@@ -118,7 +118,7 @@ func TestExtractOverridesCustomManifestPath(t *testing.T) {
 	}
 }
 
-// TestExtractOverridesZipSlip — шкідливий шлях ../ не виходить за .minecraft/.
+// TestExtractOverridesZipSlip — шлях ../ не виходить за .minecraft/.
 func TestExtractOverridesZipSlip(t *testing.T) {
 	path := buildTestZip(t, map[string]string{
 		"overrides/options.txt":    "ok=1",

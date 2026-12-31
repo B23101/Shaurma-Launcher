@@ -164,7 +164,7 @@ func applyHeaderTimeout(t *http.Transport) {
 }
 
 // JVMArgs — системні властивості Java, щоб гра (вхід, скіни, ресурси) ходила через той самий HTTP-проксі.
-// SOCKS гра не отримує: він перехопив би й з'єднання з ігровими серверами, зокрема p2p.
+// SOCKS гра не отримує: через нього пішли б і з'єднання з ігровими серверами, зокрема p2p.
 func JVMArgs() []string {
 	st := cur.Load()
 	if st.mode != ModeHTTP || st.fixed == nil {

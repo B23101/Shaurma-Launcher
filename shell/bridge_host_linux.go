@@ -180,7 +180,7 @@ type bridgeCallbacksC struct {
 	runUpdater       unsafe.Pointer
 }
 
-// bridgeCB лишається лише для сумісності сигнатур з bridge_service.go / updater_phase.go.
+// bridgeCB — параметр спільної сигнатури bridge_service.go і updater_phase.go.
 var bridgeCB bridgeCallbacksC
 
 // bridgeCBNative — вказівник на BridgeCallbacks, виділену в C-купі (malloc), а не в Go-пам'яті.

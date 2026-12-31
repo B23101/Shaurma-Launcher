@@ -51,7 +51,7 @@ func probeAIAgent(url string) bool {
 	return resp.StatusCode == http.StatusUnauthorized
 }
 
-// runAIStart — ядро команди (з підміною spawn/probe для тестів).
+// runAIStart — ядро команди (з заміною spawn/probe для тестів).
 func runAIStart(out io.Writer, dir string, spawn func() error, timeout time.Duration, probe func(string) bool) int {
 	enc := json.NewEncoder(out)
 	if rt, ok := readAIRuntime(dir); ok && probe(rt.URL) {

@@ -264,6 +264,7 @@ func (a *App) DismissAIAgentEdit(packID string) {
 // aiEditGuardedMethods — виклики з UI, що змінюють/запускають збірку; перший аргумент — id збірки.
 var aiEditGuardedMethods = map[string]bool{
 	"LaunchInstance": true, "LaunchInstanceOnServer": true, "LaunchInstanceShortcut": true,
+	"StartTwins": true, "StartTwin": true, "RestartTwins": true, "RestartTwin": true,
 	"InstallModVersion": true, "DeleteMod": true, "ToggleMod": true, "UpdateAllMods": true,
 	"RestoreModBackup": true, "InstallSuggestedMod": true,
 	"InstallBrowserContent": true, "InstallBrowserContentVersion": true,

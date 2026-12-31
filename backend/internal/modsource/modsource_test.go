@@ -78,7 +78,7 @@ func TestFileSourceCopyUpdateRestore(t *testing.T) {
 		t.Fatalf("вимкнена копія має оновлюватися: %+v", res)
 	}
 
-	ok, err := st.UnlinkByFile("mymod.jar.disabled", mods)
+	ok, err := st.UnlinkByFile("mymod.jar.disabled", mods, false)
 	if err != nil || !ok {
 		t.Fatalf("відкріплення: %v %v", ok, err)
 	}

@@ -28,7 +28,6 @@ var protectedServerFiles = []string{
 	"session.lock",
 }
 
-// isProtectedPath перевіряє.
 func isProtectedPath(relPath string) bool {
 	lower := strings.ToLower(filepath.ToSlash(relPath))
 	for _, pf := range protectedServerFiles {

@@ -194,14 +194,14 @@ func (a *App) DeleteContentFile(packID, contentDir, fileName string) error {
 	if !validContentDirs[contentDir] {
 		return a.contentDirErr(contentDir)
 	}
-	if err := a.errPackRunning(packID); err != nil {
-		return err
-	}
 	fileName = filepath.Base(fileName)
 	dir := a.instanceContentDir(packID, contentDir)
 
 	if contentDir == "mods" {
 		return a.DeleteMod(packID, fileName)
+	}
+	if err := a.errPackRunning(packID); err != nil {
+		return err
 	}
 	a.invalidateContentResolve(packID, contentDir, fileName)
 

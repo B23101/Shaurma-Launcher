@@ -49,6 +49,7 @@
     onBack,
     packContext = null,
     packs = [],
+    variants = [],
     packPicker = null,
     onOpenPack = null,
     onAuthor = null,
@@ -68,6 +69,7 @@
     onBack: () => void
     packContext?: { id: string; name: string; mcVersion: string; loader: string; isServer?: boolean } | null
     packs?: { id: string; name: string; mcVersion: string; loader: string; iconUrl?: string; color?: string }[]
+    variants?: { id: string; name: string; mcVersion: string; loader: string; iconUrl?: string; icon?: string; color?: string }[]
     packPicker?: {
       items: PackPickerItem[]
       rowById: Map<string, PackRow>
@@ -82,6 +84,8 @@
     canShare?: boolean
     onGoFriends?: () => void
   }>()
+
+  const allPacks = $derived([...packs, ...variants.filter((v: { id: string }) => !packs.some((p: { id: string }) => p.id === v.id))])
 
   let detail = $state<BrowserProjectDetail | null>(null)
   let versions = $state<BrowserVersionView[]>([])
@@ -2078,7 +2082,7 @@
         {:else}
           {#if packDialog.packs.length === 0}
             <div class="cb-empty sm"><i class="ti ti-mood-sad"></i><div>{t('browser.noCompatiblePacks')}</div></div>
-          {:else if filteredPackDialogPacks.length === 0}
+          {:else if filteredPackDialogPacks.length === 0 && !(packPicker && packPicker.items.length > 0)}
             <div class="cb-empty sm"><i class="ti ti-search-off"></i><div>{t('browser.noPackMatch')}</div></div>
           {:else}
             {#if packPicker && packPicker.items.length > 0}
@@ -2145,7 +2149,7 @@
           allowedIds={packSwitcherAllowed}
           selected={packContext && !packContext.isServer ? packContext.id : ''}
           onselect={(id) => {
-            const p = packs.find((x: { id: string; name: string; mcVersion: string; loader: string; iconUrl?: string; color?: string }) => x.id === id)
+            const p = allPacks.find((x: { id: string }) => x.id === id)
             if (p) pickPackContext(p)
           }}
           subtitle={(r) => `${r.loader ?? ''} · ${r.mcVersion ?? ''}`}

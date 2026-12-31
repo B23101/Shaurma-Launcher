@@ -295,7 +295,6 @@ func TestLoaderValidatorNeoForge(t *testing.T) {
 	}
 }
 
-// TestLoaderValidatorForge1201 перевіряє.
 func TestLoaderValidatorForge1201(t *testing.T) {
 	validator := NewLoaderValidator()
 

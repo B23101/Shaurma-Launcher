@@ -27,9 +27,6 @@ func (s *Service) presence() *PresenceClient {
 	return s.pc
 }
 
-// RemoteCrypto — модуль тексту чату й керування ПК (nil, якщо чат вимкнено).
-func (s *Service) RemoteCrypto() *ChatCrypto { return s.crypto }
-
 // RemoteSelf — мій accountId (з підписаного JWT).
 func (s *Service) RemoteSelf() string {
 	s.mu.Lock()
@@ -61,28 +58,28 @@ func (s *Service) RemoteNick(id string) string {
 	return ""
 }
 
-func (s *Service) SendRemoteCmd(reqID, ownerID, serverID, op, sid, ct, nonce string) error {
+func (s *Service) SendRemoteCmd(reqID, ownerID, serverID, op, sid, body, format string) error {
 	pc := s.presence()
 	if pc == nil {
 		return ErrNotConnected
 	}
-	return pc.SendRemoteCmd(reqID, ownerID, serverID, op, sid, ct, nonce)
+	return pc.SendRemoteCmd(reqID, ownerID, serverID, op, sid, body, format)
 }
 
-func (s *Service) SendRemoteReply(reqID, toID, ct, nonce string) error {
+func (s *Service) SendRemoteReply(reqID, toID, body, format string) error {
 	pc := s.presence()
 	if pc == nil {
 		return ErrNotConnected
 	}
-	return pc.SendRemoteReply(reqID, toID, ct, nonce)
+	return pc.SendRemoteReply(reqID, toID, body, format)
 }
 
-func (s *Service) SendRemoteStream(sid, toID, ct, nonce string) error {
+func (s *Service) SendRemoteStream(sid, toID, body, format string) error {
 	pc := s.presence()
 	if pc == nil {
 		return ErrNotConnected
 	}
-	return pc.SendRemoteStream(sid, toID, ct, nonce)
+	return pc.SendRemoteStream(sid, toID, body, format)
 }
 
 func (s *Service) SendRemoteP2POpen(reqID, ownerID, serverID, eph string) error {

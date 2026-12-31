@@ -21,8 +21,6 @@ type devVPS struct {
 	max      int
 	nonces   map[string]bool
 	seq      int
-	keys     []ChatKey
-	keyMode  string
 	audit    []AuditEvent
 	hdrs     []map[string]string
 	lastBody map[string]any
@@ -174,7 +172,7 @@ func (f *devVPS) Do(_ context.Context, method, path string, h map[string]string,
 		for _, d := range f.devs {
 			if d.id == s("deviceId") && d.status == "active" {
 				d.status, d.reason, d.by = "revoked", "user", cur.id
-				return reply(200, map[string]any{"ok": true, "rotateKey": path == "/api/account/devices/not-me", "nextVersion": len(f.keys) + 1})
+				return reply(200, map[string]any{"ok": true})
 			}
 		}
 		return errc(404, "device_not_found")
@@ -207,30 +205,9 @@ func (f *devVPS) Do(_ context.Context, method, path string, h map[string]string,
 				c++
 			}
 		}
-		return reply(200, map[string]any{"ok": true, "revoked": c, "rotateKey": true, "nextVersion": len(f.keys) + 1})
+		return reply(200, map[string]any{"ok": true, "revoked": c})
 	case "/api/account/audit":
 		return reply(200, map[string]any{"events": append([]AuditEvent{}, f.audit...)})
-	case "/api/account/chat-key":
-		switch f.keyMode {
-		case "disabled":
-			return errc(503, "chat_key_disabled")
-		case "unavailable":
-			return errc(503, "key_unavailable")
-		case "old":
-			return errc(404, "nf")
-		}
-		if method == "GET" {
-			if len(f.keys) == 0 {
-				return errc(404, "no_chat_key")
-			}
-			return reply(200, ChatKeys{Keys: f.keys, Current: f.keys[len(f.keys)-1].Version})
-		}
-		v := int(n("version"))
-		if v <= len(f.keys) {
-			return reply(409, map[string]any{"error": "key_exists", "keys": f.keys})
-		}
-		f.keys = append(f.keys, ChatKey{Version: v, ChatPublicKey: s("chatPublicKey"), SecretKey: s("secretKey"), Current: true})
-		return reply(200, ChatKeys{Keys: f.keys, Current: v})
 	}
 	return errc(404, "nf")
 }
@@ -300,7 +277,7 @@ func TestSessionErrorsAreSpecific(t *testing.T) {
 	r2, _ := recoverAdopt(t, m2, "pc2", "")
 	m1.Invalidate("pc1")
 
-	if _, err := m2.RevokeDevice(ctx, "pc2", m1.DeviceID("pc1"), false); err != nil {
+	if err := m2.RevokeDevice(ctx, "pc2", m1.DeviceID("pc1"), false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m1.Session(ctx, "pc1"); !errors.Is(err, ErrDeviceRevoked) {
@@ -399,13 +376,11 @@ func TestRevokeOthersAndRestoreAndEmergency(t *testing.T) {
 	if _, err := m2.RestoreDevices(ctx, "pc2"); err == nil {
 		t.Fatal("повторне повернення — помилка")
 	}
-	kr, err := m2.EmergencyReset(ctx, "pc2")
-	if err != nil || !kr.RotateKey || kr.NextVersion != 1 {
-		t.Fatalf("emergency: %v %+v", err, kr)
+	if err := m2.EmergencyReset(ctx, "pc2"); err != nil {
+		t.Fatalf("emergency: %v", err)
 	}
-	kr, err = m2.RevokeDevice(ctx, "pc2", m2.DeviceID("pc2"), true)
-	if err != nil || !kr.RotateKey {
-		t.Fatalf("not-me: %v %+v", err, kr)
+	if err := m2.RevokeDevice(ctx, "pc2", m2.DeviceID("pc2"), true); err != nil {
+		t.Fatalf("not-me: %v", err)
 	}
 	if err := m2.RenameDevice(ctx, "pc2", m2.DeviceID("pc2"), "x"); !errors.Is(err, ErrDeviceRevoked) {
 		t.Fatalf("після самовилучення: %v", err)
@@ -458,34 +433,5 @@ func TestClockSkewIsExplained(t *testing.T) {
 	p, _ := m.Prepare()
 	if _, err := m.Recover(context.Background(), p, "google", "tok:"+p.Nonce()); !errors.Is(err, ErrClockSkew) {
 		t.Fatalf("%v", err)
-	}
-}
-
-func TestChatKeyApiMapping(t *testing.T) {
-	f, m1, m2 := devSetup(t)
-	ctx := context.Background()
-	recoverAdopt(t, m1, "pc1", "")
-	recoverAdopt(t, m2, "pc2", "")
-	if _, err := m1.GetChatKeys(ctx, "pc1"); !errors.Is(err, ErrNoChatKey) {
-		t.Fatalf("%v", err)
-	}
-	ks, err := m1.PutChatKey(ctx, "pc1", 1, "PUB1", "SEC1")
-	if err != nil || ks.Current != 1 {
-		t.Fatalf("%v", err)
-	}
-	got, err := m2.GetChatKeys(ctx, "pc2")
-	if err != nil || got.Keys[0].SecretKey != "SEC1" {
-		t.Fatalf("%v %+v", err, got)
-	}
-	_, err = m2.PutChatKey(ctx, "pc2", 1, "PUB2", "SEC2")
-	var c *ChatKeysConflict
-	if !errors.As(err, &c) || c.Keys.Keys[0].ChatPublicKey != "PUB1" {
-		t.Fatalf("очікував конфлікт: %v", err)
-	}
-	for mode, want := range map[string]error{"disabled": ErrChatKeyDisabled, "unavailable": ErrChatKeyUnavailable, "old": ErrChatKeyDisabled} {
-		f.keyMode = mode
-		if _, err := m1.GetChatKeys(ctx, "pc1"); !errors.Is(err, want) {
-			t.Fatalf("%s: %v", mode, err)
-		}
 	}
 }

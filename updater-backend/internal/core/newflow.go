@@ -39,7 +39,7 @@ func currentShellName(edition Channel) string {
 	return launcherExeName(edition)
 }
 
-// runNew — нова система оновлень (§5А) з мостом на старий CDN, поки у збірці є токен каналу (R1).
+// runNew — шукає оновлення в релізах GitHub, а за наявності токена каналу — і на CDN.
 func runNew(ctx context.Context, installDir string, edition Channel, updateChannel string, installUpdates bool, local *manifest.Manifest, token string, start time.Time, cb Callbacks) error {
 	shellName := currentShellName(edition)
 	launcherInstalled := launcherPresent(installDir, shellName)

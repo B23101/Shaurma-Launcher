@@ -9,7 +9,7 @@ export function setPadSound(on: boolean) {
   try { localStorage.setItem(KEY, on ? 'on' : 'off') } catch { }
 }
 
-export type PadSound = 'move' | 'select' | 'back' | 'tab' | 'section' | 'open' | 'mode' | 'launch' | 'error'
+export type PadSound = 'move' | 'select' | 'back' | 'tab' | 'section' | 'open' | 'launch' | 'error'
 
 function audio(): AudioContext | null {
   try {
@@ -58,10 +58,6 @@ export function playPadSound(kind: PadSound) {
     case 'tab': tone(c, 780, 0.05, { type: 'sine', gain: 0.045 }); tone(c, 1040, 0.07, { type: 'sine', gain: 0.04, at: 0.04 }); break
     case 'section': tone(c, 520, 0.06, { type: 'sine', gain: 0.05 }); tone(c, 780, 0.06, { type: 'sine', gain: 0.045, at: 0.05 }); tone(c, 1170, 0.09, { type: 'sine', gain: 0.04, at: 0.1 }); break
     case 'open': tone(c, 440, 0.08, { type: 'triangle', gain: 0.05 }); tone(c, 660, 0.08, { type: 'triangle', gain: 0.05, at: 0.06 }); tone(c, 880, 0.14, { type: 'triangle', gain: 0.045, at: 0.12 }); break
-    case 'mode':
-      tone(c, 160, 0.7, { type: 'sawtooth', gain: 0.025, to: 900 })
-      tone(c, 523, 0.5, { type: 'sine', gain: 0.05, at: 0.45 }); tone(c, 784, 0.5, { type: 'sine', gain: 0.045, at: 0.5 }); tone(c, 1046, 0.7, { type: 'sine', gain: 0.04, at: 0.55 })
-      break
     case 'launch':
       tone(c, 120, 0.9, { type: 'sawtooth', gain: 0.03, to: 1100 })
       tone(c, 659, 0.6, { type: 'triangle', gain: 0.05, at: 0.55 }); tone(c, 988, 0.8, { type: 'triangle', gain: 0.045, at: 0.6 })

@@ -57,6 +57,7 @@
     gameRunning,
     buildView = null,
     allBuilds = [],
+    variantName = '',
     packPicker = null,
     runningAccounts = [],
     aiRunning = false,
@@ -96,6 +97,7 @@
     buildView: BuildView | null
     migration?: { done: number; total: number; currentFile: string; name: string; iconUrl: string; status: string } | null
     allBuilds?: BuildView[]
+    variantName?: string
     packPicker?: {
       items: PackPickerItem[]
       rowById: Map<string, PackRow>
@@ -443,6 +445,12 @@
     try { accounts = await App.GetAccounts() } catch (e) { accounts = [] }
   }
 
+  // Новий або видалений акаунт змінює активний — список для вибору акаунта збірки перечитується.
+  $effect(() => {
+    void activeAccount?.id
+    if (gameTabLoaded) App.GetAccounts().then((list) => { accounts = list ?? [] }).catch(() => {})
+  })
+
   $effect(() => {
     if (tab === 'game') {
       loadGameTabData()
@@ -684,7 +692,6 @@
     }
   })
   let heroStuck = $state(false)
-  let heroTitleGone = $state(false)
   let aiAuthor = $state('')
   let hashedCount = $state(0)
   $effect(() => {
@@ -706,12 +713,10 @@
     if (!sc) return
     const bt = bar.getBoundingClientRect()
     heroStuck = bt.top <= sc.getBoundingClientRect().top + 1
-    const title = (bar.nextElementSibling as HTMLElement | null)?.querySelector('.ib-title')
-    heroTitleGone = !!title && title.getBoundingClientRect().bottom <= bt.bottom + 4
   }
   $effect(() => {
     const bar = toolbarEl
-    if (!bar || !bannerFull) { heroStuck = false; heroTitleGone = false; return }
+    if (!bar || !bannerFull) { heroStuck = false; return }
     const sc = bar.closest<HTMLElement>('.content')
     let raf = 0
     const tick = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(updateHeroStuck) }
@@ -759,31 +764,6 @@
     }
   })
 
-  let toolbarStuck = $state(false)
-  let bannerEl = $state<HTMLElement | null>(null)
-  function updateToolbarStuck() {
-    const bar = toolbarEl
-    const ban = bannerEl
-    if (!bar || !ban) { toolbarStuck = false; return }
-    const br = bar.getBoundingClientRect()
-    const bn = ban.getBoundingClientRect()
-    toolbarStuck = bn.top <= br.top + 10
-  }
-  $effect(() => {
-    const bar = toolbarEl
-    const ban = bannerEl
-    if (!bar || !ban) { toolbarStuck = false; return }
-    const sc = bar.closest<HTMLElement>('.content')
-    const rafTick = () => requestAnimationFrame(updateToolbarStuck)
-    sc?.addEventListener('scroll', rafTick, { passive: true })
-    window.addEventListener('resize', rafTick)
-    const id = requestAnimationFrame(() => requestAnimationFrame(updateToolbarStuck))
-    return () => {
-      sc?.removeEventListener('scroll', rafTick)
-      window.removeEventListener('resize', rafTick)
-      cancelAnimationFrame(id)
-    }
-  })
 </script>
 
 {#if pack?.id}<AIEditWindow packId={pack.id} />{/if}
@@ -803,6 +783,18 @@
     <VariantSwitch packId={pack.id} rev={multiRev} onopen={(id: string) => { setStartTab(id, tab); onOpenVariant(id) }} />
   {/if}
 {/snippet}
+{#snippet runningOn()}
+  {#if runningAccounts.length}
+    <div class="ib-running" use:launcherTip={`${t('pack.runningOnAccounts')} ${runningAccounts.map((a: Account) => a.username).join(', ')}`}>
+      <i class="ti ti-player-play-filled"></i>
+      {#each runningAccounts.slice(0, 4) as acc (acc.id)}
+        <span class="ib-running-acc"><img src={headOf(acc)} alt="" /><span>{acc.username}</span></span>
+      {/each}
+      {#if runningAccounts.length > 4}<span>+{runningAccounts.length - 4}</span>{/if}
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet variantTag()}
   {#if pack?.id && buildView?.build.kind === 'custom'}
     {#key pack.id}
@@ -815,13 +807,6 @@
     <div class="pack-toolbar pt-full" class:pt-stuck={heroStuck} bind:this={toolbarEl}>
       <button class="btn btn-ghost btn-sm pad-hide" onclick={onBack} use:launcherTip={t('pack.back')}><i class="ti ti-arrow-left"></i> {t('pack.back')}</button>
       {@render variantSwitch()}
-      <div class="pt-id" class:show={heroTitleGone} use:launcherTip={pack.name}>
-        {#if bannerIcon}<span class="pt-id-ic"><img src={bannerIcon} alt="" use:smartImage /></span>{:else}<span class="pt-id-ic ti-fallback" style="--pcol:{pack.color || 'var(--orange)'}"><i class="ti {pack.icon || 'ti-puzzle'}"></i></span>{/if}
-        <div class="pt-id-meta">
-          <div class="pt-id-name">{pack.name}</div>
-          <div class="pt-id-sub"><i class="ti ti-cube"></i> {pack.mc_version} · {pack.loader_type}</div>
-        </div>
-      </div>
       <div class="pt-spacer"></div>
       <button class="btn btn-ghost btn-sm pad-hide" onclick={openFolder} use:launcherTip={t('pack.openFolder')}><i class="ti ti-folder-open"></i> {t('pack.openFolder')}</button>
       <button class="btn btn-ghost btn-sm pad-hide" onclick={() => App.OpenPackConsole(pack.id)} use:launcherTip={t('pack.openConsole')}><i class="ti ti-terminal-2"></i> {t('pack.openConsole')}</button>
@@ -898,12 +883,14 @@
       {:else}
         <button class="btn btn-primary play-launch-btn" onclick={() => onLaunch(pack.id)}>
           <i class="ti ti-player-play"></i> {t('pack.play')}
+          {#if variantName}<span class="play-variant" title={variantName}>{variantName}</span>{/if}
         </button>
       {/if}
     </div>
   <div class="pack-hero-full" style="{bannerStyle(pack)};--tb-h:{tbH}px">
     <div class="phf-shine" aria-hidden="true"></div>
     <div class="phf-overlay" aria-hidden="true"></div>
+    {@render runningOn()}
 
     <div class="phf-bottom">
       <div class="ib-title">
@@ -935,16 +922,6 @@
       <div class="ib-time" use:launcherTip={t('pack.totalTimeDesc')}>
         <i class="ti ti-clock"></i> {fmtPlaytime(playtimeSeconds)}
       </div>
-      {/if}
-      {#if runningAccounts.length}
-        <div class="ib-running" use:launcherTip={`${t('pack.runningOnAccounts')} ${runningAccounts.map((a: Account) => a.username).join(', ')}`}>
-          <i class="ti ti-users"></i>
-          <span class="ib-running-heads">
-            {#each runningAccounts as acc (acc.id)}
-              <img src={headOf(acc)} alt="" />
-            {/each}
-          </span>
-        </div>
       {/if}
 
     
@@ -1001,20 +978,6 @@
 <div class="pack-toolbar" bind:this={toolbarEl}>
   <button class="btn btn-ghost btn-sm pad-hide" onclick={onBack} use:launcherTip={t('pack.back')}><i class="ti ti-arrow-left"></i> {t('pack.back')}</button>
   {@render variantSwitch()}
-  <div class="pt-id" class:show={toolbarStuck} use:launcherTip={pack.name}>
-    {#if bannerIcon}<span class="pt-id-ic"><img src={bannerIcon} alt="" use:smartImage /></span>{:else}<span class="pt-id-ic ti-fallback" style="--pcol:{pack.color || 'var(--orange)'}"><i class="ti {pack.icon || 'ti-puzzle'}"></i></span>{/if}
-    <div class="pt-id-meta">
-      <div class="pt-id-name">{pack.name}</div>
-      <div class="pt-id-sub"><i class="ti ti-cube"></i> {pack.mc_version} · {pack.loader_type}</div>
-    </div>
-  </div>
-  {#if runningAccounts.length}
-    <span class="pt-heads" use:launcherTip={`${t('pack.runningOnAccounts')} ${runningAccounts.map((a: Account) => a.username).join(', ')}`}>
-      {#each runningAccounts as acc (acc.id)}
-        <img class="pt-head" src={headOf(acc)} alt="" />
-      {/each}
-    </span>
-  {/if}
   <div class="pt-spacer"></div>
   <button class="btn btn-ghost btn-sm pad-hide" onclick={openFolder} use:launcherTip={t('pack.openFolder')}><i class="ti ti-folder-open"></i> {t('pack.openFolder')}</button>
   <button class="btn btn-ghost btn-sm pad-hide" onclick={() => App.OpenPackConsole(pack.id)} use:launcherTip={t('pack.openConsole')}><i class="ti ti-terminal-2"></i> {t('pack.openConsole')}</button>
@@ -1092,6 +1055,7 @@
     {:else}
       <button class="btn btn-primary play-launch-btn" onclick={() => onLaunch(pack.id)}>
         <i class="ti ti-player-play"></i> {t('pack.play')}
+        {#if variantName}<span class="play-variant" title={variantName}>{variantName}</span>{/if}
       </button>
     {/if}
   {/if}
@@ -1163,8 +1127,9 @@
   </div>
 {:else}
 {#if !bannerFull}
-  <div class="inst-banner" bind:this={bannerEl} style={bannerStyle(pack)}>
+  <div class="inst-banner" style={bannerStyle(pack)}>
     <div class="ib-shine" aria-hidden="true"></div>
+    {@render runningOn()}
     <div class="ib-title">
       {#if bannerIcon}<span class="ib-ic"><img src={bannerIcon} alt="" use:smartImage /></span>{:else}<span class="ib-ic ib-ic-preset" style="--pcol:{pack.color || 'var(--orange)'}"><i class="ti {pack.icon || 'ti-puzzle'}"></i></span>{/if}
       <div class="ib-meta">
@@ -1213,7 +1178,7 @@
           <svg class="lp-ring" viewBox="0 0 52 52" aria-hidden="true">
             <rect class="lp-ring-trk" x="2" y="2" width="48" height="48" rx="16" pathLength="100" />
             <rect class="lp-ring-val" class:run={!lpKnown} x="2" y="2" width="48" height="48" rx="16" pathLength="100"
-              style="stroke-dasharray:{lpKnown ? Math.max(1, Math.min(launchProgress?.percent ?? 0, 100)) : 22} 100" />
+              style="stroke-dasharray:{lpKnown ? `${Math.max(1, Math.min(launchProgress?.percent ?? 0, 100))} 100` : '22 78'}" />
           </svg>
         {/if}
         <i class="ti {launchError ? 'ti-alert-triangle' : launchStageIcon(launchProgress?.stage)}"></i>
@@ -1519,47 +1484,9 @@
 {/if}
 
 <style>
-  .pt-id {
-    display: none; align-items: center; gap: 8px;
-    margin-left: 4px; padding: 3px 12px 3px 4px;
-    background: color-mix(in srgb, var(--bg-card) 82%, transparent);
-    border: 1px solid var(--border); border-radius: 12px;
-    min-width: 0; max-width: 280px;
-    animation: pt-id-in .28s cubic-bezier(.22,1,.36,1);
-  }
-  .pt-id.show { display: flex; }
-  @keyframes pt-id-in {
-    from { opacity: 0; transform: translateX(-8px); }
-    to   { opacity: 1; transform: none; }
-  }
-  .pt-id-ic {
-    width: 26px; height: 26px; border-radius: 8px; overflow: hidden;
-    flex-shrink: 0; display: flex; align-items: center; justify-content: center;
-    background: var(--bg-input);
-  }
-  .pt-id-ic img { width: 100%; height: 100%; object-fit: cover; }
-  .pt-id-ic.ti-fallback i { font-size: 14px; color: var(--pcol, var(--orange)); }
-  .pt-id-meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .pt-id-name {
-    font-size: 12.5px; font-weight: 800; color: var(--text);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .pt-id-sub {
-    display: flex; align-items: center; gap: 5px;
-    font-size: var(--fs-min); color: var(--text-mute); font-family: var(--font-mono);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .pt-id-sub i { font-size: 11px; }
-
-  .pt-heads {
-    display: inline-flex; align-items: center; gap: 3px;
-    margin-left: 2px; min-width: 0; overflow: hidden;
-  }
-  .pt-heads .pt-head {
-    width: 24px; height: 24px; border-radius: 7px;
-    object-fit: cover; background: var(--bg-input);
-    border: 1.5px solid color-mix(in srgb, var(--bg-window) 85%, transparent);
-    box-shadow: 0 0 0 1px var(--border-hi);
+  .play-variant {
+    max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding-left: 8px; border-left: 1px solid currentColor; opacity: .85; font-weight: 600;
   }
 
 

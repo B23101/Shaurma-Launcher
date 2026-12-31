@@ -174,7 +174,7 @@ func (a *App) ApplyPackRepairs(packID string, fixes []autorepair.Fix) ([]autorep
 		})
 }
 
-// GetRepairIssueKinds — види проблем (для керування прихованими).
+// GetRepairIssueKinds — види проблем, які можна вимкнути зі списку.
 func (a *App) GetRepairIssueKinds() []autorepair.IssueKind { return autorepair.IssueKinds() }
 
 // GetRepairMuted — види проблем, які користувач попросив не показувати.
@@ -240,7 +240,7 @@ func (a *App) onGameExitRepair(build *launchBuild, account model.Account, buf *c
 	}()
 }
 
-// repairOnLaunchError — діагностика помилки, через яку гра навіть не стартувала (зламаний лоадер, Java тощо).
+// repairOnLaunchError — діагностика помилки, через яку гра навіть не стартувала (лоадер, Java тощо).
 func (a *App) repairOnLaunchError(packID string, launchErr error) {
 	if autoRepairTemporarilyOff || launchErr == nil || isLaunchCancelled(launchErr) || a.cfg.GetSettings().DisableAutoRepair {
 		return
@@ -349,7 +349,7 @@ func (a *App) GetModDependencyGraph(packID string) (modgraph.Graph, error) {
 	return g, nil
 }
 
-// GetModRemovalImpact — що зламається чи погіршиться, якщо прибрати мод modID.
+// GetModRemovalImpact — що зміниться, якщо прибрати мод modID.
 func (a *App) GetModRemovalImpact(packID, modID string) (modgraph.Impact, error) {
 	g, err := modgraph.BuildGraph(a.instanceModsDir(packID))
 	if err != nil {

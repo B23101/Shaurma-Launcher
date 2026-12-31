@@ -1,8 +1,10 @@
 <script lang="ts">
   import { tip as launcherTip } from '../friends/tooltip'
 
+  import { untrack } from 'svelte'
   import AnimatedIcon from '../ui/AnimatedIcon.svelte'
   import { packAsset } from './packAssets.svelte'
+  import { t } from '../i18n.svelte'
   import { smartImage } from '../ui/smartImage'
 
   export interface PackRow {
@@ -15,6 +17,8 @@
     iconSrc?: string
     note?: { text: string; kind?: 'bad' | 'warn' | 'busy'; icon?: string }
     disabled?: boolean
+    /** Варіанти головної збірки: рядки з цими ID розгортаються під нею. */
+    variants?: { id: string; label: string }[]
   }
   export interface PackFolderRow {
     name: string
@@ -64,12 +68,29 @@
 
   const q = $derived(query.trim().toLowerCase())
 
+  // Тека з вибраним варіантом відкривається сама: інакше ціль не видно.
+  $effect(() => {
+    if (!selected) return
+    for (const [fid, f] of folderById) {
+      const holds = f.packIds.some(pid => rowById.get(pid)?.variants?.some(v => v.id === selected))
+      if (holds) untrack(() => { if (!openIds.includes(fid)) openIds = [...openIds, fid] })
+    }
+  })
+
   // Чи збігається збірка з пошуком (назва + loader/версія) і чи входить у дозволену підмножину (allowedIds).
   function matches(id: string, r: PackRow | undefined): boolean {
     if (!r) return false
+    return selfMatches(id, r) || variantsOf(r).some(v => selfMatches(v.id, rowById.get(v.id)!, v.label))
+  }
+
+  function variantsOf(r: PackRow) {
+    return (r.variants ?? []).filter(v => rowById.has(v.id))
+  }
+
+  function selfMatches(id: string, r: PackRow, label = ''): boolean {
     if (allowedIds && !allowedIds.has(id)) return false
     if (!q) return true
-    const hay = `${r.name} ${r.loader ?? ''} ${r.mcVersion ?? ''}`.toLowerCase()
+    const hay = `${r.name} ${label} ${r.loader ?? ''} ${r.mcVersion ?? ''}`.toLowerCase()
     return hay.includes(q)
   }
 
@@ -88,6 +109,15 @@
     }
     return out
   })
+
+  // Варіанти відкриті після кліку по стрілці, під час пошуку, для вибраного варіанта чи коли дозволені лише вони.
+  let toggledVariants = $state<Record<string, boolean>>({})
+  function variantsOpen(id: string, r: PackRow): boolean {
+    const forced = variantsOf(r).some(v => isSel(v.id)
+      || (!!q && selfMatches(v.id, rowById.get(v.id)!, v.label)))
+      || (!!allowedIds && !allowedIds.has(id))
+    return toggledVariants[id] ?? forced
+  }
 
   const effectiveOpen = $derived.by((): Set<string> => {
     const s = new Set(openIds)
@@ -120,6 +150,70 @@
     return r.iconSrc || packAsset(r.iconUrl, 128)
   }
 </script>
+
+{#snippet row(id: string, r: PackRow, name: string, inFolder: boolean, allowed: boolean, variants: number, open: boolean)}
+  {@const ic = iconFor(r)}
+  {@const sel = isSel(id)}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="pp-row"
+    class:pp-in-folder={inFolder}
+    class:sel={sel}
+    class:off={r.disabled}
+    style="--pcol:{r.color || 'var(--orange)'}"
+    role={selectable ? 'button' : undefined}
+    onclick={() => handleRowClick(id)}
+    tabindex={selectable ? 0 : -1}
+    onkeydown={(e) => { if (selectable && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); handleRowClick(id) } }}
+  >
+    <span class="pp-ic" class:has-icon={!!ic}>
+      {#if ic}
+        <img src={ic} alt="" loading="lazy" use:smartImage />
+      {:else}
+        <i class="ti {r.icon || 'ti-puzzle'}"></i>
+      {/if}
+    </span>
+    <span class="pp-info">
+      <span class="pp-name" use:launcherTip={name}>{name}</span>
+      <span class="pp-sub">{subtitle(r, id)}</span>
+      {#if r.note}
+        <span class="pp-note {r.note.kind ?? ''}"><i class="ti {r.note.icon ?? (r.note.kind === 'busy' ? 'ti-loader spin' : '')}"></i> {r.note.text}</span>
+      {/if}
+    </span>
+    {#if rowActions && allowed}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <span class="pp-actions" onclick={(e: any) => e.stopPropagation()}>
+        {@render rowActions(id)}
+      </span>
+    {/if}
+    {#if selectable && sel}
+      <i class="ti ti-check pp-check"></i>
+    {/if}
+    {#if variants}
+      <button type="button" class="pp-var-toggle" class:open aria-expanded={open} aria-label={t('pack.tab.variants')}
+              use:launcherTip={t('pack.tab.variants')} onkeydown={(e) => e.stopPropagation()}
+              onclick={(e) => { e.stopPropagation(); toggledVariants[id] = !open }}>
+        {variants}<i class="ti ti-chevron-down"></i>
+      </button>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet pack(id: string, r: PackRow, inFolder: boolean)}
+  {@const variants = variantsOf(r)}
+  {@const open = variants.length > 0 && variantsOpen(id, r)}
+  {@render row(id, r, r.name, inFolder, !allowedIds || allowedIds.has(id), variants.length, open)}
+  {#if open}
+    <div class="pp-variants" style="--pcol:{r.color || 'var(--orange)'}">
+      {#each variants as v (v.id)}
+        {@const vr = rowById.get(v.id)!}
+        {#if (!allowedIds || allowedIds.has(v.id)) && (!q || selfMatches(v.id, vr, v.label) || selfMatches(id, r))}
+          {@render row(v.id, vr, v.label, false, true, 0, false)}
+        {/if}
+      {/each}
+    </div>
+  {/if}
+{/snippet}
 
 <div class="pp-list {cls}">
   {#if !hasAny}
@@ -171,46 +265,7 @@
                 <div class="pp-packs-inner">
                 {#each visiblePacks as pid (pid)}
                   {@const r = rowById.get(pid)}
-                  {#if r}
-                    {@const pcol = r.color || 'var(--orange)'}
-                    {@const ic = iconFor(r)}
-                    {@const sel = isSel(pid)}
-                    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-                    <div
-                      class="pp-row pp-in-folder"
-                      class:sel={sel}
-                      class:off={r.disabled}
-                      style="--pcol:{pcol}"
-                      role={selectable ? 'button' : undefined}
-                      onclick={() => handleRowClick(pid)}
-                      tabindex={selectable ? 0 : -1}
-                      onkeydown={(e) => { if (selectable && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); handleRowClick(pid) } }}
-                    >
-                      <span class="pp-ic" class:has-icon={!!ic}>
-                        {#if ic}
-                          <img src={ic} alt="" loading="lazy" use:smartImage />
-                        {:else}
-                          <i class="ti {r.icon || 'ti-puzzle'}"></i>
-                        {/if}
-                      </span>
-                      <span class="pp-info">
-                        <span class="pp-name">{r.name}</span>
-                        <span class="pp-sub">{subtitle(r, pid)}</span>
-                        {#if r.note}
-                          <span class="pp-note {r.note.kind ?? ''}"><i class="ti {r.note.icon ?? (r.note.kind === 'busy' ? 'ti-loader spin' : '')}"></i> {r.note.text}</span>
-                        {/if}
-                      </span>
-                      {#if rowActions}
-                        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-                        <span class="pp-actions" onclick={(e: any) => e.stopPropagation()}>
-                          {@render rowActions(pid)}
-                        </span>
-                      {/if}
-                      {#if selectable && sel}
-                        <i class="ti ti-check pp-check"></i>
-                      {/if}
-                    </div>
-                  {/if}
+                  {#if r}{@render pack(pid, r, true)}{/if}
                 {/each}
                 </div>
               </div>
@@ -219,46 +274,7 @@
         {/if}
       {:else}
         {@const r = rowById.get(item.id)}
-        {#if r}
-          {@const pcol = r.color || 'var(--orange)'}
-          {@const ic = iconFor(r)}
-          {@const sel = isSel(item.id)}
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <div
-            class="pp-row"
-            class:sel={sel}
-            class:off={r.disabled}
-            style="--pcol:{pcol}"
-            role={selectable ? 'button' : undefined}
-            onclick={() => handleRowClick(item.id)}
-            tabindex={selectable ? 0 : -1}
-            onkeydown={(e) => { if (selectable && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); handleRowClick(item.id) } }}
-          >
-            <span class="pp-ic" class:has-icon={!!ic}>
-              {#if ic}
-                <img src={ic} alt="" loading="lazy" use:smartImage />
-              {:else}
-                <i class="ti {r.icon || 'ti-puzzle'}"></i>
-              {/if}
-            </span>
-            <span class="pp-info">
-              <span class="pp-name">{r.name}</span>
-              <span class="pp-sub">{subtitle(r, item.id)}</span>
-              {#if r.note}
-                <span class="pp-note {r.note.kind ?? ''}"><i class="ti {r.note.icon ?? (r.note.kind === 'busy' ? 'ti-loader spin' : '')}"></i> {r.note.text}</span>
-              {/if}
-            </span>
-            {#if rowActions}
-              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <span class="pp-actions" onclick={(e: any) => e.stopPropagation()}>
-                {@render rowActions(item.id)}
-              </span>
-            {/if}
-            {#if selectable && sel}
-              <i class="ti ti-check pp-check"></i>
-            {/if}
-          </div>
-        {/if}
+        {#if r}{@render pack(item.id, r, false)}{/if}
       {/if}
     {/each}
   {/if}
@@ -336,6 +352,18 @@
     .pp-packs { transition: none; }
   }
 
+  .pp-variants {
+    display: flex; flex-direction: column; gap: 2px; margin-left: 20px; padding-left: 6px;
+    border-left: 2px solid color-mix(in srgb, var(--pcol, var(--orange)) 35%, transparent);
+  }
+  .pp-var-toggle {
+    display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; cursor: pointer;
+    padding: 3px 5px; border: 1px solid var(--border); border-radius: var(--r-md);
+    background: none; color: var(--text-mute); font: 700 var(--fs-min)/1 var(--font-ui);
+  }
+  .pp-var-toggle:hover { color: var(--text); border-color: var(--border-hi); }
+  .pp-var-toggle i { font-size: 13px; transition: transform .2s; }
+  .pp-var-toggle.open i { transform: rotate(180deg); }
   .pp-row {
     display: flex; align-items: center; gap: 9px;
     padding: 6px 8px; border-radius: var(--r-md);

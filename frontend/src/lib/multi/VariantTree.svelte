@@ -128,7 +128,7 @@
           <button type="button" class="mvg-node" disabled={!onpick} onclick={() => onpick?.(n.v.id)} aria-label={label(n.v)} aria-current={n.v.id === current}
                   onmouseenter={(ev) => enter(n, ev)} onmouseleave={leave} onfocus={(ev) => enter(n, ev)} onblur={leave}>
             <span>{label(n.v).charAt(0).toUpperCase()}</span>
-            {#if n.v.conflicts?.length || n.v.missing?.length}<i class="ti ti-alert-triangle mvg-badge"></i>{/if}
+            {#if n.v.conflicts?.length || n.v.problems?.some((p) => p.kind !== 'skipped')}<i class="ti ti-alert-triangle mvg-badge"></i>{/if}
           </button>
           {#if oncreate}
             <button type="button" class="mvg-add" aria-label={t('multi.createFrom')} title={t('multi.createFrom')} onclick={() => oncreate(n.v.id)}><i class="ti ti-plus"></i></button>

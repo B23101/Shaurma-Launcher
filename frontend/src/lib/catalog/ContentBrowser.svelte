@@ -45,6 +45,7 @@
     serverContext = null,
     servers = [],
     packs = [],
+    variants = [],
     packPicker = null,
     openProject,
     onOpenPack,
@@ -60,6 +61,7 @@
     onPickServer?: (id: string, kind: 'mods' | 'plugins') => void
     onClearServerContext?: () => void
     packs?: { id: string; name: string; mcVersion: string; loader: string; iconUrl?: string; icon?: string; color?: string }[]
+    variants?: { id: string; name: string; mcVersion: string; loader: string; iconUrl?: string; icon?: string; color?: string }[]
     packPicker?: {
       items: PackPickerItem[]
       rowById: Map<string, PackRow>
@@ -71,6 +73,8 @@
     categoryNavigation?: { source: string; projectType: string; name: string } | null
     queryNavigation?: { text: string } | null
   }>()
+
+  const allPacks = $derived([...packs, ...variants.filter((v: { id: string }) => !packs.some((p: { id: string }) => p.id === v.id))])
 
   const allContentTypes = [
     { id: 'modpack', label: t('browser.tab.modpacks'), icon: 'ti-package', color: 'var(--orange)' },
@@ -686,7 +690,7 @@
   const activePack = $derived(
     serverContext
       ? { id: serverContext.id, name: serverContext.name, mcVersion: serverContext.mcVersion, loader: serverContext.loader, isServer: true }
-      : packFilterId ? (packs.find((p: { id: string }) => p.id === packFilterId) ?? null) : null
+      : packFilterId ? (allPacks.find((p: { id: string }) => p.id === packFilterId) ?? null) : null
   )
   // Results appear only once every requested source has answered (and, with a target pack, its installed state is known):
   // partial lists that reshuffle or flip a card's button a second later read as broken.
@@ -1079,7 +1083,7 @@
   }
   $effect(() => () => cancelLiveSearch())
 
-  // Перехід між сторінками (кнопки зверху і знизу списку) замість «Показати ще» — кожна сторінка замінює попередню видачу, а не.
+  // Перехід між сторінками: нова сторінка замінює попередню.
   function goToPage(page: number) {
     if (page < 1 || page === currentPage || searchingModrinth || searchingCurseForge) return
     doSearch(page)
@@ -1138,7 +1142,7 @@
     }
     activeType = id
     if (id === 'mod' && packFilterId) {
-      const loader = (packs.find((p: { id: string; loader?: string }) => p.id === packFilterId)?.loader ?? '').toLowerCase()
+      const loader = (allPacks.find((p: { id: string; loader?: string }) => p.id === packFilterId)?.loader ?? '').toLowerCase()
       if (['', 'vanilla', 'datapack'].includes(loader)) {
         packFilterId = ''
       }
@@ -2360,6 +2364,7 @@
       {#each contentTypes as ct}
         <button type="button"
           class="cb-tab"
+          data-type={ct.id}
           class:active={viewMode === 'search' && activeType === ct.id}
           aria-pressed={viewMode === 'search' && activeType === ct.id}
           aria-label={ct.label}
@@ -3109,8 +3114,9 @@
               </div>
             {/if}
           {:else}
-            {@const allowedIds = new Set(filteredPackPickPacks.map(p => p.packId))}
-            {@const infoById = new Map(filteredPackPickPacks.map(p => [p.packId, p]))}
+            {@const compatible = packPickDialog.packs.filter(p => !p.whitelisted)}
+            {@const allowedIds = new Set(compatible.map(p => p.packId))}
+            {@const infoById = new Map(compatible.map(p => [p.packId, p]))}
             <PackPicker
               items={filteredPackPicker.items}
               rowById={filteredPackPicker.rowById}

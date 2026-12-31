@@ -129,7 +129,7 @@ func (c *Checker) SetUpdateURL(url string) {
 	}
 }
 
-// SetToken дозволяє підмінити токен (тести/діагностика).
+// SetToken дозволяє замінити токен (тести/діагностика).
 func (c *Checker) SetToken(t string) { c.token = t }
 
 // CDNBaseURL — публічний доступ до вшитого origin воркера (для суміжних систем, що ходять на той самий CDN).

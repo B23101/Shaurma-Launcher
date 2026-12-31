@@ -13,7 +13,7 @@
 
   let view = $state<MultiView | null>(null)
   const me = $derived(view?.variants.find((v) => v.id === packId) ?? null)
-  const attention = $derived(!!me?.conflicts?.length || !!me?.missing?.length
+  const attention = $derived(!!me?.conflicts?.length || !!me?.problems?.some((p) => p.kind !== 'skipped')
     || !!view?.shared.some((s) => s.conflicts > 0 && s.members.includes(packId)))
 
   async function load() {

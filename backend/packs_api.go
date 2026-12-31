@@ -11,6 +11,7 @@ import (
 	"shaurma-launcher-backend/internal/custompack"
 	"shaurma-launcher-backend/internal/imagemime"
 	"shaurma-launcher-backend/internal/model"
+	"shaurma-launcher-backend/internal/modsource"
 	"shaurma-launcher-backend/internal/packdir"
 	syncengine "shaurma-launcher-backend/internal/sync"
 	"strings"
@@ -229,7 +230,20 @@ func (a *App) ToggleMod(instanceID, fileName string, enabled bool) error {
 		return err
 	}
 	// Моди з джерела можна тимчасово вимкнути: синхронізація лишає їх вимкненими.
-	return a.modMgr.ToggleMod(a.instanceModsDir(instanceID), fileName, enabled)
+	st, dir := a.packSourceStore(instanceID), a.instanceModsDir(instanceID)
+	modSourcesMu.Lock()
+	defer modSourcesMu.Unlock()
+	if enabled {
+		if _, err := st.CancelPending(fileName); err != nil {
+			return err
+		}
+	}
+	err := a.modMgr.ToggleMod(dir, fileName, enabled)
+	if err != nil && !enabled && !os.IsNotExist(err) && a.modTargetRunning(instanceID) {
+		// Гра тримає jar відкритим: мод вимкнеться після її зупинки.
+		return st.Postpone(dir, fileName, modsource.PendingDisable)
+	}
+	return err
 }
 
 // recordSyncProgress наповнює dlTransient-канал прогресу.

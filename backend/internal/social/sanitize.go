@@ -44,7 +44,7 @@ func CleanMessage(s string, maxRunes int) string {
 	return out
 }
 
-// CleanText вирізає приховані символи, обрізає пробіли й обмежує довжину в символах (не байтах).
+// CleanText прибирає невидимі символи, обрізає пробіли й обмежує довжину в символах (не байтах).
 func CleanText(s string, maxRunes int) string {
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "")

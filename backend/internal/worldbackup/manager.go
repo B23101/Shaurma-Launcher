@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 )
 
 // Trigger — подія, яка може запустити копію.
@@ -52,9 +53,10 @@ func (t Target) Config(world string) Config {
 	return Default()
 }
 
-// Save зберігає налаштування світу; UsedDirs не втрачаються.
+// Save зберігає налаштування світу; UsedDirs і AutoTimes не втрачаються.
 func (t Target) Save(world string, c Config) error {
-	c.UsedDirs = t.Config(world).UsedDirs
+	old := t.Config(world)
+	c.UsedDirs, c.AutoTimes = old.UsedDirs, old.AutoTimes
 	return SetWorld(t.Settings, world, c)
 }
 
@@ -106,8 +108,18 @@ func (t Target) Backup(world, kind string, progress func(done, total int)) (Info
 	if err != nil {
 		return Info{}, err
 	}
+	changed := false
 	if dir != t.Legacy && !slices.Contains(c.UsedDirs, dir) {
 		c.UsedDirs = append(c.UsedDirs, dir)
+		changed = true
+	}
+	if kind == KindAuto {
+		dayAgo := info.Created.Add(-24 * time.Hour)
+		c.AutoTimes = slices.DeleteFunc(c.AutoTimes, func(at time.Time) bool { return at.Before(dayAgo) })
+		c.AutoTimes = append(c.AutoTimes, info.Created)
+		changed = true
+	}
+	if changed {
 		_ = SetWorld(t.Settings, world, c)
 	}
 	if kind == KindAuto {
@@ -136,7 +148,42 @@ func (t Target) Wants(world string, trigger Trigger) bool {
 			return false
 		}
 	}
-	return c.MaxPerDay <= 0 || CreatedToday(world, t.Dirs(world)...) < c.MaxPerDay
+	// «Раз на добу» обмежує всі автокопії, а не лише копії за таймером.
+	if c.IntervalMin >= dayMinutes && time.Since(t.LastAuto(world)) < 24*time.Hour {
+		return false
+	}
+	return c.MaxPerDay <= 0 || t.autoToday(world, c) < c.MaxPerDay
+}
+
+const dayMinutes = 24 * 60
+
+// LastAuto — час найновішої автокопії світу; нульовий, якщо її не було.
+func (t Target) LastAuto(world string) time.Time {
+	var last time.Time
+	for _, at := range t.Config(world).AutoTimes {
+		if at.After(last) {
+			last = at
+		}
+	}
+	for _, b := range t.List(world) {
+		if b.Kind == KindAuto && b.Created.After(last) {
+			last = b.Created
+		}
+	}
+	return last
+}
+
+// autoToday — скільки копій зроблено сьогодні: за файлами або за записаним часом, що більше.
+func (t Target) autoToday(world string, c Config) int {
+	now := time.Now()
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	n := 0
+	for _, at := range c.AutoTimes {
+		if !at.Before(day) {
+			n++
+		}
+	}
+	return max(n, CreatedToday(world, t.Dirs(world)...))
 }
 
 // Restore відновлює копію. asNew != "" — поруч під цією назвою; інакше замість світу, з копією

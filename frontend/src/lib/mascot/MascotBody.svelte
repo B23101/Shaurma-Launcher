@@ -3,8 +3,8 @@
   import type { TossView } from './toss'
 
   // Рухома частина талісмана: зсув, поворот, сплющування, зірочки й підпис над головою.
-  let { v, dazed = false, flip = false, name = '', children, extra = undefined }: {
-    v: TossView; dazed?: boolean; flip?: boolean; name?: string; children: Snippet; extra?: Snippet
+  let { v, dazed = false, flip = false, name = '', children }: {
+    v: TossView; dazed?: boolean; flip?: boolean; name?: string; children: Snippet
   } = $props()
 
   // Сплющування йде вздовж екрана, а не тіла: лежачий плющиться до підлоги так само, як і той, що стоїть.
@@ -17,7 +17,6 @@
 
 <div class="toss" style:transform-origin={v.origin} style:transform={bodyMove}>
   <div class="face" class:flip>{@render children()}</div>
-  {@render extra?.()}
 </div>
 {#if v.head && (dazed || name)}
   <div class="over" style:left="calc(50% + {v.head.left}px)" style:bottom="{v.head.up}px" style:transform="translate({v.head.x}px, {v.head.y}px)">

@@ -3,15 +3,14 @@ package main
 import (
 	"context"
 	"errors"
-	"log"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"shaurma-launcher-backend/internal/shaurmaid"
-	"shaurma-launcher-backend/internal/social"
 )
 
 func shaurmaOSName() string {
@@ -89,11 +88,10 @@ func (a *App) RevokeShaurmaDevice(deviceID string, notMe bool) error {
 	}
 	ctx, cancel := devCtx()
 	defer cancel()
-	kr, err := a.shaurmaManager().RevokeDevice(ctx, id, deviceID, notMe)
+	err = a.shaurmaManager().RevokeDevice(ctx, id, deviceID, notMe)
 	if err != nil {
 		return a.shaurmaUserError(err)
 	}
-	a.rotateChatKeyIf(kr)
 	a.emit("shaurma-account:devices-changed", "")
 	return nil
 }
@@ -137,11 +135,10 @@ func (a *App) ShaurmaEmergencyReset() error {
 	}
 	ctx, cancel := devCtx()
 	defer cancel()
-	kr, err := a.shaurmaManager().EmergencyReset(ctx, id)
+	err = a.shaurmaManager().EmergencyReset(ctx, id)
 	if err != nil {
 		return a.shaurmaUserError(err)
 	}
-	a.rotateChatKeyIf(kr)
 	a.emit("shaurma-account:devices-changed", "")
 	return nil
 }
@@ -157,88 +154,8 @@ func (a *App) GetShaurmaAudit(limit int) ([]shaurmaid.AuditEvent, error) {
 	if err != nil {
 		return nil, a.shaurmaUserError(err)
 	}
-	return ev, nil
-}
-
-// rotateChatKeyIf створює нову версію ключа чату, якщо сервер цього вимагає після небезпечної дії.
-func (a *App) rotateChatKeyIf(kr *shaurmaid.KeyRotation) {
-	if kr == nil || !kr.RotateKey {
-		return
-	}
-	if svc := a.socialService(); svc != nil {
-		if err := svc.RotateChatKey(kr.NextVersion); err != nil {
-			log.Printf("ротація ключа чату: %v", err)
-		}
-	}
-}
-
-// GetChatKeyStatus — стан ключів чату: ready | pending | need_recovery.
-func (a *App) GetChatKeyStatus() social.KeyStatus {
-	if svc := a.socialService(); svc != nil {
-		return svc.ChatKeyStatus()
-	}
-	return social.KeyStatus{State: social.KeysPending}
-}
-
-// ResetChatKeys — користувач погодився почати чат «з чистого аркуша» (ключ лишився на втраченому пристрої).
-func (a *App) ResetChatKeys() error {
-	svc := a.socialService()
-	if svc == nil {
-		return errors.New("соціальна система не запущена")
-	}
-	return svc.ResetChatKeys()
-}
-
-type shaurmaKeyServer struct {
-	a  *App
-	id string
-}
-
-func (a *App) chatKeyServerFor(id socialIdent) social.KeyServer {
-	if id.launcherID == "" {
-		return nil
-	}
-	return shaurmaKeyServer{a: a, id: id.launcherID}
-}
-
-func toRemote(k *shaurmaid.ChatKeys) *social.RemoteKeys {
-	out := &social.RemoteKeys{Current: k.Current}
-	for _, e := range k.Keys {
-		out.Keys = append(out.Keys, social.RemoteKey{Version: e.Version, PublicB64: e.ChatPublicKey, SecretB64: e.SecretKey, CreatedAt: e.CreatedAt})
-	}
-	return out
-}
-
-func mapKeyErr(err error) error {
-	switch {
-	case errors.Is(err, shaurmaid.ErrNoChatKey):
-		return social.ErrRemoteNoKey
-	case errors.Is(err, shaurmaid.ErrChatKeyDisabled):
-		return social.ErrRemoteDisabled
-	case errors.Is(err, shaurmaid.ErrDeviceRevoked):
-		return social.ErrDeviceRevoked
-	}
-	var cf *shaurmaid.ChatKeysConflict
-	if errors.As(err, &cf) {
-		return &social.RemoteConflict{Keys: toRemote(cf.Keys)}
-	}
-	return social.ErrRemoteUnavailable
-}
-
-func (k shaurmaKeyServer) GetKeys(ctx context.Context) (*social.RemoteKeys, error) {
-	r, err := k.a.shaurmaManager().GetChatKeys(ctx, k.id)
-	if err != nil {
-		return nil, mapKeyErr(err)
-	}
-	return toRemote(r), nil
-}
-
-func (k shaurmaKeyServer) PutKey(ctx context.Context, version int, pub, sec string) (*social.RemoteKeys, error) {
-	r, err := k.a.shaurmaManager().PutChatKey(ctx, k.id, version, pub, sec)
-	if err != nil {
-		return nil, mapKeyErr(err)
-	}
-	return toRemote(r), nil
+	// Гравцеві показуються лише події з його пристроями.
+	return slices.DeleteFunc(ev, func(e shaurmaid.AuditEvent) bool { return !strings.HasPrefix(e.Event, "device") && e.Event != "emergency_reset" }), nil
 }
 
 type limitPending struct {

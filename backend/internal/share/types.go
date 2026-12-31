@@ -160,7 +160,7 @@ func isReservedName(part string) bool {
 	return reservedNames[strings.TrimRight(base, " ")]
 }
 
-// ErrUnsafePath — шлях із маніфесту небезпечний.
+// ErrUnsafePath — шлях із маніфесту веде за межі теки.
 var ErrUnsafePath = errors.New("небезпечний шлях у передачі")
 
 // ValidateRelPath — шлях із мережі вважається ворожим.

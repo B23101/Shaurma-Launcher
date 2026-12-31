@@ -13,7 +13,7 @@ import (
 
 // notifyEventKinds — дозволені значення NotifyPayload.Event.
 var notifyEventKinds = map[string]bool{
-	"download_done": true, "install_failed": true, "action_needed": true,
+	"download_done": true, "install_failed": true, "action_needed": true, "cape_granted": true,
 	"friend_request":  true,
 	"profile_comment": true, "profile_reaction": true,
 	"share_build": true, "share_server": true, "share_mod": true,
@@ -108,7 +108,7 @@ func notifyThrottleAllow(key string, every time.Duration) bool {
 // NotifyEvent показує типізоване сповіщення про завантаження/помилку/потрібну дію.
 func (a *App) NotifyEvent(in NotifyEventIn) error {
 	switch in.Event {
-	case "download_done", "install_failed", "action_needed":
+	case "download_done", "install_failed", "action_needed", "cape_granted":
 	default:
 		return errors.New("невідомий тип сповіщення")
 	}
@@ -143,7 +143,7 @@ func (a *App) NotifyAction(action, ref, accountID string) error {
 			return errors.New("порожній запит")
 		}
 		return a.RespondFriendInvite(ref, action == "accept-friend")
-	case "share-offer", "mod-view", "invite-play", "open-pack", "open-friends":
+	case "share-offer", "mod-view", "invite-play", "open-pack", "open-friends", "open-capes":
 		a.revealMainWindow()
 		bridgeWindowOp("main", "focus")
 		setNotifyMainWindowActive(true)
@@ -160,7 +160,7 @@ func (a *App) richChatPayload(ev social.ChatEvent, nick string) (p NotifyPayload
 	last := strings.TrimSpace(lines[len(lines)-1])
 	comment := strings.TrimSpace(strings.Join(lines[:len(lines)-1], "\n"))
 	base := NotifyPayload{
-		Kind: "event", Title: nick, AccountID: ev.From, TS: ev.TS,
+		Kind: "event", Title: nick, AccountID: ev.From, TS: ev.TS, MessageID: ev.ID,
 		ID: fmt.Sprintf("chat-%d", ev.ID),
 	}
 

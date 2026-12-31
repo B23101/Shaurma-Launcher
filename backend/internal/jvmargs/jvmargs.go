@@ -30,7 +30,7 @@ var (
 
 func lower(s string) string { return strings.ToLower(s) }
 
-// BlockedForPack — рівень A: чи небезпечний цей прапорець.
+// BlockedForPack — рівень A: чи не дозволено цей прапорець у збірках.
 func BlockedForPack(arg string) bool {
 	a := lower(strings.TrimSpace(arg))
 	if a == "" {

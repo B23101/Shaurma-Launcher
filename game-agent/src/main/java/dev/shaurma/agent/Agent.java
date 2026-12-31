@@ -45,7 +45,7 @@ public final class Agent {
                 System.err.println("[shaurma-agent] вимкнено: потрібні коректні port, token і nick");
                 return;
             }
-            // 1) Хук у системних властивостях — єдиний канал для вплетеного байткоду.
+            // 1) Обробник у системних властивостях — єдиний канал для вплетеного байткоду.
             System.getProperties().put(Weaver.HOOK_KEY, Hooks.I);
             // 2) Вплітання: GLFW (на етапі завантаження) і мережа (також для вже завантажених класів JDK).
             Weaver w = new Weaver();

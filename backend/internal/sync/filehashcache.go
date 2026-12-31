@@ -35,7 +35,7 @@ type fileHashCache struct {
 	dirty  bool
 }
 
-// cacheFilePathFor будує шлях до файлу кешу в службовій теці лаунчера (НЕ в теці збірки — див. коментар вище).
+// cacheFilePathFor будує шлях до файлу кешу в службовій теці лаунчера, а не в теці збірки.
 func cacheFilePathFor(launcherDataDir, packID, installDir string) string {
 	h := sha1.Sum([]byte(filepath.Clean(installDir)))
 	suffix := hex.EncodeToString(h[:])[:10]

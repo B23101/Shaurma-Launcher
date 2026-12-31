@@ -77,6 +77,21 @@
     return false
   }
 
+  // Файли, відкриті грою чи сервером, видаляються після зупинки.
+  function deletedToast(files: string[]) {
+    const queued = running && mods.some(m => m.enabled && files.includes(m.fileName))
+    toast(t(queued ? 'mods.deleteQueued' : 'mods.deleted'), 'success')
+  }
+
+  async function undoDelete(m: ModEntry) {
+    try {
+      await App.CancelPendingMod(packId, m.fileName)
+      await loadMods()
+    } catch (e: any) {
+      toast(t('error.withMessage', { message: e }), 'error')
+    }
+  }
+
   const isServer = $derived(isServerModTarget(packId))
   const isPlugins = $derived(isPluginModTarget(packId))
   // Проксі Velocity не має версії гри, але плагіни в нього оновлюються так само.
@@ -148,7 +163,7 @@
   const groupOf = $derived(new Map(modGroups.flatMap((g) => g.mods.map((k) => [k, g] as const))))
   async function toggleGroup(files: string[], enable: boolean) {
     const touched = mods.filter((m) => files.includes(m.fileName) && m.enabled !== enable)
-    if (bulkWorking || touched.length === 0 || !guardNotRunning(touched)) return
+    if (bulkWorking || touched.length === 0) return
     bulkWorking = true
     try {
       for (const m of touched) await App.ToggleMod(packId, m.fileName, enable)
@@ -203,15 +218,16 @@
     if (bulkWorking || selected.size === 0) return
     const names = [...selected].filter(f => mods.find(x => x.fileName === f)?.sourceKind !== 'folder')
     if (names.length === 0) { toast(t('modsrc.lockedHint'), 'info'); return }
-    if (!guardNotRunning(mods.filter(m => names.includes(m.fileName)))) return
     const ok = await confirmDialog(t('mods.bulkDeleteConfirm', { n: names.length }), names.join(', '), {
       confirmLabel: t('mods.delete'), cancelLabel: t('cancel'), danger: true
     })
     if (!ok) return
     bulkWorking = true
     try {
-      for (const f of names) await App.DeleteMod(packId, f)
-      toast(t('mods.deleted'), 'success')
+      const inherited = names.filter(f => mods.find(x => x.fileName === f)?.inheritedFrom)
+      if (inherited.length) await App.SkipInheritedMods(packId, inherited)
+      for (const f of names) if (!inherited.includes(f)) await App.DeleteMod(packId, f)
+      deletedToast(names)
       clearSelection()
       await loadMods()
     } catch (e: any) {
@@ -244,12 +260,13 @@
 
   // Клік по іконці/назві мода → сторінка мода в Браузері контенту. Якщо фонова перевірка ще не знайшла проєкт — шукаємо його зараз (як «Отримати посилання»).
   let openingPage = $state('')
+  async function revealModFile(path: string) {
+    try { await App.RevealPath(path) } catch (e: any) { toast(t('error.withMessage', { message: e }), 'error') }
+  }
   async function openModPage(m: ModEntry) {
     // Мод з файла-джерела: показуємо, звідки він копіюється.
-    if (m.sourceKind === 'file' && m.sourcePath) {
-      try { await App.RevealPath(m.sourcePath) } catch (e: any) { toast(t('error.withMessage', { message: e }), 'error') }
-      return
-    }
+    if (m.sourceKind === 'file' && m.sourcePath) return revealModFile(m.sourcePath)
+    if (m.originExact && m.originPath) return revealModFile(m.originPath)
     if (!onOpenModPage || openingPage) return
     if (m.projectId && m.source && m.source !== 'unknown') {
       onOpenModPage(m.source, m.projectId)
@@ -259,6 +276,7 @@
     try {
       const ref = await App.GetModProjectRef(packId, m.fileName, mcVersion, loader)
       if (ref?.projectId && ref.source) onOpenModPage(ref.source, ref.projectId)
+      else if (m.originPath) await revealModFile(m.originPath)
       else toast(t('mods.pageNotFound'), 'info', 7000, onSearchMods ? { label: t('mods.findByName'), onClick: () => onSearchMods?.(m.name) } : undefined)
     } catch (e: any) {
       toast(t('error.withMessage', { message: e }), 'error')
@@ -268,15 +286,14 @@
   }
   function isModPageClickable(m: ModEntry): boolean {
     if (m.sourceKind === 'file') return !!m.sourcePath && !m.sourceMissing
-    return !!onOpenModPage
+    return !!onOpenModPage || !!m.originPath
   }
 
   let importing = $state(false)
 
-  // Новий jar запущений сервер не підхопить до рестарту — на сервер додавати можна завжди; у збірки гра тримає теку модів.
+  // Новий jar не займає жодного відкритого файлу, тож додавати можна й під час гри: він запрацює після перезапуску.
   async function pickAndImportFiles() {
     if (importing) return
-    if (!isServer && !guardNotRunning()) return
     try {
       const paths = await App.PickModFiles()
       if (!paths || paths.length === 0) return
@@ -287,7 +304,6 @@
   }
 
   async function importFiles(paths: string[]) {
-    if (!isServer && !guardNotRunning()) return
     importing = true
     try {
       if (!(await confirmMods(paths))) return
@@ -387,7 +403,7 @@
     bulkWorking = true
     try {
       await App.DeleteMod(packId, f.fileName)
-      toast(t('mods.deleted'), 'success')
+      deletedToast([f.fileName])
       await loadMods()
     } catch (e: any) {
       toast(t('error.withMessage', { message: e }), 'error')
@@ -410,7 +426,7 @@
     bulkWorking = true
     try {
       for (const f of toDelete) await App.DeleteMod(packId, f.fileName)
-      toast(t('mods.deleted'), 'success')
+      deletedToast(toDelete.map(m => m.fileName))
       await loadMods()
     } catch (e: any) {
       toast(t('error.withMessage', { message: e }), 'error')
@@ -842,19 +858,33 @@
     } catch (e: any) { toast(String(e?.message ?? e), 'error', 6000) }
   }
 
+  // Мод основи не видаляється, а перестає братися саме в цей варіант.
+  async function skipInherited(m: ModEntry) {
+    deleting = m.fileName
+    try {
+      await App.SkipInheritedMods(packId, [m.fileName])
+      toast(t('multi.modSkipped', { name: m.name }), 'success')
+      await loadMods()
+    } catch (e: any) {
+      toast(t('error.withMessage', { message: e }), 'error')
+    } finally {
+      deleting = ''
+    }
+  }
+
   async function deleteMod(m: ModEntry) {
+    if (m.inheritedFrom) return skipInherited(m)
     if (m.sourceKind === 'folder') { toast(t('modsrc.lockedHint'), 'info'); return }
-    if (!guardNotRunning([m])) return
     const unlink = m.sourceKind === 'file'
     const ok = await confirmDialog(unlink ? t('modsrc.detachTitle') : t('mods.deleteConfirm', { name: m.name }),
-      unlink ? t('modsrc.detachBodyFile') : m.fileName, {
+      unlink ? t(running ? 'modsrc.detachBodyLive' : 'modsrc.detachBodyFile') : m.fileName, {
       confirmLabel: unlink ? t('modsrc.detach') : t('mods.delete'), cancelLabel: t('cancel'), danger: true
     })
     if (!ok) return
     deleting = m.fileName
     try {
       await App.DeleteMod(packId, m.fileName)
-      toast(t('mods.deleted'), 'success')
+      deletedToast([m.fileName])
       await loadMods()
     } catch (e: any) {
       toast(t('error.withMessage', { message: e }), 'error')
@@ -942,7 +972,6 @@
     }
   }
 
-  // Оновити всі.
   async function runUpdateAll() {
     if (updateAllRunning) return
     if (!guardNotRunning()) return
@@ -966,7 +995,6 @@
     }
   }
 
-  // Резервні копії.
   async function openBackups() {
     backupsOpen = true
     try {
@@ -1339,7 +1367,9 @@
                     <i class="ti ti-arrow-up"></i> {m.version ? m.version + ' → ' : ''}{m.latestVersion}
                   </span>
                 {/if}
-                {#if !m.enabled}
+                {#if m.pendingAction}
+                  <span class="badge temp"><i class="ti ti-clock"></i> {t(m.pendingAction === 'remove' ? 'mods.deleteQueued' : 'mods.disableQueued')}</span>
+                {:else if !m.enabled}
                   <span class="badge off">{t('mods.off')}</span>
                 {/if}
                 {#if m.isDuplicate}
@@ -1392,9 +1422,13 @@
               <button aria-label={t('mods.changeVersion')} class="icon-btn" onclick={() => openVersion(m)} disabled={!!m.sourceKind || !!m.inheritedFrom} use:launcherTip={t(m.inheritedFrom ? 'multi.modLockedHint' : 'mods.changeVersion')}>
                 <i class="ti ti-versions"></i>
               </button>
-              <button class="icon-btn del" onclick={() => deleteMod(m)} disabled={deleting === m.fileName || m.sourceKind === 'folder'} use:launcherTip={m.sourceKind === 'file' ? t('modsrc.detach') : t('mods.delete')}>
+              {#if m.pendingAction === 'remove'}
+              <button class="icon-btn" aria-label={t('mods.deleteUndo')} onclick={() => undoDelete(m)} use:launcherTip={t('mods.deleteUndo')}><i class="ti ti-arrow-back-up"></i></button>
+              {:else}
+              <button class="icon-btn del" onclick={() => deleteMod(m)} disabled={deleting === m.fileName || m.sourceKind === 'folder'} use:launcherTip={t(m.inheritedFrom ? 'multi.modSkip' : m.sourceKind === 'file' ? 'modsrc.detach' : 'mods.delete')}>
                 {#if deleting === m.fileName}<i class="ti ti-loader spin"></i>{:else}<i class="ti ti-trash"></i>{/if}
               </button>
+              {/if}
                 <div class="row-menu-wrap">
                 <button aria-label={t('mods.moreActions')} class="icon-btn" onclick={(e: any) => toggleRowMenu(m.fileName, e)} use:launcherTip={t('mods.moreActions')}>
                   <i class="ti ti-dots-vertical"></i>
@@ -1489,7 +1523,7 @@
 </div>
 
 {#if sourcesOpen}
-  <ModSourcesDialog {packId} onclose={() => sourcesOpen = false} onchanged={() => loadMods()} />
+  <ModSourcesDialog {packId} {running} onclose={() => sourcesOpen = false} onchanged={() => loadMods()} />
 {/if}
 
 {#if graphOpen}
@@ -1501,12 +1535,11 @@
     open={true}
     size="sm"
     title={isServer ? t('servers.content.lockedTitle') : t('content.lockedWhileRunning')}
-    subtitle={t('content.lockedWhileRunningHint')}
     icon="ti-lock"
     color="var(--orange)"
     onclose={() => runningLocked = false}
   >
-    <p class="mods-empty" style="text-align:left;padding:0 4px">{isServer ? t('servers.content.lockEnabled') : t('content.lockedWhileRunningBody')}</p>
+    <p class="mods-empty" style="text-align:left;padding:0 4px">{t('mods.lockedBody')}</p>
     {#snippet footer()}
       <button class="btn btn-primary" onclick={() => runningLocked = false}>{t('content.lockedOk')}</button>
     {/snippet}

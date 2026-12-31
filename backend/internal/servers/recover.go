@@ -159,7 +159,7 @@ func (s processSnapshot) matches(rec runtimeRecord) bool {
 	return s.CreateNs == rec.CreatedNs
 }
 
-// watchAdopted стежить за «усиновленим» процесом опитуванням.
+// watchAdopted перевіряє, чи ще працює сервер, запущений до відкриття лаунчера.
 func (m *Manager) watchAdopted(serverID string, pid int, createdNs int64) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()

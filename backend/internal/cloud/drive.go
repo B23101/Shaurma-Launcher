@@ -40,6 +40,8 @@ type Drive interface {
 	Download(ctx context.Context, id string, offset, length int64) (io.ReadCloser, error)
 	// Trash переносить у кошик Диска.
 	Trash(ctx context.Context, id string) error
+	// Delete видаляє назавжди, повз кошик.
+	Delete(ctx context.Context, id string) error
 	Quota(ctx context.Context) (Quota, error)
 }
 

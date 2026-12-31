@@ -23,7 +23,7 @@ type Line struct {
 	X  string `json:"x"`
 }
 
-// envelope — вміст E2E-конверта (і команди, і відповіді, і шматка потоку).
+// envelope — вміст конверта (і команди, і відповіді, і шматка потоку).
 type envelope struct {
 	V     int    `json:"v"`
 	K     string `json:"k"`

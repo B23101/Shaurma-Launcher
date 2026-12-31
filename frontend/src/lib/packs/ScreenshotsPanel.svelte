@@ -82,7 +82,7 @@
     }
   })
 
-  // Лазі-завантаження мініатюри: запит іде лише коли картка наближається до в'юпорту (rootMargin 400px) — при сотні скріншотів не.
+  // Мініатюра завантажується, коли картка ось-ось з'явиться на екрані: сотня скріншотів не вантажиться разом.
   function lazyThumb(node: HTMLElement, entry: ScreenshotEntry) {
     let io: IntersectionObserver | null = null
     function ensure() {

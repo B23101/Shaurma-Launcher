@@ -52,7 +52,6 @@ func TestDownloadFileCancelIsPrompt(t *testing.T) {
 	}
 }
 
-// TestDownloadFileSha1Mismatch проверяет.
 func TestDownloadFileSha1Mismatch(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "hello")

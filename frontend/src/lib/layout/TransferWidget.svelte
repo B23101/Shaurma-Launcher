@@ -70,13 +70,6 @@
     open = !open
     if (open) place()
   }
-  const seen = new Set<string>()
-  $effect(() => {
-    const ids = [...ins.map(v => 'in:' + v.id), ...outs.map(o => 'out:' + o.id), ...(hiddenOffer ? ['offer:' + hiddenOffer.card.sid] : [])]
-    let added = false
-    for (const id of ids) if (!seen.has(id)) { seen.add(id); added = true }
-    if (added && !open) { open = true; queueMicrotask(place) }
-  })
   $effect(() => { if (count === 0) open = false })
   $effect(() => {
     if (!open) return
@@ -274,7 +267,6 @@
 </Portal>
 
 <style>
-  .act-journal { margin-left: auto; }
   .act-btn { display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 10px; border-radius: 12px;
     background: var(--hover); border: 1px solid var(--border); color: var(--text); cursor: pointer; font: 600 12px var(--font-ui);
     transition: border-color .15s, background .15s; flex: none; --wails-draggable: no-drag; }
@@ -290,7 +282,8 @@
   .act-pct { color: var(--orange); font-variant-numeric: tabular-nums; }
   @keyframes act-spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
 
-  .act-pop { position: fixed; width: min(420px, calc(100vw - 32px)); max-height: min(520px, calc(100vh - 120px)); padding: 10px; gap: 8px; }
+  .act-pop { position: fixed; width: min(420px, calc(100vw - 32px)); max-height: min(520px, calc(100vh - 120px)); padding: 10px; gap: 8px; overflow-x: hidden; }
+  .act-pop .act-journal { width: 36px; margin-left: auto; justify-content: center; }
   .act-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px; font: 700 13px var(--font-ui); color: var(--text); }
 
   .act-card { position: relative; flex: none; display: flex; align-items: center; gap: 6px; overflow: hidden;

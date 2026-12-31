@@ -39,7 +39,7 @@ type RemoteMandate struct {
 	Op     string `json:"op"`
 	Req    string `json:"req"`
 	Caps   string `json:"caps"`
-	CT     string `json:"ct"`
+	CT     string `json:"body"`
 	SID    string `json:"sid,omitempty"`
 	PK     string `json:"pk,omitempty"`
 	IAT    int64  `json:"iat"`
@@ -55,8 +55,8 @@ func (m RemoteMandate) SigningBytes() []byte {
 }
 
 // EnvelopeHash — хеш конверта для поля CT.
-func EnvelopeHash(ciphertext, nonce string) string {
-	h := sha256.Sum256([]byte(ciphertext + "\n" + nonce))
+func EnvelopeHash(body, format string) string {
+	h := sha256.Sum256([]byte(body + "\n" + format))
 	return base64.StdEncoding.EncodeToString(h[:])
 }
 
@@ -91,7 +91,7 @@ func VerifyIncoming(pub ed25519.PublicKey, m *RemoteMandate, selfID string, in R
 		return err
 	}
 	if m.Owner != selfID || m.Friend != in.From || m.Req != in.ReqID || m.SID != in.SID ||
-		m.CT != EnvelopeHash(in.Ciphertext, in.Nonce) {
+		m.CT != EnvelopeHash(in.Body, in.Format) {
 		return ErrMandateBinding
 	}
 	return nil

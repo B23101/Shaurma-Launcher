@@ -53,7 +53,6 @@ func WriteServersDat(path string, entries []ServerEntry) error {
 	return atomicfile.WriteFile(path, data, 0o644)
 }
 
-// EnsureOfficialServer гарантує.
 func EnsureOfficialServer(path, serverName, serverIP string) (bool, error) {
 	serverIP = strings.TrimSpace(serverIP)
 	if serverIP == "" {

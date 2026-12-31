@@ -102,7 +102,7 @@ func (s *source) httpClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// AssetURL будує адресу ассета релізу сам (§5.4): з репозиторію і тега.
+// AssetURL будує адресу ассета релізу сам: з репозиторію і тега.
 func (s *source) AssetURL(tag, name string) string {
 	repo := s.repo
 	if tag == "" {

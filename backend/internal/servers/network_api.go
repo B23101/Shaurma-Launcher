@@ -74,6 +74,9 @@ type NetworkIssue struct {
 	Title    string `json:"title"`
 	Detail   string `json:"detail,omitempty"`
 	Fixable  bool   `json:"fixable,omitempty"`
+	// Key впізнає пункт між перевірками; Ignored — власник його приховав.
+	Key     string `json:"key"`
+	Ignored bool   `json:"ignored,omitempty"`
 }
 
 func (a *API) proxyServer(id string) (*Server, error) {
@@ -878,11 +881,13 @@ func (a *API) NetworkDiagnose(proxyServerID string) ([]NetworkIssue, error) {
 	if err != nil {
 		return nil, err
 	}
+	net, saved := a.loadNetwork(proxy)
 	var out []NetworkIssue
 	add := func(level, serverID, title, detail string, fixable bool) {
-		out = append(out, NetworkIssue{Level: level, ServerID: serverID, Title: title, Detail: detail, Fixable: fixable})
+		key := serverID + "|" + title
+		out = append(out, NetworkIssue{Level: level, ServerID: serverID, Title: title, Detail: detail, Fixable: fixable,
+			Key: key, Ignored: level == "warn" && slices.Contains(net.IgnoredIssues, key)})
 	}
-	net, saved := a.loadNetwork(proxy)
 	members := net.Members()
 	if !saved || len(members) == 0 {
 		add("info", "", "У мережі ще немає серверів", "Додайте Paper/Purpur або Fabric/Forge-сервер з проксі-модом.", false)
@@ -1042,6 +1047,20 @@ func (a *API) NetworkDiagnose(proxyServerID string) ([]NetworkIssue, error) {
 		add("ok", proxy.ID, "Мережа налаштована", "Конфіг проксі, секрет і всі сервери узгоджені.", false)
 	}
 	return out, nil
+}
+
+// NetworkIgnoreIssue приховує попередження діагностики або повертає його. Помилки не приховуються.
+func (a *API) NetworkIgnoreIssue(proxyServerID, key string, ignore bool) error {
+	proxy, err := a.proxyServer(proxyServerID)
+	if err != nil {
+		return err
+	}
+	net, _ := a.loadNetwork(proxy)
+	net.IgnoredIssues = slices.DeleteFunc(net.IgnoredIssues, func(k string) bool { return k == key })
+	if ignore {
+		net.IgnoredIssues = append(net.IgnoredIssues, key)
+	}
+	return SaveNetwork(proxy.Dir, net)
 }
 
 func hasProblems(list []NetworkIssue) bool {

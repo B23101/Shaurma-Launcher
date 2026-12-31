@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"shaurma-launcher-backend/internal/fsutil"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -781,30 +782,42 @@ func (a *App) UpdateAllMods(packID, mcVersion, loader string, backup bool) model
 		}
 		res.BackedUp = true
 	}
-	var newVersions []string
-	for i, m := range toUpdate {
+	var (
+		newVersions []string
+		mu          sync.Mutex // res, newVersions і лічильник
+		wg          sync.WaitGroup
+		done        int
+	)
+	progress := func(name string) {
 		a.emitModsUpdateProgress(map[string]any{
-			"packId": packID, "phase": "update", "current": i + 1, "total": len(toUpdate), "fileName": m.FileName,
+			"packId": packID, "phase": "update", "current": done, "total": len(toUpdate), "fileName": name,
 		})
-		if _, err := os.Stat(filepath.Join(a.instanceModsDir(packID), m.FileName)); os.IsNotExist(err) {
-			continue // другу копію цього ж мода щойно замінила перша
-		}
-		cur := i + 1
-		versionID, err := a.installModUpdate(packID, m, func(done, size int64) {
-			a.emitModsUpdateProgress(map[string]any{
-				"packId": packID, "phase": "update", "current": cur, "total": len(toUpdate), "fileName": m.FileName,
-				"bytes": done, "size": size,
-			})
-		})
-		if err != nil {
-			res.Failed = append(res.Failed, fmt.Sprintf("%s: %v", m.Name, err))
-		} else {
-			res.Updated = append(res.Updated, m.Name)
-			if versionID != "" {
-				newVersions = append(newVersions, versionID)
-			}
-		}
 	}
+	progress("")
+	sem := make(chan struct{}, modUpdateWorkers)
+	for _, m := range toUpdate {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			defer crashguard.Recover("UpdateAllMods")
+			versionID, err := a.installModUpdate(packID, m, nil)
+			mu.Lock()
+			defer mu.Unlock()
+			done++
+			progress(m.FileName)
+			switch {
+			case errors.Is(err, errModReplaced):
+			case err != nil:
+				res.Failed = append(res.Failed, fmt.Sprintf("%s: %v", m.Name, err))
+			default:
+				res.Updated = append(res.Updated, m.Name)
+				if versionID != "" {
+					newVersions = append(newVersions, versionID)
+				}
+			}
+		})
+	}
+	wg.Wait()
 	if err := a.installUpdateDeps(packID, mcVersion, loader, newVersions); err != nil {
 		res.Failed = append(res.Failed, fmt.Sprintf("потрібні бібліотеки: %v", err))
 	}
@@ -815,6 +828,14 @@ func (a *App) UpdateAllMods(packID, mcVersion, loader string, backup bool) model
 	a.invalidateModUpdateCache(packID, updatedFiles...)
 	return res
 }
+
+// modUpdateWorkers — скільки модів завантажується одночасно.
+const modUpdateWorkers = 4
+
+// modSwapMu — файли в теці модів замінюються по одному, завантажуються паралельно.
+var modSwapMu sync.Mutex
+
+var errModReplaced = errors.New("іншу копію цього мода вже оновлено")
 
 // installModUpdate замінює мод на нову версію. Старий файл лишається на місці, доки новий не завантажено й не перевірено.
 // Повертає ID версії Modrinth (якщо звідти). progress (може бути nil) отримує завантажені байти й розмір файлу.
@@ -852,6 +873,12 @@ func (a *App) installModUpdate(packID string, m model.ModEntry, progress func(do
 	}
 	if strings.HasSuffix(m.FileName, ".disabled") {
 		newName += ".disabled"
+	}
+	modSwapMu.Lock()
+	defer modSwapMu.Unlock()
+	if _, err := os.Stat(filepath.Join(modsDir, m.FileName)); os.IsNotExist(err) {
+		os.Remove(tmp)
+		return "", errModReplaced
 	}
 	if err := swapContentFile(modsDir, tmp, m.FileName, newName); err != nil {
 		return "", err

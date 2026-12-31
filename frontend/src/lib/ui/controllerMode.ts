@@ -1,7 +1,6 @@
 import { Window } from '../wails'
 import { pad, saveBigPicturePref } from './controllerState.svelte'
 import { setUIZoomBoost } from './zoom'
-import { playPadSound } from './controllerSound'
 
 // Режим для контролера («Big Picture»): повноекранне вікно, крупніший інтерфейс, верхня навігація й полиця збірок.
 const BOOST = 1.2
@@ -15,7 +14,6 @@ export async function applyBigPicture(on: boolean, persist = true, animate = tru
   const fx = animate && !reduced()
   if (fx) {
     pad.transition = on ? 'enter' : 'exit'
-    playPadSound('mode')
     await sleep(380)
   }
   pad.bigPicture = on

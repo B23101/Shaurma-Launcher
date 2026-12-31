@@ -71,7 +71,6 @@
   // Голови гравців і гравець, якого зараз несуть мишею.
   let heads = $state.raw<Record<string, HTMLImageElement>>({})
   let carried = $state.raw<{ i: number; x: number; z: number } | null>(null)
-  // Зміна біома.
   let biomes = $state.raw<WorldBiome[]>([])
   let biomeFor = $state.raw<{ u: EditUnit; items: Cell[] } | null>(null)
   let biomePick = $state('')

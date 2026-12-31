@@ -31,7 +31,7 @@ func (b *Bridge) Invoke(method string, argsJSON string) (string, error) {
 	return res, nil
 }
 
-// swap підміняє активний модуль.
+// swap заміняє активний модуль.
 func (b *Bridge) swap(mod *dllModule) {
 	b.mu.Lock()
 	b.mod = mod

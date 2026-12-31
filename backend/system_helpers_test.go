@@ -2,7 +2,7 @@ package main
 
 import "testing"
 
-// TestAutoGameRAM перевіряє авто-підбір RAM під фізичну пам'ять (docs/dev/OPTIMIZATION_PLAN.md §1.1).
+// TestAutoGameRAM перевіряє авто-підбір RAM під фізичну пам'ять.
 func TestAutoGameRAM(t *testing.T) {
 	tests := []struct {
 		name     string

@@ -139,3 +139,32 @@ func TestInspectAndNames(t *testing.T) {
 		t.Errorf("segment %q", SafeSegment(`a<b>:c. `))
 	}
 }
+
+// «Раз на добу» й денний ліміт діють на всі автокопії, навіть коли файл копії вже прибрано з ПК.
+func TestDailyLimitSurvivesRemovedCopy(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "W", "level.dat"), "x")
+	target := Target{Root: root, Settings: root, Owner: "o", Base: t.TempDir()}
+	for _, c := range []Config{
+		{Enabled: true, OnExit: true, OnStart: true, IntervalMin: 1440},
+		{Enabled: true, OnExit: true, OnStart: true, MaxPerDay: 1},
+	} {
+		if err := SetWorld(root, "W", c); err != nil {
+			t.Fatal(err)
+		}
+		info, err := target.Backup("W", KindAuto, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := target.Delete("W", info.ID); err != nil {
+			t.Fatal(err)
+		}
+		// Збереження з вікна налаштувань не стирає записаний час копій.
+		if err := target.Save("W", c); err != nil {
+			t.Fatal(err)
+		}
+		if target.Wants("W", TriggerExit) || target.Wants("W", TriggerStart) {
+			t.Fatalf("зайва автокопія: %+v", c)
+		}
+	}
+}

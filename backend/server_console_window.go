@@ -76,7 +76,6 @@ func (a *App) ToggleServerConsoleWindow(serverID string) {
 	}
 }
 
-// IsServerConsoleWindowOpen повертає.
 func (a *App) IsServerConsoleWindowOpen(serverID string) bool {
 	if serverID == "" {
 		return false

@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// TestParseModsTomlRealWorld перевіряє.
 func TestParseModsTomlRealWorld(t *testing.T) {
 	cases := []struct {
 		name        string

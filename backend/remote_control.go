@@ -85,14 +85,14 @@ func (a *App) remote() *remoteRT {
 		rt.host = remotehost.NewHost(remotehost.HostDeps{
 			Self:    func() string { return svc().RemoteSelf() },
 			VPSKey:  rt.vpsKey,
-			Crypto:  remoteCryptoAdapter{svc},
+			Texts:   remoteText{},
 			Net:     remoteNetAdapter{svc},
 			Servers: remoteServersAdapter{a},
 			Friends: remoteFriendsAdapter{svc},
 			Store:   rt.store,
 			Emit:    emit,
 		})
-		rt.client = remotehost.NewClient(remoteCryptoAdapter{svc}, remoteNetAdapter{svc}, emit)
+		rt.client = remotehost.NewClient(remoteText{}, remoteNetAdapter{svc}, emit)
 		rt.client.Now = time.Now
 		a.remoteRT = rt
 		go func() {
@@ -121,33 +121,22 @@ func loadOrCreateHostKey(path string) (ed25519.PrivateKey, string) {
 	return k, base64.StdEncoding.EncodeToString(k.Public().(ed25519.PublicKey))
 }
 
-type remoteCryptoAdapter struct{ svc func() *social.Service }
+// remoteText готує й читає команди керування сервером друга.
+type remoteText struct{}
 
-func (c remoteCryptoAdapter) EncryptFor(id, text string) (string, string, error) {
-	cc := c.svc().RemoteCrypto()
-	if cc == nil {
-		return "", "", errRemoteOff
-	}
-	return cc.EncryptFor(id, text)
-}
-func (c remoteCryptoAdapter) DecryptFrom(id, ct, n string) (string, error) {
-	cc := c.svc().RemoteCrypto()
-	if cc == nil {
-		return "", errRemoteOff
-	}
-	return cc.DecryptFrom(id, ct, n)
-}
+func (remoteText) PackText(id, text string) (string, string, error) { return social.PackText(id, text) }
+func (remoteText) ReadText(body, format string) (string, error)     { return social.ReadText(body, format) }
 
 type remoteNetAdapter struct{ svc func() *social.Service }
 
-func (n remoteNetAdapter) SendCmd(reqID, owner, srv, op, sid, ct, nonce string) error {
-	return n.svc().SendRemoteCmd(reqID, owner, srv, op, sid, ct, nonce)
+func (n remoteNetAdapter) SendCmd(reqID, owner, srv, op, sid, body, format string) error {
+	return n.svc().SendRemoteCmd(reqID, owner, srv, op, sid, body, format)
 }
-func (n remoteNetAdapter) SendReply(reqID, to, ct, nonce string) error {
-	return n.svc().SendRemoteReply(reqID, to, ct, nonce)
+func (n remoteNetAdapter) SendReply(reqID, to, body, format string) error {
+	return n.svc().SendRemoteReply(reqID, to, body, format)
 }
-func (n remoteNetAdapter) SendStream(sid, to, ct, nonce string) error {
-	return n.svc().SendRemoteStream(sid, to, ct, nonce)
+func (n remoteNetAdapter) SendStream(sid, to, body, format string) error {
+	return n.svc().SendRemoteStream(sid, to, body, format)
 }
 func (n remoteNetAdapter) SendP2POpen(reqID, owner, srv, eph string) error {
 	return n.svc().SendRemoteP2POpen(reqID, owner, srv, eph)

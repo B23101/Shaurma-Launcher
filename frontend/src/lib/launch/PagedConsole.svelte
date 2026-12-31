@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ConsoleBanner from './ConsoleBanner.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import type { ConsolePage, ConsolePageLoader } from './consolePage'
   import { t } from '../i18n.svelte'
@@ -117,9 +118,9 @@
     {#if page.total === 0}<div class="hint">{search ? t('console.noResults', { q: search }) : t('console.hint')}</div>{/if}
     <div style="height:{positions[page.offset] ?? 0}px"></div>
     {#each page.lines as line, i (`${page.offset + i}:${line.id}`)}
-      <div data-row={page.offset + i} class="paged-line" class:wrap style="font-family:{lineFont(line.level)};min-height:{row}px;height:{wrap ? 'auto' : row + 'px'};color:{lineColor(line.level)}">
+      <div data-row={page.offset + i} class="paged-line" class:wrap style="font-family:{lineFont(line.level)};min-height:{row}px;height:{wrap && line.level !== 'banner' ? 'auto' : row + 'px'};color:{lineColor(line.level)}">
         {#if line.level !== 'banner'}<span class="time">{line.time}</span><span class="level">{line.level.toUpperCase()}</span>{/if}
-        <span class="message">{#each parts(line.text) as part}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
+        {#if line.level === 'banner'}<ConsoleBanner text={line.text} />{:else}<span class="message">{#each parts(line.text) as part}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>{/if}
       </div>
     {/each}
     <div style="height:{Math.max(0, positions[page.total] - (positions[page.offset + page.lines.length] ?? 0))}px"></div>

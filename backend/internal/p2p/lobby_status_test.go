@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"shaurma-launcher-backend/internal/outage"
 )
 
 func lobbyServer(t *testing.T, status int, body string) *LobbyClient {
@@ -47,7 +49,7 @@ func TestClaimUpstreamErrorHidesServerInternals(t *testing.T) {
 	if err == nil {
 		t.Fatal("очікували помилку")
 	}
-	if msg := err.Error(); strings.Contains(msg, "Headscale") || strings.Contains(msg, "401") || !strings.Contains(msg, "у вас усе гаразд") {
+	if msg := err.Error(); strings.Contains(msg, "Headscale") || strings.Contains(msg, "401") || !strings.Contains(msg, outage.Down.Text()) {
 		t.Errorf("гравець має бачити лише, що збій на сервері: %q", msg)
 	}
 }

@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { tip as launcherTip } from '../friends/tooltip'
-
   import GroupAvatar from '../groups/GroupAvatar.svelte'
   import { onMount, tick } from 'svelte'
   import { App, on } from '../wails'
@@ -27,6 +25,7 @@
     download_done:  { color: '#22c55e', icon: 'ti-circle-check-filled',   on: '#04230f' },
     install_failed: { color: '#ef4444', icon: 'ti-alert-octagon',  on: '#ffffff' },
     action_needed:  { color: '#f97316', icon: 'ti-hand-stop',             on: '#2a1000' },
+    cape_granted:   { color: '#f59e0b', icon: 'ti-shirt',                 on: '#2a1a00' },
     share_build:    { color: '#a855f7', icon: 'ti-package',               on: '#ffffff' },
     share_server:   { color: '#3b82f6', icon: 'ti-server-2',              on: '#ffffff' },
     share_mod:      { color: '#ec4899', icon: 'ti-puzzle',         on: '#ffffff' },
@@ -67,6 +66,11 @@
     doneOk: boolean
     err: string
     copied: boolean
+    /** Повідомлення, на яке можна відповісти з картки; 0 — не можна. */
+    messageId: number
+    compose: '' | 'reply' | 'react'
+    draft: string
+    reaction: string
   }
 
   let cards = $state<Card[]>([])
@@ -143,7 +147,7 @@
     if (p.kind === 'info') return 'info'
     return 'chat'
   }
-  const ACTIONABLE = new Set(['friend_request', 'share_build', 'share_server', 'share_mod', 'invite_temp', 'invite_perm', 'install_failed', 'action_needed', 'download_done'])
+  const ACTIONABLE = new Set(['friend_request', 'share_build', 'share_server', 'share_mod', 'invite_temp', 'invite_perm', 'install_failed', 'action_needed', 'download_done', 'cape_granted'])
 
   function add(p: SocialNotifyPayload | null | undefined) {
     if (!p) return
@@ -167,10 +171,12 @@
       accountId: p.accountId || '', ts: p.ts || Date.now(),
       leaving: false, left: total, started: 0, total,
       busy: '', done: '', doneOk: true, err: '', copied: false,
+      messageId: Number(p.messageId) || 0, compose: '', draft: '', reaction: '',
     }
     cards = [...cards, fresh]
     const active = cards.filter(c => !c.leaving)
-    for (let i = 0; i < active.length - MAX; i++) dismiss(active[i].key)
+    // Картка, на якій пишуть відповідь, лишається.
+    for (const c of active.slice(0, Math.max(0, active.length - MAX))) if (!writing(c)) dismiss(c.key)
 
     if (FRIEND_EVENTS.has(ev) && fresh.kind !== 'info') wantHead(title)
     const live = cards[cards.length - 1]
@@ -180,20 +186,24 @@
     void sync()
   }
 
+  // Поки гравець пише відповідь, картка не зникає.
+  const writing = (c: Card) => c.compose === 'reply'
+  function hold(c: Card) {
+    if (!c.timer) return
+    window.clearTimeout(c.timer)
+    c.timer = undefined
+    c.left = Math.max(900, c.left - (Date.now() - c.started))
+  }
+
   function arm(c: Card) {
-    if (c.timer || c.leaving || hovering) return
+    if (c.timer || c.leaving || c.done || hovering || writing(c)) return
     c.started = Date.now()
     c.timer = window.setTimeout(() => dismiss(c.key), c.left)
   }
   function armAll() { for (const c of cards) arm(c) }
   function pauseAll() {
     hovering = true
-    for (const c of cards) {
-      if (!c.timer) continue
-      window.clearTimeout(c.timer)
-      c.timer = undefined
-      c.left = Math.max(900, c.left - (Date.now() - c.started))
-    }
+    for (const c of cards) if (!c.done) hold(c)
   }
   function resumeAll() { hovering = false; armAll() }
 
@@ -216,6 +226,82 @@
     lastW = w
     lastH = h
     App.SetNotifyPopupSize(w, h).catch(() => {})
+  }
+
+  const EMOJI = ['❤️', '👍', '😂', '🔥', '😮', '😢', '👎', '🎉']
+  const canAnswer = (c: Card) => c.messageId > 0 && !!c.accountId && !c.done
+
+  function setCompose(c: Card, mode: Card['compose']) {
+    c.compose = mode
+    c.err = ''
+    hold(c)
+    // На вибір реакції є щонайменше 15 секунд, навіть якщо курсор відвели.
+    if (mode === 'react') c.left = Math.max(c.left, 15000)
+    if (mode === '') c.left = Math.max(c.left, 2500)
+    if (mode === 'reply') App.FocusNotifyPopup().catch(() => {})
+    arm(c)
+    void sync()
+  }
+
+  // Поле відповіді бере фокус одразу, щойно вікно отримало клавіатуру.
+  function takeFocus(node: HTMLInputElement) {
+    node.focus()
+    const again = () => node.focus()
+    window.addEventListener('focus', again)
+    const timer = window.setTimeout(again, 120)
+    return { destroy() { window.removeEventListener('focus', again); window.clearTimeout(timer) } }
+  }
+  // Порожня відповідь, від якої відійшли, не тримає картку на екрані.
+  function onWindowBlur() {
+    for (const c of cards) if (writing(c) && !c.draft.trim() && !c.busy) setCompose(c, '')
+  }
+
+  async function answer(c: Card, id: string, send: () => Promise<unknown>, after: () => void) {
+    if (c.busy) return
+    c.busy = id
+    c.err = ''
+    try { await send(); after() }
+    catch (e: any) { c.err = failText(e) }
+    finally { c.busy = ''; void sync() }
+  }
+  // Чат відповідає одразу, а доставка йде у фоні: чекаємо на її підсумок.
+  async function sendChat(peer: string, text: string, to: number) {
+    const id = await App.SendChatMessageReply(peer, text, to)
+    for (let i = 0; i < 40; i++) {
+      const st = await App.GetChatSendState(id)
+      if (st?.status === 'acked') return
+      if (st?.status === 'failed') throw new Error('social:' + (st.code || 'unknown'))
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    throw new Error(t('social.notify.a.failed'))
+  }
+  function failText(e: any): string {
+    const text = clean(typeof e === 'string' ? e : e?.message)
+    const code = /social:(\w+)/.exec(text)?.[1]
+    if (!code) return text || t('social.notify.a.failed')
+    const known = t(`social.err.${code}`)
+    return known === `social.err.${code}` ? t('social.notify.a.failed') : known
+  }
+
+  const reply = (c: Card) => {
+    const text = c.draft.trim()
+    if (!text) return
+    void answer(c, 'reply', () => c.kind === 'group'
+      ? App.GroupRequest('send', { groupId: c.accountId, body: text, replyToId: c.messageId, clientMessageId: crypto.randomUUID() })
+      : sendChat(c.accountId, text, c.messageId), () => {
+      if (c.kind !== 'group') App.MarkChatRead(c.accountId, c.messageId).catch(() => {})
+      c.compose = ''
+      finish(c, t('social.notify.a.sent'), true)
+    })
+  }
+  const react = (c: Card, emoji: string) => {
+    const next = c.reaction === emoji ? '' : emoji
+    void answer(c, 'react', () => c.kind === 'group'
+      ? App.GroupRequest('react', { groupId: c.accountId, messageId: c.messageId, emoji: next })
+      : App.ReactChatMessage(c.accountId, c.messageId, next), () => {
+      c.reaction = next
+      setCompose(c, '')
+    })
   }
 
   interface Act { id: string; label: string; icon: string; primary?: boolean; keep?: boolean; run: () => Promise<void> }
@@ -253,6 +339,8 @@
           ...(c.packId ? [{ id: 'open', label: t('social.notify.a.open'), icon: 'ti-external-link', primary: true, run: nav('open-pack', c.packId, '') } as Act] : []),
           { id: 'copy', label: c.copied ? t('social.notify.a.copied') : t('social.notify.a.copy'), icon: c.copied ? 'ti-check' : 'ti-copy', keep: true, run: copy(c.ref || c.body) },
         ]
+      case 'cape_granted':
+        return [{ id: 'look', label: t('social.notify.a.look'), icon: 'ti-eye', primary: true, run: nav('open-capes') }]
       case 'action_needed':
         return [{ id: 'fix', label: t('social.notify.a.fix'), icon: 'ti-hand-click', primary: true, run: nav('open-pack', c.packId, '') }]
     }
@@ -267,7 +355,7 @@
       await a.run()
       if (!a.keep) dismiss(c.key)
     } catch (e: any) {
-      c.err = clean(typeof e === 'string' ? e : e?.message) || t('social.notify.a.failed')
+      c.err = failText(e)
       void sync()
     } finally { c.busy = '' }
   }
@@ -282,12 +370,13 @@
   }
 
   function open(c: Card) {
+    if (writing(c)) return
     switch (c.ev) {
       case 'info': dismiss(c.key); return
       case 'chat': case 'group':
-        App.OpenChatFromNotification(c.accountId).catch(() => {}); dismiss(c.key); return
+        lastH = -1; App.OpenChatFromNotification(c.accountId).catch(() => {}); dismiss(c.key); return
       case 'friend_request':
-        App.OpenChatFromNotification('').catch(() => {}); dismiss(c.key); return
+        lastH = -1; App.OpenChatFromNotification('').catch(() => {}); dismiss(c.key); return
     }
     const first = actionsOf(c).find(a => a.primary)
     if (first) void runAct(c, first)
@@ -331,6 +420,8 @@
   })
 </script>
 
+<svelte:window onblur={onWindowBlur} />
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="np"
@@ -342,13 +433,14 @@
   {#each cards as c (c.key)}
     {@const k = kd(c)}
     {@const thumb = thumbOf(c)}
+    {@const face = !thumb && c.kind !== 'group' && FRIEND_EVENTS.has(c.ev) ? heads[c.title] : ''}
     {@const acts = c.done ? [] : actionsOf(c)}
     {@const mono = monoOf(c)}
     {@const quote = quoteOf(c)}
     <div
-      class="np-card ev-{c.ev}"
+      class="np-card"
       class:leaving={c.leaving}
-      class:done={!!c.done}
+      class:held={writing(c)}
       style="--c:{colorOf(c)}; --on:{k.on}; --ttl:{c.total}ms"
       role="button"
       tabindex="0"
@@ -356,69 +448,75 @@
       onclick={() => open(c)}
       onkeydown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(c) } }}
     >
-      <div class="np-row">
-        <span class="np-tile" class:glyph={!thumb && !(c.kind === 'group') && !(heads[c.title] && (c.ev === 'chat' || c.ev === 'friend_request'))}>
-          {#if c.kind === 'group'}
-            <GroupAvatar title={c.title} icon={c.groupIcon} color={c.groupColor} size={44} />
-          {:else if thumb}
-            <img class="np-img" src={thumb} alt="" loading="lazy" />
-          {:else if heads[c.title] && (c.ev === 'chat' || c.ev === 'friend_request')}
-            <img class="np-img np-head" src={heads[c.title]} alt="" />
-          {:else if c.ev === 'info'}
-            <img class="np-app" src={appIcon} alt="" />
-          {:else}
-            <i class="ti {c.iconName || k.icon} np-glyph"></i>
-          {/if}
-          <span class="np-badge"><i class="ti {k.icon}"></i></span>
-        </span>
+      <span class="np-face">
+        {#if c.kind === 'group'}
+          <GroupAvatar title={c.title} icon={c.groupIcon} color={c.groupColor} size={40} />
+        {:else if thumb}
+          <img src={thumb} alt="" loading="lazy" />
+        {:else if face}
+          <img class="px" src={face} alt="" />
+        {:else if c.ev === 'info'}
+          <img class="app" src={appIcon} alt="" />
+        {:else if c.ev === 'chat' || c.ev === 'friend_request'}
+          <b>{c.title.charAt(0).toUpperCase()}</b>
+        {:else}
+          <i class="ti {c.iconName || k.icon}"></i>
+        {/if}
+      </span>
 
-        <div class="np-text">
-          <div class="np-kicker"><span>{kindLabel(c)}</span></div>
-          <div class="np-title">
-            {#if FRIEND_EVENTS.has(c.ev) && c.ev !== 'chat' && c.ev !== 'friend_request' && heads[c.title]}<img class="np-mini" src={heads[c.title]} alt="" />{/if}<span class="np-name">{c.title}</span>
-          </div>
-          {#if c.done}
-            <div class="np-line np-doneline" class:bad={!c.doneOk}><i class="ti {c.doneOk ? 'ti-circle-check-filled' : 'ti-circle-x'}"></i> {c.done}</div>
-          {:else}
-            {#if lineOf(c)}<div class="np-line" class:err={c.ev === 'install_failed'}>{lineOf(c)}</div>{/if}
-            {#if c.sub}<div class="np-sub">{c.sub}</div>{/if}
-            {#if quote}<div class="np-quote">“{quote}”</div>{/if}
-            {#if mono}<div class="np-mono">{mono}</div>{/if}
-            {#if c.chips.length}
-              <div class="np-chips">{#each c.chips as ch}<span class="np-chip">{ch}</span>{/each}</div>
-            {/if}
-            {#if c.err}<div class="np-err"><i class="ti ti-alert-circle"></i> {c.err}</div>{/if}
-          {/if}
+      <div class="np-main">
+        <div class="np-head">
+          <span class="np-name">{c.title}</span>
+          <span class="np-kind"><i class="ti {k.icon}"></i>{kindLabel(c)}</span>
+          <button class="np-x" aria-label={t('social.notify.dismiss')} onclick={(e) => { e.stopPropagation(); dismiss(c.key) }}><i class="ti ti-x"></i></button>
         </div>
 
-        <button
-          class="np-x"
-          aria-label={t('social.notify.dismiss')}
-          use:launcherTip={t('social.notify.dismiss')}
-          onclick={(e) => { e.stopPropagation(); dismiss(c.key) }}
-        >
-          <i class="ti ti-x"></i>
-        </button>
+        {#if c.done}
+          <div class="np-done" class:bad={!c.doneOk}><i class="ti {c.doneOk ? 'ti-circle-check-filled' : 'ti-circle-x'}"></i> {c.done}</div>
+        {:else}
+          {#if lineOf(c)}<div class="np-line">{lineOf(c)}</div>{/if}
+          {#if c.sub}<div class="np-sub">{c.sub}</div>{/if}
+          {#if quote}<div class="np-line">{quote}</div>{/if}
+          {#if mono}<div class="np-mono">{mono}</div>{/if}
+          {#if c.chips.length}<div class="np-chips">{#each c.chips as ch}<span>{ch}</span>{/each}</div>{/if}
+
+          {#if c.compose === 'reply'}
+            <form class="np-reply" onsubmit={(e) => { e.preventDefault(); reply(c) }}>
+              <input use:takeFocus bind:value={c.draft} maxlength="2000" autocomplete="off" disabled={c.busy === 'reply'}
+                     placeholder={t('social.notify.a.replyTo')} aria-label={t('social.notify.a.replyTo')}
+                     onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Escape') setCompose(c, '') }} />
+              <button type="submit" class="np-send" disabled={!c.draft.trim() || !!c.busy} aria-label={t('social.notify.a.send')}>
+                <i class="ti {c.busy === 'reply' ? 'ti-loader-2 np-spin' : 'ti-send-2'}"></i>
+              </button>
+            </form>
+          {:else if c.compose === 'react'}
+            <div class="np-emoji">
+              {#each EMOJI as e}
+                <button class:on={c.reaction === e} disabled={!!c.busy} aria-label={e} onclick={(ev) => { ev.stopPropagation(); react(c, e) }}>{e}</button>
+              {/each}
+            </div>
+          {:else if acts.length || canAnswer(c)}
+            <div class="np-acts">
+              {#each acts as a (a.id)}
+                <button class="np-btn" class:pri={a.primary} disabled={!!c.busy} onclick={(e) => { e.stopPropagation(); void runAct(c, a) }}>
+                  <i class="ti {c.busy === a.id ? 'ti-loader-2 np-spin' : a.icon}"></i>{a.label}
+                </button>
+              {/each}
+              {#if canAnswer(c)}
+                <button class="np-btn" disabled={!!c.busy} onclick={(e) => { e.stopPropagation(); setCompose(c, 'reply') }}>
+                  <i class="ti ti-arrow-back-up"></i>{t('social.notify.a.reply')}
+                </button>
+                <button class="np-btn icon" class:reacted={!!c.reaction} disabled={!!c.busy} aria-label={t('social.notify.a.react')}
+                        onclick={(e) => { e.stopPropagation(); setCompose(c, 'react') }}>
+                  {#if c.reaction}{c.reaction}{:else}<i class="ti ti-mood-plus"></i>{/if}
+                </button>
+              {/if}
+            </div>
+          {/if}
+          {#if c.err}<div class="np-err">{c.err}</div>{/if}
+        {/if}
       </div>
-
-      {#if acts.length}
-        <div class="np-acts">
-          {#each acts as a (a.id)}
-            <button
-              class="np-btn"
-              class:pri={a.primary}
-              class:ok={a.id === 'copy' && c.copied}
-              disabled={!!c.busy}
-              onclick={(e) => { e.stopPropagation(); void runAct(c, a) }}
-            >
-              {#if c.busy === a.id}<i class="ti ti-loader-2 np-spin"></i>{:else}<i class="ti {a.icon}"></i>{/if}
-              {a.label}
-            </button>
-          {/each}
-        </div>
-      {/if}
-
-      {#if !c.done}<span class="np-bar"></span>{/if}
+      {#if !c.done && !writing(c)}<span class="np-bar"></span>{/if}
     </div>
   {/each}
 </div>
@@ -427,151 +525,69 @@
   :global(html), :global(body) { background: transparent !important; margin: 0; }
   :global(#app) { background: transparent !important; height: auto !important; display: block !important; }
 
-  .np {
-    box-sizing: border-box; width: 360px;
-    display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px;
-    background: transparent; overflow: hidden;
-  }
+  .np { box-sizing: border-box; width: 360px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; background: transparent; overflow: hidden; }
 
   .np-card {
-    --c: #fb923c; --on: #2a1200;
-    position: relative; display: flex; flex-direction: column; gap: 9px;
-    padding: 11px 36px 12px 11px; border-radius: 14px; overflow: hidden;
-    cursor: pointer; contain: layout paint;
-    background:
-      linear-gradient(100deg, color-mix(in srgb, var(--c) 20%, transparent) 0%, transparent 62%),
-      color-mix(in srgb, var(--c) 6%, var(--bg-card));
-    border: 1px solid color-mix(in srgb, var(--c) 42%, var(--border-hi));
-    box-shadow: 0 8px 20px rgba(0, 0, 0, .38);
-    animation: np-in .5s cubic-bezier(.2, 1.15, .3, 1) both;
-    transition: opacity .24s ease, transform .24s ease, border-color .15s;
+    position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px;
+    padding: 12px; border-radius: 14px; overflow: hidden; cursor: pointer; contain: layout paint;
+    background: var(--bg-card); border: 1px solid var(--border-hi);
+    box-shadow: 0 6px 12px rgba(0, 0, 0, .3);
+    animation: np-in .26s cubic-bezier(.2, .8, .3, 1) both;
+    transition: opacity .2s ease, transform .2s ease, border-color .15s;
   }
-  .np-card::before {
-    content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c);
-  }
-  .np-card:hover { border-color: color-mix(in srgb, var(--c) 75%, var(--border-hi)); }
-  .np-card.leaving { opacity: 0; transform: translateX(34px); pointer-events: none; }
+  .np-card:hover, .np-card.held { border-color: color-mix(in srgb, var(--c) 55%, var(--border-hi)); }
+  .np-card.held { cursor: default; }
+  .np-card.leaving { opacity: 0; transform: translateX(24px); pointer-events: none; }
   .np-card:focus-visible { outline: 2px solid var(--c); outline-offset: -2px; }
-  @keyframes np-in {
-    0% { opacity: 0; transform: translateX(56px) scale(.96); }
-    35% { opacity: 1; }
-    100% { opacity: 1; transform: none; }
-  }
+  @keyframes np-in { from { opacity: 0; transform: translateX(24px); } }
 
-  .np-row { display: flex; align-items: flex-start; gap: 12px; padding-left: 4px; }
+  .np-face { width: 40px; height: 40px; display: grid; place-items: center; overflow: hidden; border-radius: 11px; font-size: 20px; color: var(--c); background: color-mix(in srgb, var(--c) 16%, var(--bg-input)); }
+  .np-face img { width: 100%; height: 100%; object-fit: cover; }
+  .np-face .px { image-rendering: pixelated; }
+  .np-face .app { width: 28px; height: 28px; object-fit: contain; }
+  .np-face b { font: 800 17px/1 var(--font-ui); }
 
-  .np-tile {
-    position: relative; flex: 0 0 auto; width: 46px; height: 46px; border-radius: 13px;
-    background: var(--bg-input); display: grid; place-items: center;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, .32);
-    animation: np-pop .55s cubic-bezier(.34, 1.56, .64, 1) backwards .12s;
-  }
-  .np-tile.glyph {
-    background: linear-gradient(145deg, color-mix(in srgb, var(--c) 88%, #fff), color-mix(in srgb, var(--c) 62%, #000));
-  }
-  .np-tile .np-img { width: 100%; height: 100%; border-radius: 13px; object-fit: cover; }
-  .np-tile .np-head { image-rendering: pixelated; }
-  .np-tile .np-app { width: 30px; height: 30px; object-fit: contain; }
-  .np-glyph { font-size: 25px; color: var(--on); }
-  .np-badge {
-    position: absolute; right: -6px; bottom: -6px; width: 20px; height: 20px; border-radius: 50%;
-    display: grid; place-items: center; font-size: 11px; color: var(--on);
-    background: var(--c); border: 2px solid var(--bg-card);
-  }
-  .np-tile.glyph .np-badge { display: none; }
-  @keyframes np-pop { from { transform: scale(.4) rotate(-8deg); opacity: 0 } }
+  .np-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .np-head { display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; }
+  .np-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 13.5px/20px var(--font-ui); color: var(--text); }
+  .np-kind { flex: 1 0 auto; max-width: 60%; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 11px/20px var(--font-ui); color: var(--c); }
+  .np-kind i { font-size: 13px; }
+  .np-x { flex: none; width: 22px; height: 22px; margin: -1px -3px 0 auto; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--text-dim); font-size: 14px; cursor: pointer; }
+  .np-x:hover { background: var(--hover-strong); color: var(--text); }
 
-  .np-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .np-kicker {
-    font: 800 9.5px/1.2 var(--font-ui); letter-spacing: .09em; text-transform: uppercase;
-    color: var(--c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .np-title { display: flex; align-items: center; gap: 6px; min-width: 0; font: 800 13.5px/1.25 var(--font-ui); color: var(--text); }
-  .np-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .np-mini { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 5px; image-rendering: pixelated; }
-  .np-line {
-    font: 500 11.5px/1.35 var(--font-ui); color: var(--text-mute);
-    display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical;
-    overflow: hidden; word-break: break-word;
-  }
-  .np-line.err { color: color-mix(in srgb, var(--c) 55%, var(--text)); }
-  .np-sub { font: 700 12px/1.3 var(--font-ui); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .np-quote { font: italic 500 11px/1.35 var(--font-ui); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .np-mono {
-    font: 600 11px/1.3 var(--font-mono, ui-monospace, monospace); color: var(--c);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .np-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
-  .np-chip {
-    padding: 1px 7px; border-radius: 999px; font: 700 10px/1.5 var(--font-ui); color: var(--text);
-    background: color-mix(in srgb, var(--c) 16%, transparent);
-    border: 1px solid color-mix(in srgb, var(--c) 34%, transparent);
-  }
-  .np-err { margin-top: 2px; font: 600 11px/1.3 var(--font-ui); color: var(--red); }
-  .np-doneline { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--c); animation: np-pop .4s cubic-bezier(.34, 1.56, .64, 1) both; }
-  .np-doneline.bad { color: var(--text-mute); }
-  .np-doneline i { font-size: 16px; }
+  .np-line { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font: 500 12.5px/1.4 var(--font-ui); color: var(--text-mute); }
+  .np-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12.5px/1.4 var(--font-ui); color: var(--text); }
+  .np-mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11.5px/1.4 var(--font-mono); color: var(--text-mute); }
+  .np-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  .np-chips span { padding: 0 7px; border-radius: 6px; font: 600 11px/18px var(--font-ui); color: var(--text-mute); background: var(--hover-strong); }
+  .np-err { margin-top: 4px; font: 600 11.5px/1.35 var(--font-ui); color: var(--red); }
+  .np-done { display: flex; align-items: center; gap: 6px; font: 600 12.5px/20px var(--font-ui); color: var(--green); }
+  .np-done.bad { color: var(--text-mute); }
+  .np-done i { font-size: 16px; }
 
-  .np-acts { display: flex; gap: 6px; padding-left: 4px; }
-  .np-btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-    height: 28px; padding: 0 12px; border-radius: 9px; cursor: pointer;
-    font: 700 11.5px/1 var(--font-ui); color: var(--text);
-    background: color-mix(in srgb, var(--c) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--c) 42%, transparent);
-    transition: background .14s, transform .12s, border-color .14s;
-  }
-  .np-btn i { font-size: 14px; }
-  .np-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--c) 24%, transparent); border-color: var(--c); }
-  .np-btn:active:not(:disabled) { transform: scale(.95); }
-  .np-btn:disabled { opacity: .65; cursor: default; }
-  .np-btn.pri { flex: 1 1 auto; background: var(--c); border-color: var(--c); color: var(--on); }
-  .np-btn.pri:hover:not(:disabled) { background: color-mix(in srgb, var(--c) 86%, #fff); }
-  .np-btn.ok { color: var(--green); border-color: var(--green); }
-  .np-btn:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+  .np-acts, .np-reply, .np-emoji { display: flex; gap: 6px; margin-top: 7px; }
+  .np-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 30px; padding: 0 12px; border: 1px solid var(--border-hi); border-radius: 9px; background: var(--bg-input); color: var(--text); font: 600 12px/1 var(--font-ui); white-space: nowrap; cursor: pointer; }
+  .np-btn i { font-size: 15px; }
+  .np-btn:hover:not(:disabled) { border-color: var(--c); }
+  .np-btn:disabled { opacity: .6; cursor: default; }
+  .np-btn.pri { background: var(--c); border-color: var(--c); color: var(--on); }
+  .np-btn.icon { width: 34px; padding: 0; font-size: 15px; }
+  .np-btn.reacted { border-color: var(--c); background: color-mix(in srgb, var(--c) 18%, transparent); }
+  .np-reply input { flex: 1; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 11px; border: 1px solid var(--border-hi); border-radius: 9px; background: var(--bg-input); color: var(--text); font: 500 12.5px/1 var(--font-ui); outline: none; }
+  .np-reply input:focus { border-color: var(--c); }
+  .np-send { flex: none; width: 34px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 9px; background: var(--c); color: var(--on); font-size: 16px; cursor: pointer; }
+  .np-send:disabled { opacity: .45; cursor: default; }
+  .np-emoji { gap: 2px; justify-content: space-between; }
+  .np-emoji button { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 9px; background: none; font-size: 18px; line-height: 1; cursor: pointer; }
+  .np-emoji button:hover:not(:disabled), .np-emoji .on { background: var(--hover-strong); }
+  .np-emoji button:disabled { opacity: .5; }
+  .np-btn:focus-visible, .np-x:focus-visible, .np-send:focus-visible, .np-emoji button:focus-visible { outline: 2px solid var(--c); outline-offset: 1px; }
   .np-spin { animation: np-spin .8s linear infinite; }
   @keyframes np-spin { to { transform: rotate(360deg) } }
 
-  .np-x {
-    position: absolute; top: 8px; right: 8px;
-    width: 22px; height: 22px; border: none; border-radius: 7px;
-    background: transparent; color: var(--text-dim);
-    display: grid; place-items: center; font-size: 13px; cursor: pointer;
-    opacity: 0; transition: opacity .14s, background .14s, color .14s;
-  }
-  .np-card:hover .np-x, .np-x:focus-visible { opacity: 1; }
-  .np-x:hover { background: rgba(239, 68, 68, .16); color: var(--red); }
-  .np-x:focus-visible { outline: 2px solid var(--c); outline-offset: 1px; }
-
-  .np-bar {
-    position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--c); opacity: .55;
-    transform-origin: left center; animation: np-bar var(--ttl) linear forwards;
-  }
+  .np-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--c); opacity: .6; transform-origin: left center; animation: np-bar var(--ttl) linear forwards; }
   .np.hov .np-bar { animation-play-state: paused; }
   @keyframes np-bar { from { transform: scaleX(1) } to { transform: scaleX(0) } }
 
-  .ev-install_failed { animation: np-in .5s cubic-bezier(.2, 1.15, .3, 1) both, np-shake .5s ease .5s 1; }
-  @keyframes np-shake { 0%,100% { transform: none } 20% { transform: translateX(-6px) } 45% { transform: translateX(5px) } 70% { transform: translateX(-3px) } }
-  .ev-install_failed .np-tile::after, .ev-action_needed .np-tile::after, .ev-server_started .np-tile::after {
-    content: ''; position: absolute; inset: -2px; border-radius: 15px; border: 2px solid var(--c); opacity: 0;
-    animation: np-ring 1.5s ease-out .6s 3;
-  }
-  @keyframes np-ring { 0% { transform: scale(.9); opacity: .85 } 100% { transform: scale(1.35); opacity: 0 } }
-  .ev-download_done::after {
-    content: ''; position: absolute; top: 0; bottom: 0; left: -40%; width: 36%; pointer-events: none;
-    background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--c) 30%, transparent), transparent);
-    transform: translateX(0) skewX(-14deg); animation: np-sheen 1.1s ease .45s 1 both;
-  }
-  @keyframes np-sheen { from { transform: translateX(0) skewX(-14deg); opacity: 1 } to { transform: translateX(420%) skewX(-14deg); opacity: 0 } }
-  .ev-download_done .np-tile { animation: np-pop .55s cubic-bezier(.34, 1.56, .64, 1) backwards .12s, np-bob .5s ease .65s 2; }
-  .ev-friend_request .np-tile { animation: np-pop .55s cubic-bezier(.34, 1.56, .64, 1) backwards .12s, np-wig .7s ease .7s 1; }
-  @keyframes np-wig { 0%,100% { transform: none } 25% { transform: rotate(-9deg) } 55% { transform: rotate(8deg) } 80% { transform: rotate(-4deg) } }
-  .ev-share_build .np-tile, .ev-share_server .np-tile, .ev-share_mod .np-tile,
-  .ev-invite_temp .np-tile, .ev-invite_perm .np-tile { animation: np-pop .55s cubic-bezier(.34, 1.56, .64, 1) backwards .12s, np-bob .5s ease .7s 2; }
-  @keyframes np-bob { 0%,100% { transform: none } 45% { transform: translateY(-5px) } }
-  .ev-server_stopped .np-tile { opacity: .82; }
-
-  @media (prefers-reduced-motion: reduce) {
-    .np-card, .np-tile, .np-doneline, .np-bar, .np-card::after, .np-tile::after { animation: none !important; }
-  }
+  @media (prefers-reduced-motion: reduce) { .np-card, .np-bar { animation: none !important; } }
 </style>

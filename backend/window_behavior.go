@@ -93,7 +93,7 @@ func (a *App) quitNow() {
 	bridgeAppQuit()
 }
 
-// quitBlocked — чи небезпечно виходити з лаунчера просто зараз.
+// quitBlocked — чи є робота, яку вихід із лаунчера перерве.
 func (a *App) quitBlocked() bool {
 	if a.srvAPI != nil && a.srvAPI.HasRunningServers() {
 		return true

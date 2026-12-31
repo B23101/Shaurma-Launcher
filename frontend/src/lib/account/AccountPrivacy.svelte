@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { App, on } from '../wails'
   import { t } from '../i18n.svelte'
+  import { socialIssue } from '../friends/socialIssue'
   import { toast } from '../ui/toast.svelte'
   import SelectField from '../ui/SelectField.svelte'
   import '../settings/settings.css'
@@ -12,6 +13,7 @@
   const clean = (s?: string) => (s ?? '').replace(HIDDEN, '').trim()
 
   let loggedIn = $state(false)
+  let issue = $state('')
   let loaded = $state(false)
   let priv = $state<SocialPrivacy | null>(null)
   let profVis = $state<Who | ''>('')
@@ -34,8 +36,9 @@
     try {
       const st = await App.GetFriendsState()
       loggedIn = !!st?.loggedIn
+      issue = socialIssue(st, t('acc.modal.priv.need'))
       priv = st?.privacy ?? null
-    } catch { loggedIn = false }
+    } catch { loggedIn = false; issue = t('social.err.unknown') }
     loaded = true
     if (!loggedIn) return
     App.GetProfileVisibility().then((v) => { profVis = v as Who }).catch(() => {})
@@ -129,7 +132,7 @@
 
 <div class="ap" data-testid="account-privacy">
   {#if loaded && !loggedIn}
-    <div class="ap-warn"><i class="ti ti-plug-off"></i> {t('acc.modal.priv.need')}</div>
+    <div class="ap-warn"><i class="ti ti-plug-off"></i> {issue}</div>
   {/if}
 
   <section class="st-card ap-card" class:ap-off={off}>

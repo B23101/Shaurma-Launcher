@@ -78,6 +78,13 @@ type Settings struct {
 	OffsetX int  `json:"offsetX"`
 	OffsetY int  `json:"offsetY"`
 	Flip    bool `json:"flip"`
+	// Roam — живий персонаж ходить з гравцем по всіх сторінках; RoamSize — його висота там, у пікселях.
+	Roam     bool `json:"roam"`
+	RoamSize int  `json:"roamSize"`
+	// Talk — як часто персонаж говорить: off | rare | normal | often.
+	Talk string `json:"talk"`
+	// AI — вільну розмову веде ШІ-сервіс; без дозволу персонаж відповідає лише готовими фразами.
+	AI bool `json:"ai"`
 }
 
 // State — усе, що потрібно інтерфейсу.
@@ -87,7 +94,7 @@ type State struct {
 }
 
 func defaults() Settings {
-	return Settings{Mode: "one", Side: "right", Size: 55, Opacity: 100}
+	return Settings{Mode: "one", Side: "right", Size: 55, Opacity: 100, RoamSize: 130, Talk: "normal"}
 }
 
 // Store — бібліотека в одній теці.
@@ -138,6 +145,13 @@ func clean(c Settings) Settings {
 	if !slices.Contains([]string{"left", "center", "right"}, c.Side) {
 		c.Side = d.Side
 	}
+	if !slices.Contains([]string{"off", "rare", "normal", "often"}, c.Talk) {
+		c.Talk = d.Talk
+	}
+	if c.RoamSize == 0 {
+		c.RoamSize = d.RoamSize
+	}
+	c.RoamSize = min(max(c.RoamSize, 80), 260)
 	if c.Size == 0 {
 		c.Size = d.Size
 	}

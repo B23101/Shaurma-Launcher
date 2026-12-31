@@ -104,3 +104,19 @@ func TestBrokenIndexKeepsFiles(t *testing.T) {
 		t.Fatal("пошкоджений перелік не відкладено")
 	}
 }
+
+func TestCompanionSettings(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	// Перелік без полів супутника: діють типові значення, а не нулі.
+	if err := os.WriteFile(s.index(), []byte(`{"settings":{"on":true,"mode":"one","side":"left"},"items":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.Get()
+	if err != nil || st.Settings.Roam || st.Settings.AI || st.Settings.RoamSize != 130 || st.Settings.Talk != "normal" {
+		t.Fatalf("%+v %v", st.Settings, err)
+	}
+	st.Settings.Roam, st.Settings.RoamSize, st.Settings.Talk = true, 9000, "?"
+	if st, err = s.SaveSettings(st.Settings); err != nil || !st.Settings.Roam || st.Settings.RoamSize != 260 || st.Settings.Talk != "normal" {
+		t.Fatalf("%+v %v", st.Settings, err)
+	}
+}

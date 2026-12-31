@@ -55,10 +55,10 @@ type clientSession struct {
 
 // Client — сторона друга: шле команди й приймає відповіді та потік консолі.
 type Client struct {
-	Crypto Crypto
-	Net    Net
-	Emit   func(event string, payload any)
-	Now    func() time.Time
+	Texts Texts
+	Net   Net
+	Emit  func(event string, payload any)
+	Now   func() time.Time
 
 	mu   sync.Mutex
 	pend map[string]*pendingCmd
@@ -69,11 +69,11 @@ type Client struct {
 func chKey(owner, srv string) string { return owner + "|" + srv }
 
 // NewClient створює Client.
-func NewClient(c Crypto, n Net, emit func(string, any)) *Client {
+func NewClient(c Texts, n Net, emit func(string, any)) *Client {
 	if emit == nil {
 		emit = func(string, any) {}
 	}
-	return &Client{Crypto: c, Net: n, Emit: emit, Now: time.Now, pend: map[string]*pendingCmd{}, sess: map[string]*clientSession{}, chs: map[string]*remotechan.Conn{}}
+	return &Client{Texts: c, Net: n, Emit: emit, Now: time.Now, pend: map[string]*pendingCmd{}, sess: map[string]*clientSession{}, chs: map[string]*remotechan.Conn{}}
 }
 
 func randID(prefix string) string {
@@ -142,7 +142,7 @@ func (c *Client) send(owner, srv, op, sid, cmd string) (string, error) {
 	if !ok {
 		return "", ErrBadRequest
 	}
-	ct, nonce, err := c.Crypto.EncryptFor(owner, plain)
+	body, format, err := c.Texts.PackText(owner, plain)
 	if err != nil {
 		return "", err
 	}
@@ -164,7 +164,7 @@ func (c *Client) send(owner, srv, op, sid, cmd string) (string, error) {
 		}
 		c.dropChannel(owner, srv, ch)
 	}
-	if err := c.Net.SendCmd(reqID, owner, srv, op, sid, ct, nonce); err != nil {
+	if err := c.Net.SendCmd(reqID, owner, srv, op, sid, body, format); err != nil {
 		c.mu.Lock()
 		delete(c.pend, reqID)
 		c.mu.Unlock()
@@ -173,7 +173,7 @@ func (c *Client) send(owner, srv, op, sid, cmd string) (string, error) {
 	return reqID, nil
 }
 
-// HandleResult — кадр rs_cmd_result: або код відмови VPS, або E2E-відповідь власника.
+// HandleResult — кадр rs_cmd_result: або код відмови VPS, або відповідь власника.
 func (c *Client) HandleResult(f social.RemoteResultFrame) {
 	c.mu.Lock()
 	p := c.pend[f.ReqID]
@@ -191,7 +191,7 @@ func (c *Client) HandleResult(f social.RemoteResultFrame) {
 	if f.From != p.owner {
 		return
 	}
-	plain, err := c.Crypto.DecryptFrom(f.From, f.Ciphertext, f.Nonce)
+	plain, err := c.Texts.ReadText(f.Body, f.Format)
 	if err != nil {
 		return
 	}
@@ -242,7 +242,7 @@ func (c *Client) HandleStream(f social.RemoteStreamFrame) {
 	if s == nil || f.From != s.owner {
 		return
 	}
-	plain, err := c.Crypto.DecryptFrom(f.From, f.Ciphertext, f.Nonce)
+	plain, err := c.Texts.ReadText(f.Body, f.Format)
 	if err != nil {
 		return
 	}

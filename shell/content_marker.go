@@ -123,7 +123,7 @@ func syncWebViewProfile() {
 	_ = os.WriteFile(markerPath, []byte(want), 0o644)
 }
 
-// cleanupLegacyProfiles видаляє теки webview2\v<...>, лишаючи лише current.
+// cleanupLegacyProfiles прибирає зайві теки профілю вікна, лишаючи поточну.
 func cleanupLegacyProfiles(webviewRoot string) {
 	entries, err := os.ReadDir(webviewRoot)
 	if err != nil {

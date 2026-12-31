@@ -22,7 +22,6 @@ const (
 	KindServer    = "server"    // встановлення сервера
 )
 
-// Стани.
 const (
 	Running     = "running"
 	Paused      = "paused"

@@ -42,7 +42,7 @@
   let query = $state('')
   let pings = $state<Record<string, ServerPing | null>>({})
 
-  // Адреси серверів приховані за замовчуванням (стрім, скріншоти); показ — перемикачем, запам'ятовується.
+  // Адреси серверів закриті крапками за замовчуванням (стрім, скріншоти); показ — перемикачем, запам'ятовується.
   const ADDR_KEY = 'packServers.showAddresses'
   let showAddresses = $state(typeof localStorage !== 'undefined' && localStorage.getItem(ADDR_KEY) === '1')
   function toggleAddresses() {
@@ -239,7 +239,6 @@
     dragOverPos = null
   }
 
-  // Закріплення.
   async function togglePin(s: InstanceServer) {
     servers = servers.map(x => x.address === s.address ? { ...x, pinned: !x.pinned } : x)
     try {
@@ -251,7 +250,6 @@
     }
   }
 
-  // Видалення.
   async function removeServer(s: InstanceServer) {
     const ok = await confirmDialog(t('pack.servers.remove'), s.name || s.address, {
       confirmLabel: t('pack.servers.remove'), cancelLabel: t('cancel'), danger: true

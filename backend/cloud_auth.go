@@ -263,7 +263,7 @@ func (a *App) forgetRepo(accountID string) {
 	delete(cloudState.repos, accountID)
 }
 
-// cloudDrive підмінюється в тестах.
+// cloudDrive замінюється в тестах.
 var cloudDrive = func(a *App, accountID string) cloud.Drive {
 	g := cloud.NewGDrive(a.cloudTokenSource(accountID), &http.Client{Timeout: 10 * time.Minute},
 		filepath.Join(a.cloudDir(), "journal-"+accountID+".json"))

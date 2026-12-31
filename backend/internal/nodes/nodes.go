@@ -149,7 +149,7 @@ func (p *Pool) ranked(key string) []Node {
 	switch {
 	case empty:
 		// Списку немає (перше завантаження не вдалося — нестабільна мережа): не чекаємо TTL,
-		// а пробуємо ще раз одразу, інакше всі запити падали б, поки не мине пауза.
+		// а пробуємо ще раз одразу, щоб не чекати кінця паузи.
 		for attempt := 0; attempt < 2; attempt++ {
 			if attempt > 0 {
 				time.Sleep(neterr.Backoff(0, time.Second))
@@ -218,6 +218,9 @@ func retryAfter(v string) time.Duration {
 	return time.Duration(min(max(n, 5), 120)) * time.Second
 }
 
+// ErrNoNodes — не лишилось жодного вузла, до якого можна звернутись.
+var ErrNoNodes = errors.New("жоден вузол VPS недоступний")
+
 // Do виконує запит на вузол-власник ключа; при мережевій помилці чи 5xx пробує наступний.
 func (p *Pool) Do(key string, build func(base string) (*http.Request, error)) (*http.Response, error) {
 	tries := p.MaxTries
@@ -264,7 +267,7 @@ func (p *Pool) Do(key string, build func(base string) (*http.Request, error)) (*
 	if lastErr != nil {
 		return nil, lastErr
 	}
-	return nil, errors.New("жоден вузол VPS недоступний")
+	return nil, ErrNoNodes
 }
 
 // Prime один раз підтягує список.

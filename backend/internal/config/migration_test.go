@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestMigrateLegacyLocationConfig перевіряє міграцію launcher-location.json зі старого шляху %LOCALAPPDATA%\ShaurmLauncher.
+// TestMigrateLegacyLocationConfig перевіряє перенесення launcher-location.json з %LOCALAPPDATA%\ShaurmLauncher.
 func TestMigrateLegacyLocationConfig(t *testing.T) {
 	dir := t.TempDir()
 	installDir := filepath.Join(dir, "install")

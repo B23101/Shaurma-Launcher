@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"shaurma-launcher-backend/internal/model"
+	"shaurma-launcher-backend/internal/skinproxy"
 	"time"
 )
 
@@ -111,6 +112,7 @@ func (a *App) ApplyWardrobePreset(accountID, presetID string) error {
 			}
 		}
 	}
+	a.forgetMojangLook(accountID)
 	uuid, username := "", ""
 	for _, acc := range a.cfg.GetAccounts() {
 		if acc.ID == accountID {
@@ -133,7 +135,15 @@ func (a *App) GetWardrobeOwnedCapes(accountID string) ([]model.CapeInfo, error) 
 
 // SetWardrobeActiveCape вмикає плащ за ID на вказаному акаунті (порожній ID знімає плащ).
 func (a *App) SetWardrobeActiveCape(accountID, capeID string) error {
+	defer a.forgetMojangLook(accountID)
 	return a.wardrobe.SetActiveCape(accountID, capeID)
+}
+
+// forgetMojangLook — після зміни скіна чи плаща гра має отримати новий вигляд, а не збережений у проксі.
+func (a *App) forgetMojangLook(accountID string) {
+	if acc := a.accountByID(accountID); acc.ID != "" {
+		skinproxy.Current().ForgetMojang(acc.Username, acc.UUID)
+	}
 }
 
 // GetWardrobeActivePresetID шукає серед збережених пресетів акаунта той.
@@ -158,7 +168,23 @@ func (a *App) GetWardrobeActiveLook(accountID string) (*model.ActiveLook, error)
 
 // SaveWardrobeActiveLookPreset створює пресет з поточного вигляду акаунта.
 func (a *App) SaveWardrobeActiveLookPreset(accountID, name string) (model.SkinPreset, error) {
-	return a.wardrobe.SaveActiveLookPreset(accountID, name)
+	p, err := a.wardrobe.SaveActiveLookPreset(accountID, name)
+	if err != nil {
+		return p, err
+	}
+	// Пресет запам'ятовує і тип плаща, інакше його не відрізнити від такого самого скіна з плащем іншого типу.
+	st, cerr := a.GetShaurmaCapesFor(accountID)
+	if cerr != nil || (st.Source != "mojang" && st.Source != "shaurma") {
+		return p, nil
+	}
+	capeID := ""
+	if st.Source == "shaurma" {
+		capeID = st.Active
+	}
+	if saved, serr := a.wardrobe.SetPresetCapeSystem(a.accountByID(accountID).Username, p.ID, st.Source, capeID); serr == nil {
+		p = saved
+	}
+	return p, nil
 }
 
 // GetWardrobeTextureDataURL читає локально збережену текстуру пресету.

@@ -134,6 +134,30 @@ func (g *GuestService) resolveHost(address, tag string) (*RoomInfo, error) {
 	})
 }
 
+// resolveRetryDelay — пауза перед другою спробою знайти хоста під час входу.
+const resolveRetryDelay = 1500 * time.Millisecond
+
+// resolveHostJoin — resolveHost для входу в гру: перш ніж відмовити гравцеві через «хост не в мережі»
+// чи недоступне лобі, питає ще раз. Після збою вузла другий запит іде на інший вузол кластера.
+func (g *GuestService) resolveHostJoin(address, tag string) (*RoomInfo, error) {
+	return g.resolver.do(ticketKey(address), resolveFresh, g.negTTL, func() (*RoomInfo, error) {
+		base := g.cfg.lobbyBase()
+		info, err := g.resolveHostOnce(address, tag)
+		if err == nil {
+			return info, nil
+		}
+		switch g.reasonFor(err) {
+		case RejLobbyUnreachable:
+			reportBaseFailure(base)
+		case RejHostOffline, RejHostOfflineAnon:
+		default:
+			return nil, err
+		}
+		time.Sleep(resolveRetryDelay)
+		return g.resolveHostOnce(address, tag)
+	})
+}
+
 // resolveHostPing — те саме для пінгу списку серверів.
 func (g *GuestService) resolveHostPing(address, tag string) (*RoomInfo, error) {
 	return g.resolver.do(ticketKey(address), resolvePing, g.negTTL, func() (*RoomInfo, error) {

@@ -24,6 +24,9 @@ const GRAVITY = 17
 const STEP = 1 / 600
 const FRICTION = 0.55
 const BOUNCE = 0.52
+const SWING = 2.2 // як далеко рука відходить від тулуба
+const REACH = 3.6 // а коли він на ній висить
+const PALM = 0.275 // де на руці долоня, від середини руки
 const HIP = 1.125 // від середини тулуба до підошов
 
 const rot = (x: number, y: number, a: number): [number, number] => {
@@ -59,8 +62,8 @@ export class Ragdoll {
     this.solids = [
       make('torso', 36, 0, -HIP, 0.5, 0.25, 0.75, [0, 0], [0, 0], 0),
       make('head', 6, 0, -1.75, 0.5, 0.5, 0.5, [0, -0.375], [0, 0.25], 0.6),
-      make('ra', 4.5, arm, -HIP, 0.25, 0.25, 0.75, [arm, -0.375], [0, -0.375], 2.2),
-      make('la', 4.5, -arm, -HIP, 0.25, 0.25, 0.75, [-arm, -0.375], [0, -0.375], 2.2),
+      make('ra', 4.5, arm, -HIP, 0.25, 0.25, 0.75, [arm, -0.375], [0, -0.375], SWING),
+      make('la', 4.5, -arm, -HIP, 0.25, 0.25, 0.75, [-arm, -0.375], [0, -0.375], SWING),
       make('rl', 14, leg, -0.375, 0.25, 0.25, 0.75, [leg, 0.375], [0, -0.375], 1.25),
       make('ll', 14, -leg, -0.375, 0.25, 0.25, 0.75, [-leg, 0.375], [0, -0.375], 1.25),
     ]
@@ -96,7 +99,35 @@ export class Ragdoll {
     this.rest = 0
   }
   drag(x: number, y: number) { if (this.grip) { this.grip.tx = x; this.grip.ty = y } }
-  release() { this.grip = null }
+  release() { this.grip = null; this.hanging = false }
+
+  /** Чіпляється правою рукою за точку й висить на ній. */
+  private hanging = false
+  hang(x: number, y: number) {
+    const [t, , ra] = this.solids
+    this.hanging = true
+    for (const s of this.solids) {
+      s.vx = s.vy = s.w = 0
+      s.a = s.part === 'ra' ? 3 : s.part === 'la' ? -2.7 : 0
+      if (s.part === 'ra' || s.part === 'la') s.limit = [-REACH, REACH]
+    }
+    const [gx, gy] = rot(0, PALM, ra.a), [jx, jy] = rot(ra.own[0], ra.own[1], ra.a)
+    t.x = x - gx + jx - ra.at[0]; t.y = y - gy + jy - ra.at[1]
+    for (const s of this.solids) {
+      if (s === t) continue
+      const [bx, by] = rot(s.own[0], s.own[1], s.a)
+      s.x = t.x + s.at[0] - bx; s.y = t.y + s.at[1] - by
+    }
+    this.grip = { s: ra, lx: 0, ly: PALM, tx: x, ty: y }
+    this.rest = 0
+  }
+  /** Наскільки долоня відстала від того, за що тримається. */
+  get slip(): number {
+    const g = this.grip
+    if (!g) return 0
+    const [rx, ry] = rot(g.lx, g.ly, g.s.a)
+    return Math.hypot(g.tx - g.s.x - rx, g.ty - g.s.y - ry)
+  }
 
   /** Поштовх у точці: імпульс у кг·од/с. Частину його тіло передає тулубу. */
   push(s: Solid, x: number, y: number, jx: number, jy: number) {
@@ -112,6 +143,8 @@ export class Ragdoll {
   private spare = 0
   advance(dt: number) {
     this.spare += Math.min(dt, 0.05)
+    // Відпустив: піднята рука опускається до звичайного розмаху поступово.
+    if (!this.hanging) for (const s of this.solids) if (s.limit[1] > SWING && s.part !== 'torso') { const m = Math.max(SWING, s.limit[1] - 5 * dt); s.limit = [-m, m] }
     while (this.spare >= STEP) { this.spare -= STEP; this.step(STEP) }
     const quick = Math.max(...this.solids.map((s) => Math.hypot(s.vx, s.vy) + Math.abs(s.w) * 0.3))
     this.rest = this.touching && !this.grip && quick < 0.25 ? this.rest + dt : 0

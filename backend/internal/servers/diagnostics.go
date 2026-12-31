@@ -21,7 +21,6 @@ type CheckPortResult struct {
 	OurServer string `json:"ourServer,omitempty"`
 }
 
-// RunningChecker визначає.
 type RunningChecker func(serverID string) bool
 
 // isPortActuallyBound перевіряє реальну зайнятість TCP-порту.

@@ -429,7 +429,6 @@ func (p *VersionsProvider) GetLoaderVersions(loader Loader, mcVersion string) ([
 	}
 }
 
-// ValidateLoaderVersion перевіряє.
 func (p *VersionsProvider) ValidateLoaderVersion(loader Loader, mcVersion, loaderVersion string) (bool, []string, error) {
 	if loader == LoaderVanilla || loaderVersion == "" || loaderVersion == "recommended" || loaderVersion == "latest" {
 		return true, nil, nil

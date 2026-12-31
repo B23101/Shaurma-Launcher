@@ -27,9 +27,11 @@
     anim: item.anim, pose: item.pose ? { ...item.pose } : undefined, yaw: item.yaw, speed: item.speed, still: item.still,
   })
 
+  // Сцена живе, доки це персонаж чи модель: зміна пози, розміру чи скіна її не перебудовує.
+  const solid = $derived(item.kind !== 'image')
   $effect(() => {
     const el = host
-    if (!el || item.kind === 'image') return
+    if (!el || !solid) return
     let gone = false
     void import('./mascot3d.svelte').then((m) => {
       if (gone) return

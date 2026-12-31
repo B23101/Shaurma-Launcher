@@ -73,7 +73,7 @@ func NormalizeMuted(values []string) []string {
 	return out
 }
 
-// LoadMuted читає список прихованих видів проблем.
+// LoadMuted читає список вимкнених видів проблем.
 func LoadMuted(stateDir string) []string {
 	data, err := os.ReadFile(mutedPath(stateDir))
 	if err != nil || len(data) > 64*1024 {

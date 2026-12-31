@@ -135,7 +135,7 @@ function onOutChange(prev: ShareOutView | undefined, v: ShareOutView) {
 
 // Нова картка в чаті → модалка «Прийняти?».
 async function onChatMessage(ev: any) {
-  if (!ev || ev.mine || ev.decryptFailed || (ev.bodyType && ev.bodyType !== 'text')) return
+  if (!ev || ev.mine || ev.unreadable || (ev.bodyType && ev.bodyType !== 'text')) return
   const shr = parseShareMessage(ev.plaintext)
   if (!shr) return
   const c = shr.card

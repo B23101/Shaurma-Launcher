@@ -84,7 +84,7 @@ func Current() *Proxy {
 	return current
 }
 
-// Replace підміняє запущений проксі й повертає попередній. Потрібен тестам.
+// Replace заміняє запущений проксі й повертає попередній. Потрібен тестам.
 func Replace(p *Proxy) *Proxy {
 	currentMu.Lock()
 	defer currentMu.Unlock()

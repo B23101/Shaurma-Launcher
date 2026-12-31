@@ -46,6 +46,8 @@ type LaunchProgress struct {
 	Done       bool        `json:"done"`
 	Error      string      `json:"error,omitempty"`
 	Warning    string      `json:"warning,omitempty"`
+	// Issues — подробиці попередження: по одному запису на мод, файл чи причину.
+	Issues []LaunchIssue `json:"issues,omitempty"`
 }
 
 func (a *App) emitLaunchProgress(instanceID string, stage LaunchStage, msg string) {
@@ -95,11 +97,6 @@ func (a *App) launchInstallErr(instanceID string, err error, wrap string) error 
 func (a *App) emitLaunchCancelled(instanceID string) {
 	a.storeLaunch(instanceID, LaunchProgress{InstanceID: instanceID, Stage: LaunchStageDone, Done: true})
 	a.emit("launch:cancelled", instanceID)
-}
-
-// emitLaunchWarning шле попередження, яке НЕ зупиняє запуск.
-func (a *App) emitLaunchWarning(instanceID string, warning string) {
-	a.emit("launch:progress", LaunchProgress{InstanceID: instanceID, Warning: warning})
 }
 
 // storeLaunch зберігає останню стадію запуску збірки.
@@ -314,10 +311,10 @@ func (a *App) LaunchInstance(instanceID string) error {
 			refreshed, err := a.msAuth.RefreshTokens(account.RefreshToken)
 			if err != nil {
 				if neterr.IsNetwork(err) && account.Username != "" && account.UUID != "" {
-					a.emitLaunchWarning(instanceID, fmt.Sprintf(
+					a.emitLaunchIssues(instanceID, []LaunchIssue{{Kind: "offline", Detail: fmt.Sprintf(
 						"Немає інтернету — не вдалося перевірити акаунт Microsoft. %s запуститься в офлайн-режимі: без мультиплеєра на офіційних серверах, поки з'єднання не відновиться.",
 						build.Name,
-					))
+					)}})
 				} else {
 					err = wrapRefreshErrFor("token refresh", account, err)
 					a.emitLaunchError(instanceID, err)
@@ -334,7 +331,7 @@ func (a *App) LaunchInstance(instanceID string) error {
 		return ErrLaunchCancelled
 	}
 	if !build.IsShaurma {
-		a.syncSourcesForLaunch(instanceID)
+		a.syncSourcesForLaunch(instanceID, instanceID)
 		if err := a.assembleForLaunch(instanceID); err != nil {
 			a.emitLaunchError(instanceID, err)
 			return err
@@ -499,13 +496,12 @@ func (a *App) LaunchInstance(instanceID string) error {
 	buf := a.consoleBufFor(account.ID, build.ID)
 	buf.Clear()
 	a.emit("console:cleared", build.ID)
+	// Напис із півблоків: один рядок консолі — два ряди квадратних точок.
 	for _, line := range []string{
-		" ████  █   █   ███   █   █  ████   █   █   ███",
-		"█      █   █  █   █  █   █  █   █  ██ ██  █   █",
-		" ███   █████  █████  █   █  ████   █ █ █  █████",
-		"    █  █   █  █   █  █   █  █  █   █   █  █   █",
-		"████   █   █  █   █   ███   █   █  █   █  █   █",
-		"               L A U N C H E R",
+		"▄▀▀▀▀  █   █  ▄▀▀▀▄  █   █  █▀▀▀▄  █▄ ▄█  ▄▀▀▀▄",
+		" ▀▀▀▄  █▀▀▀█  █▀▀▀█  █   █  █▀▀█   █ ▀ █  █▀▀▀█",
+		"▀▀▀▀   ▀   ▀  ▀   ▀   ▀▀▀   ▀   ▀  ▀   ▀  ▀   ▀",
+		"LAUNCHER " + a.GetVersion(),
 	} {
 		buf.AppendLevel(console.LevelBanner, line)
 	}
@@ -708,6 +704,7 @@ func (a *App) wireSessionLauncher(l *minecraft.Launcher, account model.Account, 
 		}
 		a.socialGameExited(build.ID)
 		a.sessionsM.Remove(account.ID, build.ID)
+		a.finishModsAfterExit(build.ID)
 		a.backupPackWorldsAfterExit(build.ID)
 		a.multiAfterExit(build.ID)
 		a.syncPackAfterExit(build.ID)

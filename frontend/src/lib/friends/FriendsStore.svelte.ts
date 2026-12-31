@@ -6,7 +6,6 @@ import { t } from '../i18n.svelte'
 import { buildFriendLink, parseFriendLink } from './friendLink'
 import { parseFriendInput } from './handle'
 import { toMs, readActivity, saveActivity, mergeActivity } from './activityCache'
-import type { ChatKeyStatus } from '../wails'
 import type {
   SocialState, SocialFriend, SocialPresenceEvent, SocialConn, SocialPrivacy,
   SocialBlockedAccount, SocialPeerProfile, SocialUserHit, SocialInvite,
@@ -66,8 +65,6 @@ export class FriendsStore {
   shaurmaPacks = $state<Record<string, string>>({})
   narrow = $state(false)
 
-  keys = $state<ChatKeyStatus>({ state: 'ready', managed: false, versions: 0, offline: false })
-  keysBusy = $state(false)
 
   muteAll = $state(false)
   muteAllBusy = $state(false)
@@ -259,7 +256,6 @@ export class FriendsStore {
       this.muteAll = !!m?.all; this.muteSound = !!m?.sound
       this.mutedIds = listToSet(m?.muted)
     }).catch(() => {})
-    App.GetChatKeyStatus().then((k) => { if (k) this.keys = k }).catch(() => {})
     this.#loadShaurmaPacks()
     let packsTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -270,7 +266,6 @@ export class FriendsStore {
     const offs = [
       on('friends:update', (s: SocialState) => { this.st = normalize(s); lastState = structuredClone($state.snapshot(this.st)); this.#applyServerActivity(this.st); this.loading = false; this.#markReady() }),
       on('friends:conn', (c: SocialConn) => { this.st.conn = c; if (c === 'online') this.#activityVerified.clear() }),
-      on('chat:keys', (k: ChatKeyStatus) => { if (k) this.keys = k }),
       on('builds:changed', () => { clearTimeout(packsTimer); packsTimer = setTimeout(this.#loadShaurmaPacks, 500) }),
       on('friends:presence', (e: SocialPresenceEvent) => {
         const f = this.st.friends.find((x) => x.accountId === e?.accountId)
@@ -593,16 +588,6 @@ export class FriendsStore {
     } catch (e) {
       toast(this.errText(e), 'error')
     } finally { this.savingPrivacy = false }
-  }
-
-  async resetKeys() {
-    if (this.keysBusy) return
-    if (!(await confirmDialog(t('social.keys.resetConfirmTitle'), t('social.keys.resetConfirm'),
-      { confirmLabel: t('social.keys.reset'), cancelLabel: t('cancel') }))) return
-    this.keysBusy = true
-    try { await App.ResetChatKeys(); toast(t('social.keys.resetDone'), 'success') }
-    catch (e: any) { toast(this.errText(e), 'error') }
-    finally { this.keysBusy = false; App.GetChatKeyStatus().then((k) => (this.keys = k)).catch(() => {}) }
   }
 }
 

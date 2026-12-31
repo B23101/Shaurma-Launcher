@@ -122,7 +122,7 @@ func SafeComponentURL(u string) bool {
 	return true
 }
 
-// Validate відхиляє маніфест із небезпечними шляхами/адресами/хешами.
+// Validate відхиляє маніфест з неправильними шляхами, адресами чи хешами.
 func (m *Manifest) Validate() error {
 	seen := make(map[string]bool)
 	for _, c := range m.Components {

@@ -22,9 +22,6 @@ func (a *App) ImportModFiles(packID string, paths []string) (ModImportResult, er
 	if packID == "" {
 		return res, fmt.Errorf("не вказано packID")
 	}
-	if err := a.errPackRunning(packID); err != nil {
-		return res, err
-	}
 	if err := a.modsLockedErr(packID, ""); err != nil {
 		return res, err
 	}

@@ -39,7 +39,7 @@ type shortcutEntry struct {
 	Name           string `json:"name,omitempty"` // назва світу для ярлика у світ
 }
 
-// shortcutRegistry — мапа packID → shortcutEntry (закодована в JSON) або (старий формат) просто ім'я/шлях .lnk.
+// shortcutRegistry — мапа packID → shortcutEntry (закодована в JSON) або ім'я чи шлях .lnk.
 type shortcutRegistry map[string]string
 
 // encodeShortcutEntry серіалізує запис реєстру (шлях + опції) у значення.
@@ -146,7 +146,7 @@ func (a *App) shortcutIconPath(packID string) string {
 	return filepath.Join(a.shortcutIconsDir(), strings.ReplaceAll(packID, ":", "_")+shortcutIconExt)
 }
 
-// legacyShortcutIconPath — запасне місце .ico у теці кешу.
+// legacyShortcutIconPath — додаткове місце .ico у теці кешу.
 func (a *App) legacyShortcutIconPath(packID string) string {
 	return filepath.Join(a.cfg.CacheDir(), "shortcuts", packID+".ico")
 }
@@ -463,7 +463,7 @@ func (a *App) CreateShortcut(packID string, opts ShortcutOptions) (DesktopShortc
 	}, nil
 }
 
-// shortcutLaunchArgs будує CLI-аргументи для ярлика збірки:.
+// shortcutLaunchArgs будує аргументи запуску для ярлика збірки: світ, акаунт, сервер.
 func (a *App) shortcutLaunchArgs(packID string, opts ShortcutOptions) string {
 	packID, world := splitShortcutKey(packID)
 	args := "--launch " + quoteShortcutArg(packID)

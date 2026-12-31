@@ -10,7 +10,7 @@ export interface LiveServerStatus {
   readonly lastError: string
 }
 
-// getId — функція, що повертає поточний serverId (не сам рядок), щоб хук міг реагувати на зміну ID у батьківському $effect так.
+// getId — функція, що повертає поточний serverId (не сам рядок), щоб обробник міг реагувати на зміну ID у батьківському $effect так.
 export function useServerStatus(getId: () => string): LiveServerStatus {
   const state = $state<{
     status: string

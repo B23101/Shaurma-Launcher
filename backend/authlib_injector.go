@@ -194,7 +194,6 @@ func (a *App) authlibJVMArgsOpt(account model.Account, allowLicensed bool) ([]st
 	}, nil
 }
 
-// yggdrasilEndpoint обирає.
 func (a *App) yggdrasilEndpoint() (base, prefetched string, err error) {
 	vpsPool().Prime()
 	bases := vpsPool().GatewayBases("ygg")

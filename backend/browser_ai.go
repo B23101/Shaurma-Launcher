@@ -242,7 +242,7 @@ func (a *App) GetBrowserProjectReview(source, projectID, lang string) (BrowserRe
 	return res, nil
 }
 
-// cleanupOldCacheFiles прибирає файли кешу старого формату (без заданого префікса) у вказаній теці.
+// cleanupOldCacheFiles прибирає файли кешу без заданого префікса у вказаній теці.
 func (a *App) cleanupOldCacheFiles(dir, prefix string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

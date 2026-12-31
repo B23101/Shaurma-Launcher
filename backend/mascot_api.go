@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -10,7 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	"shaurma-launcher-backend/internal/ai"
 	"shaurma-launcher-backend/internal/localhttp"
 	"shaurma-launcher-backend/internal/mascot"
 )
@@ -149,4 +152,21 @@ func (a *App) SaveMascotPicture(picture, name string) (string, error) {
 		path += ".png"
 	}
 	return path, os.WriteFile(path, data, 0o644)
+}
+
+// AskMascot — вільна відповідь персонажа. Без дозволу в налаштуваннях талісмана запит нікуди не йде.
+func (a *App) AskMascot(ask ai.CompanionAsk) (ai.CompanionReply, error) {
+	st, err := a.mascots().Get()
+	if err != nil {
+		return ai.CompanionReply{}, err
+	}
+	if !st.Settings.AI {
+		return ai.CompanionReply{}, errors.New("відповіді ШІ вимкнено")
+	}
+	if len(ask.Talk) == 0 {
+		return ai.CompanionReply{}, errors.New("порожнє повідомлення")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return a.groqClient().CompanionReply(ctx, ask)
 }

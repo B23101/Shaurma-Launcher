@@ -51,7 +51,6 @@ func init() {
 	}
 }
 
-// CoreInstalled перевіряє.
 func CoreInstalled(srv *Server) bool {
 	inst, ok := coreInstallers[srv.Core]
 	if !ok {
@@ -724,7 +723,7 @@ func downloadFileWithProgress(url, path string, onPct func(pct int)) error {
 	return downloadFileWithProgressCtx(context.Background(), url, path, onPct)
 }
 
-// downloadFileWithProgressCtx — те саме, що downloadFileWithProgress, але приймає context.Context (розділ 1.4).
+// downloadFileWithProgressCtx — те саме, що downloadFileWithProgress, але з можливістю скасувати.
 func downloadFileWithProgressCtx(ctx context.Context, url, path string, onPct func(pct int)) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

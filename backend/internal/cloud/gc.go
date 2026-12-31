@@ -147,6 +147,92 @@ func (r *Repo) GC(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+// purgeObjects назавжди видаляє ті об'єкти з dead, на які не посилається жоден знімок у хмарі.
+// Свіжі об'єкти й пакети, де є ще потрібні файли, лишаються щотижневому прибиранню.
+func (r *Repo) purgeObjects(ctx context.Context, dead map[string]bool, now time.Time) error {
+	builds, err := r.list(ctx, "builds")
+	if err != nil {
+		return err
+	}
+	for _, b := range builds {
+		history, err := r.History(ctx, b.Name)
+		if err != nil {
+			return err
+		}
+		for _, h := range history {
+			// Нечитаний знімок зупиняє видалення: інакше можна стерти потрібне.
+			s, err := r.Snapshot(ctx, b.Name, h.ID)
+			if err != nil {
+				return err
+			}
+			for _, f := range s.Files {
+				delete(dead, f.Hash)
+			}
+		}
+	}
+	r.mu.Lock()
+	r.loaded = false
+	r.mu.Unlock()
+	if err := r.loadIndex(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		r.mu.Lock()
+		r.loaded = false
+		r.mu.Unlock()
+	}()
+	old := func(o Object) bool { return now.Sub(o.Modified) > grace }
+	bigs, err := r.list(ctx, "objects/big")
+	if err != nil {
+		return err
+	}
+	for _, o := range bigs {
+		if h, _ := strings.CutSuffix(o.Name, ".blob"); dead[h] && old(o) {
+			if err := r.d.Delete(ctx, o.ID); err != nil {
+				return err
+			}
+		}
+	}
+	packs, err := r.list(ctx, "objects/packs")
+	if err != nil {
+		return err
+	}
+	byName := map[string]Object{}
+	for _, o := range packs {
+		byName[o.Name] = o
+	}
+	for _, o := range packs {
+		base, isPack := strings.CutSuffix(o.Name, ".pack")
+		idx, hasIdx := byName[base+".idx"]
+		if !isPack || !hasIdx || !old(o) {
+			continue
+		}
+		gone, kept := 0, 0
+		r.mu.Lock()
+		for h, ref := range r.packs {
+			if ref.File != o.ID {
+				continue
+			}
+			if dead[h] {
+				gone++
+			} else {
+				kept++
+			}
+		}
+		r.mu.Unlock()
+		if gone == 0 || kept > 0 {
+			continue
+		}
+		if err := r.d.Delete(ctx, idx.ID); err != nil {
+			return err
+		}
+		if err := r.d.Delete(ctx, o.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (r *Repo) repack(ctx context.Context, hashes []string) error {
 	sort.Strings(hashes)
 	var buf bytes.Buffer

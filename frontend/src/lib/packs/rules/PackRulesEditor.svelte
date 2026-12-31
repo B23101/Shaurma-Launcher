@@ -82,7 +82,6 @@
     setValues([...(rules.values ?? []), { key, value: optionValues[key] ?? '', mode: 'default' }])
   }
 
-  // Конфіги модів.
   let cfgFile = $state('')
   let cfgKeys = $state<Record<string, string>>({})
   const keyCache: Record<string, Record<string, string>> = {}
@@ -100,7 +99,6 @@
     setValues([...(rules.values ?? []), { file: cfgFile, key, value: cfgKeys[key] ?? '', mode: 'once' }])
   }
 
-  // Теки.
   const folderOptions = $derived(folders.map((f) => ({ value: f, label: f })))
   function addFolder(path: string) {
     path = path.trim().replace(/\\/g, '/').replace(/\/+$/, '')

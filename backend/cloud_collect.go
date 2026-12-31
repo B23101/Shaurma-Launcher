@@ -145,7 +145,7 @@ func (a *App) CloudScanFolder(kind, id, folder string) ([]export.ExportCandidate
 	return append(out, files...), nil
 }
 
-// walkSelection обходить теку, заходячи лише туди, де щось вибрано.
+// walkSelection проходить теку, заходячи лише туди, де щось вибрано.
 func walkSelection(ctx context.Context, kind, root string, sel cloud.Selection, visit func(rel, abs string, info fs.FileInfo) error) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

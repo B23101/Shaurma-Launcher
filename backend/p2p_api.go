@@ -204,6 +204,7 @@ func (a *App) wireP2PEvents() {
 	}
 	p2p.SetNetworkFailureHandler(func() { a.emit("p2p:network_failure", nil) })
 	p2p.SetBaseFailureHandler(func(base string) { vpsPool().MarkBadURL(base) })
+	a.p2pAPI.OnJoins(a.onP2PJoins)
 	a.p2pAPI.OnHostStopped = func(subdomain, reason string) {
 		a.emit("p2p:host_stopped", map[string]string{"subdomain": subdomain, "reason": reason})
 	}

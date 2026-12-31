@@ -122,7 +122,6 @@ func TestApplyFileComponent(t *testing.T) {
 	}
 }
 
-// TestReplaceFileCopyFallback перевіряє.
 func TestReplaceFileCopyFallback(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src.bin")
@@ -215,7 +214,7 @@ func hexSHA(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// Файл, підмінений у тимчасовій теці після завантаження, НЕ встановлюється.
+// Файл, замінений у тимчасовій теці після завантаження, НЕ встановлюється.
 func TestApplyRejectsTamperedFile(t *testing.T) {
 	installDir := t.TempDir()
 	tmpDir := t.TempDir()

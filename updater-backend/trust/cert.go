@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// CertFormat — версія формату master.cert (§3.1).
+// CertFormat — версія формату master.cert.
 const CertFormat = 1
 
 // CertMagic — поле-маркер файлу сертифіката.
@@ -18,7 +18,7 @@ const CertMagic = "shaurma_cert"
 // MaxCertSize — сертифікат крихітний; усе більше відкидається без розбору.
 const MaxCertSize = 16 << 10
 
-// CertEnvelope — вміст файлу master.cert:.
+// CertEnvelope — вміст файлу master.cert: підписаний сертифікат і його підпис.
 type CertEnvelope struct {
 	Magic   int    `json:"shaurma_cert"`
 	Payload string `json:"payload"`

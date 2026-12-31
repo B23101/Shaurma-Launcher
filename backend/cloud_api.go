@@ -259,6 +259,10 @@ func (a *App) cloudPush(ctx context.Context, q CloudPushRequest) (res CloudPushR
 		}
 	}
 	if q.Kind == worldKindPack { // успадковане має бути свіжим: інший ПК отримає саме ці файли
+		// Моди з джерел перечитуються перед відправленням, інакше в копію потрапили б старі.
+		if err := a.syncSourceChain(q.ID, map[string]bool{}, nil); err != nil {
+			return res, err
+		}
 		if _, err := a.assembleVariant(q.ID, nil); err != nil {
 			return res, err
 		}

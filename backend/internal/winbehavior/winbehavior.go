@@ -111,7 +111,7 @@ func rawBool(raw map[string]json.RawMessage, key string) (val, present bool) {
 	return v, true
 }
 
-// MigrateLegacy переносить старі ключі settings.json у нові режими.
+// MigrateLegacy перетворює окремі ключі settings.json на режими вікна.
 func MigrateLegacy(raw map[string]json.RawMessage, cur Settings) Settings {
 	if _, ok := raw["startupMode"]; !ok {
 		if on, _ := rawBool(raw, "openOnStartup"); on {

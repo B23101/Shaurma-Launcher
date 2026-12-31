@@ -75,7 +75,7 @@ func treeTotals(list []procInfo, root int) (cpuNs, rss uint64, n int) {
 	return
 }
 
-// Tracker стежить за одним деревом процесів.
+// Tracker рахує пам'ять і процесор гри та процесів, які вона запустила.
 type Tracker struct {
 	mu       sync.Mutex
 	packID   string

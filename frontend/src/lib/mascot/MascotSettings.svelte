@@ -71,7 +71,7 @@
       <div class="rows">
         <div class="st-row"><div class="st-row-text"><div class="st-row-name">{t('mascot.on')}</div></div>
           <div class="st-row-ctl"><button type="button" class="toggle" class:on={s.on} role="switch" aria-checked={s.on} aria-label={t('mascot.on')} onclick={() => set({ on: !s.on })}></button></div></div>
-        <div class="st-row"><div class="st-row-text"><div class="st-row-name">{t('mascot.mode')}</div>{#if s.mode === 'season'}<div class="st-row-desc">{t('mascot.seasonHint')}</div>{/if}</div>
+        <div class="st-row"><div class="st-row-text"><div class="st-row-name">{t('mascot.mode')}</div>{#if s.mode === 'season'}<div class="st-row-hint">{t('mascot.seasonHint')}</div>{/if}</div>
           <div class="st-row-ctl"><StSelect ariaLabel={t('mascot.mode')} value={s.mode} minWidth="230px" options={(['one', 'season', 'day', 'open'] as const).map((m) => ({ value: m, label: t('mascot.mode.' + m) }))} onchange={(v) => set({ mode: v as MascotSettings['mode'] })} /></div></div>
         <div class="st-row"><div class="st-row-text"><div class="st-row-name">{t('mascot.side')}</div></div>
           <div class="st-row-ctl"><StSelect ariaLabel={t('mascot.side')} value={s.side} minWidth="230px" options={(['left', 'center', 'right'] as const).map((m) => ({ value: m, label: t('mascot.side.' + m) }))} onchange={(v) => set({ side: v as MascotSettings['side'] })} /></div></div>
@@ -81,12 +81,24 @@
         {/each}
         <div class="st-row"><div class="st-row-text"><div class="st-row-name">{t('mascot.flip')}</div></div>
           <div class="st-row-ctl"><button type="button" class="toggle" class:on={s.flip} role="switch" aria-checked={s.flip} aria-label={t('mascot.flip')} onclick={() => set({ flip: !s.flip })}></button></div></div>
+        {#if view.items.some((i) => i.kind === 'character' && !i.still)}
+          <div class="st-row"><div class="st-row-text"><div class="st-row-name">{t('mascot.roam')}</div><div class="st-row-hint">{t('mascot.roamHint')}</div></div>
+            <div class="st-row-ctl"><button type="button" class="toggle" class:on={s.roam} role="switch" aria-checked={s.roam} aria-label={t('mascot.roam')} onclick={() => set({ roam: !s.roam })}></button></div></div>
+          {#if s.roam}
+            <div class="st-row"><div class="st-row-text"><div class="st-row-name">{t('mascot.roamSize')}</div></div>
+              <div class="st-row-ctl range"><input type="range" min="80" max="260" value={s.roamSize} aria-label={t('mascot.roamSize')} oninput={(e) => set({ roamSize: Number(e.currentTarget.value) })} /><b>{s.roamSize} px</b></div></div>
+          {/if}
+          <div class="st-row"><div class="st-row-text"><div class="st-row-name">{t('mascot.talk')}</div></div>
+            <div class="st-row-ctl"><StSelect ariaLabel={t('mascot.talk')} value={s.talk} minWidth="230px" options={(['off', 'rare', 'normal', 'often'] as const).map((m) => ({ value: m, label: t('mascot.talk.' + m) }))} onchange={(v) => set({ talk: v as MascotSettings['talk'] })} /></div></div>
+          <div class="st-row"><div class="st-row-text"><div class="st-row-name">{t('mascot.ai')}</div><div class="st-row-hint">{t('mascot.aiHint')}</div></div>
+            <div class="st-row-ctl"><button type="button" class="toggle" class:on={s.ai} role="switch" aria-checked={s.ai} aria-label={t('mascot.ai')} onclick={() => set({ ai: !s.ai })}></button></div></div>
+        {/if}
       </div>
     {/if}
 
     <details>
       <summary>{t('mascot.how')}</summary>
-      <ol>{#each [1, 2, 3, 4, 5, 6] as n (n)}<li>{t('mascot.how' + n)}</li>{/each}</ol>
+      <ol>{#each [1, 2, 3, 4, 5, 6, 7, 8] as n (n)}<li>{t('mascot.how' + n)}</li>{/each}</ol>
     </details>
   {/if}
 </UiModal>

@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-// ManifestFormat — версія формату launcher-manifest.json (§5.3).
+// ManifestFormat — версія формату launcher-manifest.json.
 const ManifestFormat = 2
 
-// Імена ассетів релізу GitHub (§13 п.9).
+// Імена ассетів релізу GitHub.
 const (
 	ManifestAsset     = "launcher-manifest.json"
 	ManifestBetaAsset = "launcher-manifest-beta.json"
@@ -205,7 +205,7 @@ func SafeRelPath(p string) bool {
 	return true
 }
 
-// UpdatePolicy — стан клієнта, проти якого перевіряється маніфест (§5.4).
+// UpdatePolicy — стан клієнта, проти якого перевіряється маніфест.
 type UpdatePolicy struct {
 	Channel         string
 	CurrentVersion  string

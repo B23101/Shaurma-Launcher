@@ -242,7 +242,7 @@ func (a *App) assembleForLaunch(id string) error {
 	}
 	for i := 0; i < len(chain)-1; i++ {
 		if !a.multiBusy(chain[i].ID) {
-			a.syncSourcesForLaunch(chain[i].ID)
+			a.syncSourcesForLaunch(chain[i].ID, id)
 		}
 	}
 	a.syncShared(p.Multi.Group)
@@ -252,9 +252,7 @@ func (a *App) assembleForLaunch(id string) error {
 	if err != nil {
 		return err
 	}
-	if n := len(rep.Missing); n > 0 {
-		a.emitLaunchWarning(id, fmt.Sprintf("Успадковані файли видалено вручну: %d", n))
-	}
+	a.emitLaunchIssues(id, a.baseIssues(id, p.Multi.Parent, rep.Missing))
 	return nil
 }
 
@@ -378,9 +376,30 @@ func (a *App) annotateInheritedMods(packID string, list []model.ModEntry) {
 		for _, n := range []string{name, name + ".disabled"} {
 			if e, ok := lock.Files["mods/"+n]; ok {
 				list[i].InheritedFrom = a.variantLabel(e.From)
+				list[i].OriginPath, list[i].OriginExact = a.inheritedOrigin(e.From, n)
 			}
 		}
 	}
+}
+
+// inheritedOrigin повертає локальний файл успадкованого мода: джерело в збірці-предку, інакше її копію в mods/.
+// exact — true, якщо це окремий файл-джерело.
+func (a *App) inheritedOrigin(packID, name string) (path string, exact bool) {
+	// Межа глибини захищає від циклу в пошкоджених даних.
+	for depth := 0; depth < 8; depth++ {
+		st := a.packSourceStore(packID)
+		if cfg, err := st.Load(); err == nil {
+			if an := st.Annotate(cfg, name); an != nil && an.Path != "" {
+				return an.Path, an.Kind == "file"
+			}
+		}
+		e, ok := multibuild.LoadLock(a.gameDir(packID)).Files["mods/"+name]
+		if !ok || e.From == "" || e.From == packID {
+			break
+		}
+		packID = e.From
+	}
+	return filepath.Join(a.instanceModsDir(packID), name), false
 }
 
 func countVariants(views []builds.View) {
@@ -414,6 +433,7 @@ type VariantInfo struct {
 	LaunchInherit bool              `json:"launchInherit"`
 	Conflicts     []string          `json:"conflicts,omitempty"`
 	Missing       []string          `json:"missing,omitempty"`
+	Problems      []VariantProblem  `json:"problems,omitempty"`
 	CanRollback   bool              `json:"canRollback"`
 	Sidebar       bool              `json:"sidebar"`
 }
@@ -469,7 +489,9 @@ func (a *App) multiView(root string) MultiView {
 				info.Modes[c] = r.Mode
 			}
 			info.LaunchInherit = rules.Launch.Any()
-			info.Conflicts, info.Missing = multibuild.LoadLock(dir).Problems()
+			lock := multibuild.LoadLock(dir)
+			info.Conflicts, info.Missing = lock.Problems()
+			info.Problems = a.variantProblems(p, lock)
 			info.CanRollback = multibuild.CanRollback(dir)
 		}
 		view.Variants = append(view.Variants, info)
@@ -560,7 +582,10 @@ type VariantFile struct {
 	Path  string `json:"path"`
 	Size  int64  `json:"size"`
 	ModID string `json:"modId,omitempty"`
-	Name  string `json:"name,omitempty"`
+	// Для модів: справжня назва й версія з jar.
+	Name    string `json:"name,omitempty"`
+	Version string `json:"version,omitempty"`
+	HasIcon bool   `json:"hasIcon,omitempty"`
 }
 
 type VariantPreview struct {
@@ -603,6 +628,7 @@ func (a *App) PreviewVariant(parentID string) (VariantPreview, error) {
 	}
 	dir := a.gameDir(parentID)
 	byCat := map[string]*CategoryInfo{}
+	jars := map[int]string{}
 	for _, c := range multibuild.Categories {
 		byCat[c] = &CategoryInfo{ID: c}
 	}
@@ -632,14 +658,15 @@ func (a *App) PreviewVariant(parentID string) (VariantPreview, error) {
 		byCat[cat].Files++
 		byCat[cat].Bytes += info.Size()
 		f := VariantFile{Path: rel, Size: info.Size()}
-		if cat == multibuild.CatMods && strings.Contains(strings.ToLower(rel), ".jar") {
-			f.ModID = mods.JarID(p)
-		}
 		if len(out.Files) < 20000 {
+			if cat == multibuild.CatMods && strings.Contains(strings.ToLower(rel), ".jar") {
+				jars[len(out.Files)] = p
+			}
 			out.Files = append(out.Files, f)
 		}
 		return nil
 	})
+	a.describeVariantMods(out.Files, jars)
 	for _, c := range multibuild.Categories {
 		out.Categories = append(out.Categories, *byCat[c])
 	}
@@ -651,6 +678,25 @@ func (a *App) PreviewVariant(parentID string) (VariantPreview, error) {
 		}
 	}
 	return out, err
+}
+
+// describeVariantMods дописує модам ID, назву й версію. jars — номер файлу в переліку -> шлях.
+func (a *App) describeVariantMods(files []VariantFile, jars map[int]string) {
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+	for i, p := range jars {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			defer crashguard.Recover("describeVariantMods")
+			f := &files[i]
+			f.ModID = mods.JarID(p)
+			if a.modMgr != nil {
+				f.Name, f.Version, f.HasIcon, _ = a.modMgr.Describe(p)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 type CreateVariantRequest struct {
@@ -1173,9 +1219,12 @@ func (a *App) UpdateVariantRules(id string, rules multibuild.Rules) error {
 	return nil
 }
 
-// takeNewOnce копіює те, що досі не бралося, а тепер позначене «один раз»: наявний у варіанті файл
+// takeNewOnce копіює те, що досі не бралося, але позначене «один раз»: наявний у варіанті файл
 // замінюється версією основи, а своя лишається в теці замінених.
 func (a *App) takeNewOnce(p custompack.Pack, old, rules multibuild.Rules) error {
+	if !takesOnce(rules) {
+		return nil
+	}
 	preview, err := a.PreviewVariant(p.Multi.Parent)
 	if err != nil {
 		return err
@@ -1193,6 +1242,52 @@ func (a *App) takeNewOnce(p custompack.Pack, old, rules multibuild.Rules) error 
 	defer multiMu.Unlock()
 	_, err = a.variantEngine(p).TakeOnce(paths)
 	return err
+}
+
+// takesOnce — чи є серед правил хоч одне «один раз».
+func takesOnce(r multibuild.Rules) bool {
+	for _, c := range r.Categories {
+		if c.Mode == multibuild.ModeOnce {
+			return true
+		}
+	}
+	return slices.ContainsFunc(r.Paths, func(p multibuild.PathRule) bool { return p.Mode == multibuild.ModeOnce }) ||
+		slices.ContainsFunc(r.Mods, func(m multibuild.ModRule) bool { return m.Mode == multibuild.ModeOnce })
+}
+
+// SkipInheritedMods — кілька модів основи більше не беруться в цей варіант. Варіант збирається один раз для всіх.
+func (a *App) SkipInheritedMods(id string, fileNames []string) error {
+	rulesMu.Lock()
+	defer rulesMu.Unlock()
+	p, rules, err := a.heir(id)
+	if err != nil {
+		return err
+	}
+	if err := a.memberBusyErr(id); err != nil {
+		return err
+	}
+	files := multibuild.LoadLock(a.gameDir(id)).Files
+	for _, name := range fileNames {
+		rel, err := multibuild.CleanRel("mods/" + name)
+		if err != nil {
+			return err
+		}
+		e, ok := files[rel]
+		if !ok {
+			rel = strings.TrimSuffix(rel, ".disabled")
+			e, ok = files[rel]
+		}
+		if !ok {
+			return fmt.Errorf("мод %s не успадкований", name)
+		}
+		if e.ModID != "" {
+			rules.Mods = slices.DeleteFunc(rules.Mods, func(m multibuild.ModRule) bool { return strings.EqualFold(m.ModID, e.ModID) })
+			rules.Mods = append(rules.Mods, multibuild.ModRule{ModID: e.ModID, Mode: multibuild.ModeOff})
+		} else {
+			rules.Paths = append(rules.Paths, multibuild.PathRule{Path: rel, Mode: multibuild.ModeOff})
+		}
+	}
+	return a.applyRules(p, rules)
 }
 
 // SetInheritedMod — «Вимкнути тут» (off) або «Зробити своїм» (mine).
@@ -1281,15 +1376,15 @@ func (a *App) ResolveInheritConflict(id, path string, take bool) error {
 	return a.variantEngine(p).ResolveConflict(path, take)
 }
 
-// ResolveMissing — прибрані вручну файли: повернути чи не успадковувати.
-func (a *App) ResolveMissing(id string, restore bool) error {
+// ResolveMissing — файли основи, яких бракує у варіанті: повернути чи більше не брати. Порожній path — усі.
+func (a *App) ResolveMissing(id, path string, restore bool) error {
 	if err := a.memberBusyErr(id); err != nil {
 		return err
 	}
-	return a.resolveMissing(id, restore)
+	return a.resolveMissing(id, path, restore)
 }
 
-func (a *App) resolveMissing(id string, restore bool) error {
+func (a *App) resolveMissing(id, path string, restore bool) error {
 	rulesMu.Lock()
 	defer rulesMu.Unlock()
 	p, rules, err := a.heir(id)
@@ -1300,7 +1395,11 @@ func (a *App) resolveMissing(id string, restore bool) error {
 	if restore {
 		multiMu.Lock()
 		defer multiMu.Unlock()
-		if err := multibuild.RestoreMissing(dir); err != nil {
+		var only []string
+		if path != "" {
+			only = []string{path}
+		}
+		if err := multibuild.RestoreMissing(dir, only...); err != nil {
 			return err
 		}
 		_, err := a.runAssemble(p.ID, a.variantEngine(p))
@@ -1308,7 +1407,7 @@ func (a *App) resolveMissing(id string, restore bool) error {
 	}
 	lock := multibuild.LoadLock(dir)
 	for rel, e := range lock.Files {
-		if !e.Missing {
+		if !e.Missing || (path != "" && rel != path) {
 			continue
 		}
 		if e.ModID != "" {
@@ -1509,7 +1608,7 @@ func (a *App) DetachVariant(id string) error {
 
 // ── Видалення та кошик ───────────────────────────────────────────────────
 
-// deleteMultiMember перехоплює звичайне видалення: варіант іде в кошик,
+// deleteMultiMember обробляє видалення варіанта: він іде в кошик,
 // а збірку з нащадками без вибору видалити не можна.
 func (a *App) deleteMultiMember(id string) (bool, error) {
 	if a.customPacks == nil {

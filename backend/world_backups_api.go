@@ -294,7 +294,7 @@ func (a *App) SetWorldBackupConfig(kind, id, world string, c worldbackup.Config)
 	return t.Save(world, c)
 }
 
-// BackupWorldNow робить копію зараз. Світ збірки під час гри копіювати небезпечно: копія чекає виходу
+// BackupWorldNow робить копію зараз. Світ збірки під час гри не копіюється: копія чекає виходу
 // (повертає true).
 func (a *App) BackupWorldNow(kind, id, world string) (bool, error) {
 	if err := worldbackup.CheckName(world); err != nil {

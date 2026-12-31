@@ -79,7 +79,7 @@ func (a *API) SetAccessMode(subdomain, access string) error {
 	return a.lobbyClient().RoomAccessSet(ctx, subdomain, secret, access)
 }
 
-// updateHostSessionAccess — старий шлях: режим іде через host-update чинної сесії.
+// updateHostSessionAccess — передає режим доступу разом з оновленням чинної сесії.
 func (a *API) updateHostSessionAccess(h *HostSession, secret, access string) error {
 	ctx, cancel := a.roomCtx()
 	defer cancel()

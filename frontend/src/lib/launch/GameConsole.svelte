@@ -6,6 +6,7 @@
   import { tip as launcherTip } from '../friends/tooltip'
 
   import './consoleWindow.css'
+  import { saveLogText, shareLogText } from './consoleExport'
   import WindowButtons from '../ui/WindowButtons.svelte'
   import PagedConsole from './PagedConsole.svelte'
   import type { ConsolePage } from './consolePage'
@@ -449,20 +450,7 @@
     }
   }
 
-  async function saveLog() {
-    try {
-      const path = await App.SaveConsoleLog(await logText())
-      if (!path) return
-      toast(
-        t('console.savedTo', { path }),
-        'success',
-        5000,
-        { label: t('console.openFolder'), onClick: () => App.RevealPath(path).catch(() => {}) },
-      )
-    } catch (e) {
-      toast(t('error.withMessage', { message: errText(e) }), 'error')
-    }
-  }
+  const saveLog = () => saveLogText(logText)
 
   let crashCopiedTick = $state(0)
   async function copyCrashLog() {
@@ -477,38 +465,12 @@
   }
 
   async function saveCrashLog() {
-    if (!aiDiag?.rawLogText) return
-    try {
-      const path = await App.SaveConsoleLog(aiDiag.rawLogText)
-      if (!path) return
-      toast(
-        t('console.savedTo', { path }),
-        'success',
-        5000,
-        { label: t('console.openFolder'), onClick: () => App.RevealPath(path).catch(() => {}) },
-      )
-    } catch (e) {
-      toast(t('error.withMessage', { message: errText(e) }), 'error')
-    }
+    const text = aiDiag?.rawLogText
+    if (text) await saveLogText(() => text)
   }
 
-  // Вивантаження на mclo.gs — З попередженням про приватні дані (завжди).
-  async function shareLog() {
-    const ok = await confirmDialog(
-      t('console.shareWarningTitle'),
-      t('console.shareWarningText', { service: 'mclo.gs' }),
-      { confirmLabel: t('console.shareYes'), cancelLabel: t('cancel'), danger: true }
-    )
-    if (!ok) return
-    try {
-      toast(t('console.shareUploading'), 'info', 0)
-      const url = await App.UploadConsoleLog(await logText())
-      toast(t('console.shareDone'), 'success')
-      App.OpenExternal(url)
-    } catch (e) {
-      toast(t('console.shareError', { message: errText(e) }), 'error')
-    }
-  }
+  // Вивантаження на mclo.gs із попередженням про приватні дані.
+  const shareLog = () => shareLogText(logText)
 
   function clearLog() {
     aiDiag = null
@@ -726,7 +688,7 @@
           <div class="gl-sub">{statusLabel(ctx.status)}</div>
         {/if}
         {#if launchProgress?.warning}
-          <div class="gl-warn"><i class="ti ti-wifi-off"></i> {launchProgress.warning}</div>
+          <div class="gl-warn"><i class="ti {launchProgress.issues?.every((i) => i.kind === 'offline') ? 'ti-wifi-off' : 'ti-alert-triangle'}"></i> {launchProgress.warning}</div>
         {/if}
       </div>
       {#if consoleAction === 'syncing'}

@@ -1,6 +1,6 @@
 //go:build windows
 
-// Package authenticode перевіряє підпис Authenticode завантажених exe/dll (§5.4, §5.6).
+// Package authenticode перевіряє підпис Authenticode завантажених exe/dll.
 package authenticode
 
 import (

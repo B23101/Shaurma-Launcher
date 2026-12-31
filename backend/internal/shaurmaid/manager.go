@@ -112,7 +112,7 @@ func (m *Manager) lock(id string) func() {
 
 func (m *Manager) load(id string) (*cellRecord, *Identity, error) {
 	raw, err := m.c.Storage.Get(key(id))
-	// Файл може бути на мить зайнятий антивірусом чи синхронізацією: пробуємо ще, перш ніж здатись.
+	// Файл може бути на мить зайнятий іншою програмою: пробуємо ще, перш ніж здатись.
 	for i := 0; i < 3 && err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrStorageUnavailable); i++ {
 		time.Sleep(150 * time.Millisecond)
 		raw, err = m.c.Storage.Get(key(id))
@@ -127,12 +127,13 @@ func (m *Manager) load(id string) (*cellRecord, *Identity, error) {
 		return nil, nil, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
 	}
 	var r cellRecord
+	// Пошкоджений запис вважається відсутнім (вхід можна пройти знову), але причина не губиться.
 	if json.Unmarshal(raw, &r) != nil {
-		return nil, nil, ErrNoCell
+		return nil, nil, &LocalError{PartStorageCorrupt, ErrNoCell}
 	}
 	ident, err := ParseIdentity([]byte(r.Identity))
 	if err != nil {
-		return nil, nil, ErrNoCell
+		return nil, nil, &LocalError{PartStorageCorrupt, ErrNoCell}
 	}
 	return &r, ident, nil
 }
@@ -148,7 +149,10 @@ func (m *Manager) CellState(id string) (*Cell, error) {
 
 func (m *Manager) save(id string, r *cellRecord) error {
 	b, _ := json.Marshal(r)
-	return m.c.Storage.Put(key(id), b)
+	if err := m.c.Storage.Put(key(id), b); err != nil {
+		return &LocalError{PartStorageWrite, err}
+	}
+	return nil
 }
 
 func (m *Manager) Cell(id string) (*Cell, bool) {
@@ -254,7 +258,7 @@ func (m *Manager) RecoverReplacing(ctx context.Context, p *Pending, provider, id
 	}
 	hwid, err := m.c.HWID.HWID()
 	if err != nil {
-		return nil, err
+		return nil, &LocalError{PartHWID, err}
 	}
 	ident := p.ident
 	ts := m.c.Now().UnixMilli()
@@ -269,7 +273,7 @@ func (m *Manager) RecoverReplacing(ctx context.Context, p *Pending, provider, id
 	devName := m.deviceName()
 	sig, err := m.c.Crypto.Sign(ident, recoverMessageV2(ident.PublicKey, ident.Slot, provider, idToken, ts, nonce, hwid, revokeDeviceID, devName))
 	if err != nil {
-		return nil, err
+		return nil, &LocalError{PartKey, err}
 	}
 	var resp sessionResp
 	err = m.call(ctx, "POST", "/api/account/recover", map[string]any{
@@ -421,7 +425,7 @@ func (m *Manager) RegisterWithToken(ctx context.Context, id string, opts Registe
 	}
 	hwid, err := m.c.HWID.HWID()
 	if err != nil {
-		return nil, err
+		return nil, &LocalError{PartHWID, err}
 	}
 	ident := p.ident
 	ts := m.c.Now().UnixMilli()
@@ -435,7 +439,7 @@ func (m *Manager) RegisterWithToken(ctx context.Context, id string, opts Registe
 	}
 	sig, err := m.c.Crypto.Sign(ident, registerMessage(nickname, ident.PublicKey, ident.Slot, opts.Provider, typ, uuid, idToken, ts, nonce, hwid))
 	if err != nil {
-		return nil, err
+		return nil, &LocalError{PartKey, err}
 	}
 	var resp sessionResp
 	err = m.call(ctx, "POST", "/api/account/register", map[string]any{
@@ -472,7 +476,7 @@ func (m *Manager) Session(ctx context.Context, id string) (*Session, error) {
 	}
 	hwid, err := m.c.HWID.HWID()
 	if err != nil {
-		return nil, err
+		return nil, &LocalError{PartHWID, err}
 	}
 	nonce, err := randomNonce()
 	if err != nil {
@@ -481,7 +485,7 @@ func (m *Manager) Session(ctx context.Context, id string) (*Session, error) {
 	ts := m.c.Now().UnixMilli()
 	sig, err := m.c.Crypto.Sign(ident, loginMessage(rec.AccountID, hwid, ts, nonce))
 	if err != nil {
-		return nil, err
+		return nil, &LocalError{PartKey, err}
 	}
 	var resp sessionResp
 	loginBody := map[string]any{"accountId": rec.AccountID, "ts": ts, "nonce": nonce, "sig": sig}

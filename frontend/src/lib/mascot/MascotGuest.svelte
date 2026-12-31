@@ -9,7 +9,7 @@
   import type { MascotItem } from './types'
 
   // Гість: персонаж зі скіном друга. З'являється за краєм сторінки, а рухає ним сценарій гри.
-  let { friend, host, size, opacity, lift, onactor }: { friend: Friend; host: MascotItem; size: number; opacity: number; lift: number; onactor: (a: Actor | null) => void } = $props()
+  let { friend, host, height, opacity, lift, above = false, onactor }: { friend: Friend; host: MascotItem; height: string; opacity: number; lift: number; above?: boolean; onactor: (a: Actor | null) => void } = $props()
 
   // Рух і поза — господаревого персонажа: за ними підбирається кадр, тож обидва одного зросту.
   const item: MascotItem = $derived({ ...host, id: 'guest', name: friend.name, file: '', cape: '', slim: friend.slim, yaw: 0 })
@@ -27,7 +27,7 @@
     let hits = 0
     const upset = () => hits >= PATIENCE
     const t = tumbler({
-      area, body: el,
+      area, body: el, above,
       mirror: () => false,
       stance: () => stage?.stance(false) ?? null,
       ondraw: (next) => (v = next),
@@ -49,7 +49,7 @@
   }
 </script>
 
-<div bind:this={body} class="guest" class:hidden={!v.head} aria-hidden="true" style:height="{size}%" style:opacity={opacity / 100} style:margin-bottom="{-lift}px">
+<div bind:this={body} class="guest" class:hidden={!v.head} class:above aria-hidden="true" style:height={height} style:opacity={opacity / 100} style:margin-bottom="{-lift}px">
   <MascotBody {v} {dazed} name={friend.name}>
     <MascotFigure {item} skin={friend.skin} cape={friend.cape} loose onstage={ready} />
   </MascotBody>
@@ -57,5 +57,6 @@
 
 <style>
   .guest { position: absolute; left: 0; bottom: 0; z-index: 0; aspect-ratio: 1; max-width: 100%; pointer-events: none; }
+  .above { z-index: 5; }
   .hidden { visibility: hidden; }
 </style>

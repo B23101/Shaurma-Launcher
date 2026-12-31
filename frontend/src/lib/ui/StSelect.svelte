@@ -141,7 +141,7 @@
 
 <style>
   .sts { display: inline-block; }
-  .sts :global(.st-select-btn) { width: 100%; }
+  .sts :global(.st-select-btn) { width: 100%; min-width: 0; }
   .sts-cur { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
   .sts-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sts-cur > i { font-size: 15px; color: var(--text-mute); transform: none !important; }

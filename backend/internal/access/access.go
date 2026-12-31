@@ -1,4 +1,4 @@
-// Package access — активація приватного доступу єдиного лаунчера (план «Єдиний лаунчер», §3).
+// Package access — активація приватного доступу єдиного лаунчера.
 package access
 
 import (
@@ -387,7 +387,7 @@ func (m *Manager) setMessage(err error) (Status, error) {
 	return m.Status(), err
 }
 
-// ActivateFromText — вставлений текстом сертифікат (§3.7).
+// ActivateFromText — вставлений текстом сертифікат.
 func (m *Manager) ActivateFromText(ctx context.Context, text string) (Status, error) {
 	return m.Activate(ctx, []byte(strings.TrimSpace(text)), nil)
 }

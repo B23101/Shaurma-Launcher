@@ -62,7 +62,7 @@ func (c *Catalog) ItemIcons(ids []string) map[string][]byte {
 	out := map[string][]byte{}
 	s := c.session()
 	defer s.close()
-	p := &photographer{textures: map[string]*image.NRGBA{}, states: map[string][]quad{}, read: s.read}
+	p := &photographer{textures: map[string]*image.NRGBA{}, states: map[string][]quad{}, read: s.read, load: s.texture}
 	var plain []string
 	for _, id := range ids {
 		s.first = nil

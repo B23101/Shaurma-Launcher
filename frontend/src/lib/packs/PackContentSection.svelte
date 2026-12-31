@@ -160,7 +160,6 @@
     if (dupFocusSignal > 0 && sub !== 'mods' && canMods) sub = 'mods'
   })
 
-  // Завантаження списку.
   async function loadEntries() {
     const run = ++loadRun
     if (activeTab.mods) return
@@ -356,7 +355,6 @@
     }
   }
 
-  // Масові дії.
   async function bulkToggle(enable: boolean) {
     if (bulkWorking || selected.size === 0) return
     bulkWorking = true

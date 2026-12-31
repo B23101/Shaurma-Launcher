@@ -256,7 +256,7 @@ func TestBuildClassPathKeepsNewerLibraryVersion(t *testing.T) {
 	}
 }
 
-// TestBuildClassPathOldFormatNatives -- natives у старому форматі (Forge/NeoForge 1.20.1).
+// TestBuildClassPathOldFormatNatives -- natives у форматі (Forge/NeoForge 1.20.1).
 func TestBuildClassPathOldFormatNatives(t *testing.T) {
 	baseDir := t.TempDir()
 

@@ -52,7 +52,7 @@ public class GLFW {
         return null;
     }
 
-    /** Повертає callback, який опинився в аргументі ПІСЛЯ вплетеного коду (перевірка підміни). */
+    /** Повертає callback, який опинився в аргументі ПІСЛЯ вплетеного коду (перевірка заміни). */
     public static Object glfwSetWindowFocusCallback(long window, GLFWWindowFocusCallbackI cb) {
         return cb;
     }

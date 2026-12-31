@@ -179,8 +179,8 @@ func init() {
 	})
 	regTool(aiTool{
 		name:     "add_mod_source",
-		desc:     "Прикріпити джерело мода до збірки: шлях до зібраного .jar (kind=file, напр. build/libs/mymod.jar з IDEA/Gradle) або теки з модами (kind=folder). Не треба копіювати мод вручну: перед кожним запуском збірки лаунчер оновить його зі джерела. Шлях має бути локальним і абсолютним.",
-		props:    map[string]string{"pack_id": "id збірки", "path": "абсолютний локальний шлях", "kind": "file | folder (за замовч. file)"},
+		desc:     "Прикріпити джерело мода до збірки: шлях до зібраного .jar (kind=file, напр. build/libs/mymod.jar з IDEA/Gradle) або теки: kind=pick бере з неї справжні моди й не чіпає решту, kind=folder робить усю теку модів дзеркалом. Не треба копіювати мод вручну: перед кожним запуском збірки лаунчер оновить його зі джерела. Шлях має бути локальним і абсолютним.",
+		props:    map[string]string{"pack_id": "id збірки", "path": "абсолютний локальний шлях", "kind": "file | pick | folder (за замовч. file)"},
 		required: []string{"pack_id", "path"}, write: true,
 		run: func(a *App, g argMap) (any, error) {
 			if err := g.require("pack_id", "path"); err != nil {

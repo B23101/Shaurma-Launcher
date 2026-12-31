@@ -71,7 +71,7 @@ func (ctx *RuntimeContext) GetClassifier() string {
 	return ctx.System + "-" + ctx.MappedJavaRealArchitecture()
 }
 
-// IsLegacyArch перевіряє чи це "legacy" архітектура (без явного classifier).
+// IsLegacyArch перевіряє чи це архітектура без явного classifier.
 func (ctx *RuntimeContext) IsLegacyArch() bool {
 	return true
 }

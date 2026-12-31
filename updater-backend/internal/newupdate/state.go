@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Фази двофазного оновлення (§8.3).
+// Фази двофазного оновлення.
 const (
 	PhaseNone      = ""
 	PhaseSwapped   = "swapped"

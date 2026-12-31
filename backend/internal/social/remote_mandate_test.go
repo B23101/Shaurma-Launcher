@@ -36,7 +36,7 @@ func TestMandateKnownAnswerMatchesVPS(t *testing.T) {
 func TestVerifyIncomingBinding(t *testing.T) {
 	m := katMandate()
 	now := time.UnixMilli(1_700_000_010_000)
-	in := RemoteIncoming{ReqID: m.Req, From: m.Friend, SID: m.SID, Op: m.Op, ServerID: m.Srv, Ciphertext: "Y2lwaGVy", Nonce: "bm9uY2U="}
+	in := RemoteIncoming{ReqID: m.Req, From: m.Friend, SID: m.SID, Op: m.Op, ServerID: m.Srv, Body: "Y2lwaGVy", Format: "bm9uY2U="}
 	if err := VerifyIncoming(katKey(t), &m, m.Owner, in, now); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestVerifyIncomingBinding(t *testing.T) {
 		"інший відправник":   func(i *RemoteIncoming, _ *string) { i.From = "cccccccc-0000-0000-0000-000000000003" },
 		"інший reqId":        func(i *RemoteIncoming, _ *string) { i.ReqID = "req-other-0001" },
 		"інший sid":          func(i *RemoteIncoming, _ *string) { i.SID = "sid-other-0001" },
-		"підмінений конверт": func(i *RemoteIncoming, _ *string) { i.Ciphertext = "ZXZpbA==" },
+		"підмінений конверт": func(i *RemoteIncoming, _ *string) { i.Body = "ZXZpbA==" },
 	}
 	for name, mod := range cases {
 		i, self := in, m.Owner

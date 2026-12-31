@@ -82,7 +82,6 @@ func (j *Installer) ProviderExePath(provider string, major int) string {
 	return filepath.Join(j.ProviderDir(provider, major), "bin", exeName())
 }
 
-// EnsureProviderMajor ставить.
 func (j *Installer) EnsureProviderMajor(provider string, major int, component string) (string, error) {
 	if provider == "" || provider == ProviderMojang {
 		return j.EnsureMajorWithComponent(major, component)
@@ -440,7 +439,7 @@ func (j *Installer) downloadVendor(pkg vendorPackage, sum []byte, dest string, m
 	return nil
 }
 
-// archivePath нормалізує ім'я запису архіву і відкидає небезпечні.
+// archivePath нормалізує ім'я запису архіву і відкидає ті, що ведуть за межі теки.
 func archivePath(name string) (string, bool) {
 	name = strings.ReplaceAll(name, "\\", "/")
 	name = strings.TrimPrefix(name, "./")

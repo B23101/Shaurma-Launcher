@@ -1,4 +1,3 @@
-// Кольори.
 
 // Ручне введення hex: приймаємо і без '#', і скорочений #abc.
 export function normHex(raw: string): string | null {

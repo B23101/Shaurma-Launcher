@@ -27,7 +27,7 @@ var DefaultGroqModels = []string{
 	"qwen/qwen3.6-27b",
 }
 
-// DefaultGroqModel лишено для сумісності — це перший елемент DefaultGroqModels.
+// DefaultGroqModel — перша модель із DefaultGroqModels.
 const DefaultGroqModel = "openai/gpt-oss-120b"
 
 // GroqClient — HTTP-клієнт Groq Chat Completions.

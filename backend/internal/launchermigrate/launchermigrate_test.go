@@ -12,7 +12,6 @@ import (
 	"shaurma-launcher-backend/internal/custompack"
 )
 
-// TestCacheExcluded перевіряє.
 func TestCacheExcluded(t *testing.T) {
 	excluded := []string{
 		"cache", "cache/pack.png", "webcache2", "logs/latest.log",
@@ -189,7 +188,6 @@ func TestImportCopiesGameDir(t *testing.T) {
 	}
 }
 
-// TestModrinthScanNewDirName перевіряє.
 func TestModrinthScanNewDirName(t *testing.T) {
 	appData := t.TempDir()
 	t.Setenv("APPDATA", appData)

@@ -190,7 +190,7 @@ func TestBootstrapRejectsOversizeAndShort(t *testing.T) {
 	}
 }
 
-// TestValidateComponentAndURL — небезпечні шляхи/адреси з маніфесту відхиляються до завантаження.
+// TestValidateComponentAndURL — неправильні шляхи й адреси з маніфесту відхиляються до завантаження.
 func TestValidateComponentAndURL(t *testing.T) {
 	oldBase := cdnBase
 	cdnBase = "https://cdn.example.test"

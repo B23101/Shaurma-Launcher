@@ -39,7 +39,7 @@ func VerifyCompact(keys []ed25519.PublicKey, context, token string) ([]byte, err
 	return payload, nil
 }
 
-// Entitlement — короткоживучий токен доступу до приватних збірок (§4).
+// Entitlement — короткоживучий токен доступу до приватних збірок.
 type Entitlement struct {
 	V        int    `json:"v"`
 	DeviceID string `json:"device_id"`

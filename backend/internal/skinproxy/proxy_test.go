@@ -37,7 +37,7 @@ type proxyFixture struct {
 	bulkKnown  map[string]string
 }
 
-// newProxyFixture: підроблені Shaurma (profiles: uuid → профіль) і Mojang.
+// newProxyFixture: тестові Shaurma (profiles: uuid → профіль) і Mojang.
 func newProxyFixture(t *testing.T, shaurma map[string]Profile, mojangSkins map[string]string) *proxyFixture {
 	t.Helper()
 	fx := &proxyFixture{realNames: map[string]string{}, realSkins: map[string]string{}, realCapes: map[string]string{}, bulkKnown: map[string]string{}}
@@ -450,6 +450,35 @@ func TestSkinProxy_ShaurmaCapeModes(t *testing.T) {
 			}
 		}
 		verifySig(t, fx.p, prof)
+	}
+}
+
+// На сервері без перевірки ліцензії гравець з офлайн-UUID отримує плащ зі свого акаунта Mojang,
+// а після зміни плаща — новий.
+func TestSkinProxy_MojangCapeOnOfflineServer(t *testing.T) {
+	const cape = "https://textures.minecraft.net/texture/mojangcape"
+	const cape2 = "https://textures.minecraft.net/texture/mojangcape2"
+	offline, real := OfflineUUID("Lic"), OfflineUUID("mojang:Lic")
+	fx := newProxyFixture(t, map[string]Profile{offline: {ID: offline, Name: "Lic", Properties: []Property{
+		{Name: "textures", Value: texturesValueFor(t, map[string]string{"SKIN": "https://vps.example/s.png"})},
+		{Name: "shaurma:cape", Value: "mojang"},
+	}}}, map[string]string{"Lic": "https://textures.minecraft.net/texture/mojangskin"})
+	fx.realNames[real] = "Lic"
+	fx.realSkins[real] = "https://textures.minecraft.net/texture/mojangskin"
+	fx.realCapes[real] = cape
+	fx.p.disableMojangFallback = true
+
+	_, prof := getProfile(t, fx.p, offline)
+	if tex := texturesOf(t, prof); tex["CAPE"] != cape || tex["SKIN"] != "https://vps.example/s.png" {
+		t.Fatalf("плащ Mojang загублено: %v", tex)
+	}
+	verifySig(t, fx.p, prof)
+
+	fx.realCapes[real] = cape2
+	fx.p.ForgetMojang("Lic", real)
+	_, prof = getProfile(t, fx.p, offline)
+	if c := texturesOf(t, prof)["CAPE"]; c != cape2 {
+		t.Fatalf("після зміни плаща гра отримала %q", c)
 	}
 }
 

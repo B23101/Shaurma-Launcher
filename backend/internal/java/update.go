@@ -86,7 +86,7 @@ func (j *Installer) refreshRoot(component string, major int) (string, error) {
 	return j.updateInto(component, major, entry, j.ExePath())
 }
 
-// updateInto качає entry у java-<major>.update і підміняє нею java-<major>/.
+// updateInto качає entry у java-<major>.update і заміняє нею java-<major>/.
 func (j *Installer) updateInto(component string, major int, entry runtimeEntry, fallbackExe string) (string, error) {
 	dir := filepath.Join(j.dir, fmt.Sprintf("java-%d", major))
 	staging := dir + ".update"

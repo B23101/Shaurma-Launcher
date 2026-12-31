@@ -79,7 +79,7 @@ func (s shaurmaPackSource) lookup(id string) (packInfo, bool) {
 }
 
 // packSourcesFor повертає джерела в порядку пошуку: першим — те, чий вид записано в реєстрі збірок,
-// тож власна збірка з тим самим ID, що й Шаурма-збірка, не підміняється нею (і навпаки).
+// тож власна збірка з тим самим ID, що й Шаурма-збірка, не заміняється нею (і навпаки).
 func (a *App) packSourcesFor(id string) []packSource {
 	custom, shaurma := customPackSource{a}, shaurmaPackSource{a}
 	if a.isShaurmaRegistered(id) {

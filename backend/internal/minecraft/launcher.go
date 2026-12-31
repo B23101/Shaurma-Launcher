@@ -323,7 +323,7 @@ func (l *Launcher) Launch(cfg LaunchConfig) error {
 		}
 	case "server":
 		if s := strings.TrimSpace(cfg.AutoJoinServer); s != "" {
-			args = append(args, "--quickPlayMultiplayer", s)
+			args = append(args, serverJoinArgs(gameVersionOf(cfg, mcBase), s)...)
 		}
 	}
 

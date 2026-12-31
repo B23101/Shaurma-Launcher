@@ -8,7 +8,7 @@ export function pirateNicknameError(name: string): string {
   return ''
 }
 
-// Фільтр вводу: дозволяє лише a-zA-Z0-9_ (кирилиця/пробіли/спецсимволи відкидаються на льоту) і обрізає до 16 — юзер фізично не.
+// Фільтр вводу: дозволяє лише a-zA-Z0-9_ (кирилиця/пробіли/спецсимволи відкидаються на льоту) і обрізає до 16 символів.
 export function sanitizeNick(v: string): string {
   return v.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 16)
 }

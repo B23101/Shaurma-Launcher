@@ -35,7 +35,7 @@ func initCrashLog() {
 	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
 }
 
-// logShellPanic пише перехоплену паніку у shell-crash.log та bootstrap.log.
+// logShellPanic записує збій лаунчера у shell-crash.log та bootstrap.log.
 func logShellPanic(where string, r any, stack []byte) {
 	defer func() { _ = recover() }()
 	line := fmt.Sprintf("[%s] ПАНІКА в %s: %v\n%s\n",

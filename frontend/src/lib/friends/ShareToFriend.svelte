@@ -3,6 +3,7 @@
   import { App } from '../wails'
   import { toast } from '../ui/toast.svelte'
   import { t } from '../i18n.svelte'
+  import { socialIssue } from './socialIssue'
   import { tip } from './tooltip'
   import { buildModMessage } from './modShare'
   import FriendPickerModal from './FriendPickerModal.svelte'
@@ -27,7 +28,7 @@
     try {
       const st = await App.GetFriendsState()
       if (!st?.loggedIn) {
-        toast(t('social.mod.needLogin'), 'error')
+        toast(socialIssue(st, t('social.mod.needLogin')), 'error')
         onGoFriends?.()
         return
       }

@@ -76,6 +76,7 @@ type App struct {
 	remoteInit         sync.Once
 	remoteRT           *remoteRT
 	p2pAPI             *p2p.API
+	conn               connection
 	activeInstallID    atomic.Value
 	launchCancelReq    sync.Map
 	rpc                *discordrpc.Manager
@@ -215,7 +216,7 @@ func NewApp() *App {
 	a.wireShaurmaAvatarResolver()
 
 	a.sessionsM.OnRunningStateChange(func(running bool) {
-		yieldToGame.setGame(running)
+		launcherPriority.setGame(running)
 		if running {
 			releaseMemoryNow()
 		}
@@ -369,6 +370,7 @@ func (a *App) serviceStartup() error {
 	}
 
 	a.restoreRunningGame()
+	a.stopLostTwins()
 
 	go func() {
 		defer crashguard.Recover("bringWindowToFront")

@@ -10,19 +10,16 @@ import (
 
 // ChatEvent — подія нового повідомлення для UI.
 type ChatEvent struct {
-	ChatID        string `json:"chatId"`
-	From          string `json:"from"`
-	ID            int64  `json:"id"`
-	TS            int64  `json:"ts"`
-	Plaintext     string `json:"plaintext,omitempty"`
-	DecryptFailed bool   `json:"decryptFailed,omitempty"`
-	BodyType      string `json:"bodyType,omitempty"`
-	ReplyToID     int64  `json:"replyToId,omitempty"`
-	Mine          bool   `json:"mine,omitempty"`
+	ChatID     string `json:"chatId"`
+	From       string `json:"from"`
+	ID         int64  `json:"id"`
+	TS         int64  `json:"ts"`
+	Plaintext  string `json:"plaintext,omitempty"`
+	Unreadable bool   `json:"unreadable,omitempty"`
+	BodyType   string `json:"bodyType,omitempty"`
+	ReplyToID  int64  `json:"replyToId,omitempty"`
+	Mine       bool   `json:"mine,omitempty"`
 }
-
-// ErrChatDisabled — у збірці немає ключів чату (KeyDir не задано).
-var ErrChatDisabled = ErrNotSupported
 
 // onIncomingMessage викликається з WS-горутини: готує текст і віддає в UI подію.
 func (s *Service) onIncomingMessage(m IncomingMessage) {
@@ -36,13 +33,13 @@ func (s *Service) onIncomingMessage(m IncomingMessage) {
 		peer = OtherPartyInChat(m.ChatID, me)
 		ev.Mine = true
 	}
-	if m.BodyType == "text" && s.crypto != nil {
+	if m.BodyType == "text" {
 		if peer == "" {
-			ev.DecryptFailed = true
-		} else if pt, err := s.crypto.DecryptFrom(peer, m.Ciphertext, m.Nonce); err == nil {
+			ev.Unreadable = true
+		} else if pt, err := ReadText(m.Body, m.Format); err == nil {
 			ev.Plaintext = pt
 		} else {
-			ev.DecryptFailed = true
+			ev.Unreadable = true
 		}
 	}
 	if m.BodyType == "text" && m.From != "" && !mine {
@@ -124,9 +121,6 @@ func (s *Service) sendChatMessageInner(peerID, text, clientMsgID string, replyTo
 	if !s.Running() {
 		return "", ErrNotLoggedIn
 	}
-	if s.crypto == nil {
-		return "", ErrChatDisabled
-	}
 	if replyToID < 0 {
 		return "", ErrBadInput
 	}
@@ -146,7 +140,7 @@ func (s *Service) sendChatMessageInner(peerID, text, clientMsgID string, replyTo
 	if err := s.limiter.allowMessage(chatID, text); err != nil {
 		return "", err
 	}
-	ct, nonce, err := s.crypto.EncryptFor(peerID, text)
+	body, format, err := PackText(peerID, text)
 	if err != nil {
 		return "", err
 	}
@@ -156,7 +150,7 @@ func (s *Service) sendChatMessageInner(peerID, text, clientMsgID string, replyTo
 		return "", ErrBadInput
 	}
 	s.setSendState(clientMsgID, SendState{Status: "pending", ChatID: chatID})
-	if err := pc.SendChatMessageReply(chatID, ct, nonce, clientMsgID, replyToID); err != nil {
+	if err := pc.SendChatMessageReply(chatID, body, format, clientMsgID, replyToID); err != nil {
 		s.setSendState(clientMsgID, SendState{Status: "failed", Code: "local_queue"})
 		return "", err
 	}
@@ -270,19 +264,16 @@ func (s *Service) chatHistory(peerID string, before, after int64, limit int) (Ch
 			return ChatPage{}, err
 		}
 	}
-	s.decryptMessages(me, peerID, page.Messages)
-	s.decryptMessages(me, peerID, page.Pinned)
+	s.readMessages(me, peerID, page.Messages)
+	s.readMessages(me, peerID, page.Pinned)
 	if page.Pinned == nil {
 		page.Pinned = []ChatMessage{}
 	}
 	return page, nil
 }
 
-// decryptMessages заповнює тексти повідомлень діалогу me↔peer на місці.
-func (s *Service) decryptMessages(me, peerID string, msgs []ChatMessage) {
-	if s.crypto == nil {
-		return
-	}
+// readMessages заповнює тексти повідомлень діалогу me↔peer на місці.
+func (s *Service) readMessages(me, peerID string, msgs []ChatMessage) {
 	for i := range msgs {
 		m := &msgs[i]
 		if m.BodyType != "text" {
@@ -293,12 +284,12 @@ func (s *Service) decryptMessages(me, peerID string, msgs []ChatMessage) {
 			other = peerID
 		}
 		if !ValidAccountID(other) {
-			m.DecryptFailed = true
+			m.Unreadable = true
 			continue
 		}
-		pt, derr := s.crypto.DecryptFrom(other, m.Ciphertext, m.Nonce)
+		pt, derr := ReadText(m.Body, m.Format)
 		if derr != nil {
-			m.DecryptFailed = true
+			m.Unreadable = true
 			continue
 		}
 		m.Plaintext = pt
@@ -316,9 +307,6 @@ func (s *Service) DeleteChatMessage(peerID string, messageID int64) error {
 
 // EditChatMessage змінює текст свого повідомлення в обох.
 func (s *Service) EditChatMessage(peerID string, messageID int64, text string) error {
-	if s.crypto == nil {
-		return ErrChatDisabled
-	}
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return ErrBadInput
@@ -327,11 +315,11 @@ func (s *Service) EditChatMessage(peerID string, messageID int64, text string) e
 	if err != nil {
 		return err
 	}
-	ct, nonce, err := s.crypto.EncryptFor(peerID, text)
+	body, format, err := PackText(peerID, text)
 	if err != nil {
 		return err
 	}
-	return pc.RequestOp("edit_message", chatID, messageID, map[string]any{"ciphertext": ct, "nonce": nonce})
+	return pc.RequestOp("edit_message", chatID, messageID, map[string]any{"ciphertext": body, "nonce": format})
 }
 
 // PinChatMessage закріплює (pin=true) або відкріплює повідомлення — для обох учасників.
@@ -387,13 +375,13 @@ func (s *Service) onMessageEdited(e EditedEvent) {
 	s.mu.Unlock()
 	peer := OtherPartyInChat(e.ChatID, me)
 	switch {
-	case s.crypto == nil || !ValidAccountID(peer):
-		e.DecryptFailed = true
+	case !ValidAccountID(peer):
+		e.Unreadable = true
 	default:
-		if pt, err := s.crypto.DecryptFrom(peer, e.Ciphertext, e.Nonce); err == nil {
+		if pt, err := ReadText(e.Body, e.Format); err == nil {
 			e.Plaintext = pt
 		} else {
-			e.DecryptFailed = true
+			e.Unreadable = true
 		}
 	}
 	s.d.Emit("chat:edited", e)
@@ -405,7 +393,7 @@ func (s *Service) onPinsUpdated(e PinsEvent) {
 	me := s.meLocked()
 	s.mu.Unlock()
 	if peer := OtherPartyInChat(e.ChatID, me); peer != "" {
-		s.decryptMessages(me, peer, e.Pinned)
+		s.readMessages(me, peer, e.Pinned)
 	}
 	if e.Pinned == nil {
 		e.Pinned = []ChatMessage{}

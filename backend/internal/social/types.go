@@ -41,7 +41,7 @@ type Invite struct {
 	CreatedAt     int64  `json:"createdAt"`
 }
 
-// Privacy — перемикачі приватності, які стосуються саме друзів (розділ 1.8 плану).
+// Privacy — перемикачі приватності, які стосуються саме друзів.
 type Privacy struct {
 	ShowStatusTo  string `json:"showStatusTo"`
 	ShowServerTo  string `json:"showServerTo"`
@@ -66,7 +66,6 @@ const (
 // reauthEvery — змінна лише для тестів.
 var reauthEvery = 8 * time.Minute
 
-// Ліміти.
 const (
 	MaxNicknameLen    = 32
 	MaxPackNameLen    = 48

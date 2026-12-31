@@ -54,7 +54,7 @@ var neverExportableSuffixes = []string{
 	".DS_Store", "thumbs.db", "Thumbs.db", ".pw.toml",
 }
 
-// isNeverExportable — чи шлях має бути прихований з експорту повністю.
+// isNeverExportable — чи шлях ніколи не потрапляє в експорт.
 func isNeverExportable(rel string) bool {
 	rel = strings.TrimPrefix(rel, "/")
 	for _, p := range neverExportablePrefixes {

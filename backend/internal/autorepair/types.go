@@ -43,7 +43,7 @@ type Input struct {
 	Muted []string
 }
 
-// Fix — один спосіб лагодження.
+// Fix — одна дія, що усуває проблему.
 type Fix struct {
 	ID          string         `json:"id"`
 	Action      string         `json:"action"`

@@ -32,7 +32,6 @@ func (a *App) StartMSLogin() (string, error) {
 	return a.msAuth.StartLoginWithNonce(a.shaurmaLoginPrepare())
 }
 
-// AwaitMSLogin блокується.
 func (a *App) AwaitMSLogin() (SignInResult, error) {
 	sess := a.msAuth.Session()
 	account, err := a.msAuth.AwaitLogin()

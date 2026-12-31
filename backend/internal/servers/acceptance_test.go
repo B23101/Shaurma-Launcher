@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// TestAcceptance — повний acceptance test за критеріями плану (розділ 15).
+// TestAcceptance — повний acceptance test.
 func TestAcceptance(t *testing.T) {
 	javaPath, err := FindJavaPath(0)
 	if err != nil {

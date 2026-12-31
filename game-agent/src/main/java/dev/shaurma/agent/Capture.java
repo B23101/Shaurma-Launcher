@@ -21,7 +21,7 @@ final class Capture {
     private Capture() {
     }
 
-    /** Запит на кадр: ставиться з потоку HTTP, виконується в хуку swap на потоці рендеру. */
+    /** Запит на кадр: ставиться з потоку HTTP, виконується в обробнику swap на потоці рендеру. */
     static final class Request {
         private final CountDownLatch done = new CountDownLatch(1);
         volatile int w, h;

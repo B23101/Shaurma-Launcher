@@ -21,7 +21,6 @@ func mkFile(t *testing.T, path string, size int64) {
 	}
 }
 
-// TestDirSizeParallel перевіряє.
 func TestDirSizeParallel(t *testing.T) {
 	tmp := t.TempDir()
 	mkFile(t, filepath.Join(tmp, "a", "f1.bin"), 1000)

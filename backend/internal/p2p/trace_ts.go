@@ -194,50 +194,54 @@ func pingPeer(ts *tsnet.Server, ip string, timeout time.Duration) (desc string, 
 	return fmt.Sprintf("пінг %s: %dms шлях=%s", ip, ms, path), ms
 }
 
-// diagDialFailure — після невдалого діалу до хоста з'ясовує причину.
-func diagDialFailure(role, tag string, ts *tsnet.Server, hostIP, hostPort string, dialErr error) {
+// diagDialFailure — після невдалого діалу до хоста з'ясовує причину й повертає її одним реченням.
+func diagDialFailure(role, tag string, ts *tsnet.Server, hostIP, hostPort string, dialErr error) string {
 	launchlog.Warn(compNode, "[%s/%s] ДІАГНОСТИКА збою діалу %s:%s (%v)", role, tag, hostIP, hostPort, dialErr)
 	if ts == nil {
-		return
+		return ""
 	}
 	lc, err := ts.LocalClient()
 	if err != nil {
 		launchlog.Error(compNode, "[%s/%s] діагностика: LocalClient: %v", role, tag, err)
-		return
+		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	st, err := lc.Status(ctx)
 	cancel()
 	if err != nil {
 		launchlog.Error(compNode, "[%s/%s] діагностика: статус: %v", role, tag, err)
-	} else {
-		var found *ipnstate.PeerStatus
-		for _, p := range st.Peer {
-			for _, ip := range p.TailscaleIPs {
-				if ip.String() == hostIP {
-					found = p
-				}
-			}
-		}
-		switch {
-		case st.BackendState != "Running":
-			launchlog.Error(compNode, "[%s/%s] нода у стані %q (не Running) — вона втратила зв'язок із Headscale; health=%v", role, tag, st.BackendState, st.Health)
-		case found == nil:
-			launchlog.Error(compNode, "[%s/%s] хоста %s НЕМАЄ в netmap (пірів видно: %d) ⇒ або хост уже вийшов/його нода видалена (адреса в lobby застаріла), або ACL Headscale не пускає цю ноду до нього", role, tag, hostIP, len(st.Peer))
-		default:
-			launchlog.Warn(compNode, "[%s/%s] хост %s %s у netmap: online=%v active=%v шлях=%s handshake=%s lastSeen=%s rx=%s tx=%s",
-				role, tag, found.HostName, hostIP, found.Online, found.Active, peerPath(found),
-				fmtTime(found.LastHandshake), fmtTime(found.LastSeen), fmtBytes(found.RxBytes), fmtBytes(found.TxBytes))
-			if !found.Online {
-				launchlog.Error(compNode, "[%s/%s] Headscale вважає хоста OFFLINE ⇒ його лаунчер закрито або втрачено інтернет", role, tag)
-			}
-		}
+		return "вузол P2P на цьому ПК не відповідає"
 	}
-	desc, _ := pingPeer(ts, hostIP, 5*time.Second)
+	verdict := dialVerdict(st, hostIP)
+	launchlog.Error(compNode, "[%s/%s] %s | стан=%s пірів=%d health=%v", role, tag, verdict, st.BackendState, len(st.Peer), st.Health)
+	desc, ms := pingPeer(ts, hostIP, 5*time.Second)
 	launchlog.Warn(compNode, "[%s/%s] %s", role, tag, desc)
 	if hint := explainDialErr(dialErr); hint != "" {
 		launchlog.Warn(compNode, "[%s/%s] ПОЯСНЕННЯ: %s", role, tag, hint)
 	}
+	if ms > 0 {
+		return fmt.Sprintf("%s; ПК хоста при цьому відповідає на пінг за %d мс", verdict, ms)
+	}
+	return verdict
+}
+
+// dialVerdict каже за станом мережі, на чиєму боці збій.
+func dialVerdict(st *ipnstate.Status, hostIP string) string {
+	if st.BackendState != "Running" {
+		return "вузол цього ПК у стані " + st.BackendState + ": він втратив зв'язок із сервером P2P"
+	}
+	for _, p := range st.Peer {
+		for _, ip := range p.TailscaleIPs {
+			if ip.String() != hostIP {
+				continue
+			}
+			if !p.Online {
+				return "сервер P2P вважає хоста вимкненим: його лаунчер закрито або зник інтернет (" + fmtTime(p.LastSeen) + ")"
+			}
+			return "хост у P2P-мережі й на зв'язку, шлях до нього: " + strings.Fields(peerPath(p))[0]
+		}
+	}
+	return "хоста немає в P2P-мережі: він уже вийшов, а його адреса на сервері застаріла"
 }
 
 // watchNode запускає «пульс» ноди: кожні interval пише стан (Info-підсумок + Debug-пірів).

@@ -49,7 +49,7 @@ func TestImportStreamingDownloadPublishesVerified(t *testing.T) {
 	}
 }
 
-// Безпека не знижена: підроблений вміст (хеш не збігається) не потрапляє у фінальний шлях, .part прибирається.
+// Файл, хеш якого не збігається, не потрапляє у фінальний шлях, .part прибирається.
 func TestImportStreamingRejectsHashMismatch(t *testing.T) {
 	pf := PackFile{Path: "mods/test.jar", Hash: sha1b([]byte("expected")), Size: 8, Modrinth: &ModrinthSource{DownloadURL: "https://cdn.modrinth.com/f"}}
 	name := securityPack(t, []PackFile{pf}, nil)
@@ -71,7 +71,7 @@ func TestImportStreamingRejectsHashMismatch(t *testing.T) {
 	}
 }
 
-// Резолвер, що бреше про хеш/розмір, теж не обходить перевірку.
+// Неправильний хеш або розмір від джерела теж відхиляється.
 func TestImportStreamingRejectsSizeMismatch(t *testing.T) {
 	body := []byte("abcdefgh")
 	pf := PackFile{Path: "mods/s.jar", Hash: sha1b(body), Size: 8, Modrinth: &ModrinthSource{DownloadURL: "https://cdn.modrinth.com/f"}}

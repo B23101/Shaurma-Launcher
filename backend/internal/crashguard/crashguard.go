@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// OnPanic — необов'язковий хук.
+// OnPanic — необов'язковий обробник.
 var OnPanic func(source, message, detail string)
 
 var (

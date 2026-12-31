@@ -2,12 +2,14 @@ import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { acquireRenderer, capeToAtlas, collectCapeMeshes, loadImage, releaseRenderer } from '../wardrobe/wardrobe3d'
 import { windowActive } from '../ui/windowActive.svelte'
+import { frameTimer } from '../ui/frames'
 import { windowVisibility } from '../ui/visible.svelte'
 import classicModelUrl from '../../assets/models/skin-model-launcher.glb'
 import slimModelUrl from '../../assets/models/skin-model-launcher-slim.glb'
 import steveUrl from '../../assets/skins/steve.png'
 import { poseAt, samples, type Pose } from './poses'
 import { thickLayer } from './layer3d'
+import { stash, type Stash } from './pocket3d'
 import type { Limbs } from './ragdoll'
 import type { Stance } from './tumble'
 
@@ -29,24 +31,30 @@ export interface MascotStage {
   /** Назви анімацій завантаженої моделі. */
   clips(): string[]
   snapshot(height: number): Promise<string>
-  /** Тимчасовий рух замість вибраного; null — повернутися до свого. */
-  act(motion: string | null): void
+  /** Тимчасовий рух замість вибраного; null — повернутися до свого. blend — секунд на перехід, rate — у скільки разів швидше. */
+  act(motion: string | null, how?: { blend?: number; rate?: number }): void
   /** Згин суглобів у площині екрана, поки тілом керує фізика; null — знову рухається сам. */
   limp(limbs: Limbs | null, mirror: boolean): void
   /** Спалах червоним від удару. */
   hurt(): void
   /** Повертає персонажа обличчям убік (радіани); null — як вибрано. */
   face(yaw: number | null): void
+  /** Що стирчить із кишень: предмети закріплені на ногах і рухаються разом із ними. */
+  pockets(list: Stash[]): void
+  /** Підганяє сцену під новий розмір блока одразу, не чекаючи наступного кадру. */
+  resize(): void
   /** Де на екрані стоїть персонаж; null — ще не завантажений або це модель. */
   stance(mirror: boolean): Stance | null
   dispose(): void
 }
 
-const FRAME = 1000 / 30
 const JOINTS: Record<string, string> = { h: 'Head', w: 'Waist', ra: 'Right Arm', la: 'Left Arm', rl: 'Right Leg', ll: 'Left Leg', c: 'Cape' }
 
 // Сусідні частини тіла мають грані в одній площині. Щоб вони не мерехтіли, кожна має своє місце в порядку малювання.
 const ORDER = ['Left Leg', 'Right Leg', 'Body', 'Left Arm', 'Right Arm', 'Head']
+
+// Швидкі рухи малюються на кожен кадр екрана, спокійні — ощадливо.
+const SWIFT = new Set(['run', 'crouch', 'jump', 'land', 'climb', 'hang', 'mantle', 'press', 'pressup', 'ouch'])
 
 function loader(): GLTFLoader {
   const files = new THREE.LoadingManager()
@@ -122,6 +130,7 @@ function shadowTexture(): THREE.Texture {
 export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number) => void; loose?: boolean } = {}): MascotStage {
   const renderer = acquireRenderer()
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+  renderer.toneMapping = THREE.NoToneMapping // рендерер спільний з іншими сценами, кожна ставить своє
   const canvas = renderer.domElement
   // Навколо вільної фігури є запас полотна: розкинуті руки й ноги не обрізаються краєм блока.
   const spare = opts.loose ? 0.3 : 0
@@ -152,13 +161,14 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
   let dead = false
   let t = 0
   let acting: string | null = null
+  let since = 0, rate = 1 // коли почався тимчасовий рух і його темп
   let limbs: { bend: Limbs; mirror: boolean } | null = null
   let heading = 0, wanted: number | null = null // тимчасовий поворот і куди він прямує
   // Перехід між рухами: пози суглобів, з яких він почався.
   let past: { quats: Map<THREE.Object3D, THREE.Quaternion>; up: number; left: number; span: number } | null = null
   const euler = new THREE.Euler()
 
-  // Де курсор відносно голови: персонаж трохи стежить за ним очима.
+  // Де курсор відносно голови: персонаж трохи дивиться на нього.
   let gaze = [0, 0], eyes = [0, 0]
   const onMove = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect()
@@ -201,6 +211,36 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
     const k = Math.min(pain / 0.25, 1)
     for (const m of skins) { m.color.setRGB(1, 1 - 0.65 * k, 1 - 0.65 * k); m.emissive.setRGB(0.3 * k, 0, 0) }
   }
+  let pocketed: Stash[] = []
+  let goods: { of: Stash; mesh: THREE.Object3D }[] = []
+  let cloth: HTMLImageElement | HTMLCanvasElement | null = null // скін: з нього береться тканина кишень
+  let fills = 0
+  async function fillPockets(list: Stash[]) {
+    pocketed = list
+    const my = ++fills, skin = cloth
+    if (!skin) return
+    // Те, що вже лежить у кишені, не перекладається.
+    const same = (g: { of: Stash }) => list.some((s) => s.slot === g.of.slot && s.icon === g.of.icon && s.glyph === g.of.glyph && s.color === g.of.color)
+    for (const g of goods) if (!same(g)) { g.mesh.removeFromParent(); free(g.mesh) }
+    goods = goods.filter(same)
+    const fresh = await Promise.all(list.filter((s) => !goods.some((g) => g.of.slot === s.slot)).map(async (of) => ({ of, ...(await stash(of, skin, skin.width / 64)) })))
+    if (dead || my !== fills || !body) { for (const f of fresh) free(f.mesh); return }
+    // Кишеня пришивається до ноги, поки та стоїть рівно.
+    body.updateMatrixWorld(true)
+    for (const f of fresh) {
+      const leg = joints[f.leg], was = leg?.quaternion.clone()
+      if (!leg || !was) { free(f.mesh); continue }
+      const at = body.position.clone(), turned = body.quaternion.clone()
+      body.position.set(0, 0, 0); body.quaternion.identity(); leg.quaternion.identity()
+      body.add(f.mesh)
+      body.updateMatrixWorld(true)
+      leg.attach(f.mesh)
+      body.position.copy(at); body.quaternion.copy(turned); leg.quaternion.copy(was)
+      goods.push({ of: f.of, mesh: f.mesh })
+    }
+    draw()
+    wake()
+  }
   const spin = new THREE.Vector3()
   function aimLimbs() {
     if (limbs && body) {
@@ -215,7 +255,7 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
     }
     if (look.still && !acting) { setPose(poseAt(look.anim || 'life', stillAt()), false); return }
     const motion = acting ?? (look.anim || 'life')
-    setPose(poseAt(motion, t), !acting && motion !== 'sleep')
+    setPose(poseAt(motion, acting ? (t - since) * rate : t), !acting && motion !== 'sleep')
   }
   const facing = () => (gltf ? 0 : Math.PI) + (look.yaw ?? 0) + heading
 
@@ -223,6 +263,7 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
   function measure() {
     box = new THREE.Box3()
     if (!root) return
+    for (const g of goods) g.mesh.visible = false // кадр підбирається за самою фігурою
     turn.rotation.y = 0
     const add = () => { scene.updateMatrixWorld(true); box.union(solid()) }
     if (gltf) {
@@ -232,6 +273,7 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
     } else if (look.still) { setPose(poseAt(look.anim || 'life', stillAt()), false); add() }
     else for (const at of samples(look.anim || 'life')) { setPose(poseAt(look.anim || 'life', at), false); add() }
     turn.rotation.y = facing()
+    for (const g of goods) g.mesh.visible = true
     fit()
   }
   const stillAt = () => (look.anim === 'dance' || look.anim === 'cheer' || look.anim === 'run' || look.anim === 'walk' ? 0.28 : 0)
@@ -275,22 +317,21 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
     if (!dead && root) renderer.render(scene, camera)
   }
 
-  let raf = 0, last = 0
+  const frames = frameTimer(30)
+  let ticking = false, last = 0
   function tick(now: number) {
-    raf = 0
+    ticking = false
     if (dead) return
-    if (now - last >= (limbs || past ? 0 : FRAME - 2)) {
-      const dt = last ? Math.min((now - last) / 1000, 0.1) : 0
-      last = now
-      step(dt)
-      draw()
-    }
-    if (running()) raf = requestAnimationFrame(tick)
+    const dt = last ? Math.min((now - last) / 1000, 0.1) : 0
+    last = now
+    step(dt)
+    draw()
+    if (running()) { ticking = true; frames.next(tick, !!limbs || !!past || SWIFT.has(acting ?? '')) }
   }
   const running = () => !dead && !!root && (!look.still || !!acting || !!limbs || !!past || pain > 0 || heading !== (wanted ?? 0)) && windowActive.active && windowVisibility.visible && (!gltf || !!mixer)
   // Після паузи рух іде з того самого місця.
   function wake() {
-    if (!raf && running()) { last = 0; raf = requestAnimationFrame(tick) }
+    if (!ticking && running()) { last = 0; ticking = true; frames.next(tick, true) }
   }
   function step(dt: number) {
     t += dt * (look.speed || 1)
@@ -329,6 +370,7 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
     mixer = null
     if (root) { turn.remove(root); free(root) }
     root = body = null
+    goods = []
     gltf = null
     joints = {}
     skins = []
@@ -345,7 +387,7 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
     if (dead || mine !== seq) { free(model.scene); return }
     clear()
     const capes = new Set<THREE.Object3D>(collectCapeMeshes(model.scene))
-    const full = fullSkin(skin)
+    const full = cloth = fullSkin(skin)
     const tex = skinTexture(full), capeTex = cape ? skinTexture(capeToAtlas(cape)) : null
     model.scene.traverse((o) => {
       const mesh = o as THREE.Mesh
@@ -376,6 +418,7 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
     body.add(model.scene)
     root = body
     turn.add(root)
+    void fillPockets(pocketed)
   }
 
   async function model(l: MascotLook, mine: number) {
@@ -417,8 +460,10 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
       wake()
     },
     clips: () => gltf?.animations.map((c) => c.name) ?? [],
-    act(motion) {
-      if (motion !== acting) change(0.3)
+    act(motion, how = {}) {
+      if (motion !== acting) change(how.blend ?? 0.3)
+      if (motion !== acting || how.rate) since = t
+      rate = how.rate ?? 1
       acting = motion
       if (gltf) shade.visible = motion !== 'held' && motion !== 'fall'
       if (!motion && look.still && !gltf) pose()
@@ -437,6 +482,8 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
       wanted = yaw === null ? null : yaw - (look.yaw ?? 0)
       wake()
     },
+    resize: fit,
+    pockets: (list) => void fillPockets(list),
     stance(mirror) {
       if (!body) return null
       const h = host.clientHeight || 1
@@ -458,7 +505,7 @@ export function createMascotStage(host: HTMLElement, opts: { turn?: (yaw: number
     },
     dispose() {
       dead = true
-      cancelAnimationFrame(raf)
+      frames.cancel()
       stopWatch()
       resize.disconnect()
       window.removeEventListener('pointermove', onMove)

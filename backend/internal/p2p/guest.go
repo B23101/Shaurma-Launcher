@@ -101,6 +101,7 @@ type guestRoom struct {
 	active     int
 	lastActive time.Time
 	roomInfo   RoomInfo
+	dialErr    error // чому не вийшов останній тунель до хоста; nil — вийшов
 
 	udpMu      sync.Mutex
 	udpRelay   *udpRelay
@@ -123,6 +124,18 @@ func (r *guestRoom) getRoomInfo() RoomInfo {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.roomInfo
+}
+
+func (r *guestRoom) setTunnelErr(err error) {
+	r.mu.Lock()
+	r.dialErr = err
+	r.mu.Unlock()
+}
+
+func (r *guestRoom) tunnelErr() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.dialErr
 }
 
 func (r *guestRoom) connOpened() {
@@ -164,6 +177,9 @@ type GuestConfig struct {
 	LocalHostPort func(subdomain string) (string, bool)
 
 	LocalHostUDPPort func(subdomain string) (string, bool)
+
+	// Joins — журнал входів; nil — не вести.
+	Joins *joinLog
 }
 
 // lobbyBase — поточна база лобі: функція (якщо задана) має пріоритет над рядком,
@@ -300,6 +316,9 @@ func (g *GuestService) routeConn(conn net.Conn) {
 	if err != nil {
 		launchlog.Error(compGuest, "[%s] домен із handshake не розпізнано: %v  ⇒ гравець ввів адресу не у форматі <адреса>.%s", cid, err, g.cfg.PlaySuffix)
 		g.rejectClient(conn, hs, RejBadAddress, cid, false)
+		if hs.NextState != 1 {
+			g.cfg.Joins.begin(cid, hs.ServerAddress).fail(RejBadAddress, err.Error())
+		}
 		return
 	}
 
@@ -308,7 +327,7 @@ func (g *GuestService) routeConn(conn net.Conn) {
 		if hs.NextState != 1 {
 			g.ensureLocalUDP(address, cid)
 		}
-		g.routeLocal(conn, hs, port, cid)
+		g.routeLocal(conn, hs, address, port, cid)
 		return
 	}
 
@@ -342,14 +361,20 @@ func (g *GuestService) localHostPort(address string) (string, bool) {
 }
 
 // routeLocal — пряме проксі на локальну гру (без tsnet).
-func (g *GuestService) routeLocal(conn net.Conn, hs Handshake, port, cid string) {
+func (g *GuestService) routeLocal(conn net.Conn, hs Handshake, address, port, cid string) {
 	dsw := startWatch()
 	local, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", port), 5*time.Second)
+	var try *joinTry
+	if hs.NextState != 1 {
+		try = g.cfg.Joins.begin(cid, address)
+	}
 	if err != nil {
 		launchlog.Warn(compGuest, "[%s] локальна гра на 127.0.0.1:%s недоступна (%s): %v  ⇒ світ/сервер хоста на цьому ПК не запущений", cid, port, dsw, err)
 		g.rejectClient(conn, hs, RejGameNotRunning, cid, false)
+		try.fail(RejGameNotRunning, "сервер на цьому ж ПК, порт "+port+": "+explainLocalDial(err))
 		return
 	}
+	try.ok(true)
 	defer local.Close()
 	if _, err := local.Write(hs.Raw); err != nil {
 		launchlog.Warn(compGuest, "[%s] локальний replay handshake: %v", cid, err)
@@ -361,10 +386,12 @@ func (g *GuestService) routeLocal(conn net.Conn, hs Handshake, port, cid string)
 
 // routeLogin — гравець реально заходить у гру.
 func (g *GuestService) routeLogin(conn net.Conn, hs Handshake, address, cid string) {
+	try := g.cfg.Joins.begin(cid, address)
 	room, err := g.roomFor(address, cid)
 	if err != nil {
 		launchlog.Error(compGuest, "[%s] %s: %v", cid, address, err)
 		g.rejectClient(conn, hs, g.reasonFor(err), cid, false)
+		try.fail(g.reasonFor(err), err.Error(), explainJoinErr(err))
 		return
 	}
 
@@ -374,6 +401,7 @@ func (g *GuestService) routeLogin(conn net.Conn, hs Handshake, address, cid stri
 		launchlog.Error(compGuest, "[%s] внутрішній маршрут %s (%s:%s) недоступний (%s): %v  ⇒ кімнату скинуто, наступний вхід створить її наново", cid, address, room.localIP, room.tcpPort, dsw, err)
 		g.evictRoom(room)
 		g.rejectClient(conn, hs, RejInternal, cid, false)
+		try.fail(RejInternal, "внутрішній маршрут лаунчера недоступний: "+err.Error())
 		return
 	}
 	defer local.Close()
@@ -385,13 +413,21 @@ func (g *GuestService) routeLogin(conn net.Conn, hs Handshake, address, cid stri
 	if _, err := local.Write(withPreamble(g.preambleFor(address), hs.Raw)); err != nil {
 		launchlog.Error(compGuest, "[%s] replay handshake у внутрішній маршрут %s: %v", cid, address, err)
 		g.rejectClient(conn, hs, RejInternal, cid, false)
+		try.fail(RejInternal, "внутрішній маршрут лаунчера обірвався: "+err.Error())
 		return
 	}
 	sniff := newRejectSniffConn(local, func(r RejectReason) {
 		sent := writeReject(conn, hs.ProtocolVersion, hs.NextState, r, false)
 		launchlog.Info(compGuest, "[%s] %s: хост не пустив: %s (надіслано=%v)", cid, address, RejectKey(r), sent)
+		if tunnel := room.tunnelErr(); r == RejHostNoResponse && tunnel != nil {
+			try.fail(r, tunnel.Error(), explainDialErr(tunnel))
+		} else {
+			try.fail(r)
+		}
 	})
+	sniff.onAccept = func() { try.ok(false) }
 	stats := pipeBothStats(conn, sniff)
+	try.fail(RejHostNoResponse, "з'єднання закрито раніше, ніж сервер щось відповів") // лише якщо підсумку ще немає
 	lvl := launchlog.Info
 	extra := ""
 	if sniff.Rejected() {
@@ -489,7 +525,7 @@ func (g *GuestService) roomFor(address, cid string) (*guestRoom, error) {
 	}
 	launchlog.Debug(compGuest, "[%s] гостьова нода готова за %s", cid, nsw)
 
-	roomInfo, err := g.resolveHost(address, cid)
+	roomInfo, err := g.resolveHostJoin(address, cid)
 	if err != nil {
 		g.pool.release(address)
 		return nil, err
@@ -607,9 +643,11 @@ func (g *GuestService) tunnelToHost(conn net.Conn, r *guestRoom) {
 	if err != nil {
 		launchlog.Error(compGuest, "[%s] не вдалося з'єднатись з хостом %s (%s:%s) за %s (разом %s): %v  ⇒ %s",
 			tid, r.address, roomInfo.HostTailscaleIP, roomInfo.HostPort, dsw, sw, err, explainDialErr(err))
+		r.setTunnelErr(err)
 		g.noteDialResult(false, tid)
 		return
 	}
+	r.setTunnelErr(nil)
 	g.noteDialResult(true, tid)
 	defer upstream.Close()
 	launchlog.Info(compGuest, "[%s] ✓ тунель до хоста %s встановлено за %s (діал %s): %s → %s",
@@ -637,10 +675,10 @@ func (g *GuestService) dialHost(ctx context.Context, roomInfo *RoomInfo, tag str
 	conn, err := ts.Dial(ctx, "tcp", hostAddr)
 	if err != nil {
 		{
-			_f, _a0, _a1, _a2, _a3, _a4, _a5 := diagDialFailure, "guest", tag, ts, roomInfo.HostTailscaleIP, roomInfo.HostPort, err
+			hostIP, hostPort, room, dialErr := roomInfo.HostTailscaleIP, roomInfo.HostPort, roomInfo.Subdomain, err
 			go func() {
 				defer crashguard.Recover("diagDialFailure")
-				_f(_a0, _a1, _a2, _a3, _a4, _a5)
+				g.cfg.Joins.explain(room, diagDialFailure("guest", tag, ts, hostIP, hostPort, dialErr))
 			}()
 		}
 		return nil, withReason(RejHostNoResponse, err)
@@ -870,7 +908,7 @@ func (g *GuestService) lastRoomSnapshot() *RoomInfo {
 	return &r
 }
 
-// ensureUDPInbound піднімає.
+// ensureUDPInbound готує прийом голосу (UDP) для кімнати r на порту port.
 func (g *GuestService) ensureUDPInbound(r *guestRoom, port int) {
 	in := g.inboundFor(port)
 	if in == nil {
@@ -1035,11 +1073,6 @@ func (g *GuestService) closeUDPInbounds() {
 	}
 }
 
-// ensureRoomTunnel лишено для сумісності викликів.
-func (g *GuestService) ensureRoomTunnel(r *guestRoom, port int) {
-	g.ensureUDPInbound(r, port)
-}
-
 // forwardToRoom — пакет прийшов на тунельний слухач конкретної кімнати r.
 func (g *GuestService) forwardToRoom(r *guestRoom, pc net.PacketConn, src net.Addr, payload []byte) {
 	room := r.getRoomInfo()
@@ -1078,7 +1111,7 @@ func (g *GuestService) dialVoiceTunnel(room RoomInfo) (net.Conn, error) {
 	return conn, nil
 }
 
-// StopUDP більше нічого локально не слухає.
+// StopUDP вимикає тунель голосу. Уже відкриті кімнати закривають свої тунелі самі.
 func (g *GuestService) StopUDP() error {
 	g.udpMu.Lock()
 	g.udpEnabled = false
@@ -1086,7 +1119,7 @@ func (g *GuestService) StopUDP() error {
 	return nil
 }
 
-// SetVoicePort — лишається для сумісності з наявним UI (галочка+поле порту).
+// SetVoicePort запам'ятовує вибір гравця: чи тунелювати голос.
 func (g *GuestService) SetVoicePort(enabled bool, voicePort int) error {
 	if enabled && (voicePort <= 0 || voicePort > 65535) {
 		return fmt.Errorf("p2p: некоректний порт голосу: %d", voicePort)

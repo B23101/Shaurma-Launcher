@@ -78,7 +78,7 @@ import { windowActive } from '../ui/windowActive.svelte'
     ts: number
     bodyType: 'text' | 'server_invite' | 'system' | 'build_offer'
     text?: string
-    decryptFailed?: boolean
+    unreadable?: boolean
     sending?: boolean
     failed?: boolean
     failReason?: string
@@ -335,7 +335,7 @@ import { windowActive } from '../ui/windowActive.svelte'
 
   // Копіювання пачки: одне повідомлення — чистий текст; кілька — «Автор, [дата час]» + текст.
   async function copySelected() {
-    const list = selectedMsgs.filter(m => !m.decryptFailed)
+    const list = selectedMsgs.filter(m => !m.unreadable)
     if (!list.length || bulkBusy) return
     const text = list.length === 1
       ? copyPayload(list[0])
@@ -430,7 +430,7 @@ import { windowActive } from '../ui/windowActive.svelte'
   // «Видалити для всіх»: своє текстове (і своя картка збірки в групі); адмін групи — будь-яке, крім системних.
   const canDeleteAll = (m: Msg) => m.id > 0 && m.bodyType !== 'server_invite' && m.bodyType !== 'system' &&
     (group ? (isOwn(m) || group.isAdmin) : isOwn(m) && m.bodyType === 'text')
-  const canPinMsg = (m: Msg) => m.id > 0 && !m.decryptFailed && (m.bodyType === 'text' || (!!group && m.bodyType === 'build_offer')) &&
+  const canPinMsg = (m: Msg) => m.id > 0 && !m.unreadable && (m.bodyType === 'text' || (!!group && m.bodyType === 'build_offer')) &&
     (!group || (pinnedIds.has(m.id) ? group.canUnpin : group.canPin))
   const stateOf = (m: Msg): MsgState =>
     m.failed ? 'failed' :
@@ -459,7 +459,7 @@ import { windowActive } from '../ui/windowActive.svelte'
   }
   const selectedMsgs = $derived(visible.filter(m => selected.has(m.key)))
   const dayKey = (ts: number) => { const d = new Date(ts); return `${d.getFullYear()}.${d.getMonth()}.${d.getDate()}` }
-  const ctlOf = (m: Msg) => (m.bodyType === 'text' && !m.decryptFailed ? parseShareCtl(m.text) : null)
+  const ctlOf = (m: Msg) => (m.bodyType === 'text' && !m.unreadable ? parseShareCtl(m.text) : null)
   const rows = $derived.by<Row[]>(() => {
     const out: Row[] = []
     const v = visible
@@ -622,7 +622,7 @@ import { windowActive } from '../ui/windowActive.svelte'
       ts: normalizeTs(m.createdAt),
       bodyType: m.bodyType,
       text: m.plaintext,
-      decryptFailed: m.decryptFailed,
+      unreadable: m.unreadable,
       replyToId: m.replyToId || 0,
       editedAt: m.editedAt ? normalizeTs(m.editedAt) : 0,
       reactions: (m.reactions ?? []).filter(r => r && r.by && r.emoji),
@@ -652,7 +652,7 @@ import { windowActive } from '../ui/windowActive.svelte'
   // Найновіша сторінка (відкриття чату або повернення «до нових»).
   async function loadLatest(openAtUnread = true) {
     if (!peer?.accountId) { loading = false; return }
-    // Повторне відкриття: одразу показуємо збережену сторінку, свіжа підміняє її без «завантаження».
+    // Повторне відкриття: одразу показуємо збережену сторінку, свіжа заміняє її без «завантаження».
     const cached = openAtUnread && !messages.length ? getChatPage<Msg>(pageKey()) : undefined
     if (cached) {
       messages = cached.messages
@@ -835,7 +835,7 @@ import { windowActive } from '../ui/windowActive.svelte'
           ts: normalizeTs(e.ts),
           bodyType: e.bodyType === 'server_invite' || e.bodyType === 'system' || e.bodyType === 'build_offer' ? e.bodyType : 'text',
           text: e.plaintext,
-          decryptFailed: e.decryptFailed,
+          unreadable: e.unreadable,
           replyToId: e.replyToId || 0,
           fresh: true,
         }]
@@ -908,7 +908,7 @@ import { windowActive } from '../ui/windowActive.svelte'
       api.on('chat:edited', (e: SocialEditedEvent) => {
         if (!e || e.chatId !== chatId || !e.messageId) return
         const patch = (m: Msg): Msg => (m.id === e.messageId
-          ? { ...m, text: e.plaintext, decryptFailed: !!e.decryptFailed, editedAt: e.editedAt ? normalizeTs(e.editedAt) : Date.now() }
+          ? { ...m, text: e.plaintext, unreadable: !!e.unreadable, editedAt: e.editedAt ? normalizeTs(e.editedAt) : Date.now() }
           : m)
         messages = messages.map(patch)
         pinned = pinned.map(patch)
@@ -1130,7 +1130,7 @@ import { windowActive } from '../ui/windowActive.svelte'
   }
 
   const canEdit = (m: Msg) =>
-    isOwn(m) && m.id > 0 && m.bodyType === 'text' && !m.decryptFailed && !m.failed && !m.sending && !parseModMessage(m.text)
+    isOwn(m) && m.id > 0 && m.bodyType === 'text' && !m.unreadable && !m.failed && !m.sending && !parseModMessage(m.text)
 
   function startEdit(m: Msg) {
     if (!canEdit(m)) return
@@ -1181,7 +1181,7 @@ import { windowActive } from '../ui/windowActive.svelte'
     const target = messages.find(x => x.id === m.replyToId)
     if (!target) return { text: t('social.chat.replyGone'), missing: true, who: '' }
     const by = who(target.from)
-    if (target.decryptFailed) return { text: t('social.chat.decryptFailed'), missing: false, who: by }
+    if (target.unreadable) return { text: t('social.chat.unreadable'), missing: false, who: by }
     if (target.bodyType === 'build_offer') return { text: '📦 ' + clean(parseOffer(target.text ?? '')?.n), missing: false, who: by }
     if (target.bodyType === 'system') return { text: group?.sysText(target.text ?? '') ?? '', missing: false, who: '' }
     const mod = parseModMessage(target.text)
@@ -1232,7 +1232,7 @@ import { windowActive } from '../ui/windowActive.svelte'
     jumpTo(target.id, cursorOf(target))
   }
   function pinPreview(m: Msg): string {
-    if (m.decryptFailed) return '🔒'
+    if (m.unreadable) return t('social.chat.unreadable')
     if (m.bodyType === 'build_offer') return '📦 ' + clean(parseOffer(m.text ?? '')?.n)
     const mod = parseModMessage(m.text)
     if (mod) return '📦 ' + (clean(mod.comment) || t('social.chat.pinnedMod'))
@@ -1671,7 +1671,7 @@ import { windowActive } from '../ui/windowActive.svelte'
 
       {#if rows.length === 0}
         <div class="sc-center sc-empty" in:fade={{ duration: 260 }}>
-          <div class="sc-empty-ic"><i class="ti ti-messages"></i>{#if !group}<i class="ti ti-lock sc-empty-lock"></i>{/if}</div>
+          <div class="sc-empty-ic"><i class="ti ti-messages"></i></div>
           <div>{t('social.chat.noMessages')}</div>
           <div class="sc-hint">{group ? t('groups.chat.empty') : t('social.chat.noMessagesHint')}</div>
         </div>
@@ -1706,8 +1706,8 @@ import { windowActive } from '../ui/windowActive.svelte'
         {:else}
           {@const m = row.m}
           {@const own = isOwn(m)}
-          {@const mod = m.bodyType === 'text' && !m.decryptFailed ? parseModMessage(m.text) : null}
-          {@const shr = !group && m.bodyType === 'text' && !m.decryptFailed && !mod ? parseShareMessage(m.text) : null}
+          {@const mod = m.bodyType === 'text' && !m.unreadable ? parseModMessage(m.text) : null}
+          {@const shr = !group && m.bodyType === 'text' && !m.unreadable && !mod ? parseShareMessage(m.text) : null}
           {@const st = own ? stateOf(m) : 'sent'}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="sc-row" class:selecting class:picked={selected.has(m.key)} onclickcapture={(e) => onRowClickCapture(e, m.key)} oncontextmenu={(e) => openMenu(e, m)} onmousedown={(e) => onDragDown(e, m.key)} class:own class:fresh={m.fresh} class:flash={flashKey === m.key} class:gstart={row.groupStart} class:gend={row.groupEnd}>
@@ -1758,7 +1758,7 @@ import { windowActive } from '../ui/windowActive.svelte'
                           {/each}
                         </div>
                       {/if}
-                      {#if m.id > 0 && !m.decryptFailed && !m.failed}
+                      {#if m.id > 0 && !m.unreadable && !m.failed}
                         <button class="sc-react sc-react-add" onclick={() => (reactFor = m.key)} use:tip={t('social.chat.reactionAdd')} aria-label={t('social.chat.reactionAdd')}>
                           <i class="ti ti-mood-plus"></i>
                         </button>
@@ -1767,7 +1767,7 @@ import { windowActive } from '../ui/windowActive.svelte'
                     </div>
                   </div>
                 {:else}
-                  <div class="sc-bub" class:sending={st === 'sending'} class:failed={st === 'failed'} class:modmsg={!!mod} class:sc-invite={!!groupLinkToken(m.text) && !m.decryptFailed}>
+                  <div class="sc-bub" class:sending={st === 'sending'} class:failed={st === 'failed'} class:modmsg={!!mod} class:sc-invite={!!groupLinkToken(m.text) && !m.unreadable}>
                     {#if m.replyToId}
                       {@const rp = replyPreview(m)}
                       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -1779,8 +1779,8 @@ import { windowActive } from '../ui/windowActive.svelte'
                         </span>
                       </div>
                     {/if}
-                    {#if m.decryptFailed}
-                      <div class="sc-txt sc-bad"><i class="ti ti-lock-off"></i> {t('social.chat.decryptFailed')}</div>
+                    {#if m.unreadable}
+                      <div class="sc-txt sc-bad"><i class="ti ti-message-off"></i> {t('social.chat.unreadable')}</div>
                     {:else if groupLinkToken(m.text)}
                       <GroupLinkCard token={groupLinkToken(m.text)} {own} joining={joiningGroup} joined={joinedLinks.has(groupLinkToken(m.text))}
                                      onJoin={() => joinGroupLink(m.text ?? '')} />
@@ -1813,7 +1813,7 @@ import { windowActive } from '../ui/windowActive.svelte'
                           {/each}
                         </div>
                       {/if}
-                      {#if m.id > 0 && !m.decryptFailed && !m.failed}
+                      {#if m.id > 0 && !m.unreadable && !m.failed}
                         <button class="sc-react sc-react-add" onclick={() => (reactFor = m.key)} use:tip={t('social.chat.reactionAdd')} aria-label={t('social.chat.reactionAdd')}>
                           <i class="ti ti-mood-plus"></i>
                         </button>
@@ -1829,7 +1829,7 @@ import { windowActive } from '../ui/windowActive.svelte'
                   </div>
                 {/if}
 
-                {#if m.id > 0 && !m.decryptFailed && !selecting && !m.failed}
+                {#if m.id > 0 && !m.unreadable && !selecting && !m.failed}
                   <div class="sc-hv">
                     <button class="sc-hv-reply" onclick={(e) => { e.stopPropagation(); startReply(m) }}>
                       <i class="ti ti-arrow-back-up"></i><span>{t('social.chat.reply')}</span>
@@ -1915,7 +1915,7 @@ import { windowActive } from '../ui/windowActive.svelte'
           <i class="ti ti-pencil"></i> {t('social.chat.edit')}
         </button>
       {/if}
-      {#if m.id > 0 && !m.decryptFailed}
+      {#if m.id > 0 && !m.unreadable}
         <button role="menuitem" onclick={() => act(() => startReply(m))}>
           <i class="ti ti-arrow-back-up"></i> {t('social.chat.reply')}
         </button>
@@ -1993,7 +1993,7 @@ import { windowActive } from '../ui/windowActive.svelte'
       <i class="ti ti-arrow-back-up"></i>
       <div class="sc-replybar-txt">
         <b>{replyTo.from === me ? t('social.chat.replyMe') : who(replyTo.from)}</b>
-        <span>{clean(replyTo.text) || (replyTo.bodyType === 'server_invite' ? t('social.chat.invite.title') : '🔒')}</span>
+        <span>{clean(replyTo.text) || (replyTo.bodyType === 'server_invite' ? t('social.chat.invite.title') : t('social.chat.unreadable'))}</span>
       </div>
       <button class="sc-replyx" onclick={cancelReply} aria-label={t('social.chat.replyCancel')}><i class="ti ti-x"></i></button>
     </div>
@@ -2212,7 +2212,6 @@ import { windowActive } from '../ui/windowActive.svelte'
   .sc-center i { font-size: 26px; opacity: .7; }
   .sc-empty-ic { position: relative; width: 64px; height: 64px; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: rgba(var(--orange-rgb), .08); border: 1px solid rgba(var(--orange-rgb), .22); animation: sc-float 3.4s ease-in-out infinite; }
   .sc-empty-ic > .ti-messages { font-size: 30px; color: var(--orange); opacity: 1; }
-  .sc-empty-lock { position: absolute; right: -6px; bottom: -6px; font-size: 14px !important; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--bg-panel); border: 1px solid var(--border-hi); color: #22c55e; opacity: 1 !important; }
   @keyframes sc-float { 50% { transform: translateY(-5px); } }
   .sc-hint { font-size: 11px; color: var(--text-dim); max-width: 250px; line-height: 1.5; }
 

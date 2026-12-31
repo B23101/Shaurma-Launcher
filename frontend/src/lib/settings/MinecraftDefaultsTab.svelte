@@ -225,7 +225,6 @@
     }
   }
 
-  // Скидання.
   async function resetDefaults() {
     const ok = await confirmDialog(t('defaults.reset.confirm'), '', { danger: true })
     if (!ok) return

@@ -26,7 +26,7 @@ import type {
   ExportShaurmbundleRequest, ExportShaurmbundleResult,
   PackDirListing, PackFileContent, ConsoleAccountInfo,
   ScreenshotEntry, NewScreenshotEvent,
-  ModSourcesView, ModVersionOption, ModBackupEntry, DuplicateModGroup, ModUpdateResult, PreLaunchModIssues, LaunchWarnings, ControllerOffer, ServerPing,
+  ModSourcesView, SavedModSource, ModFolderFile, ModVersionOption, ModBackupEntry, DuplicateModGroup, ModUpdateResult, PreLaunchModIssues, LaunchWarnings, ControllerOffer, ServerPing,
   SuggestedMod, DependencyResult, PackServerLink,
   InstanceServer, DefaultServer, IdleTimerView, ModImportResult, ServerCopyResult, PinnedServerView,
   ServerView, CoreDetectResult, NewServerRequest, ServerConfigPatch, ChangeCoreRequest, ServerStatus, ServerFolderCheck,
@@ -57,6 +57,7 @@ import type {
   BrowserCollection, CollectionItemVersion, CollectionInstallPlanItem, TempModInfo, SearchHistoryItem,
   AutoPackView, WhitelistEntry, PackWikiDoc,
   SocialState, SocialInvite, SocialPrivacy, SocialBlockedAccount, SocialPeerProfile, SocialFriendProfile, SocialProfileComments, SocialProfileVisibility, SocialUserHit, SocialChatPage, SocialNotifyPayload, ChatMuteState,
+  TwinSettings, TwinsView,
   LocalServer, TempInvite, TempVoiceInfo, TempInviteState,
   RemoteServer, RemoteAccessView, RemoteAuditEntry,
   CloudBadge, CloudKind, WorldBackupConfig, WorldBackupsView, WorldCopyPreview, CloudAccount, CloudStatusView, CloudState,
@@ -76,6 +77,7 @@ async function call(method: string, ...args: unknown[]): Promise<any> {
     }
     const skipAutolog = new Set([
       'RemoteStartServer', 'RemoteStopServer', 'RemoteSetP2P', 'RemoteOpenConsole', 'RemoteConsoleExec', 'RemoteCloseConsole',
+      'GetConnectionState', 'CheckConnection', 'GetNewShaurmaCapes',
       'GetFriendsState', 'RefreshFriends', 'SendFriendInvite', 'SendFriendInviteByHandle', 'SetShaurmaHandle', 'SetShaurmaProfileStyle', 'RespondFriendInvite', 'ListSentFriendInvites', 'RemoveFriend', 'SetFriendsPrivacy', 'GetFriendProfile', 'GetProfileComments', 'PostProfileComment', 'DeleteProfileComment', 'ReactProfileComment', 'GetProfileVisibility', 'SetProfileVisibility', 'GetMutualVisibility', 'SetMutualVisibility',
     ])
     if (method !== 'AppendLauncherError' && !skipAutolog.has(method)) {
@@ -123,8 +125,6 @@ export interface ShaurmaDevice {
 export interface ShaurmaDeviceList { devices: ShaurmaDevice[]; current: string; max: number; restoreUntil: number }
 export interface ShaurmaRevokeOthers { revoked: number; restoreUntil: number }
 export interface ShaurmaAuditEvent { id: number; deviceId: string; actorId: string; event: string; detail: string; ip: string; country: string; at: number }
-// Стан ключів чату: ready | pending | need_recovery.
-export interface ChatKeyStatus { state: 'ready' | 'pending' | 'need_recovery'; managed: boolean; versions: number; offline: boolean }
 export interface NickCheckResult { available: boolean; reason?: string; message?: string }
 
 // Типізований доступ до Go-бекенду (main.App).
@@ -173,6 +173,8 @@ export const App = {
   RedeemShaurmaCapeFor: (accountId: string, code: string): Promise<import('./types').CapeRedeemResult> => call('RedeemShaurmaCapeFor', accountId, code),
   ExportWardrobeSkinPNG: (dataUrl: string, name: string): Promise<string> => call('ExportWardrobeSkinPNG', dataUrl, name),
   SelectShaurmaCape: (source: string, capeId: string): Promise<void> => call('SelectShaurmaCape', source, capeId),
+  GetNewShaurmaCapes: (): Promise<import('./types').ShaurmaCape[]> => call('GetNewShaurmaCapes').then((v) => v ?? []),
+  MarkShaurmaCapesSeen: (ids: string[]): Promise<void> => call('MarkShaurmaCapesSeen', ids),
   RedeemShaurmaCape: (code: string): Promise<import('./types').CapeRedeemResult> => call('RedeemShaurmaCape', code),
   SetWardrobePresetCape: (accountId: string, presetId: string, system: string, shaurmaCapeId: string): Promise<import('./types').SkinPreset> =>
     call('SetWardrobePresetCape', accountId, presetId, system, shaurmaCapeId),
@@ -295,7 +297,18 @@ export const App = {
   PickModSourceFolder: (): Promise<string> => call('PickModSourceFolder'),
   AddModSource: (packID: string, kind: string, path: string): Promise<ModSourcesView> => call('AddModSource', packID, kind, path),
   RemoveModSource: (packID: string, sourceID: string): Promise<ModSourcesView> => call('RemoveModSource', packID, sourceID),
-  SyncModSources: (packID: string): Promise<{ checked: number; copied: number; restored: number; removed: number; moved: number; missing: any[]; errors: string[] }> => call('SyncModSources', packID),
+  SyncModSources: (packID: string): Promise<{ checked: number; copied: number; restored: number; removed: number; moved: number; deferred: number; missing: any[]; errors: string[] }> => call('SyncModSources', packID),
+  RelinkModSource: (packID: string, sourceID: string): Promise<boolean> => call('RelinkModSource', packID, sourceID),
+  KeepSourceMods: (packID: string, sourceID: string): Promise<void> => call('KeepSourceMods', packID, sourceID),
+  GetSavedModSources: (): Promise<SavedModSource[]> => call('GetSavedModSources'),
+  StarModSource: (packID: string, sourceID: string, on: boolean): Promise<ModSourcesView> => call('StarModSource', packID, sourceID, on),
+  AddSavedModSource: (packID: string, id: string): Promise<ModSourcesView> => call('AddSavedModSource', packID, id),
+  DeleteSavedModSource: (id: string): Promise<void> => call('DeleteSavedModSource', id),
+  InspectModFolder: (packID: string, dir: string): Promise<ModFolderFile[]> => call('InspectModFolder', packID, dir),
+  GetModSourceFiles: (packID: string, sourceID: string): Promise<ModFolderFile[]> => call('GetModSourceFiles', packID, sourceID),
+  AddModFolder: (packID: string, dir: string, skip: string[], extra: string[]): Promise<ModSourcesView> => call('AddModFolder', packID, dir, skip, extra),
+  SetModSourceFiles: (packID: string, sourceID: string, skip: string[], extra: string[]): Promise<ModSourcesView> => call('SetModSourceFiles', packID, sourceID, skip, extra),
+  CancelPendingMod: (packID: string, fileName: string): Promise<void> => call('CancelPendingMod', packID, fileName),
   TranslateBrowserProject: (source: string, projectId: string, lang: string): Promise<BrowserTranslation> =>
     call('TranslateBrowserProject', source, projectId, lang),
   GetBrowserProjectReview: (source: string, projectId: string, lang: string): Promise<BrowserReview> =>
@@ -334,6 +347,16 @@ export const App = {
   SetDefaultServers: (list: DefaultServer[]): Promise<void> => call('SetDefaultServers', list),
   ValidateVersionRange: (expr: string): Promise<string> => call('ValidateVersionRange', expr),
   LaunchInstanceOnServer: (instanceID: string, address: string): Promise<void> => call('LaunchInstanceOnServer', instanceID, address),
+  GetTwins: (packID: string): Promise<TwinsView> => call('GetTwins', packID),
+  SaveTwinSettings: (packID: string, s: TwinSettings): Promise<TwinsView> => call('SaveTwinSettings', packID, s),
+  StartTwins: (packID: string): Promise<void> => call('StartTwins', packID),
+  StartTwin: (packID: string, num: number): Promise<void> => call('StartTwin', packID, num),
+  StopTwins: (packID: string): Promise<void> => call('StopTwins', packID),
+  StopTwin: (packID: string, num: number): Promise<void> => call('StopTwin', packID, num),
+  RestartTwins: (packID: string): Promise<void> => call('RestartTwins', packID),
+  RestartTwin: (packID: string, num: number): Promise<void> => call('RestartTwin', packID, num),
+  SetTwinVisible: (packID: string, num: number, visible: boolean): Promise<void> => call('SetTwinVisible', packID, num, visible),
+  GetTwinLog: (packID: string, num: number): Promise<ConsoleLine[]> => call('GetTwinLog', packID, num),
   LaunchInstanceShortcut: (instanceID: string, accountId: string, autoJoinServer: string): Promise<void> =>
     call('LaunchInstanceShortcut', instanceID, accountId, autoJoinServer),
   SetConsoleCollapsed: (buildID: string, collapsed: boolean): Promise<void> => call('SetConsoleCollapsed', buildID, collapsed),
@@ -485,8 +508,6 @@ export const App = {
   ShaurmaEmergencyReset: (): Promise<void> => call('ShaurmaEmergencyReset'),
   GetShaurmaAudit: (limit: number): Promise<ShaurmaAuditEvent[]> => call('GetShaurmaAudit', limit),
   ReplaceShaurmaDevice: (deviceId: string): Promise<SignInResult> => call('ReplaceShaurmaDevice', deviceId),
-  GetChatKeyStatus: (): Promise<ChatKeyStatus> => call('GetChatKeyStatus'),
-  ResetChatKeys: (): Promise<void> => call('ResetChatKeys'),
   SyncShaurmaNickname: (): Promise<string> => call('SyncShaurmaNickname'),
   GetShaurmaProfile: (): Promise<ShaurmaProfile> => call('GetShaurmaProfile'),
   GetFriendsState: (): Promise<SocialState> => call('GetFriendsState'),
@@ -580,9 +601,10 @@ export const App = {
   ShareResumeRecovered: (mid: string): Promise<ShareInView> => call('ShareResumeRecovered', mid),
   ShareDiscardRecovered: (mid: string): Promise<void> => call('ShareDiscardRecovered', mid),
   TakeNotifyPopup: (): Promise<SocialNotifyPayload[]> => call('TakeNotifyPopup'),
+  FocusNotifyPopup: (): Promise<void> => call('FocusNotifyPopup'),
   SetNotifyPopupSize: (w: number, h: number): Promise<void> => call('SetNotifyPopupSize', w, h),
   OpenChatFromNotification: (peerAccountId: string): Promise<void> => call('OpenChatFromNotification', peerAccountId),
-  NotifyEvent: (e: { event: 'download_done' | 'install_failed' | 'action_needed'; title: string; body?: string; sub?: string; packId?: string; ref?: string }): Promise<void> => call('NotifyEvent', e),
+  NotifyEvent: (e: { event: 'download_done' | 'install_failed' | 'action_needed' | 'cape_granted'; title: string; body?: string; sub?: string; packId?: string; ref?: string }): Promise<void> => call('NotifyEvent', e),
   NotifyAction: (action: string, ref: string, accountId: string): Promise<void> => call('NotifyAction', action, ref, accountId),
   LogoutSkinAccount: (): Promise<void> => call('LogoutSkinAccount'),
   CheckSkinNickname: (nickname: string): Promise<NicknameCheckResult> => call('CheckSkinNickname', nickname),
@@ -672,6 +694,10 @@ export const App = {
     call('GetP2PUDPPref', serverId),
   SetP2PUDPPref: (serverId: string, enabled: boolean, port: number): Promise<void> =>
     call('SetP2PUDPPref', serverId, enabled, port),
+  GetConnectionState: (open: boolean): Promise<import('./types').ConnectionState> => call('GetConnectionState', open),
+  CheckConnection: (): Promise<import('./types').ConnectionState> => call('CheckConnection'),
+  GetP2PJoinReport: (id: string): Promise<string> => call('GetP2PJoinReport', id),
+  ClearP2PJoins: (): Promise<void> => call('ClearP2PJoins'),
   GetP2PStatus: (): Promise<P2PStatus> => call('GetP2PStatus'),
   ReleaseP2PAddress: (subdomain: string): Promise<void> => call('ReleaseP2PAddress', subdomain),
   EnsureP2PGuestService: (): Promise<void> => call('EnsureP2PGuestService'),
@@ -717,6 +743,7 @@ export const App = {
   NetworkStop: (proxyServerId: string): Promise<void> => call('NetworkStop', proxyServerId),
   NetworkSaveSettings: (proxyServerId: string, s: NetworkSettings): Promise<void> => call('NetworkSaveSettings', proxyServerId, s),
   NetworkDiagnose: (proxyServerId: string): Promise<NetworkIssue[] | null> => call('NetworkDiagnose', proxyServerId),
+  NetworkIgnoreIssue: (proxyServerId: string, key: string, ignore: boolean): Promise<void> => call('NetworkIgnoreIssue', proxyServerId, key, ignore),
   NetworkRepair: (proxyServerId: string): Promise<void> => call('NetworkRepair', proxyServerId),
   NetworkConfigText: (proxyServerId: string): Promise<string> => call('NetworkConfigText', proxyServerId),
   NetworkSaveRouting: (proxyServerId: string, r: NetworkRouting): Promise<void> => call('NetworkSaveRouting', proxyServerId, r),
@@ -1154,9 +1181,11 @@ export const App = {
   GetVariantRules: (id: string): Promise<InheritRules> => call('GetVariantRules', id),
   PreviewRulesChange: (id: string, rules: InheritRules): Promise<VariantReport> => call('PreviewRulesChange', id, rules),
   UpdateVariantRules: (id: string, rules: InheritRules): Promise<void> => call('UpdateVariantRules', id, rules),
+  SkipInheritedMods: (id: string, fileNames: string[]): Promise<void> => call('SkipInheritedMods', id, fileNames),
   SetInheritedMod: (id: string, fileName: string, action: 'off' | 'mine'): Promise<void> => call('SetInheritedMod', id, fileName, action),
   ResolveInheritConflict: (id: string, path: string, take: boolean): Promise<void> => call('ResolveInheritConflict', id, path, take),
-  ResolveMissing: (id: string, restore: boolean): Promise<void> => call('ResolveMissing', id, restore),
+  ResolveMissing: (id: string, path: string, restore: boolean): Promise<void> => call('ResolveMissing', id, path, restore),
+  ResolveOwnMod: (id: string, path: string, take: boolean): Promise<void> => call('ResolveOwnMod', id, path, take),
   RollbackVariant: (id: string): Promise<void> => call('RollbackVariant', id),
   DetachVariant: (id: string): Promise<void> => call('DetachVariant', id),
   DeleteVariants: (id: string, mode: 'reparent' | 'detach' | 'all'): Promise<void> => call('DeleteVariants', id, mode),
@@ -1167,6 +1196,7 @@ export const App = {
   AddMascotFile: (path: string): Promise<MascotView> => call('AddMascotFile', path),
   EditMascot: (item: MascotItem): Promise<MascotView> => call('EditMascot', item),
   DeleteMascot: (id: string): Promise<MascotView> => call('DeleteMascot', id),
+  AskMascot: (ask: { name: string; lang: string; mood: string; packs: string[]; talk: { mine: boolean; text: string }[] }): Promise<{ say: string; pack: string }> => call('AskMascot', ask),
   SaveMascotPicture: (dataUrl: string, name: string): Promise<string> => call('SaveMascotPicture', dataUrl, name),
   ListVariantTrash: (): Promise<TrashedVariant[]> => call('ListVariantTrash'),
   RestoreVariant: (key: string): Promise<string> => call('RestoreVariant', key),

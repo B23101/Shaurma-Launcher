@@ -220,7 +220,9 @@ func TestScanAndRegisterInstances(t *testing.T) {
 	dir := t.TempDir()
 	instancesDir := filepath.Join(dir, "instances")
 	os.MkdirAll(filepath.Join(instancesDir, "myPack", ".minecraft"), 0755)
+	os.WriteFile(filepath.Join(instancesDir, "myPack", "instance.json"), []byte(`{"id":"myPack","mcVersion":"1.21"}`), 0644)
 	os.MkdirAll(filepath.Join(instancesDir, "justAFolder"), 0755)
+	os.MkdirAll(filepath.Join(instancesDir, "gameNoConfig", ".minecraft"), 0755)
 	os.MkdirAll(filepath.Join(instancesDir, ".hidden"), 0755)
 
 	s, err := Open(dir, instancesDir)
@@ -231,27 +233,11 @@ func TestScanAndRegisterInstances(t *testing.T) {
 
 	n := s.ScanAndRegisterInstances()
 	if n != 1 {
-		t.Fatalf("ScanAndRegisterInstances = %d, want 1 (лише myPack з .minecraft)", n)
+		t.Fatalf("ScanAndRegisterInstances = %d, want 1 (лише myPack з конфігурацією)", n)
 	}
 
-	instJSONPath := filepath.Join(instancesDir, "myPack", "instance.json")
-	if _, err := os.Stat(instJSONPath); err != nil {
-		t.Fatalf("instance.json не створено для myPack")
-	}
-
-	raw, err := os.ReadFile(instJSONPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var icfg model.InstanceConfig
-	if err := json.Unmarshal(raw, &icfg); err != nil {
-		t.Fatal(err)
-	}
-	if icfg.Loader != "vanilla" {
-		t.Errorf("Loader = %q, want vanilla", icfg.Loader)
-	}
-	if icfg.Name != "myPack" {
-		t.Errorf("Name = %q, want myPack", icfg.Name)
+	if _, err := os.Stat(filepath.Join(instancesDir, "gameNoConfig", "instance.json")); err == nil {
+		t.Fatal("теці без конфігурації дописано instance.json")
 	}
 
 	reg, _ := s.LoadBuildsRegistry()

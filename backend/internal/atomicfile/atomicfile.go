@@ -46,7 +46,7 @@ func WriteJSONAtomic(path string, v any) error {
 	return WriteFile(path, data, 0o644)
 }
 
-// Rename перейменовує файл. На Windows антивірус чи індексатор може на мить тримати щойно записаний файл,
+// Rename перейменовує файл. На Windows інша програма може на мить тримати щойно записаний файл,
 // тож при «доступ заборонено» спроба повторюється до пів секунди.
 func Rename(from, to string) error {
 	err := os.Rename(from, to)

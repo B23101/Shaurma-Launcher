@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// PacksIndex — packs-index.json, легкий корінний файл (розділ 2.1 V2).
+// PacksIndex — packs-index.json, легкий корінний файл.
 type PacksIndex struct {
 	Version     int              `json:"version"`
 	GeneratedAt string           `json:"generatedAt"`
@@ -47,7 +47,7 @@ type PacksIndexPack struct {
 	FolderPosition     int      `json:"folderPosition,omitempty"`
 }
 
-// PackManifest — packs/<id>/manifest.json, повний маніфест однієї збірки (розділ 2.2 V2).
+// PackManifest — packs/<id>/manifest.json, повний маніфест однієї збірки.
 type PackManifest struct {
 	ID                 string            `json:"id"`
 	SchemaVersion      int               `json:"schemaVersion"`

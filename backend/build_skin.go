@@ -118,6 +118,7 @@ func (a *App) applyBuildSkinBeforeLaunch(buildID string, account model.Account, 
 		return fmt.Errorf("скіна збірки: не вдалося зберегти снапшот: %w", err)
 	}
 	a.skinRestoreTracker.clear(account.ID, buildID)
+	defer a.forgetMojangLook(account.ID)
 
 	if err := withSkinRetries(4, 2*time.Second, func() error {
 		if !licensed {
@@ -165,6 +166,7 @@ func (a *App) restoreBuildSkinAfterExit(buildID, accountID string) {
 		Status: "restoring", Attempt: 1, MaxAttempts: 6, RestoreOnExit: true,
 	})
 
+	defer a.forgetMojangLook(accountID)
 	skinPNG, _ := base64.StdEncoding.DecodeString(snap.SkinPNG)
 	const maxAttempts = 6
 	attempt := 0

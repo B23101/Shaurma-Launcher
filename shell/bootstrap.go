@@ -175,7 +175,7 @@ func urlOf(c bootstrapComponent) string {
 	return downloadBase() + c.URL
 }
 
-// downloadBase — звідки качаємо компоненти: реліз GitHub (єдиний лаунчер) або старий CDN.
+// downloadBase — звідки качаємо компоненти: реліз GitHub (єдиний лаунчер) або CDN.
 func downloadBase() string {
 	if ghReleaseBase != "" {
 		return ghReleaseBase
@@ -234,7 +234,7 @@ func safeRelPath(p string) bool {
 	return true
 }
 
-// validateComponent відхиляє компонент із небезпечним шляхом, чужою адресою або без нормального sha256/розміру.
+// validateComponent відхиляє компонент зі шляхом за межі теки, чужою адресою або без нормального sha256/розміру.
 func validateComponent(c bootstrapComponent) error {
 	if !safeRelPath(c.Path) {
 		return fmt.Errorf("небезпечний шлях компонента %q", c.Path)

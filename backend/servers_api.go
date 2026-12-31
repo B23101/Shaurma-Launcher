@@ -262,6 +262,11 @@ func (a *App) NetworkDiagnose(proxyServerID string) ([]servers.NetworkIssue, err
 	return a.srvAPI.NetworkDiagnose(proxyServerID)
 }
 
+// NetworkIgnoreIssue приховує попередження мережі або повертає його.
+func (a *App) NetworkIgnoreIssue(proxyServerID, key string, ignore bool) error {
+	return a.srvAPI.NetworkIgnoreIssue(proxyServerID, key, ignore)
+}
+
 func (a *App) NetworkRepair(proxyServerID string) error {
 	if err := a.srvAPI.NetworkRepair(proxyServerID); err != nil {
 		return err

@@ -59,7 +59,7 @@ func Inspect(exe string) (Info, error) {
 	return Probe(exe)
 }
 
-// Probe запускає Java за шляхом exe (без перевірки імені файлу) з таймаутом і прихованим вікном
+// Probe запускає Java за шляхом exe (без перевірки імені файлу) з таймаутом і без вікна консолі
 // та читає її версію, виробника і розрядність. Помилка — Java не знайдена або не запускається.
 func Probe(exe string) (Info, error) {
 	exe = filepath.Clean(exe)

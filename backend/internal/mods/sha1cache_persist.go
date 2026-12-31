@@ -83,7 +83,6 @@ func (m *Manager) loadDiskSha1Cache(modsDir string) {
 	modSha1CacheMu.Unlock()
 }
 
-// markSha1CacheDirty позначає.
 func markSha1CacheDirty(modsDir string) {
 	modsDir = filepath.Clean(modsDir)
 	diskCacheMu.Lock()

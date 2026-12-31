@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"shaurma-launcher-backend/internal/atomicfile"
 )
@@ -26,8 +27,12 @@ type Config struct {
 	Cloud       bool   `json:"cloud,omitempty"`
 	// CloudOnly — після вдалої відправки локальна копія прибирається (діє разом із Cloud).
 	CloudOnly bool `json:"cloudOnly,omitempty"`
+	// CloudPurge — зайві копії в хмарі видаляються назавжди, а не в кошик Диска.
+	CloudPurge bool `json:"cloudPurge,omitempty"`
 	// UsedDirs — теки, куди вже лягали копії: після зміни місця старі копії лишаються видимими.
 	UsedDirs []string `json:"usedDirs,omitempty"`
+	// AutoTimes — час автокопій за останню добу. Ліміти рахуються за ним і тоді, коли самих файлів на ПК немає.
+	AutoTimes []time.Time `json:"autoTimes,omitempty"`
 }
 
 // Default — налаштування нового світу (увімкнення — окремо).

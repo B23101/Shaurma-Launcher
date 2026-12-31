@@ -53,6 +53,7 @@ type Status struct {
 	Configured bool   `json:"configured"`
 	RoomDomain string `json:"roomDomain,omitempty"`
 	Reason     string `json:"reason,omitempty"`
+	ControlURL string `json:"controlUrl,omitempty"`
 }
 
 // FetchStatus питає worker, чи налаштований Headscale.
@@ -154,7 +155,7 @@ func (c *LobbyClient) JoinAddress(ctx context.Context, subdomain string) (RoomIn
 type authKeyResponse struct {
 	AuthKey string `json:"authKey"`
 	// ControlURL — адреса Headscale, яку називає сам сервер (напр. з нестандартним портом).
-	// Старі сервери її не шлють — тоді лишається вбудована ControlURL.
+	// Якщо її немає, діє вбудована ControlURL.
 	ControlURL string `json:"controlUrl"`
 }
 

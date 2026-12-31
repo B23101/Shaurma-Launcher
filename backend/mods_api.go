@@ -11,6 +11,7 @@ import (
 	"shaurma-launcher-backend/internal/model"
 	"shaurma-launcher-backend/internal/modmatch"
 	"shaurma-launcher-backend/internal/mods"
+	"shaurma-launcher-backend/internal/modsource"
 	"shaurma-launcher-backend/internal/modstore"
 	"shaurma-launcher-backend/internal/neterr"
 	"strconv"
@@ -56,6 +57,7 @@ func (a *App) RevealModFile(packID, fileName string) error {
 }
 
 func (a *App) ScanModsFull(packID string) []model.ModEntry {
+	a.flushPendingMods(packID)
 	mods, err := a.modMgr.ScanModsFull(a.instanceModsDir(packID))
 	if err != nil {
 		return []model.ModEntry{}
@@ -65,6 +67,7 @@ func (a *App) ScanModsFull(packID string) []model.ModEntry {
 	}
 	a.attachDuplicateFlags(mods)
 	a.annotatePackMods(packID, mods)
+	a.annotatePendingMods(packID, mods)
 	if hs := modstore.HashedSet(a.instanceModsDir(packID)); len(hs) > 0 {
 		for i := range mods {
 			mods[i].Hashed = hs[mods[i].FileName]
@@ -233,12 +236,16 @@ func (a *App) modsBusyErr(packID string) error {
 	return nil
 }
 
+// DeleteMod видаляє мод. Файл, який тримає запущена гра чи сервер, видалиться після зупинки.
 func (a *App) DeleteMod(packID, fileName string) error {
-	if err := a.modsBusyErr(packID); err != nil {
+	if err := a.shareLockErr("build", packID); err != nil {
 		return err
 	}
+	modSourcesMu.Lock()
+	defer modSourcesMu.Unlock()
+	live := a.modTargetRunning(packID)
 	// Видалення мода з файлового джерела = відкріплення джерела разом із копією.
-	if ok, err := a.packSourceStore(packID).UnlinkByFile(fileName, a.instanceModsDir(packID)); ok || err != nil {
+	if ok, err := a.packSourceStore(packID).UnlinkByFile(fileName, a.instanceModsDir(packID), live); ok || err != nil {
 		if err == nil {
 			a.invalidateModUpdateCache(packID, fileName)
 		}
@@ -246,6 +253,9 @@ func (a *App) DeleteMod(packID, fileName string) error {
 	}
 	if err := a.modsLockedErr(packID, fileName); err != nil {
 		return err
+	}
+	if live && strings.HasSuffix(fileName, ".jar") {
+		return a.packSourceStore(packID).Postpone(a.instanceModsDir(packID), fileName, modsource.PendingRemove)
 	}
 	err := a.modMgr.DeleteMod(a.instanceModsDir(packID), fileName)
 	if err == nil {

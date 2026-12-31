@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -59,18 +58,6 @@ func (a *App) socialMeFor(id socialIdent) string {
 	return ""
 }
 
-// socialKeyDirFor — тека ключів E2E цієї особистості ("" → чат вимкнено).
-func (a *App) socialKeyDirFor(id socialIdent) string {
-	if id.key == "" {
-		return ""
-	}
-	d := a.socialDirFor(id.launcherID)
-	if d == "" {
-		return ""
-	}
-	return filepath.Join(d, "keys")
-}
-
 // p2pIdentity — «власник» P2P-адрес: комірка активного акаунта.
 func (a *App) p2pIdentity() (string, string, error) {
 	id := a.currentSocialIdent()
@@ -79,7 +66,7 @@ func (a *App) p2pIdentity() (string, string, error) {
 	}
 	c, cerr := a.shaurmaManager().CellState(id.launcherID)
 	if errors.Is(cerr, shaurmaid.ErrStorageUnavailable) {
-		// Акаунт є, але сховище зараз не читається: просити створити новий — хибно й шкідливо.
+		// Акаунт є, але сховище зараз не читається: просити створити новий — не можна.
 		return "", "", errors.New("не вдалося прочитати збережений акаунт Шаурми (сховище тимчасово недоступне) — акаунт не втрачено, перезапустіть лаунчер і спробуйте ще раз")
 	}
 	if cerr != nil || c.AccountID == "" || strings.TrimSpace(c.Nickname) == "" {

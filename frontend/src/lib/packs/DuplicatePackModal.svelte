@@ -283,7 +283,6 @@
     if (p) iconSrcPath = p
   }
 
-  // Виконання.
   async function startDuplicate() {
     if (duplicating) return
     if (name.trim() === '') { toast(t('duplicate.needName'), 'error'); return }

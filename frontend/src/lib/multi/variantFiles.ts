@@ -46,7 +46,7 @@ export function buildTree(files: VariantFile[], category: string, query = ''): E
   const top: ExportTreeNodeData[] = []
   const dirs = new Map<string, ExportTreeNodeData>()
   for (const f of files) {
-    if (categoryOf(f.path) !== category || (q && !f.path.toLowerCase().includes(q))) continue
+    if (categoryOf(f.path) !== category || (q && !f.path.toLowerCase().includes(q) && !f.name?.toLowerCase().includes(q))) continue
     const parts = f.path.split('/')
     let level = top
     for (let i = hide; i < parts.length; i++) {
@@ -95,21 +95,28 @@ export interface ModeNode {
   /** null — усередині різне. */
   mode: InheritMode | null
   children: ModeNode[]
+  /** Для модів: дані з самого jar. */
+  mod?: { title: string; version: string; icon: boolean }
 }
 
 /** Дерево категорії з режимом кожної теки й файлу. */
 export function modeTree(rules: InheritRules, files: VariantFile[], category: string, query = ''): ModeNode[] {
   const modes = new Map(files.map((f) => [f.path, modeOf(rules, f, category)]))
+  const named = new Map(files.filter((f) => f.name).map((f) => [f.path, f]))
   const convert = (n: ExportTreeNodeData): ModeNode => {
     const children = n.children.map(convert)
     const dir = n.type === 'directory'
     const first = children[0]?.mode ?? null
+    const f = named.get(n.path)
     return {
+      mod: f && { title: f.name!, version: f.version ?? '', icon: !!f.hasIcon },
       path: n.path, name: n.path.slice(n.path.lastIndexOf('/') + 1), dir, size: n.size ?? 0, children,
       mode: dir ? (children.every((c) => c.mode === first) ? first : null) : modes.get(n.path) ?? 'off',
     }
   }
-  return buildTree(files, category, query).map(convert)
+  const out = buildTree(files, category, query).map(convert)
+  if (category === 'mods') out.sort((a, b) => Number(b.dir) - Number(a.dir) || (a.mod?.title ?? a.name).localeCompare(b.mod?.title ?? b.name))
+  return out
 }
 
 export function defaultRules(): InheritRules {

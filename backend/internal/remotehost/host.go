@@ -13,17 +13,17 @@ import (
 	"shaurma-launcher-backend/internal/social"
 )
 
-// Crypto — E2E між лаунчерами друзів (social.ChatCrypto).
-type Crypto interface {
-	EncryptFor(accountID, text string) (ciphertextB64, nonceB64 string, err error)
-	DecryptFrom(accountID, ciphertextB64, nonceB64 string) (string, error)
+// Texts готує й читає повідомлення між лаунчерами друзів.
+type Texts interface {
+	PackText(accountID, text string) (body, format string, err error)
+	ReadText(body, format string) (string, error)
 }
 
 // Net — відправлення кадрів на VPS (social.PresenceClient).
 type Net interface {
-	SendCmd(reqID, ownerID, serverID, op, sid, ct, nonce string) error
-	SendReply(reqID, toID, ct, nonce string) error
-	SendStream(sid, toID, ct, nonce string) error
+	SendCmd(reqID, ownerID, serverID, op, sid, body, format string) error
+	SendReply(reqID, toID, body, format string) error
+	SendStream(sid, toID, body, format string) error
 }
 
 // Servers — що Host вміє робити з локальними серверами (адаптер над servers.Manager).
@@ -48,7 +48,7 @@ type Friends interface {
 type HostDeps struct {
 	Self    func() string
 	VPSKey  func() ed25519.PublicKey
-	Crypto  Crypto
+	Texts   Texts
 	Net     Net
 	Servers Servers
 	Friends Friends
@@ -162,7 +162,7 @@ func (h *Host) seen(id string, now time.Time) bool {
 	return false
 }
 
-// conduit — куди йдуть відповіді й потік: через VPS (E2E-конверти) або через пряме з'єднання.
+// conduit — куди йдуть відповіді й потік: через VPS (конверти) або через пряме з'єднання.
 type conduit struct {
 	reply func(envelope)
 	out   func(envelope) error
@@ -182,23 +182,23 @@ func (c *call) reply(e envelope) {
 }
 
 func (h *Host) vpsConduit(in social.RemoteIncoming) conduit {
-	enc := func(e envelope, send func(ct, n string) error) error {
+	enc := func(e envelope, send func(body, n string) error) error {
 		plain, ok := e.marshal()
 		if !ok {
 			return errBadEnvelope
 		}
-		ct, n, err := h.d.Crypto.EncryptFor(in.From, plain)
+		body, n, err := h.d.Texts.PackText(in.From, plain)
 		if err != nil {
 			return err
 		}
-		return send(ct, n)
+		return send(body, n)
 	}
 	return conduit{
 		reply: func(e envelope) {
-			_ = enc(e, func(ct, n string) error { return h.d.Net.SendReply(in.ReqID, in.From, ct, n) })
+			_ = enc(e, func(body, n string) error { return h.d.Net.SendReply(in.ReqID, in.From, body, n) })
 		},
 		out: func(e envelope) error {
-			return enc(e, func(ct, n string) error { return h.d.Net.SendStream(e.SID, in.From, ct, n) })
+			return enc(e, func(body, n string) error { return h.d.Net.SendStream(e.SID, in.From, body, n) })
 		},
 	}
 }
@@ -216,7 +216,7 @@ func (h *Host) Handle(in social.RemoteIncoming) {
 		return
 	}
 	md := in.Mandate
-	plain, err := h.d.Crypto.DecryptFrom(in.From, in.Ciphertext, in.Nonce)
+	plain, err := h.d.Texts.ReadText(in.Body, in.Format)
 	if err != nil {
 		h.audit(in.From, md.Srv, md.Op, "bad_envelope", "")
 		return

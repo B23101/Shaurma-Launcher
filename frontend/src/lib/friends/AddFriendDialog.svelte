@@ -35,7 +35,7 @@
     const timer = setTimeout(async () => {
       try {
         const r = (await App.SearchFriendCandidates(q)) ?? []
-        if (!dead) { hits = r; searched = q }
+        if (!dead) { hits = r; searched = q; for (const h of r) s.wantHead(h.nickname) }
       } catch { if (!dead) { hits = []; searched = q } }
       finally { if (!dead) searching = false }
     }, 280)

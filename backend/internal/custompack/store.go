@@ -279,7 +279,7 @@ func (s *Store) List() []Pack {
 	for _, p := range all {
 		out = append(out, p)
 	}
-	// Порядок сталий: нові — в кінці. Обхід мапи щоразу перемішував би список.
+	// Порядок сталий: нові — в кінці. Прохід мапи щоразу перемішував би список.
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
 			return out[i].CreatedAt.Before(out[j].CreatedAt)
@@ -705,7 +705,6 @@ func (s *Store) RemoveTempMod(packID, fileName string) error {
 	return s.savePack(p)
 }
 
-// AllPacksWithTempMods повертає.
 func (s *Store) AllPacksWithTempMods() map[string]map[string]TempModEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()

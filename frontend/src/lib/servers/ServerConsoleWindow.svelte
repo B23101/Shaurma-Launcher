@@ -10,6 +10,7 @@
   import ServerConsoleTab from './tabs/ServerConsoleTab.svelte'
   import ServerStatusBadge from './components/ServerStatusBadge.svelte'
   import Toasts from '../ui/Toasts.svelte'
+  import ConfirmModal from '../ui/ConfirmModal.svelte'
   import { toast } from '../ui/toast.svelte'
 
   let { serverID = '' }: { serverID?: string } = $props()
@@ -77,6 +78,7 @@
     {/if}
   </div>
   <Toasts />
+  <ConfirmModal />
 </div>
 
 <style>

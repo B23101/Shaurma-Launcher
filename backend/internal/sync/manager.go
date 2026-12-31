@@ -148,7 +148,6 @@ func (m *Manager) WaitFor(packID string) {
 	}
 }
 
-// WaitAll блокується.
 func (m *Manager) WaitAll() {
 	m.mu.Lock()
 	dones := make([]chan struct{}, 0, len(m.active))

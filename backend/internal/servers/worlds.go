@@ -49,7 +49,7 @@ func ListWorlds(serverDir string) []WorldInfo {
 	return worlds
 }
 
-// FindWorlds — ті самі світи без розмірів: обхід усіх файлів великого світу триває довго.
+// FindWorlds — ті самі світи без розмірів: прохід усіх файлів великого світу триває довго.
 func FindWorlds(serverDir string) []WorldInfo {
 	var worlds []WorldInfo
 

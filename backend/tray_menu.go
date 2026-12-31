@@ -92,6 +92,7 @@ func (a *App) shutdown() {
 	a.saveWindowStateOnExit()
 	stopModIconServer()
 	a.aiAgentStop()
+	a.shutdownTwins()
 	a.autoSaveLauncherErrorLog()
 	if a.rpc != nil {
 		a.rpc.Stop()

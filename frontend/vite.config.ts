@@ -51,6 +51,7 @@ export default defineConfig({
       external: ['/wails/runtime.js'],
       output: {
         manualChunks(id) {
+          if (/\.png\?inline$/.test(id)) return 'inline-images'
           if (id.includes('node_modules')) {
             if (id.includes('three')) return 'vendor-three'
             return 'vendor'

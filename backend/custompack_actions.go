@@ -77,7 +77,7 @@ func (a *App) ReinstallPack(id string) error {
 	return nil
 }
 
-// RepairPack — кнопка «Полагодити».
+// RepairPack — перевіряє файли збірки й докачує відсутні.
 func (a *App) RepairPack(id string) error {
 	kind, err := a.packKind(id)
 	if err != nil {

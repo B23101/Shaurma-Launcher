@@ -12,7 +12,7 @@ const (
 	socialIdlePoll  = 5 * time.Second
 )
 
-// socialIdleFn — джерело простою (підміняється в тестах).
+// socialIdleFn — джерело простою (заміняється в тестах).
 var socialIdleFn = systemIdleDuration
 
 // socialIdleSupported — чи вміє ця платформа міряти простій ПК.

@@ -114,6 +114,12 @@ func (a *App) ShareStart(req ShareStartRequest) (ShareOutView, error) {
 			return ShareOutView{}, errors.New("теку збірки не знайдено")
 		}
 		// Друг отримує готову плоску збірку: спершу дотягуємо успадковане.
+		// Моди з джерел перечитуються, інакше друг отримав би старі. Файли запущеної збірки не змінюються.
+		if !a.multiBusy(req.RefID) {
+			if serr := a.syncSourceChain(req.RefID, map[string]bool{}, nil); serr != nil {
+				return ShareOutView{}, serr
+			}
+		}
 		if _, aerr := a.assembleVariant(req.RefID, nil); aerr != nil {
 			return ShareOutView{}, aerr
 		}
@@ -675,7 +681,7 @@ func (a *App) watchShareOut(ctx context.Context, o *shareOut, svc *social.Servic
 	}
 }
 
-// shareCtlHuman — людський рядок службового повідомлення (для старих версій лаунчера).
+// shareCtlHuman — людський рядок службового повідомлення для лаунчерів, які не показують картку передачі.
 func shareCtlHuman(event, reason, name string) string {
 	switch event {
 	case share.CtlDeclined:

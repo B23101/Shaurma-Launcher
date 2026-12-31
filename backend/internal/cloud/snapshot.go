@@ -164,6 +164,10 @@ func (r *Repo) Usage(ctx context.Context) (int64, []BuildInfo, error) {
 // DeleteSnapshot прибирає одну версію; коли версій не лишилось — і саму копію.
 // Повертає час найновішої з решти (нульовий, якщо нічого не лишилось).
 func (r *Repo) DeleteSnapshot(ctx context.Context, cloudID, id string) (time.Time, error) {
+	return r.removeSnapshot(ctx, cloudID, id, r.d.Trash)
+}
+
+func (r *Repo) removeSnapshot(ctx context.Context, cloudID, id string, remove func(context.Context, string) error) (time.Time, error) {
 	var newest time.Time
 	if err := checkID(cloudID); err != nil {
 		return newest, err
@@ -195,7 +199,53 @@ func (r *Repo) DeleteSnapshot(ctx context.Context, cloudID, id string) (time.Tim
 	if left == 0 {
 		return newest, r.Delete(ctx, cloudID)
 	}
-	return newest, r.d.Trash(ctx, found)
+	return newest, remove(ctx, found)
+}
+
+// Trim лишає keepCount найновіших версій, не старших за keepDays днів; 0 — без обмеження.
+// Найновіша лишається завжди. Повертає ID прибраних.
+// purge — видалити прибрані версії та їхні вже нікому не потрібні дані назавжди, а не в кошик.
+func (r *Repo) Trim(ctx context.Context, cloudID string, keepCount, keepDays int, purge bool) ([]string, error) {
+	if keepCount <= 0 && keepDays <= 0 {
+		return nil, nil
+	}
+	if err := checkID(cloudID); err != nil {
+		return nil, err
+	}
+	r.refresh(buildDir(cloudID))
+	history, err := r.History(ctx, cloudID)
+	if err != nil {
+		return nil, err
+	}
+	cutoff := time.Now().AddDate(0, 0, -keepDays)
+	var removed []string
+	remove := r.d.Trash
+	dead := map[string]bool{}
+	if purge {
+		remove = r.d.Delete
+	}
+	for i, h := range history {
+		if i == 0 || !(keepCount > 0 && i >= keepCount || keepDays > 0 && h.At.Before(cutoff)) {
+			continue
+		}
+		if purge {
+			snap, err := r.Snapshot(ctx, cloudID, h.ID)
+			if err != nil {
+				return removed, err
+			}
+			for _, f := range snap.Files {
+				dead[f.Hash] = true
+			}
+		}
+		if _, err := r.removeSnapshot(ctx, cloudID, h.ID, remove); err != nil {
+			return removed, err
+		}
+		removed = append(removed, h.ID)
+	}
+	if len(dead) == 0 {
+		return removed, nil
+	}
+	return removed, r.purgeObjects(ctx, dead, time.Now())
 }
 
 // Validate — знімок з мережі вважається ворожим.

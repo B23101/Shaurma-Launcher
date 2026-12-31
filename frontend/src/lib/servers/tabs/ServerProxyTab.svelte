@@ -160,10 +160,10 @@
         {/if}
       </div>
     </div>
-    {#if net.issues.length > 0}
+    {#if net.issues.length > 0 || net.hidden.length > 0}
       <div class="px-warn" class:bad={errors > 0}>
         <button type="button" class="px-warn-head" aria-expanded={showIssues} onclick={() => (showIssues = !showIssues)}>
-          <i class="ti ti-alert-triangle"></i> <span>{t('proxy.issues', { n: net.issues.length })}</span> <i class="ti ti-chevron-down px-chev" class:open={showIssues}></i>
+          <i class="ti {net.issues.length ? 'ti-alert-triangle' : 'ti-eye-off'}"></i> <span>{net.issues.length ? t('proxy.issues', { n: net.issues.length }) : t('proxy.hidden', { n: net.hidden.length })}</span> <i class="ti ti-chevron-down px-chev" class:open={showIssues}></i>
         </button>
         {#if fixable}
           <button class="btn btn-ghost btn-sm" onclick={repair} disabled={net.repairing}><i class="ti {net.repairing ? 'ti-loader spin' : 'ti-tool'}"></i> {t('proxy.repair')}</button>
@@ -171,8 +171,15 @@
       </div>
       {#if showIssues}
         <ul class="px-issues">
-          {#each net.issues as it, i (i)}
-            <li class={it.level}><b>{it.title}</b>{#if it.detail}<span>{it.detail}</span>{/if}</li>
+          {#each [...net.issues, ...net.hidden] as it, i (i)}
+            <li class={it.level} class:off={it.ignored}>
+              <div><b>{it.title}</b>{#if it.detail}<span>{it.detail}</span>{/if}</div>
+              {#if it.level === 'warn'}
+                <button type="button" class="btn btn-ghost btn-sm" onclick={() => net.ignore(it.key, !it.ignored)}>
+                  <i class="ti {it.ignored ? 'ti-eye' : 'ti-eye-off'}"></i> {t(it.ignored ? 'proxy.unignore' : 'servers.preflight.ignore')}
+                </button>
+              {/if}
+            </li>
           {/each}
         </ul>
       {/if}
@@ -223,8 +230,11 @@
   .px-chev { color: var(--text-dim); transition: transform .16s; }
   .px-chev.open { transform: rotate(180deg); }
   .px-issues { list-style: none; margin: 0; padding: 0 20px 14px 44px; display: flex; flex-direction: column; gap: 10px; }
-  .px-issues li { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
-  .px-issues li::before { content: ''; position: absolute; width: 7px; height: 7px; margin: 5px 0 0 -18px; border-radius: 50%; background: var(--yellow); }
+  .px-issues li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; }
+  .px-issues li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .px-issues li > .btn { flex: none; }
+  .px-issues li.off > div { opacity: .55; }
+  .px-issues li::before { content: ''; position: absolute; width: 7px; height: 7px; margin: 0 0 0 -18px; border-radius: 50%; background: var(--yellow); }
   .px-issues li.error::before { background: var(--red); }
   .px-issues span { color: var(--text-mute); }
   .px-tabs { align-self: flex-start; max-width: 100%; overflow-x: auto; box-sizing: border-box; }

@@ -349,6 +349,19 @@ html[data-performance-mode="on"] .cb-empty i {
   background: var(--bg-input) !important;
 }
 
+/* ПК перевантажений (lib/ui/load.svelte.ts): розмиття й нескінченні прикраси вимкнено, значки процесу крутяться далі. */
+html[data-load="high"] *,
+html[data-load="high"] *::before,
+html[data-load="high"] *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-load="high"] :not([class*="spin"]):not(.ti-loader):not(.lp-ring-val),
+html[data-load="high"] :not(.lp-scan)::before,
+html[data-load="high"] *::after {
+  animation-iteration-count: 1 !important;
+}
+
 html[data-platform="linux"] *,
 html[data-platform="linux"] *::before,
 html[data-platform="linux"] *::after {
@@ -1356,7 +1369,8 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
 .work { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
 /* Збірка в кишені талісмана: її місце в сітці лишається. */
 .inst-tile.stolen { visibility:hidden; }
-.work:has(> .mascot) .tile-grid > * { background:color-mix(in srgb, var(--bg-card) 78%, transparent); }
+.sb-pack.stolen, .sb-pack.stolen * { visibility:hidden !important; }
+.work:has(> .mascot:not(.mini)) .tile-grid > * { background:color-mix(in srgb, var(--bg-card) 78%, transparent); }
 .content { flex:1; min-height:0; z-index:1; overflow-y:auto; overflow-x:hidden; padding:24px 30px 30px; position:relative; scrollbar-gutter:stable; }
 
 .content.content-no-scroll { overflow-y:hidden; display:flex; flex-direction:column; }
@@ -2293,7 +2307,7 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   .launch-prog .lp-name { display:none; }
   .launch-prog .lp-time { display:none; }
 }
-.launch-prog .lp-ring { position:absolute; inset:-4px; width:52px; height:52px; overflow:visible; pointer-events:none; }
+.launch-prog .lp-ring { position:absolute; inset:-5px; width:52px; height:52px; overflow:visible; pointer-events:none; }
 .launch-prog .lp-ring rect { fill:none; stroke-width:3; }
 .launch-prog .lp-ring-trk { stroke:color-mix(in srgb, var(--seg-color) 22%, transparent); }
 .launch-prog .lp-ring-val {
@@ -2301,7 +2315,8 @@ button.sp-st:focus-visible, button.it-st:focus-visible { outline:2px solid var(-
   filter:drop-shadow(0 0 4px color-mix(in srgb, var(--seg-color) 60%, transparent));
   transition:stroke-dasharray .45s var(--ease-out), stroke .3s;
 }
-.launch-prog .lp-ring-val.run { animation:lp-ring-run 1.3s linear infinite; }
+/* Штрих і проміжок разом дають 100 (pathLength), тож кінець оберту збігається з початком наступного. */
+.launch-prog .lp-ring-val.run { animation:lp-ring-run 1.3s linear infinite; transition:stroke .3s; filter:none; }
 @keyframes lp-ring-run { to { stroke-dashoffset:-100; } }
 .launch-prog .lp-bar {
   position:relative; height:8px; border-radius:999px; overflow:hidden;
@@ -2678,18 +2693,18 @@ html[data-performance-mode="on"] .launch-prog .lp-scan::before {
 .inst-banner .ib-time { position:absolute; z-index:2; bottom:14px; right:16px; }
 .inst-banner .ib-time i,
 .pack-hero-full .ib-time i { color:var(--orange); font-size:13px; }
+.inst-banner .ib-running,
 .pack-hero-full .ib-running {
-  display:flex; align-items:center; gap:8px;
-  background:rgba(0,0,0,.5); border:1px solid rgba(255,255,255,.18);
-  border-radius:20px; padding:6px 12px; font-size:11px; color:#fff;
-  backdrop-filter:blur(6px);
+  position:absolute; z-index:2; top:14px; left:22px; max-width:calc(100% - 200px);
+  display:flex; align-items:center; gap:10px; overflow:hidden; white-space:nowrap;
+  background:rgba(0,0,0,.6); border:1px solid rgba(16,185,129,.45);
+  border-radius:10px; padding:4px 10px; font-size:12px; font-weight:600; color:#fff;
 }
-.pack-hero-full .ib-running i { color:var(--green); font-size:14px; }
-.pack-hero-full .ib-running-heads { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-.pack-hero-full .ib-running-heads img {
-  width:24px; height:24px; border-radius:7px;
-  border:1px solid rgba(16,185,129,.65);
-}
+.pack-hero-full .ib-running { top:calc(var(--tb-h, 56px) + 10px); left:34px; }
+.ib-running > i { color:var(--green); font-size:12px; }
+.ib-running-acc { display:inline-flex; align-items:center; gap:6px; min-width:0; }
+.ib-running-acc span { overflow:hidden; text-overflow:ellipsis; max-width:130px; }
+.ib-running-acc img { width:20px; height:20px; border-radius:5px; flex:none; }
 
 .pack-hero-full .ib-title .ib-ic {
   width: 78px; height: 78px; border-radius: 20px;

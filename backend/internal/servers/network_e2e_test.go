@@ -112,7 +112,7 @@ func mcStatusPing(port int, timeout time.Duration) (string, error) {
 	return string(data), nil
 }
 
-// TestNetworkE2E — повний цикл мережі Velocity через той самий API, що й GUI:.
+// TestNetworkE2E — повний цикл мережі Velocity через той самий API, яким користується інтерфейс.
 func TestNetworkE2E(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short mode")

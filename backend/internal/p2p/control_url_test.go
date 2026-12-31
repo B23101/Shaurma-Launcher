@@ -18,7 +18,7 @@ func TestResolveControlURL(t *testing.T) {
 	if got := resolveControlURL(fb); got != "https://vpn.example.org:45660" {
 		t.Fatalf("адреса від сервера: %q", got)
 	}
-	rememberServerControlURL("") // старий сервер без поля — лишається попередня
+	rememberServerControlURL("") // відповідь без цього поля — лишається попередня
 	if got := resolveControlURL(fb); got != "https://vpn.example.org:45660" {
 		t.Fatalf("після порожнього: %q", got)
 	}

@@ -194,7 +194,7 @@ func (e *Engine) loadKeyset() (*trust.Keyset, error) {
 	return best, nil
 }
 
-// adoptKeyset приймає новіший keyset з релізу (ротація ключів без дій користувача, §7).
+// adoptKeyset приймає новіший keyset з релізу (ротація ключів без дій користувача).
 func (e *Engine) adoptKeyset(raw []byte, sig string) {
 	ks, err := trust.ParseKeyset(rootKeys(), raw, sig)
 	if err != nil || ks.Version <= e.ks.Version {
@@ -314,7 +314,7 @@ func (e *Engine) toLegacy(m *trust.Manifest) (*manifest.Manifest, error) {
 	return out, nil
 }
 
-// Lock — lock-файл проти двох одночасних оновлень (§5.4).
+// Lock — lock-файл проти двох одночасних оновлень.
 func (e *Engine) Lock() error { return e.LockDir(e.opt.InstallDir) }
 
 // LockDir бере замок оновлення в указаній теці лаунчера.
@@ -389,7 +389,7 @@ func (e *Engine) AfterApply(p *Plan, applied []manifest.Component) error {
 	return saveState(e.opt.InstallDir, s)
 }
 
-// RecordInstalled — після оновлення старим шляхом (міст R1.x зі старого CDN) теж піднімаємо highest_seen.
+// RecordInstalled — після оновлення з CDN теж записує найновішу бачену версію.
 func (e *Engine) RecordInstalled(version string) {
 	if trust.CompareVersions(version, e.state.HighestSeen) > 0 {
 		e.state.HighestSeen = version

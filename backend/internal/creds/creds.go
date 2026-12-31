@@ -1,4 +1,4 @@
-// Package creds — облікові дані запитів лаунчера до старого worker (CDN).
+// Package creds — облікові дані запитів лаунчера до CDN.
 package creds
 
 import (
@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 )
 
-// Заголовки.
 const (
 	HeaderToken       = "X-Shaurma-Token"
 	HeaderEntitlement = "X-Shaurma-Entitlement"

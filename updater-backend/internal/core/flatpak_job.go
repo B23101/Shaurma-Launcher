@@ -29,7 +29,7 @@ const jobScript = `d="$1"; shift
   p=$!; echo "$p" >"$d/pid"; wait "$p"; echo "$?" >"$d/result.tmp"; mv "$d/result.tmp" "$d/result"
 ) >/dev/null 2>&1 </dev/null &`
 
-// hostInstall запускає команду flatpak на хості й чекає її завершення. Змінна — щоб тести могли підмінити хост.
+// hostInstall запускає команду flatpak на хості й чекає її завершення. Змінна — щоб тести могли замінити хост.
 var hostInstall = func(ctx context.Context, dir string, args []string) error {
 	job := filepath.Join(dir, flatpakJobDir)
 	if err := os.RemoveAll(job); err != nil {

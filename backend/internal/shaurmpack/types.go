@@ -109,7 +109,7 @@ type Personalization struct {
 	MinLauncherVersion string `json:"minLauncherVersion,omitempty"`
 }
 
-// InstalledInfo — зберігається в instance.json для відстеження зв'язку між встановленою збіркою та .shaurmpack файлом.
+// InstalledInfo — зберігається в instance.json для зв'язку між встановленою збіркою та .shaurmpack файлом.
 type InstalledInfo struct {
 	SourcePackID  string `json:"sourcePackId"`
 	SourceVersion string `json:"sourceVersion"`

@@ -35,6 +35,9 @@
   const activeGroup = $derived(g.active)
   $effect(() => { g.me = s.me })
 
+  const localIssue = $derived(['offline', 'untrusted_network', 'clock_skew', 'storage_unavailable', 'no_hwid'].includes(s.st.error ?? ''))
+  const broken = $derived((s.st.error ?? '').startsWith('launcher_'))
+  const disabled = $derived(s.st.error === 'account_disabled')
   // Акаунт Шаурми на цьому ПК є, але сервер не пустив — це збій сервера, а не привід створювати акаунт.
   const serverIssue = $derived(s.st.diag !== 'no_shaurma_account'
     && !['not_logged_in', 'device_revoked', 'wrong_device'].includes(s.st.error ?? ''))
@@ -104,7 +107,9 @@
   {:else if !s.st.loggedIn && serverIssue}
     <FriendsToolbar minimal {lead} onAdd={() => {}} onPrivacy={() => {}} />
     <div class="sf-state">
-      <EmptyState icon="ti-server-off" title={t('social.serverTitle')} hint={t('social.serverHint')}>
+      <EmptyState icon={disabled ? 'ti-ban' : broken ? 'ti-bug' : localIssue ? 'ti-plug-off' : 'ti-server-off'}
+                  title={t(disabled ? 'social.disabledTitle' : broken ? 'social.launcherTitle' : localIssue ? 'social.localTitle' : 'social.serverTitle')}
+                  hint={s.st.error ? '' : t('social.serverHint')}>
         <button class="btn btn-primary btn-sm" disabled={retrying} onclick={retry}>
           <i class="ti ti-refresh" class:ff-spin={retrying}></i> {t('social.serverRetry')}
         </button>

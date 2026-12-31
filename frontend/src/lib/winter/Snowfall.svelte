@@ -2,6 +2,7 @@
   // Один canvas на верхню половину вікна, 30 кадрів/с, заздалегідь намальований спрайт.
   // Зупиняється повністю, коли вікно неактивне чи згорнуте.
   import { windowActive } from '../ui/windowActive.svelte'
+  import { frameTimer } from '../ui/frames'
   import { MELT_LIMIT, spawn, step, visibility, wind, type Flake } from './physics'
 
   let canvas = $state<HTMLCanvasElement>()
@@ -14,8 +15,6 @@
     mql.addEventListener('change', sync)
     return () => mql.removeEventListener('change', sync)
   })
-
-  const FRAME_MS = 1000 / 30
 
   // На світлій темі біле не видно — сніжинка отримує блакитну серцевину й край.
   function makeSprite(light: boolean): HTMLCanvasElement {
@@ -83,19 +82,17 @@
     draw(0)
     window.addEventListener('resize', resize)
 
-    let raf = 0, last = 0
+    const frames = frameTimer(30)
+    let last = 0
     function frame(now: number) {
-      raf = requestAnimationFrame(frame)
-      if (!last) last = now
-      const elapsed = now - last
-      if (elapsed < FRAME_MS - 2) return
+      if (last) draw(Math.min((now - last) / 1000, 0.1))
       last = now
-      draw(Math.min(elapsed / 1000, 0.1))
+      frames.next(frame)
     }
-    if (run) raf = requestAnimationFrame(frame)
+    if (run) frames.next(frame)
 
     return () => {
-      cancelAnimationFrame(raf)
+      frames.cancel()
       window.removeEventListener('resize', resize)
       themeWatch.disconnect()
     }

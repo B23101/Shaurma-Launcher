@@ -28,7 +28,6 @@
 .mv-seg button:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 .mv-inset { margin: 0 14px 14px; border: 1px solid var(--border); border-radius: 13px; background: var(--bg-panel); overflow: hidden; }
 
-/* Граф успадкування. */
 .mvg-canvas { overflow: auto; max-height: min(58vh, 620px); border-radius: 14px; border: 1px solid var(--border); cursor: grab; touch-action: none;
   background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text-mute) 22%, transparent) 1px, transparent 0) 0 0 / 22px 22px, color-mix(in srgb, var(--bg) 70%, transparent); }
 .mvg-stage { position: relative; }
@@ -67,6 +66,20 @@
 .mv-search { flex: 1; min-width: 0; }
 .mv-line .btn, .mv-line > span { flex: none; }
 .mv-cat + .mv-cat { border-top: 1px solid var(--border); }
+/* У вузькій колонці контроли категорії переносяться під назву, а не налазять один на одного. */
+.mv-cat-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding-right: 16px; }
+.mv-cat-row:hover:not(.off) { background: var(--hover); }
+.mv-cat-main { flex: 1 1 230px; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0 8px 14px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.mv-cat-main:disabled { cursor: default; opacity: .45; }
+.mv-cat-main:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; border-radius: var(--r-md); }
+.mv-cat-arrow { flex: none; font-size: 14px; color: var(--text-dim); transition: transform .15s; }
+.mv-cat.open .mv-cat-arrow { transform: rotate(90deg); }
+.mv-cat-main:disabled .mv-cat-arrow { visibility: hidden; }
+.mv-cat-ic { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; font-size: 17px; color: var(--orange); background: rgba(var(--orange-rgb), .13); }
+.mv-cat-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mv-cat-text b { font-size: 13.5px; font-weight: 600; }
+.mv-cat-text small { font-size: 12px; color: var(--text-mute); }
+.mv-cat-mixed { flex: none; padding: 3px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 600; color: var(--yellow); background: color-mix(in srgb, var(--yellow) 14%, transparent); }
 .mv-checks.flat { padding: 0; }
 .mv-path { overflow-wrap: anywhere; }
 .mv-name-input { width: 230px; }

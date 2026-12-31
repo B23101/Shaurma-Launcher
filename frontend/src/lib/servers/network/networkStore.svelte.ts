@@ -16,6 +16,7 @@ export class NetworkStore {
   power = $state(false)
   restarting = $state('')
   issues = $state<NetworkIssue[]>([])
+  hidden = $state<NetworkIssue[]>([])
   repairing = $state(false)
   draft = $state<NetworkSettings | null>(null)
   dirty = $state(false)
@@ -59,8 +60,16 @@ export class NetworkStore {
     const seq = ++this.diagSeq
     try {
       const list = (await App.NetworkDiagnose(this.proxyId)) ?? []
-      if (seq === this.diagSeq) this.issues = list.filter(i => i.level === 'error' || i.level === 'warn')
+      if (seq !== this.diagSeq) return
+      const problems = list.filter(i => i.level === 'error' || i.level === 'warn')
+      this.issues = problems.filter(i => !i.ignored)
+      this.hidden = problems.filter(i => i.ignored)
     } catch { }
+  }
+
+  async ignore(key: string, on: boolean) {
+    try { await App.NetworkIgnoreIssue(this.proxyId, key, on) } catch (e: any) { toast(String(e?.message ?? e), 'error') }
+    await this.diagnose()
   }
 
   // Кожна зміна складу чи маршрутів зберігається одразу, а список перечитується навіть після помилки.

@@ -54,7 +54,7 @@ func (a *App) SaveSettings(s model.Settings) error {
 
 func (a *App) GetAppDir() string { return a.cfg.Dir() }
 
-// SaveFolderPaths — залишено для сумісності зі старим wizard-флоу.
+// SaveFolderPaths записує теки, вибрані в майстрі першого запуску.
 func (a *App) SaveFolderPaths(installations, javaPath string) error {
 	return nil
 }

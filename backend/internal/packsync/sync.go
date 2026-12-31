@@ -524,7 +524,7 @@ func (s *Store) takeBlob(hash, dst string, link bool) error {
 	return placeFile(src, dst, link)
 }
 
-// applyServers вносить спільні сервери в servers.dat, не чіпаючи іконок, прихованих записів і власних серверів збірки.
+// applyServers вносить спільні сервери в servers.dat, не чіпаючи іконок, невидимих записів і власних серверів збірки.
 func applyServers(p Pack, st groupState, base values) (bool, error) {
 	path := filepath.Join(p.GameDir, "servers.dat")
 	list, err := minecraft.ReadServersDat(path)

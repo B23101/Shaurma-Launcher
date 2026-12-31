@@ -296,14 +296,14 @@ func appendUnique(list []string, v string) []string {
 	return append(list, v)
 }
 
-// Impact — що зламається, якщо прибрати мод.
+// Impact — що перестане працювати, якщо прибрати мод.
 type Impact struct {
 	ModID    string   `json:"modId"`
 	Breaks   []string `json:"breaks"`
 	Degrades []string `json:"degrades"`
 }
 
-// RemovalImpact — зворотний обхід графа за обов'язковими ребрами.
+// RemovalImpact — зворотний прохід графа за обов'язковими ребрами.
 func RemovalImpact(g Graph, modID string) Impact {
 	start := strings.ToLower(strings.TrimSpace(modID))
 	reverse := map[string][]string{}

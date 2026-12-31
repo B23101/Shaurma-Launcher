@@ -196,7 +196,7 @@ func (a *App) cloudVariantUpdated(id string, snap *cloud.Snapshot) error {
 		}
 	}
 	if _, missing := multibuild.LoadLock(a.gameDir(id)).Problems(); len(missing) > 0 {
-		return a.resolveMissing(id, false)
+		return a.resolveMissing(id, "", false)
 	}
 	return nil
 }
